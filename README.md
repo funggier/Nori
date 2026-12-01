@@ -2,6 +2,12 @@
 
 **Nori** is a portable/relocatable, API-first, model-agnostic AI Agent workspace built around **SessionGroups**. **Ollama is the first external model provider, not part of the Nori installation.**
 
+## License
+
+**Nori Core and project-owned content: Apache License, Version 2.0** — [LICENSE](LICENSE), [NOTICE](NOTICE).
+
+Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
+
 ## Status — 0.6.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
@@ -65,7 +71,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Build-Portable.ps1
 
 Generated folder/ZIP: `dist/Nori-Portable-Windows-x64/` and `dist/Nori-Portable-Windows-x64.zip`.
 
-The ZIP includes Windows Node.js runtime, source and Plugin dependencies. It omits `Data/`, user credentials, LConnect local secrets and Nori machine-specific `Config/Local.cmd`. Extract the ZIP to another drive/folder, keep its internal folder structure, then use Start/Status/Stop commands. The only external requirement for Ollama chat is a running Ollama service at the configured endpoint. Versioned OngoingUnderstanding memory is included locally as a Plugin using Node.js 24+ built-in SQLite; the separate user's OngoingUnderstanding MCP service is not required or synchronized.
+The ZIP includes Windows Node.js runtime, source, Plugin dependencies, LICENSE, NOTICE and third-party license texts. It omits `Data/`, user credentials, LConnect local secrets and Nori machine-specific `Config/Local.cmd`. Extract the ZIP to another drive/folder, keep its internal folder structure, then use Start/Status/Stop commands. The only external requirement for Ollama chat is a running Ollama service at the configured endpoint. Versioned OngoingUnderstanding memory is included locally as a Plugin using Node.js 24+ built-in SQLite; the separate user's OngoingUnderstanding MCP service is not required or synchronized.
 
 To customize settings, copy `Config/Local.example.cmd` to `Config/Local.cmd`.
 
@@ -93,6 +99,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-
 - [นำเข้า 5 Skill-only Plugins](docs/IMPORTED_SKILLS_TH.md)
 - [OngoingUnderstanding ของแต่ละ SessionGroup](docs/ONGOING_UNDERSTANDING_TH.md)
 - [Creative Apps / การบอกตำแหน่งโปรแกรมผ่านแชท](docs/CREATIVE_APPS_TH.md)
+- [License และข้อกำหนดการแจกจ่าย](docs/LICENSING_TH.md)
 - [Unified Plugin Design](docs/PLUGIN_SYSTEM_ARCHITECTURE_TH.md)
 - [Browser/API Design](docs/WEB_UI_API_ARCHITECTURE_TH.md)
 - [SessionGroup Architecture](docs/SESSION_GROUP_ARCHITECTURE_TH.md)

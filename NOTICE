@@ -1,0 +1,20 @@
+Nori
+Copyright 2026 funggier
+
+Nori's original source code and project-owned documentation are licensed
+under the Apache License, Version 2.0, subject to the separately licensed
+components described in THIRD_PARTY_LICENSES.md.
+
+The included Local Computer Plugin incorporates code from LConnect.
+The included Creative Apps Plugin incorporates code from VGate.
+The included OngoingUnderstanding Plugin incorporates its upstream SQLite
+revision store. These three upstream projects retain their MIT licenses
+and original copyright notices (also held by funggier).
+
+The portable distribution also includes the Node.js runtime and npm
+dependencies, which retain their respective original licenses.
+See third_party/nodejs/LICENSE and docs/DEPENDENCY_LICENSES.md,
+as well as the original license files embedded in vendor/node_modules.
+
+This NOTICE provides attribution and does not modify any component's
+license terms or grant additional rights to third-party materials.

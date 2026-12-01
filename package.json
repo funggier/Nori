@@ -2,6 +2,7 @@
   "name": "nori",
   "version": "0.6.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Nori local-first, session-group AI agent workspace",
   "type": "module",
   "engines": { "node": ">=24" },

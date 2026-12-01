@@ -39,7 +39,7 @@ if ((Test-Path -LiteralPath (Join-Path $creativeVendor 'package-lock.json')) -an
   try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Creative Apps MCP dependencies could not be installed'} }
   finally { Pop-Location }
 }
-$items = @('src','web','Plugins','Config','docs','scripts','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd')
+$items = @('src','web','Plugins','Config','docs','scripts','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd')
 foreach($item in $items) {
   $source = Join-Path $root $item
   if (-not (Test-Path -LiteralPath $source)) { throw "Required source not found: $item" }
@@ -48,6 +48,15 @@ foreach($item in $items) {
 $runtimeDir = Join-Path $stage 'Runtime'
 New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
 Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $runtimeDir 'node.exe') -Force
+# Redistribute the official license of the bundled Node.js executable.
+$nodeLicense = Join-Path $root 'third_party\nodejs\LICENSE'
+$nodeVersionFile = Join-Path $root 'third_party\nodejs\VERSION'
+if (-not (Test-Path -LiteralPath $nodeLicense -PathType Leaf)) { throw 'Missing Node.js runtime license: third_party/nodejs/LICENSE' }
+if (-not (Test-Path -LiteralPath $nodeVersionFile -PathType Leaf)) { throw 'Missing Node.js license version manifest' }
+$licensedNodeVersion = (Get-Content -LiteralPath $nodeVersionFile -Raw).Trim()
+$actualNodeVersion = (& $NodeExe --version).Trim()
+if ($actualNodeVersion -ne $licensedNodeVersion) { throw "Bundled Node.js version $actualNodeVersion differs from licensed version $licensedNodeVersion. Update third_party/nodejs/LICENSE from the official matching Node.js tag and the VERSION file before building." }
+Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $runtimeDir 'LICENSE-Node.js.txt') -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Data') | Out-Null
 # Do not copy source Data, credentials, local overrides, or Git history.
 $localCmd = Join-Path $stage 'Config\Local.cmd'

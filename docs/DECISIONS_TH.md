@@ -50,10 +50,16 @@ Last updated: 2026-12-01 · Nori 0.6.0 Creative Apps from VGate
 - Path must exist and be absolute. Godot project.godot folder, MonoGame project workspace, CLIPStudioPaint.exe can map into VGate settings; Blender/Unity/Roblox installation paths are local machine hints until their independent MCP bridges are ready. Never report a saved path as a connected editor.
 - Machine-specific saved locations persist under Nori Data/Plugins/CreativeApps (portable folder relative), separate from per-SessionGroup authorization. No tunnel/credentials or original VGate configs are copied.
 
+## Licensing decision — 2026-12-01
+
+- Adopt **Apache-2.0** for Nori-owned Core, Web UI, Agent Runtime, adapters and project-owned Skill-only content, per owner approval; add canonical root `LICENSE` and `NOTICE` (Copyright 2026 funggier).
+- Preserve MIT copyright and license text for copied LConnect, VGate and OngoingUnderstanding code, despite common ownership. Bundle exact Node.js runtime license and original npm package licenses; maintain `THIRD_PARTY_LICENSES.md` and reproducible dependency inventory under `docs/DEPENDENCY_LICENSES.md`.
+- Update Portable ZIP build to include license files, original MIT notices, and Node.js runtime license. Avoid changing an already published release merely to relabel its historical contents; the new license is included in future distributions.
+
 ## Still open
 
 - Backend/framework evolution, SessionGroup synchronization with **external** OngoingUnderstanding MCP, autonomous handoff, reliable tool execution.
-- Choice of Nori's license (copied LConnect remains MIT), model capabilities, authentication/login and LAN policy, OS sandbox, backup/migration, GUI visual tests.
+- Model capabilities, authentication/login and LAN policy, OS sandbox, backup/migration, GUI visual tests.
 - Providers besides Ollama, finer-grained Group Plugin scopes, true OS isolation and long-running Agent workflows.
 
 ## Evidence policy
