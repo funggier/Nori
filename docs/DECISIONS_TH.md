@@ -1,25 +1,33 @@
 # Nori — Decision Log
 
-วันที่เริ่มต้น: 2026-12-01
+วันที่เริ่มโครงการ: 2026-12-01
+อัปเดตเอกสารสถาปัตยกรรม: 2026-12-01
 
-## ยืนยันจากบทสนทนา
-- ชื่อโครงการ: **Nori**
-- ที่เก็บบนเครื่อง: `T:\Space\Projects\ProjectsAI\Nori`
-- แนวทาง: สร้าง Agent ใหม่แบบ minimal core และ modular extensions แทนการดัดแปลง Agent สำเร็จรูปเป็นฐาน
-- ต้องเป็น **Model-Agnostic**; ไม่ฝึก AI Model จากศูนย์เพื่อเริ่มต้น
-- เริ่มทดลองจาก **Session Group** และความต่อเนื่องข้าม Context/Session โดยอาศัย **OngoingUnderstanding** สำหรับความเข้าใจที่สังเคราะห์แล้ว
-- แยก Persistent Understanding จาก Durable Execution State
-- แนวคิด ROAS และ Autonomous Research เป็นเป้าหมายอนาคต ไม่ใช่งานที่เปิดใช้งานตอนเตรียม Repo
-- ยังไม่เริ่ม Implement Agent ในขั้นเตรียมโครงการนี้
+## สิ่งที่ยืนยันจากการสนทนา
 
-## ยังไม่ตัดสินใจ
-- ภาษาโปรแกรมและ Toolchain
-- รูปแบบ UI/CLI/Web
-- Storage engine และ schema รุ่นแรก
-- Model providers และ API contract ที่รองรับในรุ่นแรก
-- License
-- Versioning/Release policy
+- โปรเจกต์ **Nori** ที่ `T:\Space\Projects\ProjectsAI\Nori` และ GitHub `funggier/Nori`
+- สร้าง Agent Core เองแบบ minimal/modular ไม่ใช้การดัดแปลง Agent Framework ขนาดใหญ่เป็นฐาน
+- Model-agnostic ไม่ฝึกโมเดลใหม่จากศูนย์ในระยะเริ่มต้น
+- **API-first, Browser-first**: Web UI ChatGPT-like เป็น Client แรก; Logic และ State อยู่ที่ Core/API
+- **SessionGroup-only**: กลุ่มเป็นโฟลเดอร์และมี Session ย่อย; ไม่มี standalone chats; เปิดหลาย Group และสร้าง Session ภายใน Group ได้
+- **Global Memory** สำหรับความชอบ/สไตล์ผู้ใช้; **OngoingUnderstanding ต่อ SessionGroup** แยกกัน; Task Ledger/Checkpoint เป็นคนละส่วนกับ Understanding
+- **Unified Plugin System**: Skill และ Tool เป็นความสามารถในระบบ Plugin เดียวกัน ไม่สร้าง Skill Registry แยก
+- Plugin มี **Skill Only / Tool Only / Skill + Tools**, และทุกแบบมี `skill.md` เป็นจุดค้นพบ/คู่มือ (Tool-only ไม่จำเป็นต้องมี workflow skill)
+- ค้นหาความสามารถแบบ **description-first**: คัด candidate จาก metadata → อ่าน `skill.md` ที่ตรงความต้องการ → โหลด reference/tool schema เท่าที่ต้องใช้ → ตรวจสิทธิ์ก่อน invoke
+- Plugin มีสิทธิ์เปิดใช้และใช้เครื่องมือราย SessionGroup โดยการติดตั้งไม่ใช่การอนุญาตทั้งหมด
+- สามารถใช้ความสามารถข้าม Plugin ได้ โดย Skill-only สามารถอาศัย Tool Plugin ที่เหมาะสม
+- รูปแบบ Portable/Relocatable เป็นเป้าหมาย และต้องแจ้งข้อยกเว้นหากทำไม่ได้
+- ROAS และ Autonomous Research เป็นความสามารถระยะยาว ยังไม่ใช่งาน Implement ในรอบเตรียมงานนี้
 
-## ข้อสังเกต
-- งานนี้ควร portable/relocatable และออกแบบเป็น modular ตามความเหมาะสม
-- หากมีข้อจำกัดที่ทำให้บางส่วนย้ายเครื่องไม่ได้หรือไม่เหมาะกับ module ให้ระบุข้อยกเว้นก่อนลงมือพัฒนา
+## ข้อเสนอที่ยังต้องทดสอบ/ตัดสินใจ
+
+- Language/Framework สำหรับ Core, API, Web UI และ Database
+- รูปแบบ Login, LAN/IP/Port และการควบคุมระยะไกล
+- Streaming transport (SSE เป็นข้อเสนอเบื้องต้น), API schema
+- Plugin manifest schema/versioning, format ของ skill.md metadata และ security model รายละเอียด
+- Storage layout, plugin package format, dependency handling, sandboxing
+- License และ Release policy
+
+## สถานะ
+
+**Design documentation only**: บันทึกการตัดสินใจและสถาปัตยกรรม ยังไม่มีการ implement Core, UI, Plugin Manager, Model Adapter หรือเชื่อม Tool ใดให้ Nori ใช้งานจริง

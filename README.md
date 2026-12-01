@@ -1,40 +1,40 @@
 # Nori
 
-**Nori** is a planned, model-agnostic AI Agent project. The name is intentionally independent of any specific feature, AI model, or runtime.
+**Nori** คือโครงการสร้าง AI Agent แบบ **Model-Agnostic** ที่ควบคุม Agent Core ได้เอง โดยไม่ดัดแปลง Agent Framework ขนาดใหญ่เป็นฐาน ชื่อโปรแกรมตั้งใจให้เรียบง่ายและไม่ผูกกับหน้าที่เฉพาะ
 
-> **Status: Project scaffold / design stage.** No executable Agent has been implemented yet.
+> **สถานะปัจจุบัน: ออกแบบสถาปัตยกรรมและเตรียม Repository — ยังไม่มี Nori Agent Runtime หรือ Web UI ที่ใช้งานได้**
 
-## เป้าหมาย
+## ทิศทางหลัก
 
-สร้าง Agent Core ที่ควบคุมได้เอง และเริ่มจากความสามารถจำเป็นที่สุด: **Session Group และความต่อเนื่องของงานข้าม Session** แม้ Context เต็มหรือเปลี่ยนโมเดล ก็สามารถเตรียมบริบทใหม่จากสถานะถาวรแล้วทำงานต่อได้โดยไม่ต้องเล่าโจทย์ใหม่ทั้งหมด
+- **SessionGroup-first:** ทุก Session อยู่ใน SessionGroup และงานสามารถส่งต่อข้าม Session/Context ได้
+- **API-first, Browser-first:** Core จัดการงานและสถานะผ่าน API; Web UI แบบ ChatGPT เป็น Client ตัวแรก แต่ไม่มีแชทที่อยู่นอก SessionGroup
+- **Model-agnostic:** โมเดลเป็น Adapter ที่สับเปลี่ยนได้; สถานะถาวรเป็นของระบบ ไม่ใช่ Context โมเดล
+- **OngoingUnderstanding per Group:** ความเข้าใจระยะยาวของแต่ละกลุ่มไม่ปะปนกัน; มี Global Memory ที่แยกสำหรับความชอบของผู้ใช้
+- **Unified Plugin System:** Skill และ Tool เป็นความสามารถใน Plugin เดียวกัน — Skill Only, Tool Only หรือ Skill + Tools
+- **Progressive discovery:** ค้นคำอธิบายก่อน อ่าน `skill.md` ของ Plugin ที่เกี่ยวข้อง แล้วจึงโหลด workflow/reference/tool ที่จำเป็นจริง
+- **Modular / Portable / Relocatable:** เริ่มจาก Core ที่จำเป็น แยกโมดูลและข้อมูลอย่างเหมาะสม โดยแจ้งข้อจำกัดของเครื่องมือหรือบริการภายนอกเมื่อย้ายเครื่อง
+- **Human-governed autonomy:** งานใหม่หรือการใช้ทรัพยากรนอกขอบเขตเดิมต้องขออนุญาต
 
-หลักการ:
-- **Model-agnostic:** โมเดลคือส่วนประกอบที่เปลี่ยนได้ ไม่ใช่เจ้าของสถานะถาวร
-- **Minimal core, modular growth:** เริ่มจากแกนหลักเล็ก ๆ แต่กำหนดขอบเขตและจุดเชื่อมต่อให้ขยายได้
-- **OngoingUnderstanding integration:** ใช้ความเข้าใจที่สังเคราะห์ไว้ร่วมกับสถานะงานที่คงทน ไม่ใช้เป็นที่เก็บ Execution State ทั้งหมด
-- **Portable / relocatable by design:** ตั้งเป้าให้ย้ายโฟลเดอร์ได้ พร้อมใช้เส้นทางสัมพัทธ์สำหรับไฟล์ที่โปรแกรมควบคุมได้; บริการภายนอกและตัวเชื่อมต่อต้องกำหนดค่าได้
-- **Human-governed autonomy:** การดำเนินงานใหม่และการใช้ทรัพยากรนอกกรอบเดิมต้องได้รับอนุญาต
-- **Evidence before claims:** ตรวจสอบสถานะไฟล์/Repository/เครื่องมือจริงก่อนสรุปว่าทำงานสำเร็จ
+## การใช้งานที่วางแผนไว้
 
-## ขอบเขตแรก (Milestone 1)
+ผู้ใช้เปิด Browser เลือก **SessionGroup** จากแถบด้านข้าง แล้วเลือกหรือเพิ่ม **Session** ภายในกลุ่มนั้น แต่ละกลุ่มมีเป้าหมาย Understanding, Task/Checkpoint และสิทธิ์ใช้ Plugin ของตัวเอง เมื่อต้องเริ่ม Session ใหม่ จะเรียกคืนข้อมูลจำเป็นจาก Group/Global Memory และ Task State เพื่อดำเนินงานต่อ โดยไม่ต้องโหลดประวัติทั้งหมด
 
-1. สร้าง Session Group และผูก Session เข้ากับกลุ่ม
-2. เก็บ Goal, Task, Checkpoint และสถานะงานถาวร
-3. อ่านและสังเคราะห์ความเข้าใจผ่าน OngoingUnderstanding
-4. เปิด Session ใหม่แล้ว Restore ข้อมูลที่จำเป็นเพื่องานต่อ
-5. ตรวจสอบผลจริง ป้องกันทำงานซ้ำ และทดสอบเปลี่ยน Model Adapter
-
-สิ่งที่ **ยังไม่เริ่มทำ**: Agent Runtime เต็มรูปแบบ, ระบบวิจัยอัตโนมัติ, ROAS, ระบบเครื่องมือที่ลงมือทำจริง, UI, API และการ Release
+**OngoingUnderstanding ไม่ใช่ Execution State:** ความเข้าใจที่สังเคราะห์แล้วต้องทำงานร่วมกับ Durable Task Ledger / Checkpoint เพื่อป้องกันงานซ้ำและตรวจสถานะจริงก่อนทำต่อ
 
 ## เอกสาร
 
-- [Vision & Principles](docs/VISION_TH.md)
-- [Session Group Architecture](docs/SESSION_GROUP_ARCHITECTURE_TH.md)
+- [วิสัยทัศน์และหลักการ](docs/VISION_TH.md)
+- [SessionGroup Architecture](docs/SESSION_GROUP_ARCHITECTURE_TH.md)
+- [Unified Plugin System / Skill & Tool](docs/PLUGIN_SYSTEM_ARCHITECTURE_TH.md)
+- [Browser UI & API-first Architecture](docs/WEB_UI_API_ARCHITECTURE_TH.md)
 - [Roadmap](docs/ROADMAP_TH.md)
 - [Decision Log](docs/DECISIONS_TH.md)
 
-## สถานะการตัดสินใจ
+## Milestone เริ่มต้น
 
-ภาษาโปรแกรม, Runtime, UI, License และ Repository visibility ยังไม่ได้เป็นข้อกำหนดด้านเทคนิคของ Nori ณ ตอนร่างแนวคิด (visibility เป็นสถานะการเผยแพร่ ไม่ใช่ความสามารถของโปรแกรม)
+1. สร้าง Core API พร้อม Web Chat, SessionGroup/Session และข้อมูลถาวร
+2. เชื่อม OngoingUnderstanding ต่อกลุ่มและ Global Memory; ทำ Checkpoint/Resume ข้าม Session
+3. เพิ่ม Model Adapter และ Unified Plugin Registry สำหรับ Skill/Tools
+4. ทดสอบการสลับโมเดล เครื่องมือ และการกู้คืนสถานะจริงภายใต้สิทธิ์ที่กำหนด
 
-โปรเจกต์นี้เป็นโครงเตรียมงาน ยังไม่มีคำสั่งติดตั้งหรือรันระบบ
+ยังไม่เริ่มพัฒนา Runtime/GUI/Plugins จริง ยังไม่ได้เลือกภาษาโปรแกรม, Framework, Database หรือ License ไม่มีคำสั่งติดตั้งหรือ Release
