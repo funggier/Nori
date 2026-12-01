@@ -22,7 +22,7 @@ function Invoke-NoriCmd([string]$scriptName) {
 try{
   Expand-Archive -LiteralPath $Archive -DestinationPath $workspace -Force
   $root=Join-Path $workspace 'Nori-Portable-Windows-x64'
-  foreach($f in @('Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Runtime\node.exe','Plugins\LocalComputer\vendor\LICENSE','Plugins\LocalComputer\vendor\node_modules\@modelcontextprotocol\sdk\package.json','Plugins\OngoingUnderstanding\vendor\store.mjs','Plugins\OngoingUnderstanding\vendor\LICENSE','Plugins\OngoingUnderstanding\skill.md','Plugins\CreativeApps\plugin.json','Plugins\CreativeApps\skill.md','Plugins\CreativeApps\vendor\LICENSE','Plugins\CreativeApps\vendor\dist\server-stdio.js','Plugins\CreativeApps\vendor\nori-client.mjs','Plugins\CreativeApps\vendor\config\nori-default.json','Plugins\CreativeApps\vendor\node_modules\@modelcontextprotocol\client\package.json')){
+  foreach($f in @('Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Runtime\node.exe','Plugins\LocalComputer\vendor\LICENSE','Plugins\LocalComputer\vendor\node_modules\@modelcontextprotocol\sdk\package.json','Plugins\OngoingUnderstanding\vendor\store.mjs','Plugins\OngoingUnderstanding\vendor\LICENSE','Plugins\OngoingUnderstanding\skill.md','Plugins\CreativeApps\plugin.json','Plugins\CreativeApps\skill.md','Plugins\CreativeApps\vendor\LICENSE','Plugins\CreativeApps\vendor\dist\server-stdio.js','Plugins\CreativeApps\vendor\nori-client.mjs','Plugins\CreativeApps\vendor\config\nori-default.json','Plugins\CreativeApps\vendor\node_modules\@modelcontextprotocol\client\package.json','Plugins\WebAccess\plugin.json','Plugins\WebAccess\skill.md','Plugins\WebAccess\vendor\node_modules\playwright-core\package.json','Plugins\WebAccess\vendor\node_modules\@mozilla\readability\package.json','docs\WEB_ACCESS_TH.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md')){
     if(!(Test-Path -LiteralPath (Join-Path $root $f))){throw "Portable ZIP missing $f"}
   }
   foreach($secret in @('Config\Local.cmd','Data\Global\memory.json','Plugins\LocalComputer\vendor\local-secrets')){
@@ -80,6 +80,23 @@ try{
     if(-not (Test-Path -LiteralPath $locationsFile)){throw 'Portable Creative Apps locations not saved under relocated Data'}
     $savedLoc=Get-Content -LiteralPath $locationsFile -Raw|ConvertFrom-Json
     if($savedLoc.providers.blender.path -ne $exe){throw 'Creative Apps saved incorrect path in relocated copy'}
+    $webPlugin=$plugins.plugins|Where-Object {$_.id -eq 'WebAccess'}|Select-Object -First 1
+    if(-not $webPlugin -or -not $webPlugin.capabilities.tools){throw 'Web Access Plugin missing in relocated ZIP'}
+    $webBase="http://127.0.0.1:$port/api/groups/$($group.id)/plugins/WebAccess"
+    $webTools=Invoke-RestMethod -Uri ("$webBase/tools") -TimeoutSec 10
+    if(@($webTools.tools).Count -ne 8){throw 'Web Access metadata missing from Portable Core'}
+    $providers=Invoke-RestMethod -Uri ("$webBase/providers") -TimeoutSec 10
+    if(-not ($providers.providers|Where-Object {$_.id -eq 'wikipedia' -and $_.configured})){throw 'Web Search fallback provider missing'}
+    $webEnabled=(Invoke-RestMethod -Uri ("$webBase/enable") -Method Put -Headers $headers -Body '{"enabled":true,"expectedRevision":1}' -TimeoutSec 5).access
+    if(-not $webEnabled.enabled.WebAccess){throw 'Web Access could not be enabled'}
+    $webApprovalBody=@{toolName='web_read';arguments=@{url='http://127.0.0.1:8787/api/health'}}|ConvertTo-Json -Depth 5
+    $blockedTicket=(Invoke-RestMethod -Uri ("$webBase/prepare") -Method Post -Headers $headers -Body $webApprovalBody -TimeoutSec 5).approval
+    $blocked=$false
+    try{
+      $body=@{ticketId=$blockedTicket.ticketId;confirmed=$false}|ConvertTo-Json
+      $null=Invoke-RestMethod -Uri ("$webBase/execute") -Method Post -Headers $headers -Body $body -TimeoutSec 8
+    }catch{if($_.Exception.Response.StatusCode.value__ -eq 403){$blocked=$true}}
+    if(-not $blocked){throw 'Relocated Web Reader did not block localhost SSRF attempt'}
     $uri="http://127.0.0.1:$port/api/groups/$($group.id)/understanding"
     $saved=(Invoke-RestMethod -Uri $uri -Method Put -Headers $headers -Body '{"expectedRevision":0,"summary":"Memory from relocated folder","decisions":["Portable SQLite"],"facts":[],"nextSteps":[]}' -TimeoutSec 5).understanding
     if($saved.revision -ne 1){throw 'OngoingUnderstanding failed to save revision in relocated copy'}
@@ -92,7 +109,7 @@ try{
     Invoke-NoriCmd 'Status-Nori.cmd'
     if(Test-Path -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json')){throw 'Stop did not remove Nori PID record'}
     if(-not (Test-Path -LiteralPath $sqlite)){throw 'Portable memory was lost after Stop'}
-    Write-Output "PORTABLE_LIFECYCLE_OK port=$port pid=$firstPid LocalComputer=installed SkillOnly=5 References=readable OngoingUnderstanding=SQLite-verified CreativeApps=location-saved"
+    Write-Output "PORTABLE_LIFECYCLE_OK port=$port pid=$firstPid LocalComputer=installed SkillOnly=5 References=readable OngoingUnderstanding=SQLite-verified CreativeApps=location-saved WebAccess=SSRF-guarded"
   }finally{Pop-Location}
 }finally{
   if($started -and $root -and (Test-Path (Join-Path $root 'Stop-Nori.cmd'))){

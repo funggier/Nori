@@ -29,6 +29,7 @@ Apache-2.0 อนุญาตให้ใช้งาน ดัดแปลง �
 Portable ZIP มี Node.js Runtime และไลบรารี npm ต่าง ๆ ซึ่งยังมีเจ้าของและ License ของตนเอง:
 
 - Node.js v24.18.0: `third_party/nodejs/LICENSE` (คัดจากต้นฉบับตรงรุ่น) และใน ZIP อยู่ที่ `Runtime/LICENSE-Node.js.txt`
+- **Web Access** ใช้ Mozilla Readability, jsdom, Playwright Core และเมื่อเลือกติดตั้ง Browser จะมี Chromium/Chrome for Testing และ FFmpeg ภายใต้เงื่อนไขสิทธิ์ของต้นทาง ไม่ได้เปลี่ยนเป็น Apache-2.0 เพราะรวมใน Nori
 - npm Dependencies: ดู `docs/DEPENDENCY_LICENSES.md` ซึ่งตรวจจาก Modules ที่ติดตั้งจริง ไม่ใช่เพียงชื่อใน package-lock
 - ยังต้องปฏิบัติตาม License ของโปรแกรมที่เชื่อมต่อ เช่น Unity, Blender, Godot และ Model/Service ภายนอก
 

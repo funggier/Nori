@@ -44,27 +44,47 @@ When changing the bundled Node.js version, update the saved runtime
 license and re-check the relevant dependencies before distributing
 another build.
 
-## npm dependencies embedded in two Plugin vendors
+## npm dependencies embedded in three Plugin vendors
 
 The Portable ZIP embeds production modules under
 `Plugins/LocalComputer/vendor/node_modules/` and
-`Plugins/CreativeApps/vendor/node_modules/`, as resolved by the
+`Plugins/CreativeApps/vendor/node_modules/` and
+`Plugins/WebAccess/vendor/node_modules/`, as resolved by the
 respective package-lock files. These modules are **not** owned or
 licensed by Nori merely because they are included.
 
 The current installed dependency inventory is generated from real
 package manifests in [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md).
-At the time this document was prepared, **113 installed package copies**
-declared MIT (95), Apache-2.0 (4), ISC (10), BSD-3-Clause (3), or
-BSD-2-Clause (1). Original LICENSE/COPYING files remain beside each
-installed package. No installed package lacked declared license
-metadata during this inspection.
+At the time of the Web Access dependency refresh, **154 installed package copies**
+declared MIT (127), Apache-2.0 (7), ISC (12), BSD-3-Clause (4),
+BSD-2-Clause (3), or MIT-0 (1). Original LICENSE/COPYING files are
+preserved where shipped; packages with no dedicated LICENSE file retain
+their declaration in package.json. No installed package lacked declared
+license metadata during this inspection.
 
 After changing dependencies, regenerate and review the inventory:
 
 ```powershell
 node scripts/generate-dependency-licenses.mjs
 ```
+
+## Playwright Chromium browser runtime (optional portable payload)
+
+Nori Web Access uses **Playwright Core** (see npm inventory) and can include
+Chromium/Chrome for Testing browser binaries in \`Runtime/Browsers/\` when
+installed through \`scripts/Install-WebBrowser.ps1\`. Browser binaries are
+**not authored by Nori**, and their own copyright and redistribution terms
+apply; the Chromium-derived headless shell ships its own LICENSE and
+FFmpeg ships COPYING.LGPLv2.1 when downloaded through Playwright.
+
+Nori retains upstream public license texts at
+[third_party/chromium/LICENSE](third_party/chromium/LICENSE) (Chromium BSD)
+and [third_party/chrome-for-testing/LICENSE](third_party/chrome-for-testing/LICENSE)
+(Chrome for Testing project's repository license). These texts do not
+necessarily replace any distinct binary distribution agreement for Google
+Chrome/Chrome for Testing; inspect the downloaded browser payload and
+applicable terms before public redistribution. Do not state that Apache-2.0
+on Nori Core licenses the browser binaries.
 
 ## External software and services NOT sublicensed by Nori
 

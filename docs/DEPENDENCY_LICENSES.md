@@ -119,6 +119,47 @@ Generate again after updating dependencies: `node scripts/generate-dependency-li
 | Local Computer (copied LConnect) | yaml | 2.9.1 | ISC | Yes |
 | Local Computer (copied LConnect) | zod | 3.25.76 | MIT | Yes |
 | Local Computer (copied LConnect) | zod-to-json-schema | 3.25.2 | ISC | Yes |
+| Web Access (Nori dependencies) | @asamuzakjp/css-color | 3.2.0 | MIT | Yes |
+| Web Access (Nori dependencies) | @csstools/color-helpers | 5.1.0 | MIT-0 | Yes |
+| Web Access (Nori dependencies) | @csstools/css-calc | 2.1.4 | MIT | Yes |
+| Web Access (Nori dependencies) | @csstools/css-color-parser | 3.1.0 | MIT | Yes |
+| Web Access (Nori dependencies) | @csstools/css-parser-algorithms | 3.0.5 | MIT | Yes |
+| Web Access (Nori dependencies) | @csstools/css-tokenizer | 3.0.4 | MIT | Yes |
+| Web Access (Nori dependencies) | @mozilla/readability | 0.6.0 | Apache-2.0 | Yes |
+| Web Access (Nori dependencies) | agent-base | 7.1.4 | MIT | Yes |
+| Web Access (Nori dependencies) | cssstyle | 4.6.0 | MIT | Yes |
+| Web Access (Nori dependencies) | data-urls | 5.0.0 | MIT | Yes |
+| Web Access (Nori dependencies) | debug | 4.4.3 | MIT | Yes |
+| Web Access (Nori dependencies) | decimal.js | 10.6.0 | MIT | Yes |
+| Web Access (Nori dependencies) | entities | 6.0.1 | BSD-2-Clause | Yes |
+| Web Access (Nori dependencies) | html-encoding-sniffer | 4.0.0 | MIT | Yes |
+| Web Access (Nori dependencies) | http-proxy-agent | 7.0.2 | MIT | Yes |
+| Web Access (Nori dependencies) | https-proxy-agent | 7.0.6 | MIT | Yes |
+| Web Access (Nori dependencies) | iconv-lite | 0.6.3 | MIT | Yes |
+| Web Access (Nori dependencies) | is-potential-custom-element-name | 1.0.1 | MIT | See package metadata |
+| Web Access (Nori dependencies) | jsdom | 26.1.0 | MIT | Yes |
+| Web Access (Nori dependencies) | lru-cache | 10.4.3 | ISC | Yes |
+| Web Access (Nori dependencies) | ms | 2.1.3 | MIT | Yes |
+| Web Access (Nori dependencies) | nwsapi | 2.2.28 | MIT | Yes |
+| Web Access (Nori dependencies) | parse5 | 7.3.0 | MIT | Yes |
+| Web Access (Nori dependencies) | playwright-core | 1.65.1 | Apache-2.0 | Yes |
+| Web Access (Nori dependencies) | punycode | 2.3.1 | MIT | See package metadata |
+| Web Access (Nori dependencies) | rrweb-cssom | 0.8.0 | MIT | Yes |
+| Web Access (Nori dependencies) | safer-buffer | 2.1.2 | MIT | Yes |
+| Web Access (Nori dependencies) | saxes | 6.0.0 | ISC | See package metadata |
+| Web Access (Nori dependencies) | symbol-tree | 3.2.4 | MIT | Yes |
+| Web Access (Nori dependencies) | tldts | 6.1.86 | MIT | Yes |
+| Web Access (Nori dependencies) | tldts-core | 6.1.86 | MIT | Yes |
+| Web Access (Nori dependencies) | tough-cookie | 5.1.2 | BSD-3-Clause | Yes |
+| Web Access (Nori dependencies) | tr46 | 5.1.1 | MIT | Yes |
+| Web Access (Nori dependencies) | w3c-xmlserializer | 5.0.0 | MIT | Yes |
+| Web Access (Nori dependencies) | webidl-conversions | 7.0.0 | BSD-2-Clause | Yes |
+| Web Access (Nori dependencies) | whatwg-encoding | 3.1.1 | MIT | Yes |
+| Web Access (Nori dependencies) | whatwg-mimetype | 4.0.0 | MIT | Yes |
+| Web Access (Nori dependencies) | whatwg-url | 14.2.0 | MIT | Yes |
+| Web Access (Nori dependencies) | ws | 8.23.1 | MIT | Yes |
+| Web Access (Nori dependencies) | xml-name-validator | 5.0.0 | Apache-2.0 | Yes |
+| Web Access (Nori dependencies) | xmlchars | 2.2.0 | MIT | Yes |
 
 Note: All modules are bundled inside their corresponding Plugin’s `vendor/node_modules/` tree, including original license files when present. Their licenses remain those of their authors regardless of the Apache-2.0 license on Nori’s original Core.
 

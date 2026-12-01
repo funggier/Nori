@@ -39,6 +39,13 @@ if ((Test-Path -LiteralPath (Join-Path $creativeVendor 'package-lock.json')) -an
   try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Creative Apps MCP dependencies could not be installed'} }
   finally { Pop-Location }
 }
+$webVendor = Join-Path $root 'Plugins\WebAccess\vendor'
+if ((Test-Path -LiteralPath (Join-Path $webVendor 'package-lock.json')) -and -not (Test-Path -LiteralPath (Join-Path $webVendor 'node_modules\playwright-core\package.json'))) {
+  Write-Host '[Nori] Installing Web Access Readability/Playwright Core production dependencies...'
+  Push-Location $webVendor
+  try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Web Access dependencies installation failed'} }
+  finally { Pop-Location }
+}
 $items = @('src','web','Plugins','Config','docs','scripts','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd')
 foreach($item in $items) {
   $source = Join-Path $root $item
@@ -57,6 +64,11 @@ $licensedNodeVersion = (Get-Content -LiteralPath $nodeVersionFile -Raw).Trim()
 $actualNodeVersion = (& $NodeExe --version).Trim()
 if ($actualNodeVersion -ne $licensedNodeVersion) { throw "Bundled Node.js version $actualNodeVersion differs from licensed version $licensedNodeVersion. Update third_party/nodejs/LICENSE from the official matching Node.js tag and the VERSION file before building." }
 Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $runtimeDir 'LICENSE-Node.js.txt') -Force
+$optionalBrowserDir = Join-Path $root 'Runtime\Browsers'
+if(Test-Path -LiteralPath $optionalBrowserDir){
+  Write-Host '[Nori] Including optional installed portable browser runtime...'
+  Copy-Item -LiteralPath $optionalBrowserDir -Destination (Join-Path $runtimeDir 'Browsers') -Recurse -Force
+}
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Data') | Out-Null
 # Do not copy source Data, credentials, local overrides, or Git history.
 $localCmd = Join-Path $stage 'Config\Local.cmd'

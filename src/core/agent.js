@@ -17,11 +17,11 @@ export const DISCOVERY_TOOLS=[
   definition('nori_read_plugin_file','Read one additional reference or asset file from a discovered and inspected Plugin. The file path must exactly match a listed reference. This is documentation only, not execution.',
     {pluginId:{type:'string',description:'Exact Plugin ID already inspected with nori_read_skill'},
      path:{type:'string',description:'A path from that Plugin\'s references list such as references/validation.md'}},['pluginId','path']),
-  definition('nori_find_tools','Search callable Tool metadata (name, description, JSON input schema) from an inspected Plugin. Plugin id CreativeApps connects to Blender, Unity, Godot, Roblox, MonoGame or CLIP STUDIO. Discover and read its skill.md first. Metadata discovery does not grant execution.',
-    {pluginId:{type:'string',description:'Exact Plugin ID: CreativeApps or LocalComputer. Defaults to LocalComputer for backward compatibility.'},
-     query:{type:'string',description:'Search tool purpose, e.g. creative_set_program_location for a user-provided executable/project path, vgate_status, list_directory, git_status.'}},['query']),
-  definition('nori_use_tool','Invoke a discovered Local Computer or Creative Apps MCP tool with its validated arguments. A user can tell you where a program is installed in normal conversation; for Creative Apps select creative_set_program_location and supply the absolute path the user gave. Requires per-Group Plugin enablement and Ask/Allow permission.',
-    {pluginId:{type:'string',description:'Plugin ID: CreativeApps or LocalComputer; defaults LocalComputer'},
+  definition('nori_find_tools','Search callable Tool metadata (name, description, JSON input schema) from an inspected Plugin. CreativeApps connects to game/design editors; WebAccess enables public Search, URL Reader, Browser and Downloads. Discover and read its skill.md first. Metadata discovery does not grant execution.',
+    {pluginId:{type:'string',description:'Exact Plugin ID: WebAccess, CreativeApps or LocalComputer. Defaults to LocalComputer for backward compatibility.'},
+     query:{type:'string',description:'Search tool purpose, e.g. web_search, web_read, web_browser, web_download, creative_set_program_location, list_directory.'}},['query']),
+  definition('nori_use_tool','Invoke a discovered Web Access, Local Computer or Creative Apps tool with its validated arguments. A user can tell you where a program is installed in normal conversation; for Creative Apps select creative_set_program_location and supply the absolute path the user gave. Requires per-Group Plugin enablement and Ask/Allow permission.',
+    {pluginId:{type:'string',description:'Plugin ID: WebAccess, CreativeApps or LocalComputer; defaults LocalComputer'},
      name:{type:'string',description:'Exact tool name returned by nori_find_tools'},
      arguments:{type:'object',description:'Tool input arguments matching its schema, e.g. {"path":"T:\\Space"}'}},['name','arguments'])
 ];
@@ -36,7 +36,7 @@ const reply=(value)=>JSON.stringify(value);
 const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error('Agent stopped'),{name:'AbortError'})};
 
 export async function runAgentTurn({
-  modelBackend, model, messages, registry, broker, creativeBroker, groupId, memory,
+  modelBackend, model, messages, registry, broker, creativeBroker, webBroker, groupId, memory,
   isPluginEnabled=()=>true,
   think, numPredict, signal, onEvent=()=>{}, requestApproval=async()=>false,
   maxRounds=12, maxActions=5
@@ -156,16 +156,17 @@ export async function runAgentTurn({
         }
       }else if(name==='nori_find_tools'){
         const pluginId=typeof args.pluginId==='string'?args.pluginId:'LocalComputer';
-        if(!['LocalComputer','CreativeApps'].includes(pluginId))result={error:'Plugin does not provide supported executable Tool Broker'};
+        if(!['LocalComputer','CreativeApps','WebAccess'].includes(pluginId))result={error:'Plugin does not provide supported executable Tool Broker'};
         else if(!inspected.has(pluginId))result={error:'Discover and read '+pluginId+' skill.md before searching Tools'};
         else if(pluginId==='CreativeApps'&&!creativeBroker)result={error:'Creative Apps Broker is not installed'};
+        else if(pluginId==='WebAccess'&&!webBroker)result={error:'Web Access Broker is not installed'};
         else{
-          const query=limited(args.query,160),selected=pluginId==='CreativeApps'?creativeBroker:broker;
+          const query=limited(args.query,160),selected=pluginId==='WebAccess'?webBroker:pluginId==='CreativeApps'?creativeBroker:broker;
           const matched=await selected.tools(groupId,query);
           // Creative Apps has a small, stable 10-tool Gateway catalog. If a
           // small model uses an imprecise query, show this entire safe metadata
           // catalog rather than pushing it into guessing a tool name.
-          const fallback=pluginId==='CreativeApps'&&matched.length===0;
+          const fallback=['CreativeApps','WebAccess'].includes(pluginId)&&matched.length===0;
           const tools=fallback?await selected.tools(groupId,''):matched;
           const subset=tools.slice(0,12);
           subset.forEach(t=>visibleTools.set(pluginId+':'+t.name,t));
@@ -175,9 +176,9 @@ export async function runAgentTurn({
         }
       }else if(name==='nori_use_tool'){
         const pluginId=typeof args.pluginId==='string'?args.pluginId:'LocalComputer';
-        const selected=pluginId==='CreativeApps'?creativeBroker:broker;
+        const selected=pluginId==='WebAccess'?webBroker:pluginId==='CreativeApps'?creativeBroker:broker;
         if(actionCount>=maxActions)result={error:'Tool invocation limit reached for this user message'};
-        else if(!['CreativeApps','LocalComputer'].includes(pluginId)||!selected)result={error:'No executable broker for this Plugin'};
+        else if(!['CreativeApps','LocalComputer','WebAccess'].includes(pluginId)||!selected)result={error:'No executable broker for this Plugin'};
         else if(!inspected.has(pluginId))result={error:'Read '+pluginId+' skill.md first'};
         else if(!visibleTools.has(pluginId+':'+args.name))result={error:'Discover the requested tool with nori_find_tools before calling it'};
         else{

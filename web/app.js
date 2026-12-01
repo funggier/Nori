@@ -395,6 +395,7 @@ $('pluginsBtn').onclick=async()=>{
             if(!gid)return toast('เลือก SessionGroup ก่อน');
             const enabled=access.enabled?.[p.id] ?? (p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
             if(!enabled&&p.id==='CreativeApps'&&!window.confirm('เปิด Creative Apps ให้ SessionGroup นี้ใช้งานโปรแกรมสร้างงานจริง (Blender/Unity/Godot/Roblox/MonoGame/CLIP STUDIO) ได้หรือไม่? เมื่อเปิดแล้ว การใช้เครื่องมือยังต้องผ่าน Permission ที่กำหนด'))return;
+            if(!enabled&&p.id==='WebAccess'&&!window.confirm('เปิด Web Access ให้ Nori ค้นหา/อ่านเว็บไซต์สาธารณะผ่านอินเทอร์เน็ตใน SessionGroup นี้หรือไม่? คำค้นหาอาจถูกส่งให้ผู้ให้บริการ Search และเว็บไซต์ปลายทางจะเห็นคำขอที่ส่งไป'))return;
             try{
               access=(await api('/api/groups/'+gid+'/plugins/'+encodeURIComponent(p.id)+'/enable','PUT',{enabled:!enabled,expectedRevision:access.revision})).access;
               refreshStatus();
@@ -406,6 +407,39 @@ $('pluginsBtn').onclick=async()=>{
             toggle.textContent=enabled?'Disable for this Group':'Enable for this Group';toggle.disabled=!gid;
           };
           box.append(status,toggle);refreshStatus();
+          if(p.id==='WebAccess'){
+            const hint=document.createElement('div');hint.className='hint';
+            hint.textContent='Web Search / Reader / Browser / Downloads · อ่านเว็บสาธารณะได้หลังเปิด Plugin · การคลิก/กรอก/ดาวน์โหลดใช้สิทธิ์ Ask/Allow · ไม่เปิดเว็บภายในเครื่อง';
+            const label=document.createElement('label');label.textContent='Browser / Download Permission';
+            const mode=document.createElement('select');mode.style.width='100%';mode.style.maxWidth='none';
+            for(const [value,title] of [['ask','Ask Before Use · ถามก่อน Browser และ Download'],['allow','Allow All · อนุญาต Browser/Download โดยไม่ถามซ้ำ']]){
+              const option=document.createElement('option');option.value=value;option.textContent=title;mode.append(option);
+            }
+            mode.value=access.permissions?.WebAccess||'ask';mode.disabled=!gid;
+            mode.onchange=async()=>{
+              if(!gid)return;
+              const old=access.permissions?.WebAccess||'ask';
+              if(mode.value==='allow'&&!window.confirm('Allow All จะให้ Nori เปิด Browser คลิก กรอกฟอร์ม และดาวน์โหลดไฟล์จากเว็บไซต์ตาม Tool Call โดยไม่ถามยืนยันรายคำสั่ง คุณยอมรับความเสี่ยงนี้หรือไม่?')){mode.value=old;return;}
+              try{
+                access=(await api('/api/groups/'+gid+'/plugins/WebAccess/permission','PUT',
+                  {permission:mode.value,expectedRevision:access.revision,acknowledgedRisk:mode.value==='allow'})).access;
+                toast('บันทึก Web Access Permission แล้ว');
+              }catch(e){mode.value=old;toast(e.message);}
+            };
+            label.append(mode);
+            const providerInfo=document.createElement('div');providerInfo.className='hint';
+            providerInfo.textContent='กำลังตรวจ Search Providers...';
+            if(gid)api('/api/groups/'+gid+'/plugins/WebAccess/providers').then(r=>{
+              providerInfo.textContent='Search: '+r.providers.map(x=>x.name+' ('+(x.configured?'Ready':'Not configured')+')').join(' · ')+' · Wikipedia ค้นเฉพาะสารานุกรม ไม่ใช่เว็บทั้งหมด';
+            }).catch(e=>providerInfo.textContent='Search Provider status: '+e.message);
+            const infoButton=btn('ดูเครื่องมือ Web Access ทั้งหมด','secondary',async()=>{
+              if(!gid)return;
+              try{const r=await api('/api/groups/'+gid+'/plugins/WebAccess/tools');
+                openModal('Web Access · Tools',c=>{const pre=document.createElement('pre');pre.textContent=JSON.stringify(r.tools.map(t=>({name:t.name,description:t.description,inputSchema:t.inputSchema})),null,2);c.append(pre);});
+              }catch(e){toast(e.message);}
+            });
+            box.append(hint,label,providerInfo,infoButton);
+          }
           if(p.id==='CreativeApps'){
             const label=document.createElement('label');label.textContent='Creative Apps Tool Permission';
             const select=document.createElement('select');select.style.maxWidth='none';select.style.width='100%';

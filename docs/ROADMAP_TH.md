@@ -22,6 +22,8 @@
 - [ ] Error recovery after crash and context-limit handling beyond basic MVP.
 - [x] Manual Local Computer Tool execution through copied MCP runtime (154 Tools), Group enablement, selectable Ask Before Use / Allow All Permission, discoverable metadata regardless of enablement, single-use approval tickets and audit.
 - [x] Creative Apps Plugin copied from VGate 0.1.5 with all six disabled providers, per-Group permissions, natural language executable/project path setup and explicit unverified MCP bridge status.
+- [x] Web Access Plugin Phase 1: Wikipedia-only fallback / configurable general SearXNG & Brave, public URL Reader with DNS-pinned SSRF/redirect checks, Playwright Core/portable Chromium Browser, controlled downloads and per-SessionGroup Ask/Allow.
+- [ ] Harden Browser network isolation against Chromium DNS rebinding (current URL request routing is defense in depth, not a full sandbox), add authenticated provider settings UI and broad multi-site real-world acceptance testing.
 - [ ] Verify real downstream Blender/Unity/Godot/Roblox/MonoGame/CLIP STUDIO Editor bridges on installed targets and expand path-to-connector support where upstream permits.
 - [x] Portable Start / Stop / Status commands with exact process identity validation.
 - [x] AI-driven Plugin discovery/Skill reading/Tool Schema search and single-turn Tool Invocation from Chat with Ask/Allow enforcement; tested with real Ollama model using fake-read-only adapter and separately end-to-end with real copied MCP list_directory on Nori folder.

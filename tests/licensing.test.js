@@ -42,4 +42,10 @@ test('Node.js and npm licensing are documented and packaged reproducibly',()=>{
    assert(build.includes(filename),'Portable build must include '+filename);
  }
  assert.match(read('docs/LICENSING_TH.md'),/Apache/);
+ assert.match(read('docs/DEPENDENCY_LICENSES.md'),/Web Access \(Nori dependencies\)/);
+ assert.match(read('third_party/chromium/LICENSE'),/Redistribution and use in source and binary forms/);
+ assert.match(read('third_party/chrome-for-testing/LICENSE'),/Apache License/);
+ const plugin=JSON.parse(read('Plugins/WebAccess/plugin.json'));
+ assert.equal(plugin.provenance.license,'Apache-2.0');
+ assert.match(read('THIRD_PARTY_LICENSES.md'),/Chrome for Testing/);
 });

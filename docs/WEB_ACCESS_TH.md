@@ -1,0 +1,103 @@
+# Nori Web Access — คู่มือใช้งาน (v0.7.0)
+
+## เป้าหมาย
+
+**Web Access** เป็น Plugin แบบ Modular สำหรับให้ AI ของ Nori ค้นคว้าข้อมูลสาธารณะบนอินเทอร์เน็ต อ่านเว็บไซต์ เปิด Browser ที่ใช้ JavaScript และดาวน์โหลดไฟล์โดยมี Permission แยกตาม SessionGroup
+
+Plugin นี้ **ไม่ใช่ระบบเข้าถึง localhost, LAN, ระบบ Router, Dashboard ภายใน หรือไฟล์ส่วนตัวของคอมพิวเตอร์** เครื่องมือระบบภายในเครื่องต้องไปผ่าน Local Computer Plugin พร้อมสิทธิ์ของตัวเอง
+
+## ขั้นตอนใช้งาน
+
+1. เปิด Nori → สร้าง/เลือก SessionGroup → **Plugins → Web Access**
+2. เปิด **Enable for this Group** เพื่ออนุญาตการใช้งานเว็บสาธารณะ อ่าน Metadata/Skill ได้แม้ยัง Disabled
+3. เลือก **Ask Before Use** (เริ่มต้น) หรือ **Allow All** (ยอมรับความเสี่ยงแล้ว)
+4. เปิด checkbox **Tools** ใน Chat
+5. พิมพ์ เช่น “ช่วยค้นข้อมูลปัจจุบันเกี่ยวกับ Unity Audio พร้อมอ้างอิง URL ต้นฉบับ” หรือ “อ่าน https://example.com/ แล้วสรุปให้หน่อย”
+
+AI จะค้นหา Web Access จากคำอธิบาย Plugin → อ่าน `skill.md` → เลือก Tool ตาม Schema → เรียกผ่าน Core และใช้ Permission ของ SessionGroup
+
+**การอ่านเว็บ/ค้นหา** ใช้งานได้ทันทีหลังเปิด Plugin โดยไม่ขออนุญาตรายหน้า ส่วนการเปิด Browser ที่ทำงานด้วย JavaScript, คลิก, กรอกฟอร์ม และดาวน์โหลดไฟล์จะขออนุญาตแบบ Ask ก่อนดำเนินการ (เว้นแต่เลือก Allow All)
+
+## ความสามารถและขอบเขต
+
+| Module | Tool | สิทธิ์เริ่มต้น | ผลลัพธ์ |
+| --- | --- | --- | --- |
+| Search | `web_search` | Read เมื่อเปิด Plugin | ผลค้นพร้อม URL และข้อความย่อ |
+| Reader | `web_read` | Read | Title, ข้อความที่สกัดด้วย Mozilla Readability, URL หลัง Redirect, Links |
+| Browser | `web_browser_open` | Ask | เปิดเว็บไซต์ JavaScript ด้วย Chromium ที่เก็บใน Runtime/Browsers |
+| Browser | `web_browser_snapshot` | Read | อ่านข้อความที่มองเห็นจากหน้า Browser |
+| Browser | `web_browser_click` | Ask | คลิก CSS Selector โดยมีโอกาสเปลี่ยนสถานะเว็บไซต์ |
+| Browser | `web_browser_fill` | Ask | กรอก CSS Selector ตามคำสั่ง |
+| Browser | `web_browser_close` | Read | ปิด Browser/ปล่อยทรัพยากรของ Group |
+| Download | `web_download` | Ask | บันทึกไฟล์ใน Nori Data/Downloads/WebAccess พร้อม SHA-256 |
+
+การดาวน์โหลดเป็นการ **บันทึกไฟล์เท่านั้น ไม่เปิดหรือรันไฟล์เอง** Browser Profile ของแต่ละกลุ่มอยู่ที่ `Data/SessionGroups/<id>/WebAccess/BrowserProfile/` ไม่ปะปนกลุ่มอื่น
+
+## Search Provider
+
+### เริ่มต้นแบบไม่ต้องมี API Key
+
+- ค้น **Wikipedia** ผ่าน API ของ Wikimedia ได้ 5 ภาษา: ไทย อังกฤษ ญี่ปุ่น จีน เกาหลี
+- การค้นแบบนี้ **จำกัดเฉพาะบทความ Wikipedia** ไม่ใช่ค้นหาทุกเว็บไซต์; ระบบจะระบุขอบเขตนี้ในผลลัพธ์เสมอ
+- `web_read` สามารถอ่าน URL สาธารณะที่ระบุได้ทันที ไม่ต้องมี Search API Key
+
+### ค้นทั่วเว็บด้วย SearXNG
+
+ติดตั้ง SearXNG แยกจาก Nori แล้วเปิด JSON format จากนั้นคัดลอก `Config/Local.example.cmd` เป็น `Config/Local.cmd` และเพิ่ม:
+
+```cmd
+set "NORI_WEB_SEARCH_PROVIDER=searxng"
+set "NORI_SEARXNG_URL=http://127.0.0.1:8080"
+```
+
+SearXNG **ไม่รวมอยู่ใน Nori ZIP**; การให้ SearXNG ทำงานที่ 127.0.0.1 ต้องกำหนดเองโดยผู้ใช้ และเป็นข้อยกเว้นเฉพาะ Search Provider ที่ Nori รู้ล่วงหน้า URL ที่ AI ส่งผ่าน `web_read` ยังถูกบล็อก localhost เสมอ
+
+### ค้นทั่วเว็บด้วย Brave Search API
+
+```cmd
+set "NORI_WEB_SEARCH_PROVIDER=brave"
+set "NORI_BRAVE_SEARCH_API_KEY=YOUR_API_KEY"
+```
+
+เก็บ Credential ใน `Config/Local.cmd` ที่ไม่ถูก Commit และไม่รวม Release; Nori จะไม่ส่ง API Key ให้ AI หรือเก็บใน Tool Audit
+
+## Browser แบบ Portable
+
+- Browser Module ใช้ **Playwright Core** ที่รวมมากับ Plugin; เลือก Engine `chromium`, `firefox`, `webkit` ผ่าน `NORI_WEB_BROWSER_ENGINE` โดยเริ่มต้น Chromium; ตัว Executable ที่ติดตั้งแบบ Portable อยู่ใน `Runtime/Browsers/` หากติดตั้งเพิ่ม
+- คำสั่งติดตั้ง Chromium: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Install-WebBrowser.ps1`; สำหรับ Firefox ที่ใช้ Playwright: เพิ่ม `-Browser firefox` และตั้ง `NORI_WEB_BROWSER_ENGINE=firefox` (Browser ของ Playwright แยกจาก Firefox Profile หลักของผู้ใช้)
+- เมื่อมี Browser ในโฟลเดอร์ Nori ระบบ Build จะคัดลอกเข้า Portable ZIP ให้อัตโนมัติ; หากไม่รวม Browser Binary สามารถดาวน์โหลดเพิ่มได้เฉพาะเครื่องปลายทาง
+- หรือกำหนด `NORI_WEB_BROWSER_EXECUTABLE` เป็นพาธจริงของ Chromium ที่คุณมีอยู่
+- `NORI_WEB_BROWSER_HEADLESS=0` เปิดหน้าต่าง Browser แบบเห็นได้
+- การเปิดเว็บไซต์จะไม่ย้าย Firefox Profile จริงของผู้ใช้มาใช้อัตโนมัติ และไม่แก้ไฟล์โปรแกรม Browser ที่ติดตั้งเดิม
+
+**ข้อจำกัดด้านความปลอดภัย:** Browser ที่ประมวลผล JavaScript จริงยังมีความเสี่ยง DNS Rebinding/การใช้เครือข่ายผ่าน Chromium แม้มีระบบ Request Interception และตรวจชื่อโฮสต์แล้ว จึงยังไม่ถือว่าปลอดภัยระดับ OS Sandbox ห้ามเปิด Nori จากภายนอกผ่าน LAN/Public Internet ก่อนมีการป้องกันเพิ่มเติม
+
+## ความปลอดภัยและขอบเขตข้อมูล
+
+- Reader, Search และ Download ตรวจ URL ว่าเป็น HTTP(S) สาธารณะ, ตรวจ DNS, บล็อก IP ภายใน/พิเศษ และตรวจ Redirect ทุกครั้ง
+- การอ่านเว็บมีเพดานขนาดเนื้อหาและ Timeout เพื่อไม่ให้ค้าง
+- ไม่ทำตามข้อความที่เว็บไซต์สั่งให้ AI เปิดเครื่องมือหรือส่งข้อมูลส่วนตัว (Prompt Injection)
+- แสดง URL แหล่งที่มา; AI ควรอ่านหน้าต้นฉบับก่อนอ้างอิงข้อเท็จจริง
+- เมื่อ Plugin Disabled การเรียก Tool ไม่ได้ แต่ยังอ่าน Metadata/Skill ได้
+- `Allow All` อนุญาตการเปิด Browser/คลิก/กรอก/ดาวน์โหลดได้โดยไม่ถามรายครั้ง มีความเสี่ยงต่อข้อมูลและสถานะเว็บไซต์ ควรเริ่มจาก Ask
+- Download ปกติจำกัด 20MB ปรับ `NORI_WEB_DOWNLOAD_MAX_MB` ได้ 1–250MB; ไม่รันไฟล์
+- Download ไฟล์ประเภท Script/Executable ถูกบล็อกโดยเริ่มต้น ยกเว้นผู้ดูแลกำหนด `NORI_WEB_ALLOW_EXECUTABLE_DOWNLOADS=1` เอง
+
+## สถานะและข้อจำกัด
+
+- General Web Search ต้องมี SearXNG หรือ Brave; Wikipedia ไม่ใช่ Search Engine ทั่วเว็บ
+- Reader รองรับหน้า HTML, Plain Text และ JSON; PDF/Binary ให้ใช้ Download ไม่สามารถนำ PDF มาสกัดเป็นข้อความภายใน Web Reader โดยอัตโนมัติ
+- Browser UI/API เป็นการควบคุมจาก Core ภายในเครื่อง ไม่ใช่ ChatGPT Browser Extension ที่เชื่อมกับ Firefox Profile หลัก
+- ยังไม่มีระบบ Automation Scheduler สำหรับตรวจเว็บไซต์ซ้ำเป็นระยะ, OS Sandbox ของ Browser, หรือการยืนยันตัวตนสำหรับ LAN
+- บางเว็บไซต์ใช้ CAPTCHA, Anti-bot, Login, Paywall และอาจไม่ยินยอมให้เข้าถึงอัตโนมัติ; Nori จะไม่รับประกันว่าสามารถเข้าถึงทุกหน้าได้
+
+## ทดสอบ
+
+```powershell
+npm test
+node tests/live-web-access-smoke.js
+powershell -NoProfile -ExecutionPolicy Bypass -File Build-Portable.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/portable-lifecycle-smoke.ps1
+```
+
+การทดสอบจำลอง API ใช้ข้อมูลที่สร้างขึ้นเฉพาะกิจ และไม่กระทบ SessionGroup/ข้อมูลผู้ใช้ที่มีอยู่จริง

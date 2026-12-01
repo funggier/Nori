@@ -5,7 +5,8 @@ import {fileURLToPath} from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const bundles=[
   ['Local Computer (copied LConnect)','Plugins/LocalComputer/vendor'],
-  ['Creative Apps (copied VGate)','Plugins/CreativeApps/vendor']
+  ['Creative Apps (copied VGate)','Plugins/CreativeApps/vendor'],
+  ['Web Access (Nori dependencies)','Plugins/WebAccess/vendor']
 ];
 const rows=[];
 for(const [label,relative] of bundles){

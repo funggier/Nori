@@ -8,13 +8,14 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.6.0 (Windows MVP)
+## Status — 0.7.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
 
 - Browser UI: SessionGroups with child Sessions, Chat history, Ollama model picker and SSE responses; **confirmed deletion of an individual Session or an entire SessionGroup** with scoped data cleanup and active-work protection
 - Core HTTP API: Group/Session persistence, Global Memory and per-Group versioned OngoingUnderstanding SQLite memory
 - **Local Computer Plugin**: copied/adapted from MIT-licensed LConnect 1.3.2 into Nori, with 154 MCP tools, `skill.md`, unified Plugin discovery, always-readable metadata, enable/disable per Group, configurable **Ask Before Use / Allow All**, short-lived single-use tickets and audit
+- **Web Access Plugin**: public web search (configurable SearXNG/Brave; Wikipedia-only fallback with no key), secure URL Reader using Mozilla Readability and public DNS/redirect checks, optional Playwright Chromium Browser with per-Group profiles, and controlled file downloads with SHA256. Permission: Plugin disabled until enabled, read-only tools allowed on enable, Ask Before Use for browser/navigation/interactions/downloads, Allow All with explicit Group risk consent.
 - **Creative Apps Plugin (renamed VGate copy)**: portable, self-contained MIT VGate 0.1.5 MCP Gateway for Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAINT; tell Nori the actual executable or project directory **directly in Chat**. The model discovers the Plugin's skill.md, selects creative_set_program_location and validates/persists the path after SessionGroup Ask/Allow permission. Directly supported connector paths are sent to VGate; other paths are saved as hints (not falsely reported connected). All six providers default Disabled.
 - **OngoingUnderstanding per SessionGroup**: uses actual MIT-licensed OngoingUnderstanding v0.2.0 SQLite revision store bundled as Nori Plugin, one independent hashed revision chain/database per Group; persistent context bootstrap across Sessions, manual/model-driven note saves with per-Group **Ask Before Use / Allow All**, revision history and integrity verification; preserves legacy JSON and Global Memory separately
 - **Five portable Skill-only Plugins**: ThinkingCNX, ThinkingAR, ThinkingEVO, MakePortableProgram and MakeModularProgram, copied from installed sources with 23 reference files. They use the unified Plugin registry, support per-Group enable/disable and on-demand allowlisted reference reading; no Tool permissions are granted by Skills.
@@ -52,6 +53,10 @@ The Plugin **runs inside Nori's own folder** via a child MCP stdio process. It d
 
 **Security:** Loopback-only. No user authentication yet; Tool permissions and on-screen confirmations are not an OS security boundary or protection from malicious local programs. Some tools (Shell, Process, Browser, Services) can affect the whole Windows user account. **Never expose this MVP to LAN, a tunnel or the public internet.**
 
+## Web Access — research public websites
+
+Enable **Web Access** for the SessionGroup in Plugins, then turn on Tools in Chat. Ask Nori to search current web information and cite source URLs, or read a known public URL. General search requires a configured SearXNG or Brave provider; without it the built-in fallback searches Wikipedia articles only. Playwright Chromium browser is available in Runtime/Browsers when installed and supports navigation/interaction with user authorization. See [Thai Web Access guide](docs/WEB_ACCESS_TH.md).
+
 ## Creative Apps — set a program location by talking to Nori
 
 1. Open **Plugins → Creative Apps** for your SessionGroup, enable it and choose **Ask Before Use** (recommended) or **Allow All** after risk acknowledgement.
@@ -85,6 +90,7 @@ node tests/live-real-mcp-agent-smoke.js qwen3.5:4b
 node tests/live-ongoing-understanding-smoke.js qwen3.5:4b
 node tests/live-creative-gateway-smoke.js
 node tests/live-creative-chat-smoke.js qwen3.5:4b
+node tests/live-web-access-smoke.js
 node tests/live-ollama-smoke.js qwen3.5:0.8b
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-lifecycle-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-smoke.ps1
@@ -100,6 +106,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-
 - [OngoingUnderstanding ของแต่ละ SessionGroup](docs/ONGOING_UNDERSTANDING_TH.md)
 - [Creative Apps / การบอกตำแหน่งโปรแกรมผ่านแชท](docs/CREATIVE_APPS_TH.md)
 - [License และข้อกำหนดการแจกจ่าย](docs/LICENSING_TH.md)
+- [Web Access — ค้นหา/อ่านเว็บไซต์/Browser/Download](docs/WEB_ACCESS_TH.md)
 - [Unified Plugin Design](docs/PLUGIN_SYSTEM_ARCHITECTURE_TH.md)
 - [Browser/API Design](docs/WEB_UI_API_ARCHITECTURE_TH.md)
 - [SessionGroup Architecture](docs/SESSION_GROUP_ARCHITECTURE_TH.md)

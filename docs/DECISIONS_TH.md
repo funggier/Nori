@@ -56,6 +56,14 @@ Last updated: 2026-12-01 · Nori 0.6.0 Creative Apps from VGate
 - Preserve MIT copyright and license text for copied LConnect, VGate and OngoingUnderstanding code, despite common ownership. Bundle exact Node.js runtime license and original npm package licenses; maintain `THIRD_PARTY_LICENSES.md` and reproducible dependency inventory under `docs/DEPENDENCY_LICENSES.md`.
 - Update Portable ZIP build to include license files, original MIT notices, and Node.js runtime license. Avoid changing an already published release merely to relabel its historical contents; the new license is included in future distributions.
 
+## Nori 0.7.0: Web Access prioritized before Durable Agent
+
+- Web Access is a first-party Apache-2.0 Plugin with Search, Reader, optional portable Browser and Download. General search uses operator-configured SearXNG or Brave Search; without a provider the honest fallback is **Wikipedia article search only**, not general search.
+- URL Reader and downloads only fetch public HTTP(S), recheck public DNS/redirects, pin the checked DNS lookup to Node HTTP sockets, limit bytes and timeout. Mozilla Readability+jsdom extracts source text, which remains untrusted webpage data.
+- Browser uses Playwright Core, optional Chromium downloaded into Runtime/Browsers (portable), per-Group browser profile within Data, request interception and blocked WebSockets; **Browser DNS rebinding is not yet an OS-level guarantee**. All actions remain localhost-only.
+- Web Access Plugin defaults Disabled per SessionGroup; after enabling, Search/Reader are read-only and do not prompt per call, while Browser navigation/interactions and downloads default Ask Before Use. Group can opt into Allow All after risk acknowledgement. Never execute downloaded files.
+- Web Access was intentionally prioritized at the user's request ahead of Durable Agent Core; OngoingUnderstanding project memory records this decision.
+
 ## Still open
 
 - Backend/framework evolution, SessionGroup synchronization with **external** OngoingUnderstanding MCP, autonomous handoff, reliable tool execution.

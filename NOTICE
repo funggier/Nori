@@ -11,8 +11,10 @@ The included OngoingUnderstanding Plugin incorporates its upstream SQLite
 revision store. These three upstream projects retain their MIT licenses
 and original copyright notices (also held by funggier).
 
-The portable distribution also includes the Node.js runtime and npm
-dependencies, which retain their respective original licenses.
+The portable distribution also includes the Node.js runtime, npm
+dependencies, and optional Chromium/Chrome for Testing browser binaries
+with their original notices and license terms, which are not replaced
+by the Apache-2.0 terms for Nori-owned code.
 See third_party/nodejs/LICENSE and docs/DEPENDENCY_LICENSES.md,
 as well as the original license files embedded in vendor/node_modules.
 
