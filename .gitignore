@@ -1,0 +1,39 @@
+# Per-user and runtime state
+data/
+cache/
+logs/
+temp/
+tmp/
+.env
+.env.*
+!.env.example
+secrets/
+credentials/
+*.local.json
+
+# General build outputs
+dist/
+build/
+out/
+target/
+bin/
+obj/
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE and OS files
+.vscode/
+.idea/
+.vs/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Test and coverage artifacts
+.coverage
+coverage/
+.pytest_cache/
