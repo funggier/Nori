@@ -1,0 +1,25 @@
+{
+  "id": "LocalComputer",
+  "name": "Local Computer",
+  "version": "0.1.0",
+  "description": "Access your Windows computer: files, folders, processes, Git, system information, terminal, browser and other local automation through MCP tools; derived from LConnect 1.3.2 (MIT).",
+  "capabilities": {
+    "skill": true,
+    "tools": true
+  },
+  "entrypoints": {
+    "skill": "skill.md",
+    "tools": "vendor/lconnect-mcp.mjs"
+  },
+  "permissions": [
+    "local-computer.read",
+    "local-computer.write",
+    "local-computer.execute"
+  ],
+  "provenance": {
+    "upstream": "https://github.com/funggier/LConnect",
+    "version": "1.3.2",
+    "license": "MIT"
+  },
+  "transport": "stdio"
+}

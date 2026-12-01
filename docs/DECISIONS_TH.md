@@ -1,12 +1,14 @@
 # Nori — Decision Log
 
-Last updated: 2026-12-01
+Last updated: 2026-12-01 · Nori 0.2.0 Local Computer Plugin + lifecycle
 
 ## Confirmed project choices
 
 - Local folder: `T:\Space\Projects\ProjectsAI\Nori`; repository `https://github.com/funggier/Nori` (initially private).
 - **Nori itself must be portable and relocatable**; config, data, plugin folders and runtime are relative to its folder where feasible.
 - **Ollama is only an external provider**, not included in the Nori program or its portable ZIP. It connects over configurable `NORI_OLLAMA_URL`. This is the first provider to implement and test.
+- LConnect 1.3.2 MIT code was copied and adapted into `Plugins/LocalComputer/vendor/`, with visible Plugin name **Local Computer**; no runtime dependency on the original LConnect or its Tunnel/Credentials. Keep MIT attribution/LICENSE.
+- Nori has `Start-Nori.cmd`, `Stop-Nori.cmd`, `Status-Nori.cmd` for folder-scoped process management; Stop does not touch Ollama.
 - Minimal new Agent Core, model-agnostic through adapters; avoid inheriting an unnecessarily complex framework.
 - SessionGroup-only chat UI similar to ChatGPT Projects; SessionGroup as parent directory, Sessions inside.
 - API-first, Browser-first: no business logic exclusively inside UI; API server remains independent.
@@ -19,14 +21,14 @@ Last updated: 2026-12-01
 
 - Node.js HTTP Core, HTML/CSS/JS Web UI, Ollama adapter and SSE chat.
 - Group + Session CRUD (create, list, rename via API), persistent history, manual local Understanding revision and summarization, Global Memory.
-- Plugin discovery and documentation reading (no actual invocation).
+- Plugin discovery, documentation reading and metadata viewing are available even when the Plugin is disabled. Execution is gated by per-SessionGroup enablement and independently configurable Tool Permission: Ask Before Use (default) / Allow All (requires acknowledged risk). Manual Local Computer MCP calls use short-lived single-use tickets and audit; AI chat does not yet invoke tools autonomously.
 - Build script for Windows-x64 portable ZIP including Node.js runtime.
 - Localhost-only default because authentication is not built yet.
 
 ## Still open
 
 - Backend/framework evolution, SessionGroup synchronization with **external** OngoingUnderstanding MCP, autonomous handoff, reliable tool execution.
-- Choice of license, model capabilities, login/LAN policy, backup and migration, GUI visual tests.
+- Choice of Nori's license (copied LConnect remains MIT), model capabilities, authentication/login and LAN policy, OS sandbox, backup/migration, GUI visual tests.
 - Providers besides Ollama, Group plugin permissions and advanced agent workflows.
 
 ## Evidence policy

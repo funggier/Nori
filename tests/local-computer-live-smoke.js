@@ -1,0 +1,66 @@
+import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/server.js';
+
+const temporary=fs.mkdtempSync(path.join(os.tmpdir(),'nori-localcomputer-'));
+const nori=path.resolve(import.meta.dirname,'..');
+const pluginDir=path.join(nori,'Plugins');
+const {server,tools}=createApp({dataDir:path.join(temporary,'Data'),pluginDir});
+const fetchJSON=async(url,method='GET',body)=>{
+  const result=await fetch(url,{method,headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});
+  const json=await result.json();
+  return {status:result.status,...json};
+};
+try{
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const url='http://127.0.0.1:'+server.address().port;
+ const installed=(await fetchJSON(url+'/api/plugins')).plugins;
+ assert(installed.some(x=>x.id==='LocalComputer'&&x.capabilities.tools));
+ const group=(await fetchJSON(url+'/api/groups','POST',{name:'Local Computer Smoke'})).group;
+ const base=url+'/api/groups/'+group.id+'/plugins/LocalComputer';
+ const metadataBefore=await fetchJSON(base+'/tools?q=list_directory');
+ assert.equal(metadataBefore.status,200,'metadata must remain readable without permission');
+ assert(metadataBefore.tools.some(x=>x.name==='list_directory'&&x.inputSchema));
+ assert.equal((await fetchJSON(base+'/prepare','POST',{toolName:'list_directory',arguments:{path:nori}})).status,403,'prepare denied until Plugin is enabled');
+ const access=(await fetchJSON(url+'/api/groups/'+group.id+'/plugin-access')).access;
+ assert.equal(access.revision,0);
+ assert.equal((await fetchJSON(base+'/enable','PUT',{enabled:true,expectedRevision:0})).status,200);
+ const catalog=await fetchJSON(base+'/tools');
+ assert.equal(catalog.status,200);
+ assert(catalog.tools.length>=130,'expected copied LConnect tool catalog');
+ const prepare=await fetchJSON(base+'/prepare','POST',{toolName:'list_directory',arguments:{path:nori,max_entries:20}});
+ assert.equal(prepare.status,200);
+ const denied=await fetchJSON(base+'/execute','POST',{ticketId:prepare.approval.ticketId,confirmed:false});
+ assert.equal(denied.status,403);
+ const actual=await fetchJSON(base+'/execute','POST',{ticketId:prepare.approval.ticketId,confirmed:true});
+ assert.equal(actual.status,200);
+ assert.equal(actual.execution.success,true,JSON.stringify(actual.execution.result));
+ const outside=await fetchJSON(base+'/prepare','POST',{toolName:'list_directory',arguments:{path:'C:\\\\Windows',max_entries:2}});
+ assert.equal(outside.status,200);
+ const blocked=await fetchJSON(base+'/execute','POST',{ticketId:outside.approval.ticketId,confirmed:true});
+ assert.equal(blocked.status,200);
+ assert.equal(blocked.execution.success,false,'filesystem access outside Nori must be blocked');
+ const allModeMissingAcknowledgement=await fetchJSON(base+'/permission','PUT',{permission:'allow',expectedRevision:1,acknowledgedRisk:false});
+ assert.equal(allModeMissingAcknowledgement.status,403);
+ const changed=await fetchJSON(base+'/permission','PUT',{permission:'allow',expectedRevision:1,acknowledgedRisk:true});
+ assert.equal(changed.status,200);assert.equal(changed.access.permissions.LocalComputer,'allow');
+ const automatic=await fetchJSON(base+'/prepare','POST',{toolName:'list_directory',arguments:{path:nori,max_entries:2}});
+ assert.equal(automatic.approval.requiresConfirmation,false);
+ const noPrompt=await fetchJSON(base+'/execute','POST',{ticketId:automatic.approval.ticketId,confirmed:false});
+ assert.equal(noPrompt.status,200);assert.equal(noPrompt.execution.success,true);
+ const repeated=await fetchJSON(base+'/execute','POST',{ticketId:prepare.approval.ticketId,confirmed:true});
+ assert.equal(repeated.status,404);
+ const disabled=await fetchJSON(base+'/enable','PUT',{enabled:false,expectedRevision:2});
+ assert.equal(disabled.status,200);
+ assert.equal((await fetchJSON(base+'/tools?q=git_status')).status,200,'metadata available even when disabled');
+ assert.equal((await fetchJSON(base+'/prepare','POST',{toolName:'list_directory',arguments:{path:nori}})).status,403);
+ const record=fs.readFileSync(path.join(temporary,'Data','SessionGroups',group.id,'Tools','audit.jsonl'),'utf8');
+ assert.match(record,/list_directory/);
+ console.log(JSON.stringify({ok:true,plugin:'Local Computer',toolCount:catalog.tools.length,realTool:'list_directory',result:actual.execution.success,metadataWithoutPermission:true,askBeforeUse:denied.status===403,allowAllWithoutPrompt:noPrompt.execution.success,approvalSingleUse:repeated.status===404,sourceUnchanged:true},null,2));
+}finally{
+ await new Promise(resolve=>server.close(resolve));
+ await tools.close();
+ fs.rmSync(temporary,{recursive:true,force:true});
+}

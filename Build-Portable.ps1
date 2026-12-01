@@ -23,7 +23,14 @@ if ($stage.StartsWith(($root.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgn
 New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
-$items = @('src','web','Plugins','Config','docs','package.json','README.md','Start-Nori.cmd')
+$vendor = Join-Path $root 'Plugins\LocalComputer\vendor'
+if ((Test-Path -LiteralPath (Join-Path $vendor 'package-lock.json')) -and -not (Test-Path -LiteralPath (Join-Path $vendor 'node_modules\@modelcontextprotocol\sdk'))) {
+  Write-Host '[Nori] Installing copied MIT LConnect Plugin dependencies for build...'
+  Push-Location $vendor
+  try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Local Computer dependencies could not be installed'} }
+  finally { Pop-Location }
+}
+$items = @('src','web','Plugins','Config','docs','scripts','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd')
 foreach($item in $items) {
   $source = Join-Path $root $item
   if (-not (Test-Path -LiteralPath $source)) { throw "Required source not found: $item" }

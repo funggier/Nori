@@ -1,0 +1,61 @@
+param([string]$Archive=(Join-Path $PSScriptRoot '..\dist\Nori-Portable-Windows-x64.zip'))
+$ErrorActionPreference='Stop'
+$workspace=Join-Path $env:TEMP ('nori-portable-lifecycle-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $workspace|Out-Null
+$started=$false;$root=$null
+$oldPort=$env:NORI_PORT;$oldData=$env:NORI_DATA_DIR
+function Invoke-NoriCmd([string]$scriptName) {
+  # Launch the .cmd in a separate OS process. Directly piping a .cmd through
+  # a PowerShell pipeline can wait for its background Node descendant.
+  $info=New-Object System.Diagnostics.ProcessStartInfo
+  $info.FileName=$env:ComSpec
+  $info.Arguments='/d /c "'+(Join-Path $root $scriptName)+'"'
+  $info.WorkingDirectory=$root
+  $info.UseShellExecute=$false
+  $info.CreateNoWindow=$true
+  $p=[System.Diagnostics.Process]::Start($info)
+  try {
+    if(-not $p.WaitForExit(10000)) { try{$p.Kill()}catch{}; throw "$scriptName did not exit within 10 seconds" }
+    if($p.ExitCode -ne 0){throw "$scriptName failed: exit $($p.ExitCode)"}
+  } finally {$p.Dispose()}
+}
+try{
+  Expand-Archive -LiteralPath $Archive -DestinationPath $workspace -Force
+  $root=Join-Path $workspace 'Nori-Portable-Windows-x64'
+  foreach($f in @('Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Runtime\node.exe','Plugins\LocalComputer\vendor\LICENSE','Plugins\LocalComputer\vendor\node_modules\@modelcontextprotocol\sdk\package.json')){
+    if(!(Test-Path -LiteralPath (Join-Path $root $f))){throw "Portable ZIP missing $f"}
+  }
+  foreach($secret in @('Config\Local.cmd','Data\Global\memory.json','Plugins\LocalComputer\vendor\local-secrets')){
+    if(Test-Path -LiteralPath (Join-Path $root $secret)){throw "Portable ZIP accidentally includes $secret"}
+  }
+  $socket=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,0)
+  $socket.Start();$port=$socket.LocalEndpoint.Port;$socket.Stop()
+  $env:NORI_PORT=[string]$port;Remove-Item Env:NORI_DATA_DIR -ErrorAction SilentlyContinue
+  Push-Location $root
+  try{
+    Invoke-NoriCmd 'Start-Nori.cmd'
+    $started=$true
+    $record=Get-Content -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json') -Raw|ConvertFrom-Json
+    $firstPid=$record.processId
+    Invoke-NoriCmd 'Status-Nori.cmd'
+    Invoke-NoriCmd 'Start-Nori.cmd'
+    $record2=Get-Content -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json') -Raw|ConvertFrom-Json
+    if($firstPid -ne $record2.processId){throw 'Start-Nori.cmd launched a duplicate Core'}
+    $health=Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/health") -TimeoutSec 5
+    if(!($health.ok -and $health.processId -eq $firstPid)){throw 'Portable lifecycle health identity does not match'}
+    $plugins=Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/plugins") -TimeoutSec 5
+    if(-not ($plugins.plugins|Where-Object {$_.id -eq 'LocalComputer'})){throw 'Local Computer Plugin missing from runtime registry'}
+    Invoke-NoriCmd 'Stop-Nori.cmd'
+    $started=$false
+    Invoke-NoriCmd 'Status-Nori.cmd'
+    if(Test-Path -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json')){throw 'Stop did not remove Nori PID record'}
+    Write-Output "PORTABLE_LIFECYCLE_OK port=$port pid=$firstPid LocalComputer=installed"
+  }finally{Pop-Location}
+}finally{
+  if($started -and $root -and (Test-Path (Join-Path $root 'Stop-Nori.cmd'))){
+    try{Invoke-NoriCmd 'Stop-Nori.cmd'}catch{}
+  }
+  if($null -eq $oldPort){Remove-Item Env:NORI_PORT -ErrorAction SilentlyContinue}else{$env:NORI_PORT=$oldPort}
+  if($null -eq $oldData){Remove-Item Env:NORI_DATA_DIR -ErrorAction SilentlyContinue}else{$env:NORI_DATA_DIR=$oldData}
+  Remove-Item -LiteralPath $workspace -Recurse -Force -ErrorAction SilentlyContinue
+}

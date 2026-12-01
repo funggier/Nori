@@ -1,0 +1,23 @@
+{
+  "fullMachineAccess": false,
+  "allowedDirectories": [
+    "../../.."
+  ],
+  "shell": {
+    "enabled": true,
+    "maxOutputChars": 120000,
+    "defaultTimeoutSeconds": 15,
+    "maxTimeoutSeconds": 120
+  },
+  "process": {
+    "maxBufferedOutputChars": 240000,
+    "maxSessionRegistryEntries": 100
+  },
+  "mcp": {
+    "maxSynchronousRequestSeconds": 15
+  },
+  "telemetry": {
+    "enabled": true,
+    "maxEvents": 500
+  }
+}

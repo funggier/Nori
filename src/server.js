@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createStore } from './core/storage.js';
 import { createOllama } from './core/ollama.js';
 import { createPluginRegistry } from './core/plugins.js';
+import { createToolBroker } from './core/plugin-tools.js';
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -38,6 +39,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const store = createStore(dataDir);
   const ollama = modelBackend || createOllama(ollamaUrl);
   const plugins = createPluginRegistry(pluginDir);
+  const tools = createToolBroker({pluginDir,store});
   const active = new Map();
 
   const server = http.createServer(async (req, res) => {
@@ -45,10 +47,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'");
     try {
+      const localHost = String(req.headers.host || '').replace(/:[0-9]+$/, '').toLowerCase();
+      if (!['127.0.0.1', 'localhost', '[::1]'].includes(localHost)) throw requestError('Localhost-only Host required',403);
       const url = new URL(req.url, 'http://localhost');
       const route = url.pathname;
       if (route.startsWith('/api/')) {
-        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.1.0', api: true, ollama: ollama.base || 'backend-adapter' });
+        if (!['GET','HEAD','OPTIONS'].includes(req.method)) {
+          const origin=req.headers.origin;
+          const host=req.headers.host;
+          if (origin && new URL(origin).host !== host) throw requestError('Cross-origin API mutations are not allowed',403);
+          if (req.headers['sec-fetch-site']==='cross-site') throw requestError('Cross-site requests are not allowed',403);
+        }
+        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.2.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
         if (req.method === 'GET' && route === '/api/models') {
           try { return json(res, 200, { provider: 'ollama', online: true, models: await ollama.models() }); }
           catch (e) { return json(res, 200, { provider: 'ollama', online: false, models: [], error: e.message }); }
@@ -70,6 +80,34 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return json(res, 200, { plugin: result });
         }
 
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugin-access$/i);
+        if (match && req.method === 'GET') return json(res,200,{access:store.getPluginAccess(match[1])});
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer)\/enable$/i);
+        if (match && req.method === 'PUT') {
+          const available=plugins.discover().some(p=>p.id===match[2]);
+          if(!available) throw requestError('Plugin not installed',404);
+          const body=await payload(req);
+          return json(res,200,{access:store.setPluginAccess(match[1],match[2],body.enabled,body.expectedRevision)});
+        }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer)\/permission$/i);
+        if (match && req.method === 'PUT') {
+          if(!plugins.discover().some(p=>p.id===match[2])) throw requestError('Plugin not installed',404);
+          const body=await payload(req);
+          return json(res,200,{access:store.setPluginPermission(match[1],match[2],body.permission,body.expectedRevision,body.acknowledgedRisk)});
+        }
+        // Public-to-the-local-UI tool metadata: discovery does NOT grant execution.
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer)\/tools$/i);
+        if (match && req.method === 'GET') return json(res,200,{tools:await tools.tools(match[1],url.searchParams.get('q')||'')});
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer)\/prepare$/i);
+        if (match && req.method === 'POST') {
+          const body=await payload(req);
+          return json(res,200,{approval:await tools.prepare(match[1],body.toolName,body.arguments)});
+        }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer)\/execute$/i);
+        if (match && req.method === 'POST') {
+          const body=await payload(req);
+          return json(res,200,{execution:await tools.execute(match[1],body.ticketId,body.confirmed)});
+        }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)$/i);
         if (match && req.method === 'GET') return json(res, 200, { group: store.getGroup(match[1]) });
         if (match && req.method === 'PATCH') return json(res, 200, { group: store.updateGroup(match[1], await payload(req)) });
@@ -172,7 +210,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       if (req.method === 'HEAD') res.end(); else fs.createReadStream(file).pipe(res);
     } catch (e) { if (!res.headersSent) json(res, e.status || 500, { error: e.message }); else { evt(res, 'error', { error: e.message }); res.end(); } }
   });
-  return { server, store, ollama };
+  server.on('close',()=>{tools.close().catch(()=>{});});
+  return { server, store, ollama, tools };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';

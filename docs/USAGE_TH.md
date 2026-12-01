@@ -1,4 +1,4 @@
-# Nori 0.1.0 — คู่มือเริ่มใช้งาน (MVP)
+# Nori 0.2.0 — คู่มือเริ่มใช้งาน (MVP)
 
 ## สิ่งที่ใช้งานได้
 
@@ -8,15 +8,15 @@
 - คุยกับ **Ollama** ผ่าน `/api/chat` พร้อม Streaming และเลือกโมเดลจากรายการที่ Ollama ติดตั้งจริง
 - เปลี่ยนโมเดลใน Session เดิมได้ และบันทึกโมเดลที่ใช้ในแต่ละคำตอบ
 - Global Memory (แก้ไขเอง) และ Group Understanding (แก้ไขเองหรือสรุปข้อความผ่าน Ollama) พร้อม Revision Control
-- Unified Plugin Discovery อ่าน `plugin.json` และ `skill.md` จาก `Plugins/` แต่ **ยังเรียก Tool Plugin ไม่ได้**
+- Unified Plugin Discovery อ่าน `plugin.json` และ `skill.md`; **Local Computer Plugin** ใช้ MCP Tools ได้จริงผ่านหน้า Plugins หลังเปิดสิทธิ์ราย SessionGroup และกดยืนยันก่อนเรียกแต่ละครั้ง (AI ยังไม่เลือก Tool อัตโนมัติ)
 - API แสดงช่องทาง AI อื่นเป็น unavailable อย่างชัดเจน (ไม่ได้จำลองว่ารองรับแล้ว)
 
 ## วิธีเริ่ม
 
-1. ติดตั้ง **Node.js 22 ขึ้นไป**; เครื่องพัฒนาปัจจุบันมี Node 24
+1. **แพ็กเกจ Portable มี Node.js Runtime ในตัว** ไม่ต้องติดตั้งเพิ่ม; หากรันจาก Source ที่ยังไม่มี `Runtime/node.exe` ให้มี Node.js 22 ขึ้นไปบนเครื่องพัฒนา
 2. เปิด Ollama Server ให้รับคำขอที่ `http://127.0.0.1:11434` เช่นเปิด Ollama ตามวิธีใช้งานของเครื่องหรือใช้ `ollama serve`
 3. ตรวจว่ามีโมเดลด้วย `ollama list`. ถ้ายังไม่มี ให้ติดตั้งโมเดลผ่านคำสั่ง Ollama เช่น `ollama pull <model-name>` (เลือกเองตามทรัพยากร)
-4. ดับเบิลคลิก `Start-Nori.cmd` ในโฟลเดอร์ Nori หรือสั่ง `npm start` จากโฟลเดอร์นั้น
+4. ดับเบิลคลิก `Start-Nori.cmd` เพื่อเปิด Core เป็น Background; ใช้ `Status-Nori.cmd` และ `Stop-Nori.cmd` ตรวจสอบและหยุด Nori (ไม่หยุด Ollama)
 5. เปิด Browser ที่ `http://127.0.0.1:8787`
 6. กด **+** เพื่อสร้าง SessionGroup แล้วเลือก/สร้าง Session ภายในกลุ่ม เลือกโมเดลในช่อง Chat แล้วส่งข้อความ
 7. กด **Understanding** สำหรับ Goal และ Local Group Understanding; กด **Global Memory** เพื่อเพิ่มความชอบของผู้ใช้
@@ -35,6 +35,12 @@
 - `GET/PUT /api/memory/global`
 - `GET/PUT /api/groups/:groupId/understanding`; `POST /api/groups/:groupId/understanding/refresh`
 - `GET /api/plugins?q=...` และ `GET /api/plugins/:pluginId/skill`
+- `GET /api/groups/:groupId/plugin-access`
+- `PUT /api/groups/:groupId/plugins/LocalComputer/enable`
+- `PUT /api/groups/:groupId/plugins/LocalComputer/permission` (ask/allow)
+- `GET /api/groups/:groupId/plugins/LocalComputer/tools?q=...`
+- `POST /api/groups/:groupId/plugins/LocalComputer/prepare`
+- `POST /api/groups/:groupId/plugins/LocalComputer/execute` (Single-use Ticket + Confirmed)
 
 ## การตั้งค่า
 
@@ -44,13 +50,13 @@
 - `NORI_OLLAMA_URL=http://127.0.0.1:11434`
 - `NORI_DATA_DIR` : ชี้ที่เก็บข้อมูลแบบระบุเอง; หากไม่กำหนดใช้ `Data/` ภายในโฟลเดอร์ Nori
 
-ไม่ต้องลง `npm install` ในรุ่นนี้ เพราะใช้ Node.js built-in modules และ Web UI ไม่พึ่ง third-party packages.
+Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่ม; Local Computer Plugin มี MCP SDK dependencies ของตัวเองใน `Plugins/LocalComputer/vendor/node_modules/`. Portable ZIP รวม Dependencies เหล่านี้แล้ว; หาก Build จาก Git clone ใหม่ `Build-Portable.ps1` จะติดตั้ง Dependencies ของ Plugin ผ่าน npm บนเครื่อง Build เมื่อยังไม่มี
 
 ## ข้อจำกัดที่ต้องทราบ
 
 - **OngoingUnderstanding ที่เก็บใน Data/ ของ Nori เป็น Local MVP**; ยังไม่มีการเชื่อมต่อ MCP OngoingUnderstanding ภายนอกหรือซิงก์สองทางจริง
 - `/understanding/refresh` ใช้ Ollama สรุป Session ล่าสุดแบบ manual; ไม่ได้สร้าง durable autonomous handoff pipeline แบบอัตโนมัติ
-- ยังไม่มี Tool Invocation/Permission Manager, Plugin enable/disable per Group, Agent autonomous execution, Opencode/OpenRouter/OpenAI/ChatGPT Web Adapters
+- มี **Manual Tool Invocation และ Plugin enable/disable ราย Group** พร้อม Single-use Approval Ticket แล้ว แต่ยังไม่มี AI-driven Tool Invocation ใน Chat, Windows-level Sandbox, Agent autonomous execution, OpenCode/OpenRouter/OpenAI/ChatGPT Web Adapters
 - Browser ปิดระหว่าง Response แล้ว Core จะทำงานต่อจนจบในกรณี Model Backend ยังทำงาน แต่ UI ยังไม่มี real-time reattach stream; กลับมาเปิดใหม่จะเห็นประวัติที่บันทึก
 - คิวรันงานขั้นสูง, สลับ Session ระหว่าง response, Context budget/Window manager, Stop/Resume ขั้นสูง, multi-user, LAN login และระบบลบ/เปลี่ยนชื่อกลุ่ม (group rename ทำได้ผ่าน Understanding) ยังไม่ครบ
 - **ไม่เปิด LAN** และไม่ควรตั้ง reverse proxy ให้เข้าถึงจากอินเทอร์เน็ตจนกว่าจะมีการยืนยันตัวตน/สิทธิ์
@@ -66,4 +72,22 @@
 - Build ด้วย `powershell -NoProfile -ExecutionPolicy Bypass -File .\\Build-Portable.ps1` จะแพ็ก Nori โดย **ไม่คัดลอก Data/ หรือข้อมูลลับของเครื่องต้นทาง**
 - คัดลอก `Config/Local.example.cmd` เป็น `Config/Local.cmd` เพื่อกำหนด URL, Port หรือ Data Path ของแต่ละเครื่อง; ใช้เส้นทางสัมพันธ์ได้
 - โหมด `Think: Auto / On / Off` ในช่อง Chat เป็นตัวเลือกของ Ollama ที่ Model บางรุ่นอาจไม่รองรับ; `NORI_OLLAMA_LOAD_TIMEOUT_MS` ค่าเริ่มต้น 240000 ms ใช้เพิ่ม/ลดเวลารอโหลดโมเดลขนาดใหญ่ได้
-- ช่วงนี้ Nori ยังไม่มี API Login จึงจำกัดการเปิดเว็บไว้ที่ Localhost เพื่อความปลอดภัย
+- ช่วงนี้ Nori ยังไม่มี API Login จึงจำกัดการเปิดเว็บไว้ที่ Localhost; **อย่าเปิดผ่าน LAN/Internet** เพราะการยืนยันบนหน้าเว็บไม่ใช่ระบบ Authentication ที่ป้องกันโปรแกรมอื่นภายในเครื่อง
+
+## Start / Stop / Status
+
+- `Start-Nori.cmd` เริ่ม Nori Background และบันทึก PID/เวลาเริ่ม/ที่อยู่ไฟล์ Core จากโฟลเดอร์นี้
+- `Status-Nori.cmd` ตรวจ Process identity และ Health API
+- `Stop-Nori.cmd` หยุดเฉพาะ Process ของ Nori ที่ตรวจตรงกับโฟลเดอร์ (รวม Child Process) โดยไม่สั่งหยุด Ollama
+- สถานะและ Log อยู่ใน `Data/Runtime/` ของโปรแกรม ดูรายละเอียดที่ [LIFECYCLE_TH.md](LIFECYCLE_TH.md)
+
+## Local Computer Plugin
+
+1. สร้างหรือเลือก SessionGroup → เข้า **Plugins** → **Local Computer**
+2. อ่าน `skill.md` และเปิดใช้งาน Plugin สำหรับกลุ่มนี้
+3. สามารถเปิดดู Skill และ Metadata ของเครื่องมือ (ชื่อ/คำอธิบาย/Schema) ได้ **แม้ยังไม่ได้เปิดใช้ Plugin**
+4. เลือก Tool Permission: **Ask Before Use** (ค่าเริ่มต้น ถามทุกครั้ง) หรือ **Allow All** (กดยืนยันยอมรับความเสี่ยงครั้งแรก)
+5. เมื่อเปิดใช้ Plugin แล้วเลือกเครื่องมือ เช่น `list_directory` หรือ `git_status` ใส่ Arguments ในรูปแบบ JSON แล้วเรียกใช้ตามโหมด Permission
+5. Nori แสดงผลลัพธ์จริง และบันทึก Audit (ไม่เก็บ Arguments/Output ทั้งหมด)
+
+ระบบ Plugin ยังไม่ทำ Tool Calls อัตโนมัติจากบทสนทนา ต้องใช้ UI และยืนยันเองก่อนทุกคำสั่ง ดู [LOCAL_COMPUTER_PLUGIN_TH.md](LOCAL_COMPUTER_PLUGIN_TH.md) สำหรับข้อจำกัดด้านสิทธิ์และแหล่งที่มาของโค้ด

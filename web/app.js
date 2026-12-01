@@ -194,24 +194,140 @@ $('globalMemory').onclick=async()=>{
     },async()=>await api('/api/memory/global','PUT',{expectedRevision:m.revision,preferences:$('globalPrefs').value,notes:$('globalNotes').value}));
   }catch(e){toast(e.message);}
 };
+async function openLocalComputerTools(gid){
+  try {
+    const [r,permissionInfo]=await Promise.all([
+      api('/api/groups/'+gid+'/plugins/LocalComputer/tools'),
+      api('/api/groups/'+gid+'/plugin-access')
+    ]);
+    const all=r.tools||[];
+    const canExecute=!!permissionInfo.access.enabled?.LocalComputer;
+    const permission=permissionInfo.access.permissions?.LocalComputer||'ask';
+    openModal('Local Computer · Tools',container=>{
+      const intro=document.createElement('p');intro.className='hint';intro.textContent='อ่าน Metadata ของเครื่องมือได้เสมอ แม้ Plugin ยังปิดอยู่ · '+all.length+' tools · Permission: '+(permission==='allow'?'Allow All':'Ask Before Use')+(canExecute?'':' · เครื่องมือยังไม่เปิดใช้งาน');
+      const search=input('ค้นหาเครื่องมือ');search.el.placeholder='เช่น list_directory, git_status';
+      const toolLabel=document.createElement('label');toolLabel.textContent='เครื่องมือ';
+      const selector=document.createElement('select');selector.style.maxWidth='none';selector.style.width='100%';
+      const description=document.createElement('div');description.className='hint';
+      const metadata=document.createElement('pre');metadata.style.maxHeight='190px';metadata.style.overflow='auto';metadata.style.fontSize='11px';
+      const args=input('Arguments (JSON)',JSON.stringify({path:'.'},null,2),true);
+      args.el.style.fontFamily='Consolas,monospace';args.el.style.minHeight='105px';
+      const refresh=()=>{
+        const found=all.filter(t=>(t.name+' '+t.description).toLowerCase().includes(search.el.value.toLowerCase()));
+        selector.replaceChildren();
+        for(const t of found){const opt=document.createElement('option');opt.value=t.name;opt.textContent=t.name;selector.append(opt);}
+        const selected=found.find(x=>x.name==='list_directory');if(selected)selector.value=selected.name;
+        update();
+      };
+      const update=()=>{
+        const t=all.find(x=>x.name===selector.value);
+        description.textContent=t?(t.description+' · Risk: '+(t.metadata?.safety||'unknown')):'ไม่พบเครื่องมือ';
+        metadata.textContent=t?JSON.stringify({name:t.name,metadata:t.metadata,inputSchema:t.inputSchema},null,2):'';
+        if(t?.name==='list_directory')args.el.value=JSON.stringify({path:'.'},null,2);
+        else if(t?.name==='git_status')args.el.value=JSON.stringify({repo_path:'.'},null,2);
+        else args.el.value='{}';
+      };
+      selector.onchange=update; search.el.oninput=refresh;
+      toolLabel.append(selector);
+      const review=btn(canExecute?(permission==='allow'?'เรียก Tool (Allow All)':'ตรวจสอบก่อนเรียก Tool'):'เปิด Plugin ก่อนใช้งาน','primary',async()=>{
+        const t=all.find(x=>x.name===selector.value);if(!t)return toast('กรุณาเลือกเครื่องมือ');
+        let argumentsObject;
+        try{argumentsObject=JSON.parse(args.el.value);}catch{return toast('Arguments ไม่ใช่ JSON ที่ถูกต้อง');}
+        try{
+          const a=(await api('/api/groups/'+gid+'/plugins/LocalComputer/prepare','POST',{toolName:t.name,arguments:argumentsObject})).approval;
+          if(a.requiresConfirmation)openModal('ยืนยันการเรียกเครื่องมือ',c=>{
+            const warning=document.createElement('p');warning.className='hint';
+            warning.textContent='เครื่องมือนี้ทำงานบน Windows ด้วยสิทธิ์ของผู้ใช้ที่เปิด Nori · Plugin: '+a.plugin+' · Risk: '+a.risk+' · Ticket จะหมดอายุใน 2 นาที';
+            const heading=document.createElement('strong');heading.textContent=a.toolName;
+            const text=document.createElement('pre');text.textContent=JSON.stringify(a.arguments,null,2);
+            c.append(warning,heading,text);
+          },async()=>{
+            const result=await api('/api/groups/'+gid+'/plugins/LocalComputer/execute','POST',{ticketId:a.ticketId,confirmed:true});
+            setTimeout(()=>openModal('ผลการเรียก '+a.toolName,c=>{
+              const status=document.createElement('div');status.textContent=result.execution.success?'สำเร็จ':'Tool แจ้งข้อผิดพลาด';status.className='hint';
+              const pre=document.createElement('pre');pre.textContent=JSON.stringify(result.execution.result,null,2);c.append(status,pre);
+            }),20);
+          },'อนุมัติและเรียกใช้งาน');
+          else {
+            const result=await api('/api/groups/'+gid+'/plugins/LocalComputer/execute','POST',{ticketId:a.ticketId,confirmed:false});
+            openModal('ผลการเรียก '+a.toolName,c=>{
+              const status=document.createElement('div');status.textContent=result.execution.success?'สำเร็จ':'Tool แจ้งข้อผิดพลาด';status.className='hint';
+              const pre=document.createElement('pre');pre.textContent=JSON.stringify(result.execution.result,null,2);c.append(status,pre);
+            });
+          }
+        }catch(e){toast(e.message);}
+      });
+      review.disabled=!canExecute;
+      container.append(intro,search.wrapper,toolLabel,description,metadata,args.wrapper,review);refresh();
+    });
+  }catch(e){toast(e.message);}
+}
 $('pluginsBtn').onclick=async()=>{
-  try {const r=await api('/api/plugins');
+  try {
+    const [result,groupAccess]=await Promise.all([api('/api/plugins'),state.groupId?api('/api/groups/'+state.groupId+'/plugin-access'):Promise.resolve(null)]);
+    const gid=state.groupId;
+    const plugins=result.plugins||[];
+    let access=groupAccess?.access;
     openModal('Plugins',c=>{
-      const note=document.createElement('div');note.className='hint';note.textContent='Unified Plugin Registry · Skill/Tool ใช้ระบบค้นหาเดียวกัน · รุ่นนี้อ่าน skill.md ได้ แต่ยังไม่สามารถเรียก Tool Plugin';
+      const note=document.createElement('div');note.className='hint';
+      note.textContent='Unified Plugin System · อ่าน skill.md และ Metadata ได้แม้ Plugin ปิดอยู่ · การเรียก Tool ใช้ Permission ที่เลือกต่อ SessionGroup';
       c.append(note);
-      if (!r.plugins.length){const p=document.createElement('div');p.className='hint';p.textContent='ยังไม่มี Plugin ติดตั้งในโฟลเดอร์ Plugins/';c.append(p);}
-      for(const p of r.plugins){
-        const el=document.createElement('div');el.className='pluginItem';
-        const t=document.createElement('strong');t.textContent=p.name+' · '+p.version;
-        const d=document.createElement('div');d.textContent=p.description;
-        const meta=document.createElement('small');meta.textContent=(p.capabilities.skill?'Skill ':'')+(p.capabilities.tools?'Tools':'');
-        const open=btn('Read skill.md','',async()=>{try{
-          const v=await api('/api/plugins/'+encodeURIComponent(p.id)+'/skill');
-          openModal(v.plugin.name+' · skill.md',body=>{const pre=document.createElement('pre');pre.textContent=v.plugin.content;body.append(pre);},null);
-        }catch(e){toast(e.message);}});
-        el.append(t,d,meta,open);c.append(el);
+      if(!plugins.length){const none=document.createElement('div');none.textContent='ยังไม่มี Plugin';c.append(none);}
+      for(const p of plugins){
+        const box=document.createElement('div');box.className='pluginItem';
+        const title=document.createElement('strong');title.textContent=p.name+' · '+p.version;
+        const desc=document.createElement('div');desc.textContent=p.description;
+        const kind=document.createElement('small');kind.textContent=(p.capabilities.skill?'Skill ':'')+(p.capabilities.tools?'Tools':'');
+        const read=btn('อ่าน skill.md','secondary',async()=>{
+          try{const doc=(await api('/api/plugins/'+p.id+'/skill')).plugin;
+            openModal(p.name+' · skill.md',content=>{
+              const pre=document.createElement('pre');pre.textContent=doc.content;content.append(pre);
+            });
+          }catch(e){toast(e.message);}
+        });
+        box.append(title,desc,kind,read);
+        if(p.id==='LocalComputer'){
+          const status=document.createElement('span');
+          const toggle=btn('','secondary',async()=>{
+            if(!gid)return toast('เลือก SessionGroup ก่อน');
+            const next=!access.enabled.LocalComputer;
+            if(next&&!window.confirm('เปิด Local Computer ให้ SessionGroup นี้? เครื่องมืออาจเข้าถึงข้อมูลและเปลี่ยนระบบ Windows ได้จริง โดยยังไม่มี OS sandbox'))return;
+            try{
+              access=(await api('/api/groups/'+gid+'/plugins/LocalComputer/enable','PUT',{enabled:next,expectedRevision:access.revision})).access;
+              updateAccess();
+            }catch(e){toast(e.message);}
+          });
+          const modeLabel=document.createElement('label');modeLabel.textContent='Tool Permission ใน SessionGroup นี้';
+          const modeSelect=document.createElement('select');modeSelect.style.maxWidth='none';modeSelect.style.width='100%';
+          for(const [value,label] of [['ask','Ask Before Use · ถามก่อนทุกครั้ง'],['allow','Allow All · อนุญาตให้เรียกโดยไม่ถามซ้ำ']]){
+            const option=document.createElement('option');option.value=value;option.textContent=label;modeSelect.append(option);
+          }
+          modeSelect.onchange=async()=>{
+            if(!gid)return;
+            const mode=modeSelect.value;
+            if(mode==='allow'&&!window.confirm('Allow All สำหรับ Local Computer ใน SessionGroup นี้? คำสั่งทั้งหมดรวมถึง Shell/Process/Git จะไม่ต้องขออนุมัติทีละครั้ง และสามารถเปลี่ยนแปลง Windows ได้จริง ยืนยันการยอมรับความเสี่ยงหรือไม่?')){
+              modeSelect.value=access.permissions?.LocalComputer||'ask';return;
+            }
+            try{
+              access=(await api('/api/groups/'+gid+'/plugins/LocalComputer/permission','PUT',{permission:mode,expectedRevision:access.revision,acknowledgedRisk:mode==='allow'})).access;
+              updateAccess();toast('บันทึก Tool Permission แล้ว');
+            }catch(e){modeSelect.value=access.permissions?.LocalComputer||'ask';toast(e.message);}
+          };
+          modeLabel.append(modeSelect);
+          const open=btn('ดู Metadata / เครื่องมือ','secondary',()=>{if(gid)openLocalComputerTools(gid);});
+          const updateAccess=()=>{const on=!!access?.enabled?.LocalComputer;
+            status.textContent='Plugin: '+(gid?(on?'Enabled':'Disabled'):'Select a Group')+' · Metadata: Available';
+            toggle.textContent=on?'ปิดใช้งานในกลุ่มนี้':'เปิดใช้งานในกลุ่มนี้';
+            toggle.disabled=!gid;
+            modeSelect.disabled=!gid;
+            modeSelect.value=access?.permissions?.LocalComputer||'ask';
+            open.disabled=!gid;
+          };
+          box.append(status,toggle,modeLabel,open);updateAccess();
+        }
+        c.append(box);
       }
-    },null);
+    });
   }catch(e){toast(e.message);}
 };
 async function refreshModels(){

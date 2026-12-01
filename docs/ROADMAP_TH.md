@@ -20,7 +20,9 @@
 - [x] Automated fake-provider API/persistence tests and live Ollama smoke test.
 - [ ] Manual interactive Browser UI acceptance across responsive screen sizes.
 - [ ] Error recovery after crash and context-limit handling beyond basic MVP.
-- [ ] Plugin execution and permissions.
+- [x] Manual Local Computer Tool execution through copied MCP runtime (154 Tools), Group enablement, selectable Ask Before Use / Allow All Permission, discoverable metadata regardless of enablement, single-use approval tickets and audit.
+- [x] Portable Start / Stop / Status commands with exact process identity validation.
+- [ ] AI-driven tool selection/invocation from chat with approval and task state.
 
 ## M2 — Continuity / Understanding
 - [ ] Integrate **external OngoingUnderstanding** for separate group IDs and optimistic revisions.
@@ -33,7 +35,8 @@
 - [ ] Provider adapters for OpenAI API, OpenRouter, OpenCode (model/agent modes).
 - [ ] Verify supported/authorized ChatGPT web sign-in integration (do not assume direct web-account API).
 - [ ] Install/update/enable/disable Plugins and resolve dependencies/capabilities.
-- [ ] Tool invocation through MCP/LConnect with per-Group explicit authorization and audit.
+- [x] Local Computer (adapted copy of LConnect 1.3.2, MIT) MCP Tool invocation via manual UI, per-Group access and audit; 154 tools discovered and safe tool exercised.
+- [ ] Automatic model-driven invocation through skill.md + progressive discovery, user approvals, reliable execution handoff.
 - [ ] Plugin SKILL.md references, manifest versioning and capability security.
 - [ ] Full provider capability inspection, stream/tool compatibility and rich model settings.
 

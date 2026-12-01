@@ -52,6 +52,7 @@ export function createStore(baseDir) {
       const g = { id, name, goal: clean(goal, 4000), createdAt: now(), updatedAt: now() };
       writeJson(path.join(dir, 'group.json'), g);
       writeJson(path.join(dir, 'understanding.json'), { revision: 0, summary: '', decisions: [], facts: [], nextSteps: [], updatedAt: now(), source: 'local' });
+      writeJson(path.join(dir, 'plugins.json'), { revision: 0, enabled: {}, permissions: {}, updatedAt: now() });
       return g;
     },
     getGroup(id) { return readJson(path.join(groupPath(id), 'group.json')); },
@@ -111,6 +112,29 @@ export function createStore(baseDir) {
       if (payload.expectedRevision !== previous.revision) throw httpError('Global memory revision conflict', 409);
       const data = { revision: previous.revision + 1, preferences: clean(payload.preferences, 20000), notes: clean(payload.notes, 20000), updatedAt: now() };
       writeJson(globalPath, data); return data;
+    },
+    getPluginAccess(gid) {
+      const record=readJson(path.join(groupPath(gid), 'plugins.json'), { revision: 0, enabled: {}, permissions: {}, updatedAt: null });
+      return { ...record, enabled: record.enabled || {}, permissions: record.permissions || {} };
+    },
+    setPluginAccess(gid, pluginId, enabled, expectedRevision) {
+      if (typeof pluginId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(pluginId)) throw httpError('Invalid plugin ID');
+      if (typeof enabled !== 'boolean') throw httpError('enabled must be boolean');
+      const file = path.join(groupPath(gid), 'plugins.json');
+      const current = this.getPluginAccess(gid);
+      if (current.revision !== expectedRevision) throw httpError('Plugin access revision conflict', 409);
+      const next = { ...current, revision: current.revision + 1, enabled: { ...current.enabled, [pluginId]: enabled }, updatedAt: now() };
+      writeJson(file, next); touchGroup(gid); return next;
+    },
+    setPluginPermission(gid, pluginId, permission, expectedRevision, acknowledgedRisk = false) {
+      if (pluginId !== 'LocalComputer') throw httpError('Unknown Plugin permission scope', 404);
+      if (!['ask', 'allow'].includes(permission)) throw httpError('Permission must be ask or allow');
+      if (permission === 'allow' && acknowledgedRisk !== true) throw httpError('Allow All requires risk acknowledgement', 403);
+      const file = path.join(groupPath(gid), 'plugins.json');
+      const current = this.getPluginAccess(gid);
+      if (current.revision !== expectedRevision) throw httpError('Plugin access revision conflict', 409);
+      const next = { ...current, revision: current.revision + 1, permissions: { ...current.permissions, [pluginId]: permission }, updatedAt: now() };
+      writeJson(file, next); touchGroup(gid); return next;
     },
     getUnderstanding(gid) { return readJson(path.join(groupPath(gid), 'understanding.json')); },
     updateUnderstanding(gid, payload) {
