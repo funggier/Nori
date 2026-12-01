@@ -1,33 +1,34 @@
 # Nori — Decision Log
 
-วันที่เริ่มโครงการ: 2026-12-01
-อัปเดตเอกสารสถาปัตยกรรม: 2026-12-01
+Last updated: 2026-12-01
 
-## สิ่งที่ยืนยันจากการสนทนา
+## Confirmed project choices
 
-- โปรเจกต์ **Nori** ที่ `T:\Space\Projects\ProjectsAI\Nori` และ GitHub `funggier/Nori`
-- สร้าง Agent Core เองแบบ minimal/modular ไม่ใช้การดัดแปลง Agent Framework ขนาดใหญ่เป็นฐาน
-- Model-agnostic ไม่ฝึกโมเดลใหม่จากศูนย์ในระยะเริ่มต้น
-- **API-first, Browser-first**: Web UI ChatGPT-like เป็น Client แรก; Logic และ State อยู่ที่ Core/API
-- **SessionGroup-only**: กลุ่มเป็นโฟลเดอร์และมี Session ย่อย; ไม่มี standalone chats; เปิดหลาย Group และสร้าง Session ภายใน Group ได้
-- **Global Memory** สำหรับความชอบ/สไตล์ผู้ใช้; **OngoingUnderstanding ต่อ SessionGroup** แยกกัน; Task Ledger/Checkpoint เป็นคนละส่วนกับ Understanding
-- **Unified Plugin System**: Skill และ Tool เป็นความสามารถในระบบ Plugin เดียวกัน ไม่สร้าง Skill Registry แยก
-- Plugin มี **Skill Only / Tool Only / Skill + Tools**, และทุกแบบมี `skill.md` เป็นจุดค้นพบ/คู่มือ (Tool-only ไม่จำเป็นต้องมี workflow skill)
-- ค้นหาความสามารถแบบ **description-first**: คัด candidate จาก metadata → อ่าน `skill.md` ที่ตรงความต้องการ → โหลด reference/tool schema เท่าที่ต้องใช้ → ตรวจสิทธิ์ก่อน invoke
-- Plugin มีสิทธิ์เปิดใช้และใช้เครื่องมือราย SessionGroup โดยการติดตั้งไม่ใช่การอนุญาตทั้งหมด
-- สามารถใช้ความสามารถข้าม Plugin ได้ โดย Skill-only สามารถอาศัย Tool Plugin ที่เหมาะสม
-- รูปแบบ Portable/Relocatable เป็นเป้าหมาย และต้องแจ้งข้อยกเว้นหากทำไม่ได้
-- ROAS และ Autonomous Research เป็นความสามารถระยะยาว ยังไม่ใช่งาน Implement ในรอบเตรียมงานนี้
+- Local folder: `T:\Space\Projects\ProjectsAI\Nori`; repository `https://github.com/funggier/Nori` (initially private).
+- **Nori itself must be portable and relocatable**; config, data, plugin folders and runtime are relative to its folder where feasible.
+- **Ollama is only an external provider**, not included in the Nori program or its portable ZIP. It connects over configurable `NORI_OLLAMA_URL`. This is the first provider to implement and test.
+- Minimal new Agent Core, model-agnostic through adapters; avoid inheriting an unnecessarily complex framework.
+- SessionGroup-only chat UI similar to ChatGPT Projects; SessionGroup as parent directory, Sessions inside.
+- API-first, Browser-first: no business logic exclusively inside UI; API server remains independent.
+- Local Global Memory (preferences) separate from per-SessionGroup Understanding; external OngoingUnderstanding per Group and automatic continuity planned.
+- One Unified Plugin System for Skill Only / Tool Only / Skill+Tools; find by metadata, inspect `skill.md`, then load chosen tool descriptions, check permissions and invoke (invocation planned).
+- Model Picker in Chat per Session, switch models without losing Session history.
+- Future providers considered: OpenAI API, OpenRouter, OpenCode and ChatGPT browser authentication; web auth needs feasibility/terms review.
 
-## ข้อเสนอที่ยังต้องทดสอบ/ตัดสินใจ
+## Implemented in 0.1.0
 
-- Language/Framework สำหรับ Core, API, Web UI และ Database
-- รูปแบบ Login, LAN/IP/Port และการควบคุมระยะไกล
-- Streaming transport (SSE เป็นข้อเสนอเบื้องต้น), API schema
-- Plugin manifest schema/versioning, format ของ skill.md metadata และ security model รายละเอียด
-- Storage layout, plugin package format, dependency handling, sandboxing
-- License และ Release policy
+- Node.js HTTP Core, HTML/CSS/JS Web UI, Ollama adapter and SSE chat.
+- Group + Session CRUD (create, list, rename via API), persistent history, manual local Understanding revision and summarization, Global Memory.
+- Plugin discovery and documentation reading (no actual invocation).
+- Build script for Windows-x64 portable ZIP including Node.js runtime.
+- Localhost-only default because authentication is not built yet.
 
-## สถานะ
+## Still open
 
-**Design documentation only**: บันทึกการตัดสินใจและสถาปัตยกรรม ยังไม่มีการ implement Core, UI, Plugin Manager, Model Adapter หรือเชื่อม Tool ใดให้ Nori ใช้งานจริง
+- Backend/framework evolution, SessionGroup synchronization with **external** OngoingUnderstanding MCP, autonomous handoff, reliable tool execution.
+- Choice of license, model capabilities, login/LAN policy, backup and migration, GUI visual tests.
+- Providers besides Ollama, Group plugin permissions and advanced agent workflows.
+
+## Evidence policy
+
+A passing integration test proves the tested API path only, **not** agent-level autonomy or successful tool use. The current MVP should not be described as the complete autonomous Agent originally envisioned.

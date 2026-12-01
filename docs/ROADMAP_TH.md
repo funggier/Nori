@@ -1,42 +1,51 @@
-# Nori — Roadmap (Design Draft)
+# Nori Roadmap (2026-12-01)
 
-**ยังไม่มี Runtime/UI/Plugin ที่ Implement แล้ว**; เป็นลำดับงานสำหรับวางแผนและยืนยันขอบเขตในอนาคต
+**Status legend**: [x] implemented / verified in MVP, [ ] not yet implemented; no checkbox represents completion of an entire higher-level architecture.
 
-## M0 — Preparation
-- [x] ตั้งชื่อ Nori
-- [x] สร้างโครง Repository และเก็บวิสัยทัศน์
-- [x] ระบุรูปแบบ Browser-first + API-first, SessionGroup-only, Global/Group Memory
-- [x] ระบุ Unified Plugin System สำหรับ Skill/Tool และ progressive discovery
-- [ ] ตัดสินใจ Toolchain, Storage, Login, License และขอบเขต milestone เชิง implementation
+## M0 — Design / Project Setup
+- [x] Create local repository `T:\Space\Projects\ProjectsAI\Nori` and GitHub `funggier/Nori`.
+- [x] Document SessionGroup-only Browser UI and API-first architecture.
+- [x] Document Unified Plugin model: Skill Only, Tool Only, Both; metadata-first lookup.
+- [x] Choose portable/relocatable Nori as baseline, with Ollama **external** to its package.
+- [ ] Choose license and public release policy.
 
-## M1 — Core API + Browser Chat + SessionGroup
-- [ ] Group/Session Registry และ UI ลักษณะ Projects ของ ChatGPT
-- [ ] ไม่มี Session standalone; สร้างหลาย Group และเพิ่ม Session ภายใน Group ได้
-- [ ] HTTP API และการส่งข้อความตอบแบบ Streaming
-- [ ] ข้อมูลบทสนทนา/งานถูกเก็บใน Core และ UI refresh/reconnect แสดงสถานะจริง
+## M1 — Working Browser + Ollama MVP (0.1.0)
+- [x] HTTP Core API and Browser UI.
+- [x] Multiple SessionGroups with nested Sessions; persistent message history.
+- [x] Ollama API model discovery, real chat streaming and per-Session Model Picker.
+- [x] Global Memory and local Group Understanding store with revision conflict checks.
+- [x] Optional manual local Understanding summarization using Ollama.
+- [x] Unified Plugin Registry discovery and `skill.md` reading.
+- [x] Portable ZIP including Node.js Runtime, separate from Ollama; actual extracted-to-a-different-path relocation test passed.
+- [x] Automated fake-provider API/persistence tests and live Ollama smoke test.
+- [ ] Manual interactive Browser UI acceptance across responsive screen sizes.
+- [ ] Error recovery after crash and context-limit handling beyond basic MVP.
+- [ ] Plugin execution and permissions.
 
-## M2 — Understanding & Continuity
-- [ ] OngoingUnderstanding Adapter แยก key ต่อ Group
-- [ ] Global Memory/Group Understanding และสิทธิ์เข้าถึงที่ไม่ปะปนกัน
-- [ ] Durable Task State, Checkpoint, Context Bootstrap/Resume
-- [ ] Context handoff, conflict handling, recovery และ idempotency tests
+## M2 — Continuity / Understanding
+- [ ] Integrate **external OngoingUnderstanding** for separate group IDs and optimistic revisions.
+- [ ] Durable task ledger and confirmed external actions, checkpoints and automated Context Bootstrap.
+- [ ] Automatically hand off an active task to a new Session when context limits require.
+- [ ] Concurrency and crash recovery with idempotency, and permission/approval policies.
+- [ ] Clear global/group/session memory precedence and scope.
 
-## M3 — Models & Unified Plugin Capabilities
-- [ ] Model Adapter และ capability discovery; เปลี่ยนโมเดลภายในกรอบงานได้
-- [ ] Unified Plugin Registry: Skill Only / Tool Only / Skill+Tools
-- [ ] Progressive discovery: description → skill.md → references / selected tools
-- [ ] Plugin installation, enable/disable, permission scopes ราย Group
-- [ ] Tool adapters เช่น MCP/LConnect พร้อม audit/log/evidence
+## M3 — Unified Plugins / Provider Expansion
+- [ ] Provider adapters for OpenAI API, OpenRouter, OpenCode (model/agent modes).
+- [ ] Verify supported/authorized ChatGPT web sign-in integration (do not assume direct web-account API).
+- [ ] Install/update/enable/disable Plugins and resolve dependencies/capabilities.
+- [ ] Tool invocation through MCP/LConnect with per-Group explicit authorization and audit.
+- [ ] Plugin SKILL.md references, manifest versioning and capability security.
+- [ ] Full provider capability inspection, stream/tool compatibility and rich model settings.
 
-## M4 — Autonomous Research (Future)
-- [ ] Planning/evaluation/evidence management
-- [ ] Human approval ของโครงการใหม่และ resource limits (ROAS)
-- [ ] Sandbox/real-world execution permission gates
+## M4 — Advanced Agent / Governance
+- [ ] Planning and execution controller with reliable verifiable outcomes.
+- [ ] Research Opportunity & Approval System (ROAS) for new projects and resource allocation.
+- [ ] Sandbox/host permissions and logging for actual machine actions.
+- [ ] UX polish, full documentation, backup/export/import and release packaging.
 
-## Quality Gates
-
-- Tests แยกกรณี restart/context full/model switch/plugin conflicts/permission denied
-- คู่มือภาษาไทย, API contract และการจัดการข้อผิดพลาดชัดเจน
-- Portable/relocatable สำหรับส่วนที่ทำได้; รายงานข้อจำกัดของบริการและการติดตั้งระดับ OS
-- หลีกเลี่ยงการดัดแปลง framework สำเร็จรูปเป็น Core; ใช้ libraries ที่จำเป็นได้
-- ทุก Milestone ต้องมีหลักฐานการทำงานจริงก่อนถือว่าเสร็จ
+## Development quality gates
+- Do not confuse saved notes with live execution state.
+- Verify the local project and GitHub before altering them.
+- Do not trim target capabilities to fit present hardware. Expose controls/presets for genuine performance/quality tradeoffs.
+- Preserve relative paths; explicitly disclose any nonportable external dependency.
+- Record milestones, evidence, remaining issues and Git commit in OngoingUnderstanding.

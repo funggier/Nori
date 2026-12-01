@@ -1,0 +1,130 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i.test(id);
+const now = () => new Date().toISOString();
+const clean = (value, max = 400) => String(value ?? '').trim().slice(0, max);
+const readJson = (file, fallback = null) => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback;
+const writeJson = (file, data) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.' + crypto.randomUUID() + '.tmp';
+  try { fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8'); fs.renameSync(tmp, file); }
+  finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
+};
+const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
+
+export function createStore(baseDir) {
+  const data = path.resolve(baseDir);
+  const groupsDir = path.join(data, 'SessionGroups');
+  const globalDir = path.join(data, 'Global');
+  fs.mkdirSync(groupsDir, { recursive: true });
+  fs.mkdirSync(globalDir, { recursive: true });
+  const globalPath = path.join(globalDir, 'memory.json');
+  if (!fs.existsSync(globalPath)) writeJson(globalPath, { revision: 0, preferences: '', notes: '', updatedAt: now() });
+  const groupPath = id => {
+    if (!validId(id)) throw httpError('Invalid group ID');
+    const p = path.join(groupsDir, id);
+    if (!fs.existsSync(path.join(p, 'group.json'))) throw httpError('SessionGroup not found', 404);
+    return p;
+  };
+  const sessionPath = (gid, sid) => {
+    if (!validId(sid)) throw httpError('Invalid session ID');
+    const p = path.join(groupPath(gid), 'Sessions', sid);
+    if (!fs.existsSync(path.join(p, 'session.json'))) throw httpError('Session not found', 404);
+    return p;
+  };
+  const touchGroup = gid => {
+    const f = path.join(groupPath(gid), 'group.json');
+    const g = readJson(f); g.updatedAt = now(); writeJson(f, g);
+  };
+  const api = {
+    baseDir: data,
+    listGroups() {
+      return fs.readdirSync(groupsDir, { withFileTypes: true }).filter(x => x.isDirectory())
+        .map(x => readJson(path.join(groupsDir, x.name, 'group.json'))).filter(Boolean)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    },
+    createGroup(name, goal = '') {
+      name = clean(name, 100); if (!name) throw httpError('Group name is required');
+      const id = crypto.randomUUID(), dir = path.join(groupsDir, id);
+      fs.mkdirSync(path.join(dir, 'Sessions'), { recursive: true });
+      const g = { id, name, goal: clean(goal, 4000), createdAt: now(), updatedAt: now() };
+      writeJson(path.join(dir, 'group.json'), g);
+      writeJson(path.join(dir, 'understanding.json'), { revision: 0, summary: '', decisions: [], facts: [], nextSteps: [], updatedAt: now(), source: 'local' });
+      return g;
+    },
+    getGroup(id) { return readJson(path.join(groupPath(id), 'group.json')); },
+    updateGroup(id, data) {
+      const file = path.join(groupPath(id), 'group.json');
+      const g = readJson(file);
+      if ('name' in data) { g.name = clean(data.name, 100); if (!g.name) throw httpError('Group name is required'); }
+      if ('goal' in data) g.goal = clean(data.goal, 4000);
+      g.updatedAt = now(); writeJson(file, g); return g;
+    },
+    listSessions(gid) {
+      const dir = path.join(groupPath(gid), 'Sessions');
+      return fs.readdirSync(dir, { withFileTypes: true }).filter(x => x.isDirectory())
+        .map(x => readJson(path.join(dir, x.name, 'session.json'))).filter(Boolean)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    },
+    createSession(gid, title = 'New Session', model = '') {
+      const id = crypto.randomUUID(), dir = path.join(groupPath(gid), 'Sessions', id);
+      fs.mkdirSync(dir, { recursive: true });
+      const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider: 'ollama', model: clean(model, 200), thinkMode: 'auto', createdAt: now(), updatedAt: now(), status: 'idle' };
+      writeJson(path.join(dir, 'session.json'), s);
+      fs.writeFileSync(path.join(dir, 'messages.jsonl'), '');
+      writeJson(path.join(dir, 'checkpoint.json'), { status: 'idle', updatedAt: now() });
+      touchGroup(gid); return s;
+    },
+    getSession(gid, sid) { return readJson(path.join(sessionPath(gid, sid), 'session.json')); },
+    updateSession(gid, sid, changes) {
+      const f = path.join(sessionPath(gid, sid), 'session.json');
+      const s = readJson(f);
+      if ('model' in changes) s.model = clean(changes.model, 200);
+      if ('thinkMode' in changes) {
+        if (!['auto', 'on', 'off'].includes(changes.thinkMode)) throw httpError('Invalid thinking mode');
+        s.thinkMode = changes.thinkMode;
+      }
+      if ('title' in changes) s.title = clean(changes.title, 160) || s.title;
+      if ('status' in changes) s.status = clean(changes.status, 32);
+      s.updatedAt = now(); writeJson(f, s); touchGroup(gid); return s;
+    },
+    messages(gid, sid, limit = 200) {
+      const f = path.join(sessionPath(gid, sid), 'messages.jsonl');
+      const lines = fs.readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean);
+      return lines.slice(-Math.min(Math.max(limit, 1), 500)).map(line => JSON.parse(line));
+    },
+    addMessage(gid, sid, role, content, extras = {}) {
+      const dir = sessionPath(gid, sid);
+      const m = { id: crypto.randomUUID(), role, content: String(content), createdAt: now(), ...extras };
+      fs.appendFileSync(path.join(dir, 'messages.jsonl'), JSON.stringify(m) + '\n', 'utf8');
+      touchGroup(gid); return m;
+    },
+    setCheckpoint(gid, sid, value) {
+      const f = path.join(sessionPath(gid, sid), 'checkpoint.json');
+      writeJson(f, { ...value, updatedAt: now() });
+    },
+    getGlobal() { return readJson(globalPath); },
+    updateGlobal(payload) {
+      const previous = readJson(globalPath);
+      if (payload.expectedRevision !== previous.revision) throw httpError('Global memory revision conflict', 409);
+      const data = { revision: previous.revision + 1, preferences: clean(payload.preferences, 20000), notes: clean(payload.notes, 20000), updatedAt: now() };
+      writeJson(globalPath, data); return data;
+    },
+    getUnderstanding(gid) { return readJson(path.join(groupPath(gid), 'understanding.json')); },
+    updateUnderstanding(gid, payload) {
+      const f = path.join(groupPath(gid), 'understanding.json');
+      const old = readJson(f);
+      if (payload.expectedRevision !== old.revision) throw httpError('Understanding revision conflict', 409);
+      const strings = x => Array.isArray(x) ? x.slice(0, 80).map(y => clean(y, 2000)).filter(Boolean) : [];
+      const data = {
+        revision: old.revision + 1, summary: clean(payload.summary, 16000),
+        decisions: strings(payload.decisions), facts: strings(payload.facts),
+        nextSteps: strings(payload.nextSteps), source: clean(payload.source || 'local', 80), updatedAt: now()
+      };
+      writeJson(f, data); touchGroup(gid); return data;
+    }
+  };
+  return api;
+}

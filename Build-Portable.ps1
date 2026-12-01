@@ -1,0 +1,48 @@
+param(
+  [string]$OutputDir = (Join-Path $PSScriptRoot 'dist'),
+  [string]$NodeExe = '',
+  [switch]$NoZip
+)
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+if (-not $NodeExe) {
+  $candidate = Get-Command node.exe -ErrorAction SilentlyContinue
+  if (-not $candidate) { throw 'node.exe not found. Install Node.js 22+ on the build machine or pass -NodeExe.' }
+  $NodeExe = $candidate.Source
+}
+$NodeExe = [System.IO.Path]::GetFullPath($NodeExe)
+if (-not (Test-Path -LiteralPath $NodeExe -PathType Leaf)) { throw "Node binary missing: $NodeExe" }
+& $NodeExe --version | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'Selected Node runtime cannot execute' }
+$buildRoot = [System.IO.Path]::GetFullPath($OutputDir)
+$stage = Join-Path $buildRoot 'Nori-Portable-Windows-x64'
+$zip = Join-Path $buildRoot 'Nori-Portable-Windows-x64.zip'
+if ($stage.StartsWith(($root.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) -eq $false) {
+  throw 'OutputDir must be under the Nori project directory for safe packaging.'
+}
+New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+$items = @('src','web','Plugins','Config','docs','package.json','README.md','Start-Nori.cmd')
+foreach($item in $items) {
+  $source = Join-Path $root $item
+  if (-not (Test-Path -LiteralPath $source)) { throw "Required source not found: $item" }
+  Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
+}
+$runtimeDir = Join-Path $stage 'Runtime'
+New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
+Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $runtimeDir 'node.exe') -Force
+New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Data') | Out-Null
+# Do not copy source Data, credentials, local overrides, or Git history.
+$localCmd = Join-Path $stage 'Config\Local.cmd'
+if (Test-Path -LiteralPath $localCmd) { Remove-Item -LiteralPath $localCmd -Force }
+& (Join-Path $runtimeDir 'node.exe') --check (Join-Path $stage 'src\server.js')
+if ($LASTEXITCODE -ne 0) { throw 'Packaged runtime failed server syntax check' }
+if (-not $NoZip) {
+  if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+  Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Optimal
+  $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
+  Write-Host "Portable ZIP: $zip"
+  Write-Host "SHA256: $hash"
+}
+Write-Host "Portable folder: $stage"

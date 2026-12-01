@@ -1,0 +1,294 @@
+const $ = id => document.getElementById(id);
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], online:false, busy:false, expanded:new Set(), controller:null, refreshTimer:null};
+const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
+async function api(url, method='GET', body) {
+  const response = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : undefined, body: body ? JSON.stringify(body) : undefined});
+  let data = {};
+  try { data = await response.json(); } catch { throw new Error('Invalid server response (' + response.status + ')'); }
+  if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
+  return data;
+}
+function toast(message) {
+  ui.toast.textContent = message;
+  ui.toast.style.display = 'block';
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => {ui.toast.style.display = 'none';}, 4300);
+}
+function btn(label, className, action, title) {
+  const el = document.createElement('button'); el.type = 'button'; el.textContent = label; el.className = className; if(title) el.title = title;
+  el.addEventListener('click',action); return el;
+}
+function input(label, value='', long=false) {
+  const wrapper = document.createElement('label'); wrapper.textContent = label;
+  const el = document.createElement(long ? 'textarea' : 'input');
+  if (!long) el.type='text'; el.value=value;
+  wrapper.append(el); return {wrapper,el};
+}
+function openModal(title, setup, saveAction=null, saveLabel='บันทึก') {
+  const d = $('dialog'), content = $('dialogContent');
+  content.replaceChildren();
+  $('dialogTitle').textContent = title; $('dialogSave').textContent = saveLabel;
+  $('dialogSave').classList.toggle('hidden',!saveAction);
+  setup(content);
+  $('dialogForm').onsubmit = async event => {
+    event.preventDefault(); if(!saveAction) {d.close();return;}
+    try { $('dialogSave').disabled=true; await saveAction(); d.close(); }
+    catch(e) {toast(e.message);} finally {$('dialogSave').disabled=false;}
+  };
+  if (!d.open) d.showModal();
+}
+$('dialogClose').onclick = () => $('dialog').close();
+$('dialogCancel').onclick = () => $('dialog').close();
+$('openSidebar').onclick = () => $('sidebar').classList.add('visible');
+$('closeSidebar').onclick = () => $('sidebar').classList.remove('visible');
+function closeSidebar() { $('sidebar').classList.remove('visible'); }
+function escapeTime(value) { return value ? new Date(value).toLocaleString('th-TH', {dateStyle:'short', timeStyle:'short'}) : ''; }
+function enableControls() {
+  const active = !!state.groupId && !!state.sessionId;
+  ui.input.disabled = !active;
+  ui.select.disabled = !active || !state.online || state.busy || !state.models.length;
+  $('thinkMode').disabled = !active || state.busy;
+  ui.send.disabled = !active || !state.online || state.busy || !ui.select.value || !ui.input.value.trim();
+  $('stopBtn').classList.toggle('hidden', !state.busy);
+  $('renameSession').disabled = !active || state.busy;
+  $('groupDetails').disabled = !state.groupId || state.busy;
+}
+function createMessage(role, content='', model='', status='') {
+  const root = document.createElement('div'); root.className='message '+role+(status==='interrupted'?' interrupted':'');
+  const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=content;
+  const meta=document.createElement('div');meta.className='msgMeta'; meta.textContent=(role==='assistant'?('Nori'+(model?' · '+model:'')):'You')+(status==='interrupted'?' · Interrupted':'');
+  root.append(bubble,meta);ui.messages.append(root);return bubble;
+}
+function scrollBottom() {$('chatArea').scrollTop=$('chatArea').scrollHeight;}
+async function refreshGroups({selectFirst=true}={}) {
+  const results = await api('/api/groups');
+  state.groups = results.groups;
+  const previous = state.groupId;
+  if (selectFirst && !previous && state.groups.length) state.groupId=state.groups[0].id;
+  if (state.groupId && !state.groups.some(g=>g.id===state.groupId)) {state.groupId=state.groups[0]?.id||null;state.sessionId=null;}
+  if(state.groupId) state.expanded.add(state.groupId);
+  const rows = await Promise.all(state.groups.map(g=>api('/api/groups/'+g.id+'/sessions').then(v=>[g.id,v.sessions])));
+  state.sessionLists=new Map(rows);
+  if (state.groupId && !state.sessionId) state.sessionId=(state.sessionLists.get(state.groupId)||[])[0]?.id||null;
+  renderSidebar();
+  updateHeader();
+  enableControls();
+}
+function renderSidebar() {
+  ui.groups.replaceChildren();
+  for(const group of state.groups) {
+    const section=document.createElement('div');section.className='groupSection';
+    const row=document.createElement('div');row.className='groupRow';
+    const isExpanded=state.expanded.has(group.id);
+    row.append(btn(isExpanded?'⌄':'›','icon',()=>{ if(state.expanded.has(group.id))state.expanded.delete(group.id);else state.expanded.add(group.id);renderSidebar();},'พับ/ขยายกลุ่ม'));
+    const title=btn('▣  '+group.name,'groupTitle',()=>openGroup(group.id),'เปิด SessionGroup'); title.style.color=state.groupId===group.id?'#f5f7f7':'';
+    row.append(title,btn('＋','icon',()=>newSession(group.id),'เพิ่ม Session'));section.append(row);
+    if(isExpanded) {
+      const sessions=document.createElement('div');sessions.className='groupSessions';
+      for(const session of state.sessionLists.get(group.id)||[]) {
+        const item=btn('◌  '+session.title,'sessionItem'+(state.sessionId===session.id&&state.groupId===group.id?' active':''),()=>selectSession(group.id,session.id));
+        item.title=session.title; sessions.append(item);
+      }
+      sessions.append(btn('＋  New Session','sessionItem newSession',()=>newSession(group.id)));
+      section.append(sessions);
+    }
+    ui.groups.append(section);
+  }
+  if (!state.groups.length) {
+    const p=document.createElement('p');p.style.cssText='color:#9ba5ae;font-size:12px;padding:10px 13px;line-height:1.7';
+    p.textContent='ยังไม่มี SessionGroup — กด + ด้านบนเพื่อเริ่ม';ui.groups.append(p);
+  }
+}
+function updateHeader() {
+  const group=state.groups.find(g=>g.id===state.groupId);
+  const session=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId);
+  $('crumbGroup').textContent=group?.name||'Nori';
+  $('crumbSession').textContent=session?.title||'Workspace';
+}
+async function openGroup(gid) {
+  if(state.busy){toast('กรุณาหยุดหรือรอข้อความปัจจุบันก่อนเปลี่ยน Session');return;}
+  state.groupId=gid;state.expanded.add(gid);
+  state.sessionId=(state.sessionLists.get(gid)||[])[0]?.id||null;
+  renderSidebar();updateHeader();await showSession();closeSidebar();
+}
+async function selectSession(gid,sid) {
+  if(state.busy){toast('กรุณาหยุดหรือรอข้อความปัจจุบันก่อนเปลี่ยน Session');return;}
+  state.groupId=gid;state.sessionId=sid;state.expanded.add(gid);
+  renderSidebar();updateHeader();await showSession();closeSidebar();
+}
+async function showSession() {
+  ui.messages.replaceChildren();
+  ui.empty.style.display='flex';
+  if (!state.sessionId||!state.groupId) {enableControls();return;}
+  try {
+    const g=state.groupId,s=state.sessionId;
+    const [details,history]=await Promise.all([api('/api/groups/'+g+'/sessions/'+s),api('/api/groups/'+g+'/sessions/'+s+'/messages')]);
+    if(g!==state.groupId||s!==state.sessionId)return;
+    $('thinkMode').value=details.session.thinkMode || 'auto';
+    const selected=details.session.model;
+    const found=state.models.some(m=>m.id===selected);
+    if(found)ui.select.value=selected;
+    else if(!selected &&state.models.length)ui.select.value=state.models[0].id;
+    else if(selected) {const option=document.createElement('option');option.value=selected;option.textContent=selected+' (unavailable)';option.disabled=true;ui.select.append(option);ui.select.value=selected;}
+    for(const m of history.messages) createMessage(m.role,m.content,m.model,m.status);
+    ui.empty.style.display=history.messages.length?'none':'flex';
+    if(history.messages.length)scrollBottom();
+    if(details.session.status==='running') toast('Session นี้กำลังทำงานบน Core — รีเฟรชประวัติเมื่อเสร็จ');
+    enableControls();
+  }catch(e){toast(e.message);}
+}
+async function newSession(groupId) {
+  if(state.busy){toast('กรุณารอข้อความปัจจุบันก่อนสร้าง Session');return;}
+  try {
+    const r=await api('/api/groups/'+groupId+'/sessions','POST',{title:'New Session',model:state.online?state.models[0]?.id||'':''});
+    state.groupId=groupId;state.sessionId=r.session.id;state.expanded.add(groupId);
+    await refreshGroups({selectFirst:false});await showSession();closeSidebar();
+  }catch(e){toast(e.message);}
+}
+$('addGroup').onclick=()=>openModal('New SessionGroup',c=>{
+  const name=input('ชื่อกลุ่ม');name.el.id='groupName';name.el.maxLength=100;
+  const goal=input('เป้าหมายของกลุ่ม (ไม่บังคับ)','',true);goal.el.id='groupGoal'; c.append(name.wrapper,goal.wrapper);name.el.focus();
+},async()=>{
+  const group=(await api('/api/groups','POST',{name:$('groupName').value,goal:$('groupGoal').value})).group;
+  state.groupId=group.id;state.sessionId=null;state.expanded.add(group.id);
+  await refreshGroups({selectFirst:false});await newSession(group.id);
+});
+$('renameSession').onclick=()=> {
+  if(!state.sessionId)return;
+  const session=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId);
+  openModal('Rename Session',c=>{
+    const title=input('ชื่อ Session',session?.title||'');title.el.id='renameValue';c.append(title.wrapper);title.el.focus();title.el.select();
+  },async()=>{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{title:$('renameValue').value});await refreshGroups({selectFirst:false});});
+};
+$('groupDetails').onclick=async()=>{
+  if(!state.groupId)return;
+  try {
+    const gid=state.groupId;
+    const [g,u]=await Promise.all([api('/api/groups/'+gid),api('/api/groups/'+gid+'/understanding')]);
+    openModal('SessionGroup Understanding',c=>{
+      const heading=document.createElement('div');heading.className='hint';heading.textContent='ความเข้าใจของกลุ่มนี้เก็บแยกจาก Session อื่นและ Global Memory · Local v'+u.understanding.revision;
+      const name=input('ชื่อกลุ่ม',g.group.name);name.el.id='editGroupName';
+      const goal=input('เป้าหมาย',g.group.goal,true);goal.el.id='editGroupGoal';
+      const summary=input('Understanding Summary (Local)',u.understanding.summary,true);summary.el.id='editSummary';
+      const note=document.createElement('div');note.className='hint';note.textContent='Auto-update: ใช้โมเดล Ollama สรุปประวัติ Session ปัจจุบันลง Understanding โดยยังไม่เชื่อม OngoingUnderstanding ภายนอก';
+      const auto=btn('สรุปจาก Session ปัจจุบันด้วย Ollama','secondary',async()=>{
+        if(!state.sessionId||!ui.select.value){toast('เลือก Session และโมเดลก่อน');return;}
+        auto.disabled=true;auto.textContent='กำลังสรุป...';
+        try {const result=await api('/api/groups/'+gid+'/understanding/refresh','POST',{sessionId:state.sessionId,model:ui.select.value});summary.el.value=result.understanding.summary;toast('บันทึก Understanding ด้วย Ollama แล้ว · โปรดเปิดหน้าต่างใหม่เพื่ออ่านข้อมูลล่าสุด');$('dialog').close();}
+        catch(e){toast(e.message);}finally{auto.disabled=false;auto.textContent='สรุปจาก Session ปัจจุบันด้วย Ollama';}
+      });
+      c.append(heading,name.wrapper,goal.wrapper,summary.wrapper,note,auto);
+    },async()=>{await api('/api/groups/'+gid,'PATCH',{name:$('editGroupName').value,goal:$('editGroupGoal').value});
+      await api('/api/groups/'+gid+'/understanding','PUT',{expectedRevision:u.understanding.revision,summary:$('editSummary').value,decisions:u.understanding.decisions,facts:u.understanding.facts,nextSteps:u.understanding.nextSteps,source:'manual'});
+      await refreshGroups({selectFirst:false});
+    });
+  }catch(e){toast(e.message);}
+};
+$('globalMemory').onclick=async()=>{
+  try{
+    const r=await api('/api/memory/global');const m=r.memory;
+    openModal('Global Memory',c=>{
+      const hint=document.createElement('div');hint.className='hint';hint.textContent='ข้อมูลความชอบและสไตล์ผู้ใช้ที่ทุก SessionGroup สามารถอ้างอิงได้ เก็บในเครื่องนี้เท่านั้น (revision '+m.revision+')';
+      const prefs=input('ความชอบ / สไตล์',m.preferences,true);prefs.el.id='globalPrefs';
+      const notes=input('Global Notes',m.notes,true);notes.el.id='globalNotes';c.append(hint,prefs.wrapper,notes.wrapper);
+    },async()=>await api('/api/memory/global','PUT',{expectedRevision:m.revision,preferences:$('globalPrefs').value,notes:$('globalNotes').value}));
+  }catch(e){toast(e.message);}
+};
+$('pluginsBtn').onclick=async()=>{
+  try {const r=await api('/api/plugins');
+    openModal('Plugins',c=>{
+      const note=document.createElement('div');note.className='hint';note.textContent='Unified Plugin Registry · Skill/Tool ใช้ระบบค้นหาเดียวกัน · รุ่นนี้อ่าน skill.md ได้ แต่ยังไม่สามารถเรียก Tool Plugin';
+      c.append(note);
+      if (!r.plugins.length){const p=document.createElement('div');p.className='hint';p.textContent='ยังไม่มี Plugin ติดตั้งในโฟลเดอร์ Plugins/';c.append(p);}
+      for(const p of r.plugins){
+        const el=document.createElement('div');el.className='pluginItem';
+        const t=document.createElement('strong');t.textContent=p.name+' · '+p.version;
+        const d=document.createElement('div');d.textContent=p.description;
+        const meta=document.createElement('small');meta.textContent=(p.capabilities.skill?'Skill ':'')+(p.capabilities.tools?'Tools':'');
+        const open=btn('Read skill.md','',async()=>{try{
+          const v=await api('/api/plugins/'+encodeURIComponent(p.id)+'/skill');
+          openModal(v.plugin.name+' · skill.md',body=>{const pre=document.createElement('pre');pre.textContent=v.plugin.content;body.append(pre);},null);
+        }catch(e){toast(e.message);}});
+        el.append(t,d,meta,open);c.append(el);
+      }
+    },null);
+  }catch(e){toast(e.message);}
+};
+async function refreshModels(){
+  $('connectionText').textContent='กำลังตรวจ Ollama...';
+  ui.select.disabled=true;
+  try {
+    const r=await api('/api/models');
+    state.models=r.models||[];state.online=!!r.online;
+    ui.select.replaceChildren();
+    if(state.models.length)for(const m of state.models){const o=document.createElement('option');o.value=m.id;o.textContent=m.name;ui.select.append(o);}
+    else {const o=document.createElement('option');o.textContent=state.online?'ไม่มีโมเดล · ติดตั้งผ่าน Ollama ก่อน':'Ollama Offline';o.value='';ui.select.append(o);}
+    $('connectionDot').className='dot '+(state.online?'online':'offline');
+    $('connectionText').textContent=state.online?'Ollama connected · '+state.models.length+' models':'Ollama offline · '+(r.error||'ตรวจสอบ Ollama server');
+    if(state.sessionId){
+      const detail=await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId);
+      if(state.models.some(m=>m.id===detail.session.model))ui.select.value=detail.session.model;
+    }
+  }catch(e){state.online=false;state.models=[];ui.select.replaceChildren();$('connectionDot').className='dot offline';$('connectionText').textContent=e.message;}
+  enableControls();
+}
+$('refreshModels').onclick=()=>refreshModels();
+ui.select.onchange=async()=>{
+  if (!state.sessionId||!ui.select.value)return;
+  try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{model:ui.select.value});}
+  catch(e){toast(e.message);}
+};
+$('thinkMode').onchange=async()=>{
+  if(!state.groupId||!state.sessionId)return;
+  try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{thinkMode:$('thinkMode').value});}
+  catch(e){toast(e.message);}
+};
+ui.input.oninput=enableControls;
+ui.input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendMessage();}};
+$('stopBtn').onclick=async()=>{
+  if(!state.groupId||!state.sessionId)return;
+  try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId+'/chat/stop','POST',{});toast('ส่งคำสั่งหยุดไปที่ Core แล้ว');}
+  catch(e){toast(e.message);}
+};
+ui.send.onclick=sendMessage;
+async function sendMessage(){
+  if(state.busy||!state.groupId||!state.sessionId||!state.online)return;
+  const content=ui.input.value.trim(),model=ui.select.value,thinkMode=$('thinkMode').value;
+  if(!content||!model)return;
+  const gid=state.groupId,sid=state.sessionId;
+  state.busy=true;enableControls();
+  ui.empty.style.display='none';createMessage('user',content);const bubble=createMessage('assistant','',''+model);
+  ui.input.value=''; enableControls();scrollBottom();
+  try {
+    const response=await fetch('/api/groups/'+gid+'/sessions/'+sid+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content,model,thinkMode})});
+    if(!response.ok){const error=await response.json();throw new Error(error.error||'Chat failed');}
+    if(!response.body)throw new Error('Streaming is unavailable');
+    const reader=response.body.getReader(),decoder=new TextDecoder();
+    let buffer='',finished=false,completed=false,lastError='';
+    const handle=(block)=>{
+      let type='',data='';
+      for(const line of block.split(/\r?\n/)){
+        if(line.startsWith('event:'))type=line.slice(6).trim();
+        if(line.startsWith('data:'))data+=line.slice(5).trim();
+      }
+      if(!type)return;
+      let item={};try{item=JSON.parse(data);}catch{return;}
+      if(type==='token'){bubble.textContent+=item.text||'';scrollBottom();}
+      if(type==='error'){lastError=item.error||'Unknown Ollama error';}
+      if(type==='done'){completed=true;finished=true;}
+    };
+    while(true){
+      const result=await reader.read();
+      if(result.done)break;
+      buffer+=decoder.decode(result.value,{stream:true});
+      let idx;while((idx=buffer.indexOf('\n\n'))>=0){handle(buffer.slice(0,idx));buffer=buffer.slice(idx+2);}
+    }
+    buffer+=decoder.decode();if(buffer.trim())handle(buffer);
+    if(!finished)throw new Error(lastError||'Stream closed before completion');
+  }catch(e){toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';}
+  finally{
+    state.busy=false;enableControls();try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
+    ui.input.focus();
+  }
+}
+(async()=>{try{await refreshGroups();await refreshModels();await showSession();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();

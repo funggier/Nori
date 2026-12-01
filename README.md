@@ -1,40 +1,70 @@
-# Nori
+# Nori 🍙
 
-**Nori** คือโครงการสร้าง AI Agent แบบ **Model-Agnostic** ที่ควบคุม Agent Core ได้เอง โดยไม่ดัดแปลง Agent Framework ขนาดใหญ่เป็นฐาน ชื่อโปรแกรมตั้งใจให้เรียบง่ายและไม่ผูกกับหน้าที่เฉพาะ
+**Nori** is a local-first, **portable/relocatable** AI Agent workspace built around **SessionGroups**, an independent Core API and an interchangeable model-provider design.
 
-> **สถานะปัจจุบัน: ออกแบบสถาปัตยกรรมและเตรียม Repository — ยังไม่มี Nori Agent Runtime หรือ Web UI ที่ใช้งานได้**
+**Implementation status (2026-12-01): Nori MVP 0.1.0 is implemented and tested with Ollama.** This is not a complete autonomous agent; features marked *planned* below are not yet available.
 
-## ทิศทางหลัก
+## Start (Windows)
 
-- **SessionGroup-first:** ทุก Session อยู่ใน SessionGroup และงานสามารถส่งต่อข้าม Session/Context ได้
-- **API-first, Browser-first:** Core จัดการงานและสถานะผ่าน API; Web UI แบบ ChatGPT เป็น Client ตัวแรก แต่ไม่มีแชทที่อยู่นอก SessionGroup
-- **Model-agnostic:** โมเดลเป็น Adapter ที่สับเปลี่ยนได้; สถานะถาวรเป็นของระบบ ไม่ใช่ Context โมเดล
-- **OngoingUnderstanding per Group:** ความเข้าใจระยะยาวของแต่ละกลุ่มไม่ปะปนกัน; มี Global Memory ที่แยกสำหรับความชอบของผู้ใช้
-- **Unified Plugin System:** Skill และ Tool เป็นความสามารถใน Plugin เดียวกัน — Skill Only, Tool Only หรือ Skill + Tools
-- **Progressive discovery:** ค้นคำอธิบายก่อน อ่าน `skill.md` ของ Plugin ที่เกี่ยวข้อง แล้วจึงโหลด workflow/reference/tool ที่จำเป็นจริง
-- **Modular / Portable / Relocatable:** เริ่มจาก Core ที่จำเป็น แยกโมดูลและข้อมูลอย่างเหมาะสม โดยแจ้งข้อจำกัดของเครื่องมือหรือบริการภายนอกเมื่อย้ายเครื่อง
-- **Human-governed autonomy:** งานใหม่หรือการใช้ทรัพยากรนอกขอบเขตเดิมต้องขออนุญาต
+**Development folder:** `T:\Space\Projects\ProjectsAI\Nori`
 
-## การใช้งานที่วางแผนไว้
+**First AI provider:** Ollama is a **separate external service** that Nori connects to over HTTP. Ollama is **not bundled** in Nori or required to reside in its folder.
 
-ผู้ใช้เปิด Browser เลือก **SessionGroup** จากแถบด้านข้าง แล้วเลือกหรือเพิ่ม **Session** ภายในกลุ่มนั้น แต่ละกลุ่มมีเป้าหมาย Understanding, Task/Checkpoint และสิทธิ์ใช้ Plugin ของตัวเอง เมื่อต้องเริ่ม Session ใหม่ จะเรียกคืนข้อมูลจำเป็นจาก Group/Global Memory และ Task State เพื่อดำเนินงานต่อ โดยไม่ต้องโหลดประวัติทั้งหมด
+1. Start Ollama separately on your PC (`ollama serve` if not already running) and confirm it has a chat model (`ollama list`).
+2. Double-click `Start-Nori.cmd`.
+3. Open **http://127.0.0.1:8787/**.
+4. Create a **SessionGroup** from the left navigation, create or select a **Session** inside that group, select an installed Ollama model at the bottom of chat and send a message.
+5. Optionally choose `Think: Auto / On / Off` in the chat composer; this option persists per Session.
 
-**OngoingUnderstanding ไม่ใช่ Execution State:** ความเข้าใจที่สังเคราะห์แล้วต้องทำงานร่วมกับ Durable Task Ledger / Checkpoint เพื่อป้องกันงานซ้ำและตรวจสถานะจริงก่อนทำต่อ
+The starter automatically prioritizes a bundled `Runtime/node.exe`; it falls back to installed Node.js (22+) for source/development use. The standalone ZIP includes its own Node executable: end users **do not install Node separately**.
 
-## เอกสาร
+## Create a portable ZIP
 
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Build-Portable.ps1
+```
+
+Output: `dist/Nori-Portable-Windows-x64.zip` and corresponding unpacked folder. Extract anywhere and run `Start-Nori.cmd`. Local settings and state live under Nori by default; the ZIP deliberately **does not contain** any existing `Data/`, credentials or local overrides.
+
+Configuration example: `Config/Local.example.cmd`; copy to `Config/Local.cmd` to customize `NORI_PORT`, `NORI_OLLAMA_URL`, etc. Absolute paths for **external** Ollama installations do not appear in Nori settings. External services still must be installed/run separately on a reachable endpoint.
+
+## Available now
+
+- Browser chat UI with ChatGPT-Projects-style **SessionGroup-only** navigation. No standalone chat outside a group.
+- Independent **HTTP Core API** and streaming Ollama chat replies (SSE).
+- Multiple SessionGroups and child Sessions; chat history, group metadata and checkpoint metadata persisted to local `Data/` folders.
+- Chat model picker populated from **real installed Ollama models**, per-Session model selection and per-response model metadata.
+- Thinking mode control (Auto/On/Off) per Session. It is a provider option, not a guarantee that a given model supports thinking.
+- Local Global Memory (user preferences) and **local** Group Understanding, with optimistic revision checks; manual Ollama-powered summary of Session messages.
+- One Unified Plugin Registry for Skill Only, Tool Only and Skill+Tools. Finds metadata and reads `skill.md` on demand. **Tool execution remains unimplemented.**
+- Localhost-only HTTP server. Nori can run without the browser open; state lives in Core.
+
+## Planned / not yet implemented
+
+- External **OngoingUnderstanding MCP integration per group**, autonomous Context/Session handoff, durable task scheduling/agent-loop and verified side-effect ledger.
+- OpenAI API, OpenRouter, OpenCode and ChatGPT browser-login adapters (browser-login feasibility and terms require review).
+- Plugin execution, access policy per group, installation/management, Skills invoking tools, multi-user and authenticated LAN support.
+- Full model capability detection, richer output controls, conversation summarization across very long contexts, automated memory updates.
+- Product release / signed installer. **The standalone portable ZIP is a build artifact, not a public GitHub Release.**
+
+**Security:** This MVP has no authentication. The server intentionally rejects non-loopback listen addresses; do not expose it using a tunnel, reverse proxy or firewall port forwarding.
+
+## Project docs
+
+- [คู่มือเริ่มต้นและ API](docs/USAGE_TH.md)
 - [วิสัยทัศน์และหลักการ](docs/VISION_TH.md)
 - [SessionGroup Architecture](docs/SESSION_GROUP_ARCHITECTURE_TH.md)
-- [Unified Plugin System / Skill & Tool](docs/PLUGIN_SYSTEM_ARCHITECTURE_TH.md)
-- [Browser UI & API-first Architecture](docs/WEB_UI_API_ARCHITECTURE_TH.md)
+- [Unified Plugin Architecture](docs/PLUGIN_SYSTEM_ARCHITECTURE_TH.md)
+- [Browser UI & API](docs/WEB_UI_API_ARCHITECTURE_TH.md)
 - [Roadmap](docs/ROADMAP_TH.md)
 - [Decision Log](docs/DECISIONS_TH.md)
 
-## Milestone เริ่มต้น
+## Tests
 
-1. สร้าง Core API พร้อม Web Chat, SessionGroup/Session และข้อมูลถาวร
-2. เชื่อม OngoingUnderstanding ต่อกลุ่มและ Global Memory; ทำ Checkpoint/Resume ข้าม Session
-3. เพิ่ม Model Adapter และ Unified Plugin Registry สำหรับ Skill/Tools
-4. ทดสอบการสลับโมเดล เครื่องมือ และการกู้คืนสถานะจริงภายใต้สิทธิ์ที่กำหนด
+```powershell
+npm test
+node tests/live-ollama-smoke.js qwen3.5:0.8b
+powershell -NoProfile -ExecutionPolicy Bypass -File .\\tests\\portable-relocation-smoke.ps1
+```
 
-ยังไม่เริ่มพัฒนา Runtime/GUI/Plugins จริง ยังไม่ได้เลือกภาษาโปรแกรม, Framework, Database หรือ License ไม่มีคำสั่งติดตั้งหรือ Release
+The first command uses a fake Ollama backend and does not require Ollama running. The second sends a short request to **real Ollama** and requires the specified model to be installed; test data is isolated in a temporary directory and removed afterward.

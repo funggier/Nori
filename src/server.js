@@ -1,0 +1,191 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createStore } from './core/storage.js';
+import { createOllama } from './core/ollama.js';
+import { createPluginRegistry } from './core/plugins.js';
+
+const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const requestError = (msg, status = 400) => Object.assign(new Error(msg), { status });
+const json = (res, code, value) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
+const evt = (res, event, payload) => { if (!res.writableEnded && !res.destroyed) res.write('event: ' + event + '\ndata: ' + JSON.stringify(payload) + '\n\n'); };
+async function payload(req, maxBytes = 250000) {
+  let str = '';
+  for await (const chunk of req) {
+    str += chunk.toString('utf8');
+    if (Buffer.byteLength(str, 'utf8') > maxBytes) throw requestError('Request body too large', 413);
+  }
+  try { return str ? JSON.parse(str) : {}; } catch { throw requestError('Invalid JSON body'); }
+}
+function sysPrompt(store, groupId) {
+  const group = store.getGroup(groupId), global = store.getGlobal(), understanding = store.getUnderstanding(groupId);
+  return [
+    'You are Nori, a helpful AI agent. Answer in the language the user uses, generally Thai.',
+    'Distinguish completed work from plans. Never claim tools, repositories, files or external services were changed unless verified.',
+    'No tools are connected for invocation in this MVP. Do not pretend to run tool calls.',
+    group.goal ? 'SessionGroup goal: ' + group.goal : '',
+    global.preferences ? 'User preferences: ' + global.preferences : '',
+    global.notes ? 'Global user notes: ' + global.notes : '',
+    understanding.summary ? 'SessionGroup understanding: ' + understanding.summary : '',
+    understanding.facts.length ? 'Known group facts: ' + understanding.facts.join('; ') : '',
+    understanding.decisions.length ? 'Group decisions: ' + understanding.decisions.join('; ') : '',
+    understanding.nextSteps.length ? 'Group next steps: ' + understanding.nextSteps.join('; ') : ''
+  ].filter(Boolean).join('\n\n');
+}
+export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend } = {}) {
+  const store = createStore(dataDir);
+  const ollama = modelBackend || createOllama(ollamaUrl);
+  const plugins = createPluginRegistry(pluginDir);
+  const active = new Map();
+
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      const route = url.pathname;
+      if (route.startsWith('/api/')) {
+        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.1.0', api: true, ollama: ollama.base || 'backend-adapter' });
+        if (req.method === 'GET' && route === '/api/models') {
+          try { return json(res, 200, { provider: 'ollama', online: true, models: await ollama.models() }); }
+          catch (e) { return json(res, 200, { provider: 'ollama', online: false, models: [], error: e.message }); }
+        }
+        if (req.method === 'GET' && route === '/api/providers') return json(res, 200, { providers: [
+          { id: 'ollama', label: 'Ollama', available: true },
+          ...['openai', 'openrouter', 'chatgpt', 'opencode'].map(id => ({ id, label: id, available: false, reason: 'Adapter not implemented' }))
+        ] });
+        if (req.method === 'GET' && route === '/api/groups') return json(res, 200, { groups: store.listGroups() });
+        if (req.method === 'POST' && route === '/api/groups') {
+          const b = await payload(req); return json(res, 201, { group: store.createGroup(b.name, b.goal) });
+        }
+        if (req.method === 'GET' && route === '/api/memory/global') return json(res, 200, { memory: store.getGlobal() });
+        if (req.method === 'PUT' && route === '/api/memory/global') return json(res, 200, { memory: store.updateGlobal(await payload(req)) });
+        if (req.method === 'GET' && route === '/api/plugins') return json(res, 200, { plugins: plugins.discover(url.searchParams.get('q') || '') });
+        let match = route.match(/^\/api\/plugins\/([a-zA-Z0-9_-]+)\/skill$/);
+        if (req.method === 'GET' && match) {
+          const result = plugins.readSkill(match[1]); if (!result) throw requestError('Plugin not found', 404);
+          return json(res, 200, { plugin: result });
+        }
+
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)$/i);
+        if (match && req.method === 'GET') return json(res, 200, { group: store.getGroup(match[1]) });
+        if (match && req.method === 'PATCH') return json(res, 200, { group: store.updateGroup(match[1], await payload(req)) });
+
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions$/i);
+        if (match && req.method === 'GET') return json(res, 200, { sessions: store.listSessions(match[1]) });
+        if (match && req.method === 'POST') {
+          const b = await payload(req); return json(res, 201, { session: store.createSession(match[1], b.title, b.model) });
+        }
+
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/understanding$/i);
+        if (match && req.method === 'GET') return json(res, 200, { understanding: store.getUnderstanding(match[1]) });
+        if (match && req.method === 'PUT') return json(res, 200, { understanding: store.updateUnderstanding(match[1], await payload(req)) });
+
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/understanding\/refresh$/i);
+        if (match && req.method === 'POST') {
+          const gid = match[1], b = await payload(req);
+          const session = store.listSessions(gid).find(s => s.id === b.sessionId);
+          if (!session) throw requestError('Session not found in group', 404);
+          if (active.has(gid + ':' + session.id)) throw requestError('Session is currently generating', 409);
+          const u = store.getUnderstanding(gid);
+          const source = store.messages(gid, session.id, 30).filter(m => (m.role === 'user' || m.role === 'assistant') && m.status !== 'error');
+          if (!source.length) throw requestError('No messages to summarize');
+          const prompt = 'Update the ongoing understanding for this SessionGroup using these messages. Preserve enduring decisions and facts, do not invent outcomes. Return ONLY valid JSON with fields summary (string), decisions (array of strings), facts (array of strings), nextSteps (array of strings).';
+          const content = await ollama.chat({ model: session.model || b.model, messages: [
+            { role: 'system', content: prompt }, { role: 'user', content: JSON.stringify({ existing: u, newMessages: source }) }
+          ], stream: false, think: false, numPredict: 2048 });
+          let parsed;
+          try { parsed = JSON.parse(content.replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '').trim()); }
+          catch { throw requestError('Model did not return valid understanding JSON', 502); }
+          if (typeof parsed.summary !== 'string' || !Array.isArray(parsed.decisions) || !Array.isArray(parsed.facts) || !Array.isArray(parsed.nextSteps))
+            throw requestError('Model returned invalid understanding fields', 502);
+          return json(res, 200, { understanding: store.updateUnderstanding(gid, { ...parsed, expectedRevision: u.revision, source: 'ollama' }) });
+        }
+
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)$/i);
+        if (match && req.method === 'GET') return json(res, 200, { session: store.getSession(match[1], match[2]) });
+        if (match && req.method === 'PATCH') return json(res, 200, { session: store.updateSession(match[1], match[2], await payload(req)) });
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/messages$/i);
+        if (match && req.method === 'GET') return json(res, 200, { messages: store.messages(match[1], match[2]) });
+
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/chat\/stop$/i);
+        if (match && req.method === 'POST') {
+          store.getSession(match[1], match[2]);
+          const running = active.get(match[1] + ':' + match[2]);
+          if (!running) return json(res, 200, { stopped: false, reason: 'No running response' });
+          running.abort();
+          return json(res, 200, { stopped: true });
+        }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/chat$/i);
+        if (match && req.method === 'POST') {
+          const [ , gid, sid ] = match, key = gid + ':' + sid;
+          if ([...active.keys()].some(k => k.startsWith(gid + ':'))) throw requestError('Another Session in this group is already generating', 409);
+          const body = await payload(req);
+          const content = String(body.content ?? '').trim();
+          if (!content || content.length > 20000) throw requestError('Message length must be between 1 and 20000');
+          const s = store.getSession(gid, sid);
+          const selectedModel = String(body.model || s.model || '').trim();
+          if (!selectedModel || selectedModel.length > 200) throw requestError('Select an Ollama model first');
+          const thinkMode = body.thinkMode ?? s.thinkMode ?? 'auto';
+          if (!['auto', 'on', 'off'].includes(thinkMode)) throw requestError('Invalid thinking mode');
+          const maxTokens = body.maxTokens === undefined ? undefined : Number(body.maxTokens);
+          if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)) throw requestError('Invalid maxTokens');
+          const abort = new AbortController();
+          active.set(key, abort); // Core continues even if the browser connection closes.
+          let entire = '';
+          try {
+            store.updateSession(gid, sid, { model: selectedModel, thinkMode, status: 'running' });
+            store.addMessage(gid, sid, 'user', content);
+            const history = store.messages(gid, sid, 40).filter(m => ['user', 'assistant'].includes(m.role) && m.status !== 'error')
+              .map(m => ({ role: m.role, content: m.content }));
+            res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+            evt(res, 'start', { model: selectedModel, provider: 'ollama' });
+            const text = await ollama.chat({
+              model: selectedModel, messages: [{ role: 'system', content: sysPrompt(store, gid) }, ...history],
+              signal: abort.signal, think: thinkMode === 'auto' ? undefined : thinkMode === 'on', numPredict: maxTokens,
+              onToken: delta => { entire += delta; evt(res, 'token', { text: delta }); }
+            });
+            const assistant = store.addMessage(gid, sid, 'assistant', text, { provider: 'ollama', model: selectedModel, status: 'complete' });
+            store.updateSession(gid, sid, { status: 'idle' });
+            store.setCheckpoint(gid, sid, { status: 'complete', messageId: assistant.id, model: selectedModel });
+            evt(res, 'done', { assistant });
+          } catch (e) {
+            const interrupted = abort.signal.aborted;
+            store.addMessage(gid, sid, 'assistant', entire || '[Ollama error: ' + e.message + ']', { provider: 'ollama', model: selectedModel, status: interrupted ? 'interrupted' : 'error' });
+            store.updateSession(gid, sid, { status: interrupted ? 'idle' : 'error' });
+            store.setCheckpoint(gid, sid, { status: interrupted ? 'interrupted' : 'error', error: interrupted ? 'Stopped by user' : e.message });
+            evt(res, 'error', { error: interrupted ? 'Stopped by user' : e.message });
+          } finally { active.delete(key); if (!res.writableEnded) res.end(); }
+          return;
+        }
+        return json(res, 404, { error: 'API route not found' });
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });
+      const requestPath = route === '/' ? '/index.html' : route;
+      const file = path.resolve(webDir, '.' + decodeURIComponent(requestPath));
+      const webRoot = path.resolve(webDir);
+      if (!file.startsWith(webRoot + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return json(res, 404, { error: 'Not found' });
+      res.writeHead(200, { 'Content-Type': mime[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+      if (req.method === 'HEAD') res.end(); else fs.createReadStream(file).pipe(res);
+    } catch (e) { if (!res.headersSent) json(res, e.status || 500, { error: e.message }); else { evt(res, 'error', { error: e.message }); res.end(); } }
+  });
+  return { server, store, ollama };
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const host = process.env.NORI_HOST || '127.0.0.1';
+  const port = Number(process.env.NORI_PORT || '8787');
+  if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
+    console.error('[Nori] Non-loopback binding is disabled until API authentication is implemented.');
+    process.exit(2);
+  }
+  const { server, ollama } = createApp();
+  server.on('error', err => { console.error('[Nori]', err.message); process.exitCode = 1; });
+  server.listen(port, host, () => {
+    console.log('[Nori] Web UI: http://' + host + ':' + server.address().port);
+    console.log('[Nori] Ollama: ' + ollama.base);
+    console.log('[Nori] Data: ' + path.resolve(process.env.NORI_DATA_DIR || path.join(projectDir, 'Data')));
+  });
+}

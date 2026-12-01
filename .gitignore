@@ -1,5 +1,9 @@
 # Per-user and runtime state
+Data/
 data/
+Runtime/
+runtime/
+dist/
 cache/
 logs/
 temp/
@@ -7,12 +11,12 @@ tmp/
 .env
 .env.*
 !.env.example
+Config/Local.cmd
 secrets/
 credentials/
 *.local.json
 
 # General build outputs
-dist/
 build/
 out/
 target/
