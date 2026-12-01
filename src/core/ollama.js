@@ -24,7 +24,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
       const out = await res.json();
       return (out.models || []).map(m => ({ id: m.name, name: m.name, size: m.size ?? null, details: m.details || {} }));
     },
-    async chat({ model, messages, onToken, signal, stream = true, think, numPredict }) {
+    async chat({ model, messages, onToken, signal, stream = true, think, numPredict, tools, returnMessage = false }) {
       if (!model) throw limitError('Select an Ollama model', 400);
       const controller = new AbortController();
       const cancel = () => controller.abort();
@@ -34,10 +34,15 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
       try {
         const res = await fetch(endpoint('/api/chat'), {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model, messages, stream, ...(typeof think === 'boolean' ? { think } : {}), options: { ...(Number.isInteger(numPredict) && numPredict > 0 ? { num_predict: numPredict } : {}) } }), signal: controller.signal
+          body: JSON.stringify({ model, messages, stream: returnMessage ? false : stream, ...(Array.isArray(tools) ? { tools } : {}), ...(typeof think === 'boolean' ? { think } : {}), options: { ...(Number.isInteger(numPredict) && numPredict > 0 ? { num_predict: numPredict } : {}) } }), signal: controller.signal
         });
         clearTimeout(handshakeTimer);
         if (!res.ok) throw limitError('Ollama HTTP ' + res.status + ': ' + (await res.text()).slice(0, 500));
+        if (returnMessage) {
+          const data=await res.json();
+          const message=data.message||{};
+          return {role:'assistant',content:message.content||'',thinking:message.thinking||'',tool_calls:Array.isArray(message.tool_calls)?message.tool_calls:[]};
+        }
         if (!stream) { const json = await res.json(); return json.message?.content || ''; }
         if (!res.body) throw limitError('Ollama did not return a response stream');
         const reader = res.body.getReader();

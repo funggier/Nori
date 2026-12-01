@@ -88,7 +88,7 @@ test('HTTP API serves web, groups, Ollama models and streaming messages',async()
     const providers=await request('/api/providers');assert.equal(providers.data.providers.filter(p=>p.available).length,1);
     const group=(await request('/api/groups','POST',{name:'Research'})).data.group;
     const session=(await request('/api/groups/'+group.id+'/sessions','POST',{model:'qwen3:test'})).data.session;
-    const chat=await request('/api/groups/'+group.id+'/sessions/'+session.id+'/chat','POST',{content:'hello',model:'qwen3:test'});
+    const chat=await request('/api/groups/'+group.id+'/sessions/'+session.id+'/chat','POST',{content:'hello',model:'qwen3:test',useTools:false});
     assert.equal(chat.status,200);assert.match(chat.data,/event: token/);assert.match(chat.data,/event: done/);
     const history=(await request('/api/groups/'+group.id+'/sessions/'+session.id+'/messages')).data.messages;
     assert.equal(history.length,2);assert.equal(history[1].content,'สวัสดีครับ');

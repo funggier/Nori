@@ -1,6 +1,6 @@
 # Nori — Decision Log
 
-Last updated: 2026-12-01 · Nori 0.2.0 Local Computer Plugin + lifecycle
+Last updated: 2026-12-01 · Nori 0.3.0 Model-driven Tool Calling
 
 ## Confirmed project choices
 
@@ -17,11 +17,11 @@ Last updated: 2026-12-01 · Nori 0.2.0 Local Computer Plugin + lifecycle
 - Model Picker in Chat per Session, switch models without losing Session history.
 - Future providers considered: OpenAI API, OpenRouter, OpenCode and ChatGPT browser authentication; web auth needs feasibility/terms review.
 
-## Implemented in 0.1.0
+## Implemented through 0.3.0
 
 - Node.js HTTP Core, HTML/CSS/JS Web UI, Ollama adapter and SSE chat.
 - Group + Session CRUD (create, list, rename via API), persistent history, manual local Understanding revision and summarization, Global Memory.
-- Plugin discovery, documentation reading and metadata viewing are available even when the Plugin is disabled. Execution is gated by per-SessionGroup enablement and independently configurable Tool Permission: Ask Before Use (default) / Allow All (requires acknowledged risk). Manual Local Computer MCP calls use short-lived single-use tickets and audit; AI chat does not yet invoke tools autonomously.
+- Plugin discovery, documentation reading and metadata viewing are available even when the Plugin is disabled. Execution is gated by per-SessionGroup enablement and independently configurable Tool Permission: Ask Before Use (default) / Allow All (requires acknowledged risk). Manual Local Computer MCP calls and model-driven Chat Tool Calls use short-lived single-use tickets, Ask/Allow Permission and audit. Model tool calling is bounded to one user turn; long-running autonomous scheduling is not yet implemented.
 - Build script for Windows-x64 portable ZIP including Node.js runtime.
 - Localhost-only default because authentication is not built yet.
 
@@ -29,7 +29,7 @@ Last updated: 2026-12-01 · Nori 0.2.0 Local Computer Plugin + lifecycle
 
 - Backend/framework evolution, SessionGroup synchronization with **external** OngoingUnderstanding MCP, autonomous handoff, reliable tool execution.
 - Choice of Nori's license (copied LConnect remains MIT), model capabilities, authentication/login and LAN policy, OS sandbox, backup/migration, GUI visual tests.
-- Providers besides Ollama, Group plugin permissions and advanced agent workflows.
+- Providers besides Ollama, finer-grained Group Plugin scopes, true OS isolation and long-running Agent workflows.
 
 ## Evidence policy
 

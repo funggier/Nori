@@ -48,16 +48,23 @@ function enableControls() {
   ui.input.disabled = !active;
   ui.select.disabled = !active || !state.online || state.busy || !state.models.length;
   $('thinkMode').disabled = !active || state.busy;
+  $('agentTools').disabled = !active || state.busy;
   ui.send.disabled = !active || !state.online || state.busy || !ui.select.value || !ui.input.value.trim();
   $('stopBtn').classList.toggle('hidden', !state.busy);
   $('renameSession').disabled = !active || state.busy;
   $('groupDetails').disabled = !state.groupId || state.busy;
 }
-function createMessage(role, content='', model='', status='') {
+function createMessage(role, content='', model='', status='', trace=[]) {
   const root = document.createElement('div'); root.className='message '+role+(status==='interrupted'?' interrupted':'');
   const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=content;
   const meta=document.createElement('div');meta.className='msgMeta'; meta.textContent=(role==='assistant'?('Nori'+(model?' · '+model:'')):'You')+(status==='interrupted'?' · Interrupted':'');
-  root.append(bubble,meta);ui.messages.append(root);return bubble;
+  root.append(bubble,meta);
+  if(Array.isArray(trace)&&trace.length){
+    const actions=document.createElement('div');actions.className='msgMeta';
+    actions.textContent='Tools: '+trace.map(t=>t.toolName+' ('+t.status+')').join(' · ');
+    root.append(actions);
+  }
+  ui.messages.append(root);return bubble;
 }
 function scrollBottom() {$('chatArea').scrollTop=$('chatArea').scrollHeight;}
 async function refreshGroups({selectFirst=true}={}) {
@@ -125,15 +132,18 @@ async function showSession() {
     const [details,history]=await Promise.all([api('/api/groups/'+g+'/sessions/'+s),api('/api/groups/'+g+'/sessions/'+s+'/messages')]);
     if(g!==state.groupId||s!==state.sessionId)return;
     $('thinkMode').value=details.session.thinkMode || 'auto';
+    $('agentTools').checked=details.session.useTools!==false;
     const selected=details.session.model;
     const found=state.models.some(m=>m.id===selected);
     if(found)ui.select.value=selected;
     else if(!selected &&state.models.length)ui.select.value=state.models[0].id;
     else if(selected) {const option=document.createElement('option');option.value=selected;option.textContent=selected+' (unavailable)';option.disabled=true;ui.select.append(option);ui.select.value=selected;}
-    for(const m of history.messages) createMessage(m.role,m.content,m.model,m.status);
+    for(const m of history.messages) createMessage(m.role,m.content,m.model,m.status,m.agentTrace);
     ui.empty.style.display=history.messages.length?'none':'flex';
     if(history.messages.length)scrollBottom();
     if(details.session.status==='running') toast('Session นี้กำลังทำงานบน Core — รีเฟรชประวัติเมื่อเสร็จ');
+    const waiting=await api('/api/groups/'+g+'/sessions/'+s+'/chat/pending');
+    if(waiting.pending){ui.empty.style.display='none';showApproval(g,s,waiting.pending);}
     enableControls();
   }catch(e){toast(e.message);}
 }
@@ -354,6 +364,11 @@ ui.select.onchange=async()=>{
   try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{model:ui.select.value});}
   catch(e){toast(e.message);}
 };
+$('agentTools').onchange=async()=>{
+  if(!state.groupId||!state.sessionId)return;
+  try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{useTools:$('agentTools').checked});}
+  catch(e){toast(e.message);}
+};
 $('thinkMode').onchange=async()=>{
   if(!state.groupId||!state.sessionId)return;
   try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{thinkMode:$('thinkMode').value});}
@@ -367,16 +382,40 @@ $('stopBtn').onclick=async()=>{
   catch(e){toast(e.message);}
 };
 ui.send.onclick=sendMessage;
+function showAgentEvent(message){
+  const item=document.createElement('div');item.className='agentEvent';item.textContent=message;
+  ui.messages.append(item);scrollBottom();return item;
+}
+function showApproval(gid,sid,pending){
+  const existing=document.getElementById('approval-'+pending.ticketId);
+  if(existing)return;
+  const card=document.createElement('div');card.className='agentApproval';card.id='approval-'+pending.ticketId;
+  const heading=document.createElement('strong');heading.textContent='Nori ขออนุญาตใช้เครื่องมือ: '+pending.toolName;
+  const risk=document.createElement('span');risk.className='hint';risk.textContent='Local Computer · '+(pending.risk||'unclassified')+' · อนุมัติคำสั่งนี้เพียงครั้งเดียว';
+  const args=document.createElement('pre');args.textContent=JSON.stringify(pending.arguments,null,2);
+  const actions=document.createElement('div');actions.className='actions';
+  const decide=async approved=>{
+    allow.disabled=true;deny.disabled=true;
+    try{
+      await api('/api/groups/'+gid+'/sessions/'+sid+'/chat/approve','POST',{ticketId:pending.ticketId,approved});
+      card.replaceChildren();const note=document.createElement('div');note.textContent=approved?'อนุมัติแล้ว · Nori ดำเนินงานต่อ':'ปฏิเสธการใช้เครื่องมือแล้ว';card.append(note);
+    }catch(e){toast(e.message);allow.disabled=false;deny.disabled=false;}
+  };
+  const deny=btn('ไม่อนุญาต','secondary',()=>decide(false));
+  const allow=btn('อนุญาตครั้งนี้','primary',()=>decide(true));
+  actions.append(deny,allow);card.append(heading,risk,args,actions);
+  ui.messages.append(card);scrollBottom();return card;
+}
 async function sendMessage(){
   if(state.busy||!state.groupId||!state.sessionId||!state.online)return;
-  const content=ui.input.value.trim(),model=ui.select.value,thinkMode=$('thinkMode').value;
+  const content=ui.input.value.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
   if(!content||!model)return;
   const gid=state.groupId,sid=state.sessionId;
   state.busy=true;enableControls();
   ui.empty.style.display='none';createMessage('user',content);const bubble=createMessage('assistant','',''+model);
   ui.input.value=''; enableControls();scrollBottom();
   try {
-    const response=await fetch('/api/groups/'+gid+'/sessions/'+sid+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content,model,thinkMode})});
+    const response=await fetch('/api/groups/'+gid+'/sessions/'+sid+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content,model,thinkMode,useTools})});
     if(!response.ok){const error=await response.json();throw new Error(error.error||'Chat failed');}
     if(!response.body)throw new Error('Streaming is unavailable');
     const reader=response.body.getReader(),decoder=new TextDecoder();
@@ -390,6 +429,11 @@ async function sendMessage(){
       if(!type)return;
       let item={};try{item=JSON.parse(data);}catch{return;}
       if(type==='token'){bubble.textContent+=item.text||'';scrollBottom();}
+      if(type==='agent_step'){showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
+      if(type==='tool_proposed'){showAgentEvent('Nori เตรียมใช้: '+item.toolName+' · '+item.permission);}
+      if(type==='tool_result'){showAgentEvent((item.success?'สำเร็จ: ':'ไม่สำเร็จ: ')+item.toolName+' · '+item.status);}
+      if(type==='approval_required'){showApproval(gid,sid,item);}
+      if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();}
       if(type==='error'){lastError=item.error||'Unknown Ollama error';}
       if(type==='done'){completed=true;finished=true;}
     };

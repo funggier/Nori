@@ -1,6 +1,6 @@
 # Local Computer — Plugin ของ Nori (คู่มือภาษาไทย)
 
-**สถานะ:** Nori 0.2.0 เรียก MCP Tools จากสำเนา LConnect ได้จริงผ่านเครื่องเดียวกัน โดยไม่ใช้ OpenAI Tunnel
+**สถานะ:** Nori 0.3.0 เรียก MCP Tools จากสำเนา LConnect ได้จริงผ่านเครื่องเดียวกัน โดยไม่ใช้ OpenAI Tunnel และ AI สามารถค้น/เลือก Tool จากช่องแชทพร้อมบังคับ Permission ได้แล้ว
 
 ## จุดกำเนิดและชื่อ
 
@@ -29,7 +29,7 @@ Plugin ชื่อที่ผู้ใช้เห็นคือ **Local Comp
 
 Nori จัดเก็บ `Data/SessionGroups/<group-id>/plugins.json` เป็นรายการ Plugin ที่เปิดใช้ และ `Data/SessionGroups/<group-id>/Tools/audit.jsonl` เป็นประวัติจำนวนครั้ง/ชื่อเครื่องมือ/ผลลัพธ์ (ไม่เก็บเนื้อหาคำสั่งเต็มใน Audit)
 
-**ข้อควรทราบ:** ระบบนี้ยังไม่มี **การเลือกเครื่องมือและเรียกเครื่องมือโดย AI ใน Chat อัตโนมัติ**; ผู้ใช้เลือก Tool ผ่าน Plugin UI เอง และการยืนยันขึ้นกับโหมด Permission
+**ข้อควรทราบ:** ตั้งแต่ Nori 0.3.0 AI เลือก Tool ผ่านช่องแชทได้แล้ว โดยเปิด checkbox **Tools** และใช้โมเดลที่รองรับ Tool Calling; ระบบ Ask จะแสดงปุ่มอนุญาตในแชท ส่วน Allow All ไม่ถามซ้ำ การเลือกเครื่องมือด้วยตัวเองในหน้า Plugin Manager ยังใช้ได้เช่นกัน ดู [AGENT_TOOL_CALLING_TH.md](AGENT_TOOL_CALLING_TH.md)
 
 ## Progressive Discovery และข้อมูล Plugin
 

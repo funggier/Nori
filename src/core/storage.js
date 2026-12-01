@@ -38,6 +38,21 @@ export function createStore(baseDir) {
     const f = path.join(groupPath(gid), 'group.json');
     const g = readJson(f); g.updatedAt = now(); writeJson(f, g);
   };
+  // A newly constructed store has no live process to own prior in-flight
+  // operations. Mark them interrupted; never re-run side effects on startup.
+  for(const group of fs.readdirSync(groupsDir,{withFileTypes:true}).filter(e=>e.isDirectory())){
+    const sessions=path.join(groupsDir,group.name,'Sessions');
+    if(!fs.existsSync(sessions))continue;
+    for(const item of fs.readdirSync(sessions,{withFileTypes:true}).filter(e=>e.isDirectory())){
+      const file=path.join(sessions,item.name,'session.json');
+      if(!fs.existsSync(file))continue;
+      const session=readJson(file);
+      if(['running','pending_approval'].includes(session?.status)){
+        session.status='interrupted';session.updatedAt=now();writeJson(file,session);
+        writeJson(path.join(sessions,item.name,'checkpoint.json'),{status:'interrupted',reason:'Nori Core restarted; in-flight work requires inspection, not automatic replay',updatedAt:now()});
+      }
+    }
+  }
   const api = {
     baseDir: data,
     listGroups() {
@@ -72,7 +87,7 @@ export function createStore(baseDir) {
     createSession(gid, title = 'New Session', model = '') {
       const id = crypto.randomUUID(), dir = path.join(groupPath(gid), 'Sessions', id);
       fs.mkdirSync(dir, { recursive: true });
-      const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider: 'ollama', model: clean(model, 200), thinkMode: 'auto', createdAt: now(), updatedAt: now(), status: 'idle' };
+      const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider: 'ollama', model: clean(model, 200), thinkMode: 'auto', useTools: true, createdAt: now(), updatedAt: now(), status: 'idle' };
       writeJson(path.join(dir, 'session.json'), s);
       fs.writeFileSync(path.join(dir, 'messages.jsonl'), '');
       writeJson(path.join(dir, 'checkpoint.json'), { status: 'idle', updatedAt: now() });
@@ -83,6 +98,10 @@ export function createStore(baseDir) {
       const f = path.join(sessionPath(gid, sid), 'session.json');
       const s = readJson(f);
       if ('model' in changes) s.model = clean(changes.model, 200);
+      if ('useTools' in changes) {
+        if (typeof changes.useTools !== 'boolean') throw httpError('useTools must be boolean');
+        s.useTools = changes.useTools;
+      }
       if ('thinkMode' in changes) {
         if (!['auto', 'on', 'off'].includes(changes.thinkMode)) throw httpError('Invalid thinking mode');
         s.thinkMode = changes.thinkMode;
@@ -101,6 +120,13 @@ export function createStore(baseDir) {
       const m = { id: crypto.randomUUID(), role, content: String(content), createdAt: now(), ...extras };
       fs.appendFileSync(path.join(dir, 'messages.jsonl'), JSON.stringify(m) + '\n', 'utf8');
       touchGroup(gid); return m;
+    },
+    appendAgentEvent(gid,sid,entry) {
+      const dir=sessionPath(gid,sid);
+      const safe={createdAt:now(),event:String(entry.event||'unknown').slice(0,80),
+        toolName:String(entry.toolName||'').slice(0,150),
+        status:String(entry.status||'').slice(0,80),actionId:String(entry.actionId||'').slice(0,100)};
+      fs.appendFileSync(path.join(dir,'agent-events.jsonl'),JSON.stringify(safe)+'\n','utf8');
     },
     setCheckpoint(gid, sid, value) {
       const f = path.join(sessionPath(gid, sid), 'checkpoint.json');

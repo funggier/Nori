@@ -16,7 +16,7 @@ try {
   if(!chosen || !status.models.some(m=>m.id===chosen))throw Error('Desired chat model not installed: '+chosen);
   const group=(await text(base+'/api/groups',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Integration Test'})})).group;
   const session=(await text(base+'/api/groups/'+group.id+'/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:chosen})})).session;
-  const response=await fetch(base+'/api/groups/'+group.id+'/sessions/'+session.id+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:'Reply in one short sentence: What is Nori?',model:chosen,thinkMode:'off',maxTokens:96})});
+  const response=await fetch(base+'/api/groups/'+group.id+'/sessions/'+session.id+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:'Reply in one short sentence: What is Nori?',model:chosen,thinkMode:'off',maxTokens:96,useTools:false})});
   assert.equal(response.status,200);
   const sse=await response.text();
   assert.match(sse,/event: start/);

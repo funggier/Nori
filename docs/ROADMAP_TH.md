@@ -22,7 +22,8 @@
 - [ ] Error recovery after crash and context-limit handling beyond basic MVP.
 - [x] Manual Local Computer Tool execution through copied MCP runtime (154 Tools), Group enablement, selectable Ask Before Use / Allow All Permission, discoverable metadata regardless of enablement, single-use approval tickets and audit.
 - [x] Portable Start / Stop / Status commands with exact process identity validation.
-- [ ] AI-driven tool selection/invocation from chat with approval and task state.
+- [x] AI-driven Plugin discovery/Skill reading/Tool Schema search and single-turn Tool Invocation from Chat with Ask/Allow enforcement; tested with real Ollama model using fake-read-only adapter and separately end-to-end with real copied MCP list_directory on Nori folder.
+- [ ] Durable autonomous Agent task loop across multiple Sessions and automatic context handoff.
 
 ## M2 — Continuity / Understanding
 - [ ] Integrate **external OngoingUnderstanding** for separate group IDs and optimistic revisions.
@@ -36,7 +37,8 @@
 - [ ] Verify supported/authorized ChatGPT web sign-in integration (do not assume direct web-account API).
 - [ ] Install/update/enable/disable Plugins and resolve dependencies/capabilities.
 - [x] Local Computer (adapted copy of LConnect 1.3.2, MIT) MCP Tool invocation via manual UI, per-Group access and audit; 154 tools discovered and safe tool exercised.
-- [ ] Automatic model-driven invocation through skill.md + progressive discovery, user approvals, reliable execution handoff.
+- [x] Bounded model-driven Tool Calls through skill.md + progressive discovery and user approvals; Core approval/pending status and audit.
+- [ ] Durable multi-session execution handoff, complete tool-result persistence and robust restoration.
 - [ ] Plugin SKILL.md references, manifest versioning and capability security.
 - [ ] Full provider capability inspection, stream/tool compatibility and rich model settings.
 

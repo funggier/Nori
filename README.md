@@ -2,18 +2,19 @@
 
 **Nori** is a portable/relocatable, API-first, model-agnostic AI Agent workspace built around **SessionGroups**. **Ollama is the first external model provider, not part of the Nori installation.**
 
-## Status — 0.2.0 (Windows MVP)
+## Status — 0.3.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
 
 - Browser UI: SessionGroups with child Sessions, Chat history, Ollama model picker and SSE responses
 - Core HTTP API: Group/Session persistence, local Global Memory and local Group Understanding
 - **Local Computer Plugin**: copied/adapted from MIT-licensed LConnect 1.3.2 into Nori, with 154 MCP tools, `skill.md`, unified Plugin discovery, always-readable metadata, enable/disable per Group, configurable **Ask Before Use / Allow All**, short-lived single-use tickets and audit
+- **Agent Tool Calling in Chat**: Ollama native tool calls → Plugin Discovery → skill.md → selected Tool Schema → execution via Core permissions; inline Ask Before Use approval, Allow All execution without repeated prompts, event traces and restart-safe interrupted state
 - **Start / Stop / Status**: portable Windows launch controls, PID + creation time + command-line identity checking, duplicate-start handling
 - Windows-x64 portable ZIP with bundled Node.js and copied Local Computer MCP dependencies, no separate Node installation on target
 - Ollama independent service, configurable URL
 
-**Not implemented yet:** AI-driven automatic tool selection/invocation inside Chat, external OngoingUnderstanding MCP synchronization, autonomous task handoff/agent loop, authentication for remote access, provider adapters for OpenAI/OpenRouter/OpenCode/ChatGPT. Nori currently allows **manual** approved calls from the Plugins UI. Do not describe it as a completed autonomous Agent.
+**Not implemented yet:** external OngoingUnderstanding MCP synchronization, durable autonomous task scheduling and cross-Session handoff, authentication for remote access, provider adapters for OpenAI/OpenRouter/OpenCode/ChatGPT. Nori supports **model-driven tool selection in a single chat turn**, but is not yet a fully autonomous long-running Agent.
 
 ## Run in your project folder
 
@@ -35,7 +36,7 @@ If using the development folder, Node.js 22+ is required **unless** you place `R
 2. Choose **Plugins → Local Computer**.
 3. Read the Plugin's `skill.md`, then enable the Plugin for **this group only**.
 4. Inspect available Skill and Tool metadata even while the Plugin is disabled. Choose **Ask Before Use** (default) or **Allow All** (requires a risk-acknowledgement confirmation) per group.
-5. After enabling the Plugin, open **Tools**, choose a tool (e.g. `list_directory`) and enter JSON arguments. Ask mode requests one-time confirmation; Allow All skips per-call confirmation. Execution results are audited.
+5. In Chat, enable the **Tools** checkbox and use an Ollama model that supports native Tool Calling (tested: `qwen3.5:4b`). Nori discovers the Plugin, reads `skill.md` and inspects selected Tool Metadata automatically. Ask mode shows a confirmation card in chat; Allow All skips per-call confirmation. Manual Tools in Plugin Manager remain available.
 
 The Plugin **runs inside Nori's own folder** via a child MCP stdio process. It does not use, change or depend on the original `T:\Space\Products\MCPTools\LConnect` at runtime. The original MIT license is preserved in `Plugins/LocalComputer/vendor/LICENSE`.
 
@@ -60,6 +61,8 @@ To customize settings, copy `Config/Local.example.cmd` to `Config/Local.cmd`.
 ```powershell
 npm test
 node tests/local-computer-live-smoke.js
+node tests/live-agent-smoke.js qwen3.5:4b
+node tests/live-real-mcp-agent-smoke.js qwen3.5:4b
 node tests/live-ollama-smoke.js qwen3.5:0.8b
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-lifecycle-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-smoke.ps1
@@ -70,6 +73,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-
 - [คู่มือใช้งานภาษาไทย](docs/USAGE_TH.md)
 - [Start / Stop / Status](docs/LIFECYCLE_TH.md)
 - [Local Computer Plugin](docs/LOCAL_COMPUTER_PLUGIN_TH.md)
+- [AI Tool Calling in Chat](docs/AGENT_TOOL_CALLING_TH.md)
 - [Unified Plugin Design](docs/PLUGIN_SYSTEM_ARCHITECTURE_TH.md)
 - [Browser/API Design](docs/WEB_UI_API_ARCHITECTURE_TH.md)
 - [SessionGroup Architecture](docs/SESSION_GROUP_ARCHITECTURE_TH.md)

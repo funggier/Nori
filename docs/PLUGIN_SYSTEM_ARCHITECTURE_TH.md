@@ -1,6 +1,6 @@
 # Nori — Unified Plugin System (Design Draft)
 
-**สถานะ 2026-12-01:** เอกสารนี้เป็นเป้าหมายระยะยาวบางส่วน; ใน Nori 0.2.0 มี Unified Registry, Local Computer MCP Runtime, Tool Discovery, Manual Tool Invocation พร้อม Group Enablement/Approval/Audit แล้ว แต่ **AI-driven automatic tool calling**, plugin lifecycle ติดตั้ง/ถอน และ sandbox ยังไม่ implement
+**สถานะ 2026-12-01:** Nori 0.3.0 มี Unified Registry, Local Computer MCP Runtime, Tool Metadata Discovery แบบไม่ต้องอนุญาต, การเลือก Tool โดย Ollama ผ่าน `skill.md` และการ Execute ในแชทตาม Permission ของ SessionGroup แล้ว ทั้ง Ask/Allow และ Audit ส่วน Plugin install/uninstall lifecycle, OS Sandbox และ Autonomous Multi-Session Agent ยังไม่ implement
 
 ## หลักคิด
 

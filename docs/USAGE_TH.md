@@ -1,4 +1,4 @@
-# Nori 0.2.0 — คู่มือเริ่มใช้งาน (MVP)
+# Nori 0.3.0 — คู่มือเริ่มใช้งาน (MVP)
 
 ## สิ่งที่ใช้งานได้
 
@@ -8,7 +8,7 @@
 - คุยกับ **Ollama** ผ่าน `/api/chat` พร้อม Streaming และเลือกโมเดลจากรายการที่ Ollama ติดตั้งจริง
 - เปลี่ยนโมเดลใน Session เดิมได้ และบันทึกโมเดลที่ใช้ในแต่ละคำตอบ
 - Global Memory (แก้ไขเอง) และ Group Understanding (แก้ไขเองหรือสรุปข้อความผ่าน Ollama) พร้อม Revision Control
-- Unified Plugin Discovery อ่าน `plugin.json` และ `skill.md`; **Local Computer Plugin** ใช้ MCP Tools ได้จริงผ่านหน้า Plugins หลังเปิดสิทธิ์ราย SessionGroup และกดยืนยันก่อนเรียกแต่ละครั้ง (AI ยังไม่เลือก Tool อัตโนมัติ)
+- Unified Plugin Discovery อ่าน `plugin.json` และ `skill.md`; **Local Computer Plugin** ใช้ MCP Tools ได้จริงทั้งจาก Chat Agent และหน้า Plugins โดยบังคับ Tool Permission ราย SessionGroup (Ask ก่อน หรือ Allow All ตามที่ผู้ใช้เลือก)
 - API แสดงช่องทาง AI อื่นเป็น unavailable อย่างชัดเจน (ไม่ได้จำลองว่ารองรับแล้ว)
 
 ## วิธีเริ่ม
@@ -32,6 +32,8 @@
 - `GET /api/groups/:groupId/sessions/:sessionId/messages`
 - `POST /api/groups/:groupId/sessions/:sessionId/chat` : SSE `start`, `token`, `done`, `error`
 - `POST /api/groups/:groupId/sessions/:sessionId/chat/stop`
+- `GET /api/groups/:groupId/sessions/:sessionId/chat/pending`
+- `POST /api/groups/:groupId/sessions/:sessionId/chat/approve`
 - `GET/PUT /api/memory/global`
 - `GET/PUT /api/groups/:groupId/understanding`; `POST /api/groups/:groupId/understanding/refresh`
 - `GET /api/plugins?q=...` และ `GET /api/plugins/:pluginId/skill`
@@ -56,7 +58,7 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 
 - **OngoingUnderstanding ที่เก็บใน Data/ ของ Nori เป็น Local MVP**; ยังไม่มีการเชื่อมต่อ MCP OngoingUnderstanding ภายนอกหรือซิงก์สองทางจริง
 - `/understanding/refresh` ใช้ Ollama สรุป Session ล่าสุดแบบ manual; ไม่ได้สร้าง durable autonomous handoff pipeline แบบอัตโนมัติ
-- มี **Manual Tool Invocation และ Plugin enable/disable ราย Group** พร้อม Single-use Approval Ticket แล้ว แต่ยังไม่มี AI-driven Tool Invocation ใน Chat, Windows-level Sandbox, Agent autonomous execution, OpenCode/OpenRouter/OpenAI/ChatGPT Web Adapters
+- มีทั้ง **Manual Tool Invocation และ Model-driven Tool Calling ใน Chat** พร้อม Permission ราย Group, Single-use Approval Ticket และ Trace แล้ว แต่ยังไม่มี Windows-level Sandbox, Agent autonomous task scheduling, cross-session handoff, OpenCode/OpenRouter/OpenAI/ChatGPT Web Adapters
 - Browser ปิดระหว่าง Response แล้ว Core จะทำงานต่อจนจบในกรณี Model Backend ยังทำงาน แต่ UI ยังไม่มี real-time reattach stream; กลับมาเปิดใหม่จะเห็นประวัติที่บันทึก
 - คิวรันงานขั้นสูง, สลับ Session ระหว่าง response, Context budget/Window manager, Stop/Resume ขั้นสูง, multi-user, LAN login และระบบลบ/เปลี่ยนชื่อกลุ่ม (group rename ทำได้ผ่าน Understanding) ยังไม่ครบ
 - **ไม่เปิด LAN** และไม่ควรตั้ง reverse proxy ให้เข้าถึงจากอินเทอร์เน็ตจนกว่าจะมีการยืนยันตัวตน/สิทธิ์
@@ -90,4 +92,4 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 5. เมื่อเปิดใช้ Plugin แล้วเลือกเครื่องมือ เช่น `list_directory` หรือ `git_status` ใส่ Arguments ในรูปแบบ JSON แล้วเรียกใช้ตามโหมด Permission
 5. Nori แสดงผลลัพธ์จริง และบันทึก Audit (ไม่เก็บ Arguments/Output ทั้งหมด)
 
-ระบบ Plugin ยังไม่ทำ Tool Calls อัตโนมัติจากบทสนทนา ต้องใช้ UI และยืนยันเองก่อนทุกคำสั่ง ดู [LOCAL_COMPUTER_PLUGIN_TH.md](LOCAL_COMPUTER_PLUGIN_TH.md) สำหรับข้อจำกัดด้านสิทธิ์และแหล่งที่มาของโค้ด
+**Nori 0.3.0** รองรับให้ AI เลือก Tool ผ่านช่องแชทได้แล้วโดยเปิด checkbox **Tools** ใน Composer: ระบบค้น Plugin Description → อ่าน skill.md → เลือก Tool Schema → เรียกตาม Permission ของ SessionGroup โดย Ask Before Use แสดงกล่องอนุมัติในแชท และ Allow All ข้ามคำถามรายครั้ง ดู [AGENT_TOOL_CALLING_TH.md](AGENT_TOOL_CALLING_TH.md) และ [LOCAL_COMPUTER_PLUGIN_TH.md](LOCAL_COMPUTER_PLUGIN_TH.md) สำหรับรายละเอียดและข้อจำกัด

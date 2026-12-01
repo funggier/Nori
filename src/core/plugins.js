@@ -17,10 +17,12 @@ export function createPluginRegistry(dir) {
       if (path.isAbsolute(skill) || skill.split(/[\\/]/).includes('..')) return [];
       const docPath = path.resolve(folder, skill);
       if (!docPath.startsWith(folder + path.sep) || !fs.existsSync(docPath) || fs.lstatSync(docPath).isSymbolicLink()) return [];
-      const raw = fs.readFileSync(docPath, 'utf8');
+      // Description-first: avoid reading complete skill.md at discovery time
+      // when the manifest already provides searchable metadata.
+      const preview = manifest.description ? '' : fs.readFileSync(docPath,'utf8').slice(0,350);
       return [{
         id: manifest.id, name: manifest.name || manifest.id, version: manifest.version || '0.0.0',
-        description: String(manifest.description || raw.slice(0, 350)).slice(0, 500),
+        description: String(manifest.description || preview).slice(0, 500),
         capabilities: { skill: !!manifest.capabilities?.skill, tools: !!manifest.capabilities?.tools },
         permissions: manifest.permissions || [], enabled: true, skillPath: docPath
       }];
