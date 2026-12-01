@@ -1,6 +1,6 @@
 {
   "name": "nori",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Nori local-first, session-group AI agent workspace",
   "type": "module",

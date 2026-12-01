@@ -1,0 +1,26 @@
+{
+  "id": "ThinkingEVO",
+  "name": "ThinkingEVO",
+  "version": "0.1.0",
+  "description": "Iteratively improve a result using bounded evolutionary refinement cycles, comparing versions and verifying improvements.",
+  "capabilities": {
+    "skill": true,
+    "tools": false
+  },
+  "entrypoints": {
+    "skill": "skill.md"
+  },
+  "permissions": [],
+  "provenance": {
+    "source": "skills://plugins/thinkingevo/thinkingevo/skill.md",
+    "importType": "installed-plugin-skill-copy",
+    "copied": "2026-12-01"
+  },
+  "references": [
+    "assets/round-record.md",
+    "references/cross-round-comparison.md",
+    "references/examples.md",
+    "references/interop.md",
+    "references/iteration-protocol.md"
+  ]
+}

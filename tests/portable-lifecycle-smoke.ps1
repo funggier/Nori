@@ -45,11 +45,21 @@ try{
     if(!($health.ok -and $health.processId -eq $firstPid)){throw 'Portable lifecycle health identity does not match'}
     $plugins=Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/plugins") -TimeoutSec 5
     if(-not ($plugins.plugins|Where-Object {$_.id -eq 'LocalComputer'})){throw 'Local Computer Plugin missing from runtime registry'}
+    $expectedSkills=@('ThinkingCNX','ThinkingAR','ThinkingEVO','MakePortableProgram','MakeModularProgram')
+    foreach($id in $expectedSkills){
+      $plugin=$plugins.plugins|Where-Object {$_.id -eq $id}|Select-Object -First 1
+      if(-not $plugin){throw "Skill-only Plugin $id not found in relocated ZIP"}
+      if(-not $plugin.capabilities.skill -or $plugin.capabilities.tools){throw "$id has incorrect Skill-only capabilities"}
+      $skill=Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/plugins/$id/skill") -TimeoutSec 5
+      if(-not $skill.plugin.content){throw "$id skill.md cannot be read"}
+    }
+    $ref=Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/plugins/MakePortableProgram/file?path=references%2Fvalidation.md") -TimeoutSec 5
+    if(-not $ref.content){throw 'Relocated Skill reference cannot be read'}
     Invoke-NoriCmd 'Stop-Nori.cmd'
     $started=$false
     Invoke-NoriCmd 'Status-Nori.cmd'
     if(Test-Path -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json')){throw 'Stop did not remove Nori PID record'}
-    Write-Output "PORTABLE_LIFECYCLE_OK port=$port pid=$firstPid LocalComputer=installed"
+    Write-Output "PORTABLE_LIFECYCLE_OK port=$port pid=$firstPid LocalComputer=installed SkillOnly=5 References=readable"
   }finally{Pop-Location}
 }finally{
   if($started -and $root -and (Test-Path (Join-Path $root 'Stop-Nori.cmd'))){

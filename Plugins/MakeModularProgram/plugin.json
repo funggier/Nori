@@ -1,0 +1,29 @@
+{
+  "id": "MakeModularProgram",
+  "name": "MakeModularProgram",
+  "version": "0.1.0",
+  "description": "Suitability-aware modular software engineering, independent modules, lifecycle, contracts, dependency safety and extensibility.",
+  "capabilities": {
+    "skill": true,
+    "tools": false
+  },
+  "entrypoints": {
+    "skill": "skill.md"
+  },
+  "permissions": [],
+  "provenance": {
+    "source": "skills://plugins/makemodularprogram/makemodularprogram/skill.md",
+    "importType": "installed-plugin-skill-copy",
+    "copied": "2026-12-01"
+  },
+  "references": [
+    "assets/modularity-report.md",
+    "assets/module-manifest.example.json",
+    "references/architecture.md",
+    "references/dependencies.md",
+    "references/interoperability.md",
+    "references/lifecycle.md",
+    "references/suitability.md",
+    "references/validation.md"
+  ]
+}

@@ -2,13 +2,14 @@
 
 **Nori** is a portable/relocatable, API-first, model-agnostic AI Agent workspace built around **SessionGroups**. **Ollama is the first external model provider, not part of the Nori installation.**
 
-## Status — 0.3.0 (Windows MVP)
+## Status — 0.4.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
 
 - Browser UI: SessionGroups with child Sessions, Chat history, Ollama model picker and SSE responses
 - Core HTTP API: Group/Session persistence, local Global Memory and local Group Understanding
 - **Local Computer Plugin**: copied/adapted from MIT-licensed LConnect 1.3.2 into Nori, with 154 MCP tools, `skill.md`, unified Plugin discovery, always-readable metadata, enable/disable per Group, configurable **Ask Before Use / Allow All**, short-lived single-use tickets and audit
+- **Five portable Skill-only Plugins**: ThinkingCNX, ThinkingAR, ThinkingEVO, MakePortableProgram and MakeModularProgram, copied from installed sources with 23 reference files. They use the unified Plugin registry, support per-Group enable/disable and on-demand allowlisted reference reading; no Tool permissions are granted by Skills.
 - **Agent Tool Calling in Chat**: Ollama native tool calls → Plugin Discovery → skill.md → selected Tool Schema → execution via Core permissions; inline Ask Before Use approval, Allow All execution without repeated prompts, event traces and restart-safe interrupted state
 - **Start / Stop / Status**: portable Windows launch controls, PID + creation time + command-line identity checking, duplicate-start handling
 - Windows-x64 portable ZIP with bundled Node.js and copied Local Computer MCP dependencies, no separate Node installation on target
@@ -74,6 +75,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-
 - [Start / Stop / Status](docs/LIFECYCLE_TH.md)
 - [Local Computer Plugin](docs/LOCAL_COMPUTER_PLUGIN_TH.md)
 - [AI Tool Calling in Chat](docs/AGENT_TOOL_CALLING_TH.md)
+- [นำเข้า 5 Skill-only Plugins](docs/IMPORTED_SKILLS_TH.md)
 - [Unified Plugin Design](docs/PLUGIN_SYSTEM_ARCHITECTURE_TH.md)
 - [Browser/API Design](docs/WEB_UI_API_ARCHITECTURE_TH.md)
 - [SessionGroup Architecture](docs/SESSION_GROUP_ARCHITECTURE_TH.md)

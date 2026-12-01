@@ -1,0 +1,25 @@
+{
+  "id": "MakePortableProgram",
+  "name": "MakePortableProgram",
+  "version": "0.1.0",
+  "description": "Portable and relocatable software design, implementation and packaging, with feasibility alerts and relocation testing.",
+  "capabilities": {
+    "skill": true,
+    "tools": false
+  },
+  "entrypoints": {
+    "skill": "skill.md"
+  },
+  "permissions": [],
+  "provenance": {
+    "source": "skills://plugins/makeportableprogram/makeportableprogram/skill.md",
+    "importType": "installed-plugin-skill-copy",
+    "copied": "2026-12-01"
+  },
+  "references": [
+    "assets/portability-report.md",
+    "references/architecture.md",
+    "references/platform-bound.md",
+    "references/validation.md"
+  ]
+}

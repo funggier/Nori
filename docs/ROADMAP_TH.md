@@ -39,7 +39,8 @@
 - [x] Local Computer (adapted copy of LConnect 1.3.2, MIT) MCP Tool invocation via manual UI, per-Group access and audit; 154 tools discovered and safe tool exercised.
 - [x] Bounded model-driven Tool Calls through skill.md + progressive discovery and user approvals; Core approval/pending status and audit.
 - [ ] Durable multi-session execution handoff, complete tool-result persistence and robust restoration.
-- [ ] Plugin SKILL.md references, manifest versioning and capability security.
+- [x] Import 5 Skill-only Plugins with original skill.md plus 23 references, on-demand reference reads, per-Group toggle and path allowlisting.
+- [ ] Full plugin installation/update/uninstallation, dependency/version compatibility and package provenance verification.
 - [ ] Full provider capability inspection, stream/tool compatibility and rich model settings.
 
 ## M4 — Advanced Agent / Governance

@@ -1,0 +1,5 @@
+# Dependency, compatibility and failure handling
+
+Model explicit required vs optional capability edges and compatible versions. Validate missing providers, dependency cycles, conflicts and duplicate providers before startup. Use a stable provider-selection policy, not discovery order; expose substitute providers for missing selected features. Start in topological order and stop in reverse. Do not silently cascade-disable dependents when a provider is removed; offer cancellation, replacement, approved cascade or deferred restart.
+
+Keep separate module version, host API version, interface/data-schema version, settings migration and platform prerequisites. SemVer alone does not prove native ABI compatibility. Isolate recoverable module errors where feasible, but in-process native crashes can still bring down the host; avoid false sandbox claims. Third-party code permissions, authenticity and licensing matter. Break legacy cycles incrementally with dependency inversion and regression tests instead of merely moving source files.

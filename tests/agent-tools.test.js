@@ -70,7 +70,8 @@ test('Agent tool loop: discover metadata, require group permission, allow/ask, a
     const first=sessions();
     const deniedDisabled=await chat(group.id,first.id);
     assert.match(deniedDisabled,/event: agent_step/);
-    assert.match(deniedDisabled,/event: tool_result/);
+    assert.doesNotMatch(deniedDisabled,/event: tool_proposed|event: tool_result/,'Disabled Plugin cannot advance past skill inspection');
+    assert.match(deniedDisabled,/event: done/);
     assert.doesNotMatch(deniedDisabled,/event: approval_required/);
     assert.equal(invoked.length,0,'Default disabled Plugin must not execute');
     assert.equal((await request('/api/groups/'+group.id+'/plugins/LocalComputer/tools')).status,200,

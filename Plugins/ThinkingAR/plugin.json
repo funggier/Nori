@@ -1,0 +1,24 @@
+{
+  "id": "ThinkingAR",
+  "name": "ThinkingAR",
+  "version": "0.1.0",
+  "description": "Adaptive Reasoning: choose and revise appropriate depth of analysis, uncertainty checks and verification based on task complexity and risk.",
+  "capabilities": {
+    "skill": true,
+    "tools": false
+  },
+  "entrypoints": {
+    "skill": "skill.md"
+  },
+  "permissions": [],
+  "provenance": {
+    "source": "skills://plugins/thinkingar/thinkingar/skill.md",
+    "importType": "installed-plugin-skill-copy",
+    "copied": "2026-12-01"
+  },
+  "references": [
+    "references/depth-policy.md",
+    "references/interop-thinkingcnx.md",
+    "references/scenarios.md"
+  ]
+}

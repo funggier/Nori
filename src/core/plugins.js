@@ -2,43 +2,72 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const safeId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(id);
+const safeRelative = value => typeof value === 'string' &&
+  value.length > 0 && value.length < 240 &&
+  !path.isAbsolute(value) && !value.includes('\\') &&
+  value.split('/').every(part => !!part && part !== '.' && part !== '..');
+
+function containedFile(folder, relative) {
+  if (!safeRelative(relative)) return null;
+  const absolute=path.resolve(folder,...relative.split('/'));
+  if (!absolute.startsWith(path.resolve(folder)+path.sep)) return null;
+  if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) return null;
+  const realFolder=fs.realpathSync(folder);
+  const realFile=fs.realpathSync(absolute);
+  if (!realFile.startsWith(realFolder+path.sep)) return null;
+  return absolute;
+}
+
 export function createPluginRegistry(dir) {
-  const root = path.resolve(dir);
-  fs.mkdirSync(root, { recursive: true });
-  const list = () => fs.readdirSync(root, { withFileTypes: true }).filter(e => e.isDirectory()).flatMap(entry => {
-    const folder = path.join(root, entry.name);
-    if (!safeId(entry.name) || fs.lstatSync(folder).isSymbolicLink()) return [];
-    const mf = path.join(folder, 'plugin.json');
-    if (!fs.existsSync(mf)) return [];
+  const root=path.resolve(dir);
+  fs.mkdirSync(root,{recursive:true});
+  const installed=()=>fs.readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory()).flatMap(entry=>{
+    const folder=path.join(root,entry.name),mf=path.join(folder,'plugin.json');
+    if(!safeId(entry.name)||fs.lstatSync(folder).isSymbolicLink()||!fs.existsSync(mf))return [];
     try {
-      const manifest = JSON.parse(fs.readFileSync(mf, 'utf8'));
-      if (!safeId(manifest.id) || manifest.id !== entry.name) return [];
-      const skill = manifest.entrypoints?.skill || 'skill.md';
-      if (path.isAbsolute(skill) || skill.split(/[\\/]/).includes('..')) return [];
-      const docPath = path.resolve(folder, skill);
-      if (!docPath.startsWith(folder + path.sep) || !fs.existsSync(docPath) || fs.lstatSync(docPath).isSymbolicLink()) return [];
-      // Description-first: avoid reading complete skill.md at discovery time
-      // when the manifest already provides searchable metadata.
-      const preview = manifest.description ? '' : fs.readFileSync(docPath,'utf8').slice(0,350);
+      const manifest=JSON.parse(fs.readFileSync(mf,'utf8'));
+      if(!safeId(manifest.id)||manifest.id!==entry.name)return [];
+      const skill=!!manifest.capabilities?.skill,tools=!!manifest.capabilities?.tools;
+      if(!skill&&!tools)return [];
+      const skillName=manifest.entrypoints?.skill||'skill.md';
+      const skillPath=containedFile(folder,skillName);
+      if(skill&&!skillPath)return [];
+      const rawDescription=String(manifest.description|| (skillPath?fs.readFileSync(skillPath,'utf8').slice(0,350):''));
+      const references=Array.isArray(manifest.references)
+        ?[...new Set(manifest.references.filter(x=>containedFile(folder,x)))].slice(0,70):[];
       return [{
-        id: manifest.id, name: manifest.name || manifest.id, version: manifest.version || '0.0.0',
-        description: String(manifest.description || preview).slice(0, 500),
-        capabilities: { skill: !!manifest.capabilities?.skill, tools: !!manifest.capabilities?.tools },
-        permissions: manifest.permissions || [], enabled: true, skillPath: docPath
+        id:manifest.id,name:String(manifest.name||manifest.id).slice(0,160),
+        version:String(manifest.version||'0.0.0').slice(0,80),
+        description:rawDescription.slice(0,500),
+        capabilities:{skill,tools},permissions:Array.isArray(manifest.permissions)?manifest.permissions:[],
+        references,enabled:true,folder,skillPath
       }];
-    } catch { return []; }
+    } catch {return []}
   });
+  const present=p=>{const {folder,skillPath,...publicInfo}=p;return publicInfo};
   return {
-    discover(query = '') {
-      const q = String(query).trim().toLowerCase();
-      return list().filter(p => !q || (p.name + ' ' + p.description).toLowerCase().includes(q))
-        .map(({ skillPath, ...publicInfo }) => publicInfo);
+    discover(query=''){
+      const q=String(query||'').trim().toLowerCase();
+      return installed().filter(p=>!q||(p.name+' '+p.description).toLowerCase().includes(q)).map(present);
     },
-    readSkill(id) {
-      if (!safeId(id)) return null;
-      const p = list().find(p => p.id === id);
-      if (!p) return null;
-      return { ...this.discover().find(p => p.id === id), content: fs.readFileSync(p.skillPath, 'utf8') };
+    readSkill(id){
+      if(!safeId(id))return null;
+      const plugin=installed().find(p=>p.id===id);
+      if(!plugin?.skillPath)return null;
+      return {...present(plugin),content:fs.readFileSync(plugin.skillPath,'utf8')};
+    },
+    listFiles(id){
+      if(!safeId(id))return null;
+      const plugin=installed().find(p=>p.id===id);
+      return plugin?{pluginId:id,files:plugin.references}:null;
+    },
+    readFile(id,relative){
+      if(!safeId(id)||!safeRelative(relative))return null;
+      const plugin=installed().find(p=>p.id===id);
+      if(!plugin||!plugin.references.includes(relative))return null;
+      const file=containedFile(plugin.folder,relative);
+      if(!file||fs.statSync(file).size>120000)return null;
+      return {pluginId:id,path:relative,content:fs.readFileSync(file,'utf8')};
     }
   };
 }

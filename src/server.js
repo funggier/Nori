@@ -78,7 +78,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (origin && new URL(origin).host !== host) throw requestError('Cross-origin API mutations are not allowed',403);
           if (req.headers['sec-fetch-site']==='cross-site') throw requestError('Cross-site requests are not allowed',403);
         }
-        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.3.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
+        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.4.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
         if (req.method === 'GET' && route === '/api/models') {
           try { return json(res, 200, { provider: 'ollama', online: true, models: await ollama.models() }); }
           catch (e) { return json(res, 200, { provider: 'ollama', online: false, models: [], error: e.message }); }
@@ -100,9 +100,21 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return json(res, 200, { plugin: result });
         }
 
+        match = route.match(/^\/api\/plugins\/([a-zA-Z0-9_-]+)\/files$/);
+        if (req.method==='GET' && match) {
+          const result=plugins.listFiles(match[1]);
+          if(!result)throw requestError('Plugin not found',404);
+          return json(res,200,result);
+        }
+        match = route.match(/^\/api\/plugins\/([a-zA-Z0-9_-]+)\/file$/);
+        if (req.method==='GET' && match) {
+          const result=plugins.readFile(match[1],url.searchParams.get('path')||'');
+          if(!result)throw requestError('Plugin reference not found',404);
+          return json(res,200,result);
+        }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugin-access$/i);
         if (match && req.method === 'GET') return json(res,200,{access:store.getPluginAccess(match[1])});
-        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer)\/enable$/i);
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/([A-Za-z0-9_-]+)\/enable$/i);
         if (match && req.method === 'PUT') {
           const available=plugins.discover().some(p=>p.id===match[2]);
           if(!available) throw requestError('Plugin not installed',404);
@@ -235,8 +247,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   evt(res,event,data);
                 };
                 const result=await runAgentTurn({modelBackend:ollama,model:selectedModel,
-                  messages:[{role:'system',content:sysPrompt(store,gid)+'\n\nIf asked to use local files or tools: discover the Plugin from its description, read skill.md, find only relevant Tool schema, then request the Tool. Never invent a tool success. You must obey permission denials; do not retry declined calls.'},...history],
+                  messages:[{role:'system',content:sysPrompt(store,gid)+'\n\nFor complex problem-solving, iterative refinement, portable or modular programming, consider discovering a relevant Skill-only Plugin by description and read its skill.md, then its reference files on demand. A Skill does not grant tools. If asked to use local files or tools: discover the Plugin from its description, read skill.md, find only relevant Tool schema, then request the Tool. Never invent a tool success. You must obey permission denials; do not retry declined calls.'},...history],
                   registry:plugins,broker:tools,groupId:gid,signal:abort.signal,
+                  isPluginEnabled:p=>{
+                    const setting=store.getPluginAccess(gid).enabled?.[p.id];
+                    return typeof setting==='boolean'?setting:(p.capabilities.skill&&!p.capabilities.tools);
+                  },
                   think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,
                   onEvent,
                   requestApproval:async approval=>{

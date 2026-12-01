@@ -1,0 +1,7 @@
+# Platform-bound integration
+
+Windows kernel drivers, virtual audio cables, INF/CAT installation, Windows audio APO, COM registration, OS services and many device extensions require explicit OS installation/registration and sometimes administrator privileges and signing. Copying the portable application folder to another PC does **not** migrate those registrations. Report the exact component and reason to the user before proposing a modified design.
+
+Preferred split: portable app/core/UI, state, presets, runtime, filters and models; optional explicit, idempotent OS-installed integration with install/uninstall/repair, permissions, detection, compatibility checks and rollback. If required for the product's core goal, describe the solution as portable controller with a required installed component, not completely install-free.
+
+Browser extensions and permissions belong to machine/browser profiles. OS-wide startup tasks, file associations, firewall rules, launch agents and service paths need opt-in and clean removal/re-registration after moving. Drivers for hardware, GPU/NPU runtimes and proprietary SDKs can impose platform prerequisites; detect and disclose them rather than silently cutting capability. Portable authentication data may be readable on a copied drive; secrets protected by a device-specific key may not decrypt on another PC. Explain alternatives rather than hardcoding secrets.

@@ -8,6 +8,9 @@ export const DISCOVERY_TOOLS=[
     {query:{type:'string',description:'Relevant keywords, e.g. file, git, local computer. Empty for an overview.'}}),
   definition('nori_read_skill','Read a discovered Plugin skill.md with usage guidance. Read-only.',
     {pluginId:{type:'string',description:'Exact ID returned by nori_find_plugins'}},['pluginId']),
+  definition('nori_read_plugin_file','Read one additional reference or asset file from a discovered and inspected Plugin. The file path must exactly match a listed reference. This is documentation only, not execution.',
+    {pluginId:{type:'string',description:'Exact Plugin ID already inspected with nori_read_skill'},
+     path:{type:'string',description:'A path from that Plugin\'s references list such as references/validation.md'}},['pluginId','path']),
   definition('nori_find_tools','Search callable Tool metadata (names, descriptions, input schemas) within the inspected Local Computer Plugin. Read-only, even when Plugin disabled.',
     {query:{type:'string',description:'Relevant tool name/category e.g. list_directory, git_status, file read.'}},['query']),
   definition('nori_use_tool','Request an actual Local Computer tool with the exact arguments required by its discovered schema. Requires the Plugin enabled and the current group permission.',
@@ -26,6 +29,7 @@ const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error
 
 export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, groupId,
+  isPluginEnabled=()=>true,
   think, numPredict, signal, onEvent=()=>{}, requestApproval=async()=>false,
   maxRounds=12, maxActions=5
 }){
@@ -68,7 +72,7 @@ export async function runAgentTurn({
         const matches=registry.discover(query);
         const plugins=(matches.length?matches:registry.discover('')).slice(0,12);
         plugins.forEach(p=>discovered.add(p.id));
-        result={plugins:plugins.map(p=>({id:p.id,name:p.name,description:p.description,capabilities:p.capabilities})),note:'This is metadata only; execute permissions are separate.'};
+        result={plugins:plugins.map(p=>({id:p.id,name:p.name,description:p.description,capabilities:p.capabilities,enabled:!!isPluginEnabled(p)})),note:'Metadata is readable even when a Plugin is disabled. Skill-only Plugins provide guidance, never tool execution rights.'};
         onEvent('agent_step',{step:'discover_plugins',count:plugins.length});
       }else if(name==='nori_read_skill'){
         const id=String(args.pluginId||'');
@@ -76,11 +80,21 @@ export async function runAgentTurn({
         else{
           const plugin=registry.readSkill(id);
           if(!plugin)result={error:'Plugin not found'};
+          else if(!isPluginEnabled(plugin))result={error:'This Plugin is disabled in the current SessionGroup; the user can still inspect its metadata manually.'};
           else{
             inspected.add(id);
-            result={pluginId:id,content:limited(plugin.content,14000),capabilities:plugin.capabilities};
+            result={pluginId:id,content:limited(plugin.content,14000),references:plugin.references||[],capabilities:plugin.capabilities};
             onEvent('agent_step',{step:'read_skill',pluginId:id});
           }
+        }
+      }else if(name==='nori_read_plugin_file'){
+        const id=String(args.pluginId||'');
+        if(!inspected.has(id))result={error:'Discover and read this Plugin skill.md first'};
+        else{
+          const file=registry.readFile(id,args.path);
+          if(!file)result={error:'File is not a permitted reference in this Plugin'};
+          else{result={pluginId:id,path:file.path,content:limited(file.content,14000)};
+            onEvent('agent_step',{step:'read_reference',pluginId:id,path:file.path});}
         }
       }else if(name==='nori_find_tools'){
         if(!inspected.has('LocalComputer'))result={error:'Read LocalComputer skill.md after discovering the Plugin before searching tools'};

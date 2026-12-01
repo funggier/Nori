@@ -1,6 +1,6 @@
 # Nori — Decision Log
 
-Last updated: 2026-12-01 · Nori 0.3.0 Model-driven Tool Calling
+Last updated: 2026-12-01 · Nori 0.4.0 Skill-only Plugin import and progressive references
 
 ## Confirmed project choices
 
@@ -24,6 +24,12 @@ Last updated: 2026-12-01 · Nori 0.3.0 Model-driven Tool Calling
 - Plugin discovery, documentation reading and metadata viewing are available even when the Plugin is disabled. Execution is gated by per-SessionGroup enablement and independently configurable Tool Permission: Ask Before Use (default) / Allow All (requires acknowledged risk). Manual Local Computer MCP calls and model-driven Chat Tool Calls use short-lived single-use tickets, Ask/Allow Permission and audit. Model tool calling is bounded to one user turn; long-running autonomous scheduling is not yet implemented.
 - Build script for Windows-x64 portable ZIP including Node.js runtime.
 - Localhost-only default because authentication is not built yet.
+
+## Nori 0.4.0: imported Skill-only Plugins
+
+- Copied original skill.md and 23 reference files for ThinkingCNX, ThinkingAR, ThinkingEVO, MakePortableProgram and MakeModularProgram into Nori/Plugins as Skill-only packages. No Tool access is added by their installation.
+- Metadata and reference files readable even when disabled; Agent uses a Skill only when enabled in its SessionGroup (Skill-only default Enabled). File access restricted to explicitly declared references, no path traversal or symlinks outside Plugin.
+- Imported guidance does not implement new model internals, automated software engineering or fully autonomous long-running tasks; the source content is kept as guidance with exact provenance.
 
 ## Still open
 

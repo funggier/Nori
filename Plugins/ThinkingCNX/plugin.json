@@ -1,0 +1,24 @@
+{
+  "id": "ThinkingCNX",
+  "name": "ThinkingCNX",
+  "version": "0.1.0",
+  "description": "Apply nine-stage Goal to Reflection execution method to complex tasks, investigations, planning, implementation and verified outcomes.",
+  "capabilities": {
+    "skill": true,
+    "tools": false
+  },
+  "entrypoints": {
+    "skill": "skill.md"
+  },
+  "permissions": [],
+  "provenance": {
+    "source": "skills://plugins/thinkingcnx/thinkingcnx/skill.md",
+    "importType": "installed-plugin-skill-copy",
+    "copied": "2026-12-01"
+  },
+  "references": [
+    "assets/work-record-template.md",
+    "references/operating-protocol.md",
+    "references/scenarios.md"
+  ]
+}

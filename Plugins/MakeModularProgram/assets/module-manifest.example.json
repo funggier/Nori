@@ -1,0 +1,13 @@
+{
+  "$comment": "Illustrative module descriptor only; adapt it to the actual host and loader.",
+  "id": "example.translation",
+  "version": "1.0.0",
+  "coreApi": ">=1.0.0 <2.0.0",
+  "provides": [{"capability":"text.translate", "version":"1.0.0"}],
+  "requires": [{"capability":"core.config", "version":"1.0.0", "optional":false}],
+  "settingsSchema": 1,
+  "supportsEnableWithoutRestart": true,
+  "supportsDisableWithoutRestart": true,
+  "supportsUninstallWithoutRestart": false,
+  "dataRetentionOnRemove": "preserve"
+}

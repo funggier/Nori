@@ -1,4 +1,4 @@
-# Nori 0.3.0 — คู่มือเริ่มใช้งาน (MVP)
+# Nori 0.4.0 — คู่มือเริ่มใช้งาน (MVP)
 
 ## สิ่งที่ใช้งานได้
 
@@ -8,6 +8,7 @@
 - คุยกับ **Ollama** ผ่าน `/api/chat` พร้อม Streaming และเลือกโมเดลจากรายการที่ Ollama ติดตั้งจริง
 - เปลี่ยนโมเดลใน Session เดิมได้ และบันทึกโมเดลที่ใช้ในแต่ละคำตอบ
 - Global Memory (แก้ไขเอง) และ Group Understanding (แก้ไขเองหรือสรุปข้อความผ่าน Ollama) พร้อม Revision Control
+- Skill-only Plugins อีก 5 ตัว: **ThinkingCNX, ThinkingAR, ThinkingEVO, MakePortableProgram, MakeModularProgram** พร้อมไฟล์อ้างอิง 23 ไฟล์ และสวิตช์ Enable/Disable ราย SessionGroup (ค่าเริ่มต้น Enabled)
 - Unified Plugin Discovery อ่าน `plugin.json` และ `skill.md`; **Local Computer Plugin** ใช้ MCP Tools ได้จริงทั้งจาก Chat Agent และหน้า Plugins โดยบังคับ Tool Permission ราย SessionGroup (Ask ก่อน หรือ Allow All ตามที่ผู้ใช้เลือก)
 - API แสดงช่องทาง AI อื่นเป็น unavailable อย่างชัดเจน (ไม่ได้จำลองว่ารองรับแล้ว)
 

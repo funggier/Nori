@@ -295,7 +295,39 @@ $('pluginsBtn').onclick=async()=>{
             });
           }catch(e){toast(e.message);}
         });
-        box.append(title,desc,kind,read);
+        box.append(title,desc,kind);
+        if(p.capabilities.skill)box.append(read);
+        if(p.references?.length){
+          const refs=btn('เอกสารอ้างอิง ('+p.references.length+')','secondary',()=>{
+            openModal(p.name+' · References',container=>{
+              const hint=document.createElement('div');hint.className='hint';hint.textContent='อ่านไฟล์ประกอบ Skill ได้แม้ Plugin ยังไม่เปิดใช้งาน · อ่านได้เท่านั้น';container.append(hint);
+              for(const file of p.references){
+                const button=btn(file,'secondary',async()=>{
+                  try{const data=await api('/api/plugins/'+encodeURIComponent(p.id)+'/file?path='+encodeURIComponent(file));
+                    openModal(p.name+' / '+file,area=>{const pre=document.createElement('pre');pre.textContent=data.content;area.append(pre);});
+                  }catch(e){toast(e.message);}
+                });container.append(button);
+              }
+            });
+          });box.append(refs);
+        }
+        if(p.id!=='LocalComputer'){
+          const status=document.createElement('small');
+          const toggle=btn('','secondary',async()=>{
+            if(!gid)return toast('เลือก SessionGroup ก่อน');
+            const enabled=access.enabled?.[p.id] ?? (p.capabilities.skill&&!p.capabilities.tools);
+            try{
+              access=(await api('/api/groups/'+gid+'/plugins/'+encodeURIComponent(p.id)+'/enable','PUT',{enabled:!enabled,expectedRevision:access.revision})).access;
+              refreshStatus();
+            }catch(e){toast(e.message);}
+          });
+          const refreshStatus=()=>{
+            const enabled=access?.enabled?.[p.id] ?? (p.capabilities.skill&&!p.capabilities.tools);
+            status.textContent='SessionGroup: '+(!gid?'เลือกกลุ่มก่อน':enabled?'Enabled':'Disabled');
+            toggle.textContent=enabled?'Disable for this Group':'Enable for this Group';toggle.disabled=!gid;
+          };
+          box.append(status,toggle);refreshStatus();
+        }
         if(p.id==='LocalComputer'){
           const status=document.createElement('span');
           const toggle=btn('','secondary',async()=>{
