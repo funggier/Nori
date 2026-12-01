@@ -22,7 +22,7 @@ function Invoke-NoriCmd([string]$scriptName) {
 try{
   Expand-Archive -LiteralPath $Archive -DestinationPath $workspace -Force
   $root=Join-Path $workspace 'Nori-Portable-Windows-x64'
-  foreach($f in @('Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Runtime\node.exe','Plugins\LocalComputer\vendor\LICENSE','Plugins\LocalComputer\vendor\node_modules\@modelcontextprotocol\sdk\package.json')){
+  foreach($f in @('Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Runtime\node.exe','Plugins\LocalComputer\vendor\LICENSE','Plugins\LocalComputer\vendor\node_modules\@modelcontextprotocol\sdk\package.json','Plugins\OngoingUnderstanding\vendor\store.mjs','Plugins\OngoingUnderstanding\vendor\LICENSE','Plugins\OngoingUnderstanding\skill.md')){
     if(!(Test-Path -LiteralPath (Join-Path $root $f))){throw "Portable ZIP missing $f"}
   }
   foreach($secret in @('Config\Local.cmd','Data\Global\memory.json','Plugins\LocalComputer\vendor\local-secrets')){
@@ -55,11 +55,23 @@ try{
     }
     $ref=Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/plugins/MakePortableProgram/file?path=references%2Fvalidation.md") -TimeoutSec 5
     if(-not $ref.content){throw 'Relocated Skill reference cannot be read'}
+    $ou=$plugins.plugins|Where-Object {$_.id -eq 'OngoingUnderstanding'}|Select-Object -First 1
+    if(-not $ou -or -not $ou.capabilities.skill -or -not $ou.capabilities.tools){throw 'OngoingUnderstanding Plugin is not registered correctly'}
+    $headers=@{'Content-Type'='application/json'}
+    $group=(Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/groups") -Method Post -Headers $headers -Body '{"name":"Portable Memory Test Group"}' -TimeoutSec 5).group
+    $uri="http://127.0.0.1:$port/api/groups/$($group.id)/understanding"
+    $saved=(Invoke-RestMethod -Uri $uri -Method Put -Headers $headers -Body '{"expectedRevision":0,"summary":"Memory from relocated folder","decisions":["Portable SQLite"],"facts":[],"nextSteps":[]}' -TimeoutSec 5).understanding
+    if($saved.revision -ne 1){throw 'OngoingUnderstanding failed to save revision in relocated copy'}
+    $sqlite=Join-Path $root ("Data\SessionGroups\$($group.id)\OngoingUnderstanding\understanding.sqlite")
+    if(-not (Test-Path -LiteralPath $sqlite)){throw 'Portable SQLite database is not located under extracted folder'}
+    $verify=(Invoke-RestMethod -Uri ("$uri/verify") -TimeoutSec 5).verification
+    if(-not $verify.valid -or $verify.verified_revisions -ne 1){throw 'Portable SQLite hash chain was not verified'}
     Invoke-NoriCmd 'Stop-Nori.cmd'
     $started=$false
     Invoke-NoriCmd 'Status-Nori.cmd'
     if(Test-Path -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json')){throw 'Stop did not remove Nori PID record'}
-    Write-Output "PORTABLE_LIFECYCLE_OK port=$port pid=$firstPid LocalComputer=installed SkillOnly=5 References=readable"
+    if(-not (Test-Path -LiteralPath $sqlite)){throw 'Portable memory was lost after Stop'}
+    Write-Output "PORTABLE_LIFECYCLE_OK port=$port pid=$firstPid LocalComputer=installed SkillOnly=5 References=readable OngoingUnderstanding=SQLite-verified"
   }finally{Pop-Location}
 }finally{
   if($started -and $root -and (Test-Path (Join-Path $root 'Stop-Nori.cmd'))){

@@ -52,6 +52,7 @@ function enableControls() {
   ui.send.disabled = !active || !state.online || state.busy || !ui.select.value || !ui.input.value.trim();
   $('stopBtn').classList.toggle('hidden', !state.busy);
   $('renameSession').disabled = !active || state.busy;
+  $('deleteSession').disabled = !active || state.busy;
   $('groupDetails').disabled = !state.groupId || state.busy;
 }
 function createMessage(role, content='', model='', status='', trace=[]) {
@@ -89,12 +90,17 @@ function renderSidebar() {
     const isExpanded=state.expanded.has(group.id);
     row.append(btn(isExpanded?'⌄':'›','icon',()=>{ if(state.expanded.has(group.id))state.expanded.delete(group.id);else state.expanded.add(group.id);renderSidebar();},'พับ/ขยายกลุ่ม'));
     const title=btn('▣  '+group.name,'groupTitle',()=>openGroup(group.id),'เปิด SessionGroup'); title.style.color=state.groupId===group.id?'#f5f7f7':'';
-    row.append(title,btn('＋','icon',()=>newSession(group.id),'เพิ่ม Session'));section.append(row);
+    row.append(title,btn('＋','icon',()=>newSession(group.id),'เพิ่ม Session'),
+      btn('🗑','icon destructiveIcon',()=>confirmDeleteGroup(group.id),'ลบ SessionGroup ถาวร'));
+    section.append(row);
     if(isExpanded) {
       const sessions=document.createElement('div');sessions.className='groupSessions';
       for(const session of state.sessionLists.get(group.id)||[]) {
         const item=btn('◌  '+session.title,'sessionItem'+(state.sessionId===session.id&&state.groupId===group.id?' active':''),()=>selectSession(group.id,session.id));
-        item.title=session.title; sessions.append(item);
+        item.title=session.title;
+        const sessionRow=document.createElement('div');sessionRow.className='sessionRow';
+        sessionRow.append(item,btn('🗑','icon destructiveIcon',()=>confirmDeleteSession(group.id,session.id),'ลบ Session ถาวร'));
+        sessions.append(sessionRow);
       }
       sessions.append(btn('＋  New Session','sessionItem newSession',()=>newSession(group.id)));
       section.append(sessions);
@@ -163,6 +169,47 @@ $('addGroup').onclick=()=>openModal('New SessionGroup',c=>{
   state.groupId=group.id;state.sessionId=null;state.expanded.add(group.id);
   await refreshGroups({selectFirst:false});await newSession(group.id);
 });
+function showDeletePrompt({title,description,confirmText,action,buttonLabel}){
+  if(state.busy){toast('กรุณาหยุดหรือรอการทำงานปัจจุบันก่อนลบ');return;}
+  openModal(title,content=>{
+    const warning=document.createElement('p');warning.className='deleteWarning';warning.textContent=description;
+    const confirm=input('พิมพ์ชื่อให้ตรงเพื่อยืนยันการลบถาวร: '+confirmText);
+    confirm.el.id='deleteConfirmation';confirm.el.autocomplete='off';confirm.el.spellcheck=false;
+    content.append(warning,confirm.wrapper);confirm.el.focus();
+  },async()=>{
+    if($('deleteConfirmation').value!==confirmText)throw new Error('กรุณาพิมพ์ชื่อให้ตรงก่อนลบ');
+    await action(confirmText);
+  },buttonLabel);
+}
+function confirmDeleteSession(gid,sid){
+  const session=(state.sessionLists.get(gid)||[]).find(s=>s.id===sid);
+  if(!session)return toast('ไม่พบ Session ที่ต้องการลบ');
+  showDeletePrompt({title:'ลบ Session',confirmText:session.title,buttonLabel:'ลบ Session ถาวร',
+    description:'การลบนี้จะลบเฉพาะ Session นี้ รวมข้อความ ประวัติ และ Checkpoint โดยไม่ลบ OngoingUnderstanding ของ SessionGroup หรือ Global Memory และไม่สามารถย้อนกลับจากหน้าเว็บได้',
+    action:async title=>{
+      await api('/api/groups/'+gid+'/sessions/'+sid,'DELETE',{confirmTitle:title,permanent:true});
+      if(state.groupId===gid&&state.sessionId===sid)state.sessionId=null;
+      await refreshGroups({selectFirst:false});await showSession();
+      toast('ลบ Session แล้ว · ความจำของกลุ่มยังคงอยู่');
+    }
+  });
+}
+function confirmDeleteGroup(gid){
+  const group=state.groups.find(g=>g.id===gid);
+  if(!group)return toast('ไม่พบ SessionGroup ที่ต้องการลบ');
+  const n=(state.sessionLists.get(gid)||[]).length;
+  showDeletePrompt({title:'ลบ SessionGroup',confirmText:group.name,buttonLabel:'ลบทั้ง SessionGroup ถาวร',
+    description:'การลบนี้จะลบ SessionGroup “'+group.name+'” พร้อม Sessions จำนวน '+n+' รายการ ข้อความ Checkpoint การตั้งค่า Plugin และฐานข้อมูล SQLite OngoingUnderstanding ของกลุ่มนี้ทั้งหมด แต่ไม่ลบ Global Memory หรือ SessionGroup อื่น การลบไม่สามารถย้อนกลับจากหน้าเว็บได้',
+    action:async name=>{
+      await api('/api/groups/'+gid,'DELETE',{confirmName:name,permanent:true});
+      state.expanded.delete(gid);
+      if(state.groupId===gid){state.groupId=null;state.sessionId=null;}
+      await refreshGroups({selectFirst:true});await showSession();
+      toast('ลบ SessionGroup แล้ว · Global Memory และกลุ่มอื่นไม่เปลี่ยน');
+    }
+  });
+}
+$('deleteSession').onclick=()=>{if(state.groupId&&state.sessionId)confirmDeleteSession(state.groupId,state.sessionId);};
 $('renameSession').onclick=()=> {
   if(!state.sessionId)return;
   const session=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId);
@@ -176,20 +223,51 @@ $('groupDetails').onclick=async()=>{
     const gid=state.groupId;
     const [g,u]=await Promise.all([api('/api/groups/'+gid),api('/api/groups/'+gid+'/understanding')]);
     openModal('SessionGroup Understanding',c=>{
-      const heading=document.createElement('div');heading.className='hint';heading.textContent='ความเข้าใจของกลุ่มนี้เก็บแยกจาก Session อื่นและ Global Memory · Local v'+u.understanding.revision;
+      const heading=document.createElement('div');heading.className='hint';heading.textContent='OngoingUnderstanding · Revision '+u.understanding.revision+' · ความจำแยกตาม SessionGroup เก็บต่อเนื่องข้าม Session (ไม่ปะปน Global Memory)';
       const name=input('ชื่อกลุ่ม',g.group.name);name.el.id='editGroupName';
       const goal=input('เป้าหมาย',g.group.goal,true);goal.el.id='editGroupGoal';
-      const summary=input('Understanding Summary (Local)',u.understanding.summary,true);summary.el.id='editSummary';
-      const note=document.createElement('div');note.className='hint';note.textContent='Auto-update: ใช้โมเดล Ollama สรุปประวัติ Session ปัจจุบันลง Understanding โดยยังไม่เชื่อม OngoingUnderstanding ภายนอก';
+      const summary=input('Current Understanding',u.understanding.summary,true);summary.el.id='editSummary';
+      const note=document.createElement('div');note.className='hint';note.textContent='ใช้ฐานข้อมูล OngoingUnderstanding แบบ SQLite แยกกลุ่ม · มี Revision History และ Checksum · ยังคงเก็บไฟล์ understanding.json เดิมไว้โดยไม่ลบ · AI สามารถบันทึกข้อมูลสำคัญผ่าน Plugin ได้เมื่อเปิด Tools';
       const auto=btn('สรุปจาก Session ปัจจุบันด้วย Ollama','secondary',async()=>{
         if(!state.sessionId||!ui.select.value){toast('เลือก Session และโมเดลก่อน');return;}
         auto.disabled=true;auto.textContent='กำลังสรุป...';
         try {const result=await api('/api/groups/'+gid+'/understanding/refresh','POST',{sessionId:state.sessionId,model:ui.select.value});summary.el.value=result.understanding.summary;toast('บันทึก Understanding ด้วย Ollama แล้ว · โปรดเปิดหน้าต่างใหม่เพื่ออ่านข้อมูลล่าสุด');$('dialog').close();}
         catch(e){toast(e.message);}finally{auto.disabled=false;auto.textContent='สรุปจาก Session ปัจจุบันด้วย Ollama';}
       });
-      c.append(heading,name.wrapper,goal.wrapper,summary.wrapper,note,auto);
-    },async()=>{await api('/api/groups/'+gid,'PATCH',{name:$('editGroupName').value,goal:$('editGroupGoal').value});
-      await api('/api/groups/'+gid+'/understanding','PUT',{expectedRevision:u.understanding.revision,summary:$('editSummary').value,decisions:u.understanding.decisions,facts:u.understanding.facts,nextSteps:u.understanding.nextSteps,source:'manual'});
+      const revisions=btn('Revision History','secondary',async()=>{
+        try{
+          const [history,verified]=await Promise.all([
+            api('/api/groups/'+gid+'/understanding/revisions?limit=50'),
+            api('/api/groups/'+gid+'/understanding/verify')
+          ]);
+          openModal('OngoingUnderstanding · Revisions',container=>{
+            const integrity=document.createElement('div');integrity.className='hint';
+            integrity.textContent='Integrity: '+(verified.verification.valid?'Verified':'Unverified')+' · '+history.history.total+' revision(s) · Read-only';
+            container.append(integrity);
+            if(!history.history.revisions.length){const p=document.createElement('p');p.textContent='ยังไม่มีการบันทึก Revision';container.append(p);}
+            for(const entry of history.history.revisions){
+              const inspect=btn('Revision '+entry.revision+' · '+(entry.change_reason||'Saved')+' · '+entry.created_at,'secondary',async()=>{
+                try{
+                  const detail=await api('/api/groups/'+gid+'/understanding/revisions/'+entry.revision);
+                  openModal('Revision '+entry.revision+' · Understanding',c=>{
+                    const pre=document.createElement('pre');pre.textContent=JSON.stringify(detail.record.understanding,null,2);c.append(pre);
+                  });
+                }catch(e){toast(e.message);}
+              });container.append(inspect);
+            }
+          });
+        }catch(e){toast(e.message);}
+      });
+      c.append(heading,name.wrapper,goal.wrapper,summary.wrapper,note,auto,revisions);
+    },async()=>{
+      const access=(await api('/api/groups/'+gid+'/plugin-access')).access;
+      const off=access.enabled?.OngoingUnderstanding===false;
+      const summaryChanged=$('editSummary').value!==u.understanding.summary;
+      if(off&&summaryChanged)throw new Error('OngoingUnderstanding ปิดอยู่ใน SessionGroup นี้ กรุณาเปิด Plugin ก่อนแก้ไขความจำ');
+      await api('/api/groups/'+gid,'PATCH',{name:$('editGroupName').value,goal:$('editGroupGoal').value});
+      if(!off&&summaryChanged)await api('/api/groups/'+gid+'/understanding','PUT',{
+        expectedRevision:u.understanding.revision,summary:$('editSummary').value,
+        decisions:u.understanding.decisions,facts:u.understanding.facts,nextSteps:u.understanding.nextSteps,source:'manual'});
       await refreshGroups({selectFirst:false});
     });
   }catch(e){toast(e.message);}
@@ -315,18 +393,54 @@ $('pluginsBtn').onclick=async()=>{
           const status=document.createElement('small');
           const toggle=btn('','secondary',async()=>{
             if(!gid)return toast('เลือก SessionGroup ก่อน');
-            const enabled=access.enabled?.[p.id] ?? (p.capabilities.skill&&!p.capabilities.tools);
+            const enabled=access.enabled?.[p.id] ?? (p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
             try{
               access=(await api('/api/groups/'+gid+'/plugins/'+encodeURIComponent(p.id)+'/enable','PUT',{enabled:!enabled,expectedRevision:access.revision})).access;
               refreshStatus();
             }catch(e){toast(e.message);}
           });
           const refreshStatus=()=>{
-            const enabled=access?.enabled?.[p.id] ?? (p.capabilities.skill&&!p.capabilities.tools);
+            const enabled=access?.enabled?.[p.id] ?? (p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
             status.textContent='SessionGroup: '+(!gid?'เลือกกลุ่มก่อน':enabled?'Enabled':'Disabled');
             toggle.textContent=enabled?'Disable for this Group':'Enable for this Group';toggle.disabled=!gid;
           };
           box.append(status,toggle);refreshStatus();
+          if(p.id==='OngoingUnderstanding'){
+            const permissionLabel=document.createElement('label');permissionLabel.textContent='AI Memory Write Permission';
+            const mode=document.createElement('select');mode.style.maxWidth='none';mode.style.width='100%';
+            for(const [value,label] of [['ask','Ask Before Use · ถามก่อนบันทึกความจำ'],['allow','Allow All · AI บันทึกได้โดยไม่ถามซ้ำ']]){
+              const option=document.createElement('option');option.value=value;option.textContent=label;mode.append(option);
+            }
+            mode.value=access?.permissions?.OngoingUnderstanding||'ask';mode.disabled=!gid;
+            mode.onchange=async()=>{
+              if(!gid)return;
+              const selected=mode.value,old=access.permissions?.OngoingUnderstanding||'ask';
+              if(selected==='allow'&&!window.confirm('อนุญาตให้ Nori บันทึกความจำแบบอัตโนมัติใน SessionGroup นี้โดยไม่ถามก่อนทุกครั้งหรือไม่? ความจำอาจมีข้อผิดพลาดจาก AI และมี Revision History ให้ตรวจย้อนหลัง')){
+                mode.value=old;return;
+              }
+              try{
+                access=(await api('/api/groups/'+gid+'/plugins/OngoingUnderstanding/permission','PUT',
+                  {permission:selected,expectedRevision:access.revision,acknowledgedRisk:selected==='allow'})).access;
+                mode.value=access.permissions?.OngoingUnderstanding||'ask';
+                toast('บันทึก Memory Write Permission แล้ว');
+              }catch(e){mode.value=old;toast(e.message);}
+            };
+            permissionLabel.append(mode);
+            const inspect=btn('อ่านความจำ / Revision History','secondary',async()=>{
+              if(!gid)return;
+              try{
+                const record=await api('/api/groups/'+gid+'/understanding/versioned');
+                const versions=await api('/api/groups/'+gid+'/understanding/revisions?limit=30');
+                openModal(p.name+' · Group Memory',c=>{
+                  const info=document.createElement('div');info.className='hint';
+                  info.textContent='Revision '+record.record.revision+' · '+versions.history.total+' revision(s) · SQLite แยกกลุ่ม';
+                  const pre=document.createElement('pre');pre.textContent=JSON.stringify(record.record.understanding,null,2);
+                  c.append(info,pre);
+                });
+              }catch(e){toast(e.message);}
+            });
+            box.append(permissionLabel,inspect);
+          }
         }
         if(p.id==='LocalComputer'){
           const status=document.createElement('span');
@@ -423,7 +537,7 @@ function showApproval(gid,sid,pending){
   if(existing)return;
   const card=document.createElement('div');card.className='agentApproval';card.id='approval-'+pending.ticketId;
   const heading=document.createElement('strong');heading.textContent='Nori ขออนุญาตใช้เครื่องมือ: '+pending.toolName;
-  const risk=document.createElement('span');risk.className='hint';risk.textContent='Local Computer · '+(pending.risk||'unclassified')+' · อนุมัติคำสั่งนี้เพียงครั้งเดียว';
+  const risk=document.createElement('span');risk.className='hint';risk.textContent=(pending.plugin||'Local Computer')+' · '+(pending.risk||'unclassified')+' · อนุมัติคำสั่งนี้เพียงครั้งเดียว';
   const args=document.createElement('pre');args.textContent=JSON.stringify(pending.arguments,null,2);
   const actions=document.createElement('div');actions.className='actions';
   const decide=async approved=>{

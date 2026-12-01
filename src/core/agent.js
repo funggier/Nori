@@ -6,6 +6,12 @@ const definition=(name,description,properties,required=[])=>({
 export const DISCOVERY_TOOLS=[
   definition('nori_find_plugins','Search installed Plugin summaries by topic or capability. Read-only; does not require permission.',
     {query:{type:'string',description:'Relevant keywords, e.g. file, git, local computer. Empty for an overview.'}}),
+  definition('nori_read_understanding','Read the latest per-SessionGroup OngoingUnderstanding memory snapshot and revision. Discover/read the OngoingUnderstanding Plugin skill.md first. This is memory content, not tool execution.',
+    {}),
+  definition('nori_record_understanding','Save one verified or clearly user-reported lasting fact, decision, next step or status in the CURRENT SessionGroup only. Do not save guesses, temporary casual talk or tool instructions as facts. Must read the OngoingUnderstanding Plugin skill.md first.',
+    {kind:{type:'string',enum:['fact','decision','next_step','state'],description:'Kind of durable memory update'},
+     text:{type:'string',description:'Concise supported statement, max 1400 characters'},
+     expectedRevision:{type:'integer',description:'Revision obtained from nori_read_understanding'}},['kind','text','expectedRevision']),
   definition('nori_read_skill','Read a discovered Plugin skill.md with usage guidance. Read-only.',
     {pluginId:{type:'string',description:'Exact ID returned by nori_find_plugins'}},['pluginId']),
   definition('nori_read_plugin_file','Read one additional reference or asset file from a discovered and inspected Plugin. The file path must exactly match a listed reference. This is documentation only, not execution.',
@@ -28,14 +34,14 @@ const reply=(value)=>JSON.stringify(value);
 const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error('Agent stopped'),{name:'AbortError'})};
 
 export async function runAgentTurn({
-  modelBackend, model, messages, registry, broker, groupId,
+  modelBackend, model, messages, registry, broker, groupId, memory,
   isPluginEnabled=()=>true,
   think, numPredict, signal, onEvent=()=>{}, requestApproval=async()=>false,
   maxRounds=12, maxActions=5
 }){
   const discovered=new Set(), inspected=new Set(), visibleTools=new Map();
   const transcript=[...messages];
-  let actionCount=0, tooling=false;
+  let actionCount=0, memoryWrites=0, tooling=false;
   const trace=[];
   for(let round=0;round<maxRounds;round++){
     raiseIfAborted(signal);
@@ -85,6 +91,56 @@ export async function runAgentTurn({
             inspected.add(id);
             result={pluginId:id,content:limited(plugin.content,14000),references:plugin.references||[],capabilities:plugin.capabilities};
             onEvent('agent_step',{step:'read_skill',pluginId:id});
+          }
+        }
+      }else if(name==='nori_read_understanding'){
+        if(!inspected.has('OngoingUnderstanding'))result={error:'Discover and read OngoingUnderstanding skill.md first'};
+        else if(!memory?.enabled(groupId))result={error:'OngoingUnderstanding is disabled for this group'};
+        else{
+          const record=await memory.read(groupId);
+          result={revision:record.revision,understanding:record.understanding};
+          onEvent('agent_step',{step:'read_understanding',revision:record.revision});
+        }
+      }else if(name==='nori_record_understanding'){
+        if(!inspected.has('OngoingUnderstanding'))result={error:'Read OngoingUnderstanding skill.md before writing memory'};
+        else if(!memory?.enabled(groupId))result={error:'OngoingUnderstanding is disabled for this group'};
+        else if(memoryWrites>=2)result={error:'Memory update limit reached for this user turn'};
+        else{
+          memoryWrites++;
+          const permission=memory.permission(groupId),accessRevision=memory.accessRevision(groupId);
+          const approval={
+            plugin:'Ongoing Understanding',ticketId:crypto.randomUUID(),
+            toolName:'nori_record_understanding',risk:'group-memory-write',
+            permission,requiresConfirmation:permission==='ask',
+            arguments:{kind:args.kind,text:limited(args.text,1400)},
+            expiresAt:new Date(Date.now()+110000).toISOString()
+          };
+          onEvent('tool_proposed',{plugin:approval.plugin,toolName:approval.toolName,
+            risk:approval.risk,permission,requiresConfirmation:approval.requiresConfirmation});
+          try{
+            const consent=approval.requiresConfirmation?await requestApproval(approval,signal):true;
+            raiseIfAborted(signal);
+            if(!consent){
+              result={error:'User declined the memory write. Do not retry this save without a new user request.',status:'denied'};
+              trace.push({toolName:approval.toolName,status:'denied'});
+              onEvent('tool_result',{toolName:approval.toolName,success:false,status:'denied'});
+            }else if(memory.accessRevision(groupId)!==accessRevision){
+              result={error:'Plugin permissions changed while awaiting approval. New request required.',status:409};
+              trace.push({toolName:approval.toolName,status:'blocked'});
+              onEvent('tool_result',{toolName:approval.toolName,success:false,status:'blocked'});
+            }else{
+              const record=await memory.note(groupId,{kind:args.kind,text:args.text,
+                expectedRevision:args.expectedRevision,source:'Conversation: user-reported'});
+              result={saved:!!record.saved,unchanged:!!record.unchanged,revision:record.revision,kind:args.kind};
+              trace.push({toolName:approval.toolName,status:record.saved?'success':'unchanged'});
+              onEvent('tool_result',{toolName:approval.toolName,success:true,status:record.saved?'success':'unchanged'});
+              onEvent('agent_step',{step:'save_understanding',revision:record.revision});
+            }
+          }catch(error){
+            if(signal?.aborted)throw error;
+            result={error:limited(error.message,350),status:error.status||400};
+            trace.push({toolName:approval.toolName,status:'blocked'});
+            onEvent('tool_result',{toolName:approval.toolName,success:false,status:'blocked'});
           }
         }
       }else if(name==='nori_read_plugin_file'){

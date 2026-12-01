@@ -71,6 +71,16 @@ export function createStore(baseDir) {
       return g;
     },
     getGroup(id) { return readJson(path.join(groupPath(id), 'group.json')); },
+    deleteGroup(gid) {
+      const directory=groupPath(gid);
+      const group=readJson(path.join(directory,'group.json'));
+      const sessionCount=fs.existsSync(path.join(directory,'Sessions'))
+        ? fs.readdirSync(path.join(directory,'Sessions'),{withFileTypes:true}).filter(e=>e.isDirectory()).length : 0;
+      // The Core must close this group's SQLite connection and check that
+      // no in-flight work exists before calling this synchronous deletion.
+      fs.rmSync(directory,{recursive:true,force:false,maxRetries:2,retryDelay:100});
+      return {deleted:true,groupId:gid,groupName:group.name,sessionCount};
+    },
     updateGroup(id, data) {
       const file = path.join(groupPath(id), 'group.json');
       const g = readJson(file);
@@ -94,6 +104,13 @@ export function createStore(baseDir) {
       touchGroup(gid); return s;
     },
     getSession(gid, sid) { return readJson(path.join(sessionPath(gid, sid), 'session.json')); },
+    deleteSession(gid,sid) {
+      const directory=sessionPath(gid,sid);
+      const session=readJson(path.join(directory,'session.json'));
+      fs.rmSync(directory,{recursive:true,force:false,maxRetries:2,retryDelay:100});
+      touchGroup(gid);
+      return {deleted:true,groupId:gid,sessionId:sid,sessionTitle:session.title};
+    },
     updateSession(gid, sid, changes) {
       const f = path.join(sessionPath(gid, sid), 'session.json');
       const s = readJson(f);
@@ -153,7 +170,7 @@ export function createStore(baseDir) {
       writeJson(file, next); touchGroup(gid); return next;
     },
     setPluginPermission(gid, pluginId, permission, expectedRevision, acknowledgedRisk = false) {
-      if (pluginId !== 'LocalComputer') throw httpError('Unknown Plugin permission scope', 404);
+      if (!['LocalComputer','OngoingUnderstanding'].includes(pluginId)) throw httpError('Unknown Plugin permission scope', 404);
       if (!['ask', 'allow'].includes(permission)) throw httpError('Permission must be ask or allow');
       if (permission === 'allow' && acknowledgedRisk !== true) throw httpError('Allow All requires risk acknowledgement', 403);
       const file = path.join(groupPath(gid), 'plugins.json');

@@ -1,4 +1,4 @@
-# Nori 0.4.0 — คู่มือเริ่มใช้งาน (MVP)
+# Nori 0.5.0 — คู่มือเริ่มใช้งาน (MVP)
 
 ## สิ่งที่ใช้งานได้
 
@@ -8,6 +8,7 @@
 - คุยกับ **Ollama** ผ่าน `/api/chat` พร้อม Streaming และเลือกโมเดลจากรายการที่ Ollama ติดตั้งจริง
 - เปลี่ยนโมเดลใน Session เดิมได้ และบันทึกโมเดลที่ใช้ในแต่ละคำตอบ
 - Global Memory (แก้ไขเอง) และ Group Understanding (แก้ไขเองหรือสรุปข้อความผ่าน Ollama) พร้อม Revision Control
+- OngoingUnderstanding SQLite per SessionGroup: ใช้ Revision ของต้นฉบับจริง แยกฐานข้อมูลรายกลุ่ม ใช้ต่อข้าม Session, เก็บ Global Memory แยก; มี Revision History และตรวจ hash chain ดู [ONGOING_UNDERSTANDING_TH.md](ONGOING_UNDERSTANDING_TH.md)
 - Skill-only Plugins อีก 5 ตัว: **ThinkingCNX, ThinkingAR, ThinkingEVO, MakePortableProgram, MakeModularProgram** พร้อมไฟล์อ้างอิง 23 ไฟล์ และสวิตช์ Enable/Disable ราย SessionGroup (ค่าเริ่มต้น Enabled)
 - Unified Plugin Discovery อ่าน `plugin.json` และ `skill.md`; **Local Computer Plugin** ใช้ MCP Tools ได้จริงทั้งจาก Chat Agent และหน้า Plugins โดยบังคับ Tool Permission ราย SessionGroup (Ask ก่อน หรือ Allow All ตามที่ผู้ใช้เลือก)
 - API แสดงช่องทาง AI อื่นเป็น unavailable อย่างชัดเจน (ไม่ได้จำลองว่ารองรับแล้ว)
@@ -24,6 +25,13 @@
 8. กด **↻** ในช่องแชทเพื่อเช็ก Ollama และรีเฟรชรายชื่อโมเดล
 
 **ข้อมูลของผู้ใช้**: `Data/Global/`, `Data/SessionGroups/<group-id>/Sessions/<session-id>/` และ `understanding.json`. `Data/` ไม่ถูกนำขึ้น GitHub โดย `.gitignore`.
+
+## การลบ Session และ SessionGroup
+
+- คลิกไอคอน **ถังขยะ** ที่ Session เพื่อเลือกลบ Session เดียว (ข้อความและ Checkpoint จะหาย แต่ OngoingUnderstanding ของกลุ่มยังอยู่)
+- คลิกไอคอน **ถังขยะ** ข้าง SessionGroup เพื่อลบทั้งกลุ่ม พร้อม Sessions, Plugin settings และ OngoingUnderstanding SQLite ของกลุ่มนั้น
+- ต้องพิมพ์ชื่อให้ตรงในหน้าต่างยืนยันก่อนลบถาวร ระบบจะไม่ลบขณะ Chat/Understanding refresh กำลังทำงาน และการลบไม่กระทบ Global Memory หรือกลุ่มอื่น
+- การลบนี้ไม่มี Undo/Recycle Bin แนะนำ Backup Data โดย Stop Nori ก่อนหากเป็นข้อมูลสำคัญ
 
 ## API ที่มีในรุ่นนี้
 

@@ -14,6 +14,8 @@ $NodeExe = [System.IO.Path]::GetFullPath($NodeExe)
 if (-not (Test-Path -LiteralPath $NodeExe -PathType Leaf)) { throw "Node binary missing: $NodeExe" }
 & $NodeExe --version | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Selected Node runtime cannot execute' }
+$nodeMajor = [int]((& $NodeExe -p 'process.versions.node').Split('.')[0])
+if ($nodeMajor -lt 24) { throw 'Nori OngoingUnderstanding uses node:sqlite. Portable Runtime must be Node.js 24+.' }
 $buildRoot = [System.IO.Path]::GetFullPath($OutputDir)
 $stage = Join-Path $buildRoot 'Nori-Portable-Windows-x64'
 $zip = Join-Path $buildRoot 'Nori-Portable-Windows-x64.zip'

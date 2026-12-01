@@ -2,20 +2,21 @@
 
 **Nori** is a portable/relocatable, API-first, model-agnostic AI Agent workspace built around **SessionGroups**. **Ollama is the first external model provider, not part of the Nori installation.**
 
-## Status — 0.4.0 (Windows MVP)
+## Status — 0.5.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
 
-- Browser UI: SessionGroups with child Sessions, Chat history, Ollama model picker and SSE responses
-- Core HTTP API: Group/Session persistence, local Global Memory and local Group Understanding
+- Browser UI: SessionGroups with child Sessions, Chat history, Ollama model picker and SSE responses; **confirmed deletion of an individual Session or an entire SessionGroup** with scoped data cleanup and active-work protection
+- Core HTTP API: Group/Session persistence, Global Memory and per-Group versioned OngoingUnderstanding SQLite memory
 - **Local Computer Plugin**: copied/adapted from MIT-licensed LConnect 1.3.2 into Nori, with 154 MCP tools, `skill.md`, unified Plugin discovery, always-readable metadata, enable/disable per Group, configurable **Ask Before Use / Allow All**, short-lived single-use tickets and audit
+- **OngoingUnderstanding per SessionGroup**: uses actual MIT-licensed OngoingUnderstanding v0.2.0 SQLite revision store bundled as Nori Plugin, one independent hashed revision chain/database per Group; persistent context bootstrap across Sessions, manual/model-driven note saves with per-Group **Ask Before Use / Allow All**, revision history and integrity verification; preserves legacy JSON and Global Memory separately
 - **Five portable Skill-only Plugins**: ThinkingCNX, ThinkingAR, ThinkingEVO, MakePortableProgram and MakeModularProgram, copied from installed sources with 23 reference files. They use the unified Plugin registry, support per-Group enable/disable and on-demand allowlisted reference reading; no Tool permissions are granted by Skills.
 - **Agent Tool Calling in Chat**: Ollama native tool calls → Plugin Discovery → skill.md → selected Tool Schema → execution via Core permissions; inline Ask Before Use approval, Allow All execution without repeated prompts, event traces and restart-safe interrupted state
 - **Start / Stop / Status**: portable Windows launch controls, PID + creation time + command-line identity checking, duplicate-start handling
 - Windows-x64 portable ZIP with bundled Node.js and copied Local Computer MCP dependencies, no separate Node installation on target
 - Ollama independent service, configurable URL
 
-**Not implemented yet:** external OngoingUnderstanding MCP synchronization, durable autonomous task scheduling and cross-Session handoff, authentication for remote access, provider adapters for OpenAI/OpenRouter/OpenCode/ChatGPT. Nori supports **model-driven tool selection in a single chat turn**, but is not yet a fully autonomous long-running Agent.
+**Not implemented yet:** synchronization with the separately installed OngoingUnderstanding MCP (Nori embeds its upstream SQLite Store but does not expose upstream nine MCP tools), durable autonomous task scheduling and cross-Session handoff, authentication for remote access, provider adapters for OpenAI/OpenRouter/OpenCode/ChatGPT. Nori supports **model-driven tool selection in a single chat turn**, but is not yet a fully autonomous long-running Agent.
 
 ## Run in your project folder
 
@@ -28,8 +29,9 @@ GitHub: https://github.com/funggier/Nori
 3. Open http://127.0.0.1:8787/
 4. Use `Status-Nori.cmd` to verify state and `Stop-Nori.cmd` to stop only this folder's Nori process tree.
 5. Create a SessionGroup, then a Session, select a model in Chat and send messages.
+6. To delete a Session, use its trash icon in the sidebar (or the current Session toolbar), type its exact title and confirm. This permanently removes only that Session and its conversation/checkpoints, not the Group memory. To delete a whole SessionGroup use its trash icon, type the exact Group name and confirm. This removes its Sessions, Plugin configuration and SQLite OngoingUnderstanding history, while keeping Global Memory and other Groups. **No undo or Recycle Bin:** back up Data before deleting important work. Active Chat or Understanding refresh blocks deletion until it is stopped/finished.
 
-If using the development folder, Node.js 22+ is required **unless** you place `Runtime/node.exe` under Nori. The portable ZIP already contains this runtime.
+If using the development folder, Node.js 24+ is required **unless** you place `Runtime/node.exe` under Nori. The portable ZIP already contains this runtime.
 
 ## Local Computer Plugin
 
@@ -53,7 +55,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Build-Portable.ps1
 
 Generated folder/ZIP: `dist/Nori-Portable-Windows-x64/` and `dist/Nori-Portable-Windows-x64.zip`.
 
-The ZIP includes Windows Node.js runtime, source and Plugin dependencies. It omits `Data/`, user credentials, LConnect local secrets and Nori machine-specific `Config/Local.cmd`. Extract the ZIP to another drive/folder, keep its internal folder structure, then use Start/Status/Stop commands. The only external requirement for Ollama chat is a running Ollama service at the configured endpoint.
+The ZIP includes Windows Node.js runtime, source and Plugin dependencies. It omits `Data/`, user credentials, LConnect local secrets and Nori machine-specific `Config/Local.cmd`. Extract the ZIP to another drive/folder, keep its internal folder structure, then use Start/Status/Stop commands. The only external requirement for Ollama chat is a running Ollama service at the configured endpoint. Versioned OngoingUnderstanding memory is included locally as a Plugin using Node.js 24+ built-in SQLite; the separate user's OngoingUnderstanding MCP service is not required or synchronized.
 
 To customize settings, copy `Config/Local.example.cmd` to `Config/Local.cmd`.
 
@@ -64,6 +66,7 @@ npm test
 node tests/local-computer-live-smoke.js
 node tests/live-agent-smoke.js qwen3.5:4b
 node tests/live-real-mcp-agent-smoke.js qwen3.5:4b
+node tests/live-ongoing-understanding-smoke.js qwen3.5:4b
 node tests/live-ollama-smoke.js qwen3.5:0.8b
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-lifecycle-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-smoke.ps1
@@ -76,6 +79,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-
 - [Local Computer Plugin](docs/LOCAL_COMPUTER_PLUGIN_TH.md)
 - [AI Tool Calling in Chat](docs/AGENT_TOOL_CALLING_TH.md)
 - [นำเข้า 5 Skill-only Plugins](docs/IMPORTED_SKILLS_TH.md)
+- [OngoingUnderstanding ของแต่ละ SessionGroup](docs/ONGOING_UNDERSTANDING_TH.md)
 - [Unified Plugin Design](docs/PLUGIN_SYSTEM_ARCHITECTURE_TH.md)
 - [Browser/API Design](docs/WEB_UI_API_ARCHITECTURE_TH.md)
 - [SessionGroup Architecture](docs/SESSION_GROUP_ARCHITECTURE_TH.md)

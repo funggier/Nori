@@ -48,7 +48,7 @@ export function createPluginRegistry(dir) {
   return {
     discover(query=''){
       const q=String(query||'').trim().toLowerCase();
-      return installed().filter(p=>!q||(p.name+' '+p.description).toLowerCase().includes(q)).map(present);
+      return installed().filter(p=>!q||(p.id+' '+p.name+' '+p.description).toLowerCase().includes(q)).map(present);
     },
     readSkill(id){
       if(!safeId(id))return null;

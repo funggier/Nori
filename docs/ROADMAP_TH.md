@@ -11,7 +11,7 @@
 
 ## M1 — Working Browser + Ollama MVP (0.1.0)
 - [x] HTTP Core API and Browser UI.
-- [x] Multiple SessionGroups with nested Sessions; persistent message history.
+- [x] Multiple SessionGroups with nested Sessions; persistent message history; scoped DELETE Session/SessionGroup with typed confirmation, active-work guard and per-group SQLite close/cleanup.
 - [x] Ollama API model discovery, real chat streaming and per-Session Model Picker.
 - [x] Global Memory and local Group Understanding store with revision conflict checks.
 - [x] Optional manual local Understanding summarization using Ollama.
@@ -26,11 +26,13 @@
 - [ ] Durable autonomous Agent task loop across multiple Sessions and automatic context handoff.
 
 ## M2 — Continuity / Understanding
-- [ ] Integrate **external OngoingUnderstanding** for separate group IDs and optimistic revisions.
+- [x] Integrate **upstream OngoingUnderstanding SQLite revision store** as a portable Nori Plugin, physically separate per SessionGroup, preserving legacy JSON and Global Memory; optimistic revisions, hash-chain verification, context bootstrap and native AI memory notes.
+- [ ] Synchronize with independently installed OngoingUnderstanding MCP runtime/database (not included in this milestone).
 - [ ] Durable task ledger and confirmed external actions, checkpoints and automated Context Bootstrap.
 - [ ] Automatically hand off an active task to a new Session when context limits require.
 - [ ] Concurrency and crash recovery with idempotency, and permission/approval policies.
-- [ ] Clear global/group/session memory precedence and scope.
+- [x] Distinguish Global Memory from per-SessionGroup OngoingUnderstanding and per-Session messages; Context bootstrap loads current group snapshot.
+- [ ] Fine-grained memory provenance, policy and scope precedence for multiple model providers.
 
 ## M3 — Unified Plugins / Provider Expansion
 - [ ] Provider adapters for OpenAI API, OpenRouter, OpenCode (model/agent modes).

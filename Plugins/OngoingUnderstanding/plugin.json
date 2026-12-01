@@ -1,0 +1,32 @@
+{
+  "id": "OngoingUnderstanding",
+  "name": "Ongoing Understanding",
+  "version": "0.2.0-nori.1",
+  "description": "Versioned, durable per-SessionGroup AI understanding memory using genuine OngoingUnderstanding SQLite revision store, with read/save/history and context bootstrap; separate from Global Memory.",
+  "capabilities": {
+    "skill": true,
+    "tools": true
+  },
+  "entrypoints": {
+    "skill": "skill.md",
+    "tools": "nori-core-adapter"
+  },
+  "references": [
+    "references/upstream-skill.md"
+  ],
+  "permissions": [
+    "sessiongroup.memory.read",
+    "sessiongroup.memory.write"
+  ],
+  "provenance": {
+    "upstream": "https://github.com/funggier/OngoingUnderstanding",
+    "version": "0.2.0",
+    "license": "MIT",
+    "copiedFiles": [
+      "src/store.mjs",
+      "LICENSE",
+      "skills/ongoingunderstanding/SKILL.md"
+    ]
+  },
+  "storage": "Data/SessionGroups/<group-id>/OngoingUnderstanding/"
+}

@@ -1,6 +1,6 @@
 # Nori — Decision Log
 
-Last updated: 2026-12-01 · Nori 0.4.0 Skill-only Plugin import and progressive references
+Last updated: 2026-12-01 · Nori 0.5.0 OngoingUnderstanding SQLite per SessionGroup
 
 ## Confirmed project choices
 
@@ -30,6 +30,18 @@ Last updated: 2026-12-01 · Nori 0.4.0 Skill-only Plugin import and progressive 
 - Copied original skill.md and 23 reference files for ThinkingCNX, ThinkingAR, ThinkingEVO, MakePortableProgram and MakeModularProgram into Nori/Plugins as Skill-only packages. No Tool access is added by their installation.
 - Metadata and reference files readable even when disabled; Agent uses a Skill only when enabled in its SessionGroup (Skill-only default Enabled). File access restricted to explicitly declared references, no path traversal or symlinks outside Plugin.
 - Imported guidance does not implement new model internals, automated software engineering or fully autonomous long-running tasks; the source content is kept as guidance with exact provenance.
+
+## Nori 0.5.0: OngoingUnderstanding per-SessionGroup
+
+- Copy actual MIT OngoingUnderstanding v0.2.0 SQLite Revision Store (not the nine-tool MCP stdio server) into Nori's portable Plugin; no runtime connection or credential to the separate OngoingUnderstanding installation.
+- Data/SessionGroups/<gid>/OngoingUnderstanding/understanding.sqlite is the canonical versioned group memory; Global preferences remain Data/Global/memory.json. Legacy understanding.json is preserved and migrated non-destructively on meaningful use.
+- Core API serves old Group Understanding UI and new full snapshot/revisions/verify interfaces. The system prompt loads per-group durable memory into every child Session; AI can record meaningful reported facts/decisions/next steps using optimistic concurrency when Tools are on, with Ask Before Use as the default Memory Write Permission and Allow All available per Group after risk acknowledgement. Disabled group Plugin neither bootstraps nor writes memory.
+- Node.js 24+ portable runtime is mandatory for the copied upstream node:sqlite store. Do not claim upstream MCP archives/search tools or cloud memory synchronization exist within Nori.
+
+## Session / SessionGroup deletion
+
+- Support DELETE for individual Session (conversation/Checkpoint only) and entire SessionGroup (all Sessions, Plugin settings and dedicated SQLite OngoingUnderstanding database) after exact-name confirmation.
+- Preserve other SessionGroups and Global Memory; reject deletion while active chat or group Understanding refresh is running. Close per-group SQLite handles before removing group data. No automatic undo/Recycle Bin; recommend backup before deleting valuable data.
 
 ## Still open
 

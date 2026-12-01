@@ -1,0 +1,11 @@
+# Ongoing Understanding — Nori Plugin
+
+This is a **portable copy of OngoingUnderstanding 0.2.0's actual SQLite store**, taken from the MIT-licensed upstream repository. Nori loads `vendor/store.mjs` dynamically using Node.js 24+ built-in `node:sqlite`. It neither runs nor alters the original OngoingUnderstanding install under `T:\\Space\\Products\\MCPTools\\OngoingUnderstanding`.
+
+Each SessionGroup has its own physical SQLite data directory: `Data/SessionGroups/<group-id>/OngoingUnderstanding/`, separate from Global Memory and all other groups. The original pre-existing `understanding.json` file is preserved and non-destructively seeded into the revision store when it contains meaningful data. New revisions use upstream's optimistic concurrency, immutable revision hash chain, and integrity verification. No shared credential, tunnel or externally installed service is needed.
+
+The Plugin's Nori HTTP adapter and two AI tools live in Nori Core (see `src/core/understanding.js` and `src/core/agent.js`); the **upstream MCP stdio transport and all nine MCP tools are not copied/hosted** in this package. Future MCP transport support can reuse the vendor Store but is not part of this release. `skill.md` documents the exact Nori interface; the unmodified upstream Skill is retained in `references/upstream-skill.md`. Nori operations are described in `docs/ONGOING_UNDERSTANDING_TH.md`.
+
+The Nori Plugin defaults to Enabled per SessionGroup and can be disabled without deleting data. **AI memory writes default to Ask Before Use**, with an inline approval card; **Allow All** requires explicit acknowledgement per SessionGroup. This policy does not affect read-only metadata or manually submitted edits in the UI. It does not grant Local Computer permissions. Nori's model can read its group understanding and explicitly record new user-grounded facts, decisions or next steps when Tools are enabled; manual revision updates and refresh controls remain available. It does **not** automatically infer memories from all chats or synchronize with the user's separate ChatGPT OngoingUnderstanding database.
+
+The `vendor/LICENSE` retains the upstream MIT license. Node.js 24+ required for `node:sqlite`.

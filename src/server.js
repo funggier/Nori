@@ -7,6 +7,7 @@ import { createOllama } from './core/ollama.js';
 import { createPluginRegistry } from './core/plugins.js';
 import { createToolBroker } from './core/plugin-tools.js';
 import { runAgentTurn } from './core/agent.js';
+import { createUnderstandingManager } from './core/understanding.js';
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -21,8 +22,11 @@ async function payload(req, maxBytes = 250000) {
   }
   try { return str ? JSON.parse(str) : {}; } catch { throw requestError('Invalid JSON body'); }
 }
-function sysPrompt(store, groupId) {
-  const group = store.getGroup(groupId), global = store.getGlobal(), understanding = store.getUnderstanding(groupId);
+async function sysPrompt(store, groupId, memory) {
+  const group = store.getGroup(groupId), global = store.getGlobal();
+  const legacy=store.getUnderstanding(groupId);
+  const active=memory?.available()&&memory.enabled(groupId);
+  const versioned=active?await memory.bootstrap(groupId):'';
   return [
     'You are Nori, a helpful AI agent. Answer in the language the user uses, generally Thai.',
     'Distinguish completed work from plans. Never claim tools, repositories, files or external services were changed unless verified.',
@@ -31,10 +35,11 @@ function sysPrompt(store, groupId) {
     group.goal ? 'SessionGroup goal: ' + group.goal : '',
     global.preferences ? 'User preferences: ' + global.preferences : '',
     global.notes ? 'Global user notes: ' + global.notes : '',
-    understanding.summary ? 'SessionGroup understanding: ' + understanding.summary : '',
-    understanding.facts.length ? 'Known group facts: ' + understanding.facts.join('; ') : '',
-    understanding.decisions.length ? 'Group decisions: ' + understanding.decisions.join('; ') : '',
-    understanding.nextSteps.length ? 'Group next steps: ' + understanding.nextSteps.join('; ') : ''
+    versioned ? versioned : '',
+    !memory?.available()&&legacy.summary?'Legacy SessionGroup understanding: '+legacy.summary:'',
+    !memory?.available()&&legacy.facts.length?'Legacy group facts: '+legacy.facts.join('; '):'',
+    !memory?.available()&&legacy.decisions.length?'Legacy group decisions: '+legacy.decisions.join('; '):'',
+    !memory?.available()&&legacy.nextSteps.length?'Legacy next steps: '+legacy.nextSteps.join('; '):''
   ].filter(Boolean).join('\n\n');
 }
 export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, toolAdapter } = {}) {
@@ -42,8 +47,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const ollama = modelBackend || createOllama(ollamaUrl);
   const plugins = createPluginRegistry(pluginDir);
   const tools = createToolBroker({pluginDir,store,adapter:toolAdapter});
+  const memory=createUnderstandingManager({store,pluginDir});
   const active = new Map();
   const pendingApprovals = new Map();
+  const summaryBusy = new Set();
+  const deletingGroups = new Set();
   function waitForApproval(gid,sid,approval,signal){
     const key=gid+':'+sid;
     return new Promise((resolve,reject)=>{
@@ -54,7 +62,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       };
       const aborted=()=>done(false,Object.assign(new Error('Stopped by user'),{name:'AbortError'}));
       const timer=setTimeout(()=>done(false),110000);
-      pendingApprovals.set(key,{ticketId:approval.ticketId,toolName:approval.toolName,
+      pendingApprovals.set(key,{ticketId:approval.ticketId,plugin:approval.plugin||'Local Computer',toolName:approval.toolName,
         risk:approval.risk,arguments:approval.arguments,expiresAt:approval.expiresAt,
         resolve:approved=>done(approved)});
       signal?.addEventListener('abort',aborted,{once:true});
@@ -72,13 +80,16 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       const url = new URL(req.url, 'http://localhost');
       const route = url.pathname;
       if (route.startsWith('/api/')) {
+        const targetGroup=route.match(/^\/api\/groups\/([0-9a-f-]+)(?:\/|$)/i)?.[1];
+        if(targetGroup&&deletingGroups.has(targetGroup))
+          throw requestError('SessionGroup deletion is in progress',409);
         if (!['GET','HEAD','OPTIONS'].includes(req.method)) {
           const origin=req.headers.origin;
           const host=req.headers.host;
           if (origin && new URL(origin).host !== host) throw requestError('Cross-origin API mutations are not allowed',403);
           if (req.headers['sec-fetch-site']==='cross-site') throw requestError('Cross-site requests are not allowed',403);
         }
-        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.4.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
+        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.5.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
         if (req.method === 'GET' && route === '/api/models') {
           try { return json(res, 200, { provider: 'ollama', online: true, models: await ollama.models() }); }
           catch (e) { return json(res, 200, { provider: 'ollama', online: false, models: [], error: e.message }); }
@@ -121,7 +132,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const body=await payload(req);
           return json(res,200,{access:store.setPluginAccess(match[1],match[2],body.enabled,body.expectedRevision)});
         }
-        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer)\/permission$/i);
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer|OngoingUnderstanding)\/permission$/i);
         if (match && req.method === 'PUT') {
           if(!plugins.discover().some(p=>p.id===match[2])) throw requestError('Plugin not installed',404);
           const body=await payload(req);
@@ -141,6 +152,20 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return json(res,200,{execution:await tools.execute(match[1],body.ticketId,body.confirmed)});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)$/i);
+        if(match && req.method==='DELETE'){
+          const gid=match[1],group=store.getGroup(gid);
+          const body=await payload(req);
+          if(body.permanent!==true||body.confirmName!==group.name)
+            throw requestError('Confirm the exact SessionGroup name and permanent deletion',400);
+          if([...active.keys()].some(k=>k.startsWith(gid+':'))||summaryBusy.has(gid))
+            throw requestError('SessionGroup has an active Chat or Understanding refresh; stop or finish it before deleting',409);
+          deletingGroups.add(gid);
+          try {
+            await memory.closeGroup(gid);
+            const deleted=store.deleteGroup(gid);
+            return json(res,200,deleted);
+          } finally { deletingGroups.delete(gid); }
+        }
         if (match && req.method === 'GET') return json(res, 200, { group: store.getGroup(match[1]) });
         if (match && req.method === 'PATCH') return json(res, 200, { group: store.updateGroup(match[1], await payload(req)) });
 
@@ -150,17 +175,35 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const b = await payload(req); return json(res, 201, { session: store.createSession(match[1], b.title, b.model) });
         }
 
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/understanding\/versioned$/i);
+        if(match&&req.method==='GET')return json(res,200,{record:await memory.read(match[1])});
+        if(match&&req.method==='PUT'){
+          const body=await payload(req);
+          const result=await memory.save(match[1],{expectedRevision:body.expectedRevision,
+            understanding:body.understanding,changeReason:body.changeReason,sourceRefs:body.sourceRefs});
+          return json(res,200,{saved:result.saved,unchanged:result.unchanged,revision:result.revision,hash:result.hash});
+        }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/understanding\/revisions$/i);
+        if(match&&req.method==='GET')return json(res,200,{history:await memory.listRevisions(match[1],{
+          limit:Math.min(100,Math.max(1,Number(url.searchParams.get('limit'))||20)),
+          offset:Math.max(0,Number(url.searchParams.get('offset'))||0)})});
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/understanding\/revisions\/([1-9][0-9]*)$/i);
+        if(match&&req.method==='GET')return json(res,200,{record:await memory.readRevision(match[1],Number(match[2]))});
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/understanding\/verify$/i);
+        if(match&&req.method==='GET')return json(res,200,{verification:await memory.verify(match[1])});
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/understanding$/i);
-        if (match && req.method === 'GET') return json(res, 200, { understanding: store.getUnderstanding(match[1]) });
-        if (match && req.method === 'PUT') return json(res, 200, { understanding: store.updateUnderstanding(match[1], await payload(req)) });
+        if (match && req.method === 'GET') return json(res, 200, { understanding: memory.available()?await memory.view(match[1]):store.getUnderstanding(match[1]) });
+        if (match && req.method === 'PUT') return json(res, 200, { understanding: memory.available()?await memory.updateLegacyView(match[1], await payload(req)):store.updateUnderstanding(match[1], await payload(req)) });
 
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/understanding\/refresh$/i);
         if (match && req.method === 'POST') {
           const gid = match[1], b = await payload(req);
           const session = store.listSessions(gid).find(s => s.id === b.sessionId);
           if (!session) throw requestError('Session not found in group', 404);
-          if (active.has(gid + ':' + session.id)) throw requestError('Session is currently generating', 409);
-          const u = store.getUnderstanding(gid);
+          if (active.has(gid + ':' + session.id)||summaryBusy.has(gid)) throw requestError('SessionGroup is busy; wait for Chat or Understanding refresh to finish', 409);
+          summaryBusy.add(gid);
+          try {
+          const u = memory.available()?await memory.view(gid):store.getUnderstanding(gid);
           const source = store.messages(gid, session.id, 30).filter(m => (m.role === 'user' || m.role === 'assistant') && m.status !== 'error');
           if (!source.length) throw requestError('No messages to summarize');
           const prompt = 'Update the ongoing understanding for this SessionGroup using these messages. Preserve enduring decisions and facts, do not invent outcomes. Return ONLY valid JSON with fields summary (string), decisions (array of strings), facts (array of strings), nextSteps (array of strings).';
@@ -172,10 +215,20 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           catch { throw requestError('Model did not return valid understanding JSON', 502); }
           if (typeof parsed.summary !== 'string' || !Array.isArray(parsed.decisions) || !Array.isArray(parsed.facts) || !Array.isArray(parsed.nextSteps))
             throw requestError('Model returned invalid understanding fields', 502);
-          return json(res, 200, { understanding: store.updateUnderstanding(gid, { ...parsed, expectedRevision: u.revision, source: 'ollama' }) });
+          return json(res, 200, { understanding: memory.available()?await memory.updateLegacyView(gid,{...parsed,expectedRevision:u.revision,source:'ollama'}):store.updateUnderstanding(gid, { ...parsed, expectedRevision: u.revision, source: 'ollama' }) });
+          } finally {summaryBusy.delete(gid);}
         }
 
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)$/i);
+        if(match && req.method==='DELETE'){
+          const gid=match[1],sid=match[2],session=store.getSession(gid,sid);
+          const body=await payload(req);
+          if(body.permanent!==true||body.confirmTitle!==session.title)
+            throw requestError('Confirm the exact Session title and permanent deletion',400);
+          if(active.has(gid+':'+sid)||summaryBusy.has(gid))
+            throw requestError('Session is currently generating or being summarized; stop or finish it before deleting',409);
+          return json(res,200,store.deleteSession(gid,sid));
+        }
         if (match && req.method === 'GET') return json(res, 200, { session: store.getSession(match[1], match[2]) });
         if (match && req.method === 'PATCH') return json(res, 200, { session: store.updateSession(match[1], match[2], await payload(req)) });
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/messages$/i);
@@ -186,7 +239,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           store.getSession(match[1],match[2]);
           const pending=pendingApprovals.get(match[1]+':'+match[2]);
           return json(res,200,{pending:pending?{
-            ticketId:pending.ticketId,toolName:pending.toolName,risk:pending.risk,
+            ticketId:pending.ticketId,plugin:pending.plugin,toolName:pending.toolName,risk:pending.risk,
             arguments:pending.arguments,expiresAt:pending.expiresAt
           }:null});
         }
@@ -211,7 +264,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/chat$/i);
         if (match && req.method === 'POST') {
           const [ , gid, sid ] = match, key = gid + ':' + sid;
-          if ([...active.keys()].some(k => k.startsWith(gid + ':'))) throw requestError('Another Session in this group is already generating', 409);
+          if ([...active.keys()].some(k => k.startsWith(gid + ':'))||summaryBusy.has(gid)) throw requestError('Another Chat or Understanding refresh is already running in this group', 409);
           const body = await payload(req);
           const content = String(body.content ?? '').trim();
           if (!content || content.length > 20000) throw requestError('Message length must be between 1 and 20000');
@@ -235,6 +288,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               .map(m => ({ role: m.role, content: m.content }));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             evt(res, 'start', { model: selectedModel, provider: 'ollama', useTools });
+            const prompt=await sysPrompt(store,gid,memory);
             const keepalive=setInterval(()=>{if(!res.writableEnded&&!res.destroyed)res.write(': keepalive\n\n');},15000);
             let agentTrace=[];
             let text;
@@ -247,18 +301,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   evt(res,event,data);
                 };
                 const result=await runAgentTurn({modelBackend:ollama,model:selectedModel,
-                  messages:[{role:'system',content:sysPrompt(store,gid)+'\n\nFor complex problem-solving, iterative refinement, portable or modular programming, consider discovering a relevant Skill-only Plugin by description and read its skill.md, then its reference files on demand. A Skill does not grant tools. If asked to use local files or tools: discover the Plugin from its description, read skill.md, find only relevant Tool schema, then request the Tool. Never invent a tool success. You must obey permission denials; do not retry declined calls.'},...history],
-                  registry:plugins,broker:tools,groupId:gid,signal:abort.signal,
+                  messages:[{role:'system',content:prompt+'\n\nFor complex problem-solving, iterative refinement, portable or modular programming, consider discovering a relevant Skill-only Plugin by description and read its skill.md, then its reference files on demand. A Skill does not grant tools. For meaningful user-reported project decisions, verified milestones or explicit requests to remember, you may discover the OngoingUnderstanding Plugin, read its skill.md and save a concise supported update after reading the current revision; never store guesses or trivial messages. When switching Sessions the Core loads current group memory automatically. If asked to use local files or tools: discover the Plugin from its description, read skill.md, find only relevant Tool schema, then request the Tool. Never invent a tool success. You must obey permission denials; do not retry declined calls.'},...history],
+                  registry:plugins,broker:tools,groupId:gid,signal:abort.signal,memory:memory.available()?memory:null,
                   isPluginEnabled:p=>{
                     const setting=store.getPluginAccess(gid).enabled?.[p.id];
-                    return typeof setting==='boolean'?setting:(p.capabilities.skill&&!p.capabilities.tools);
+                    return typeof setting==='boolean'?setting:(p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
                   },
                   think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,
                   onEvent,
                   requestApproval:async approval=>{
                     store.updateSession(gid,sid,{status:'pending_approval'});
                     store.setCheckpoint(gid,sid,{status:'pending_approval',toolName:approval.toolName,expiresAt:approval.expiresAt});
-                    evt(res,'approval_required',{ticketId:approval.ticketId,toolName:approval.toolName,
+                    evt(res,'approval_required',{ticketId:approval.ticketId,plugin:approval.plugin||'Local Computer',toolName:approval.toolName,
                       risk:approval.risk,arguments:approval.arguments,expiresAt:approval.expiresAt});
                     const allowed=await waitForApproval(gid,sid,approval,abort.signal);
                     store.updateSession(gid,sid,{status:'running'});
@@ -270,7 +324,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 text=result.content;agentTrace=result.trace;
               }else{
                 text=await ollama.chat({model:selectedModel,
-                  messages:[{role:'system',content:sysPrompt(store,gid)},...history],
+                  messages:[{role:'system',content:prompt},...history],
                   signal:abort.signal,think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,
                   onToken:delta=>{entire+=delta;evt(res,'token',{text:delta});}});
               }
@@ -299,8 +353,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       if (req.method === 'HEAD') res.end(); else fs.createReadStream(file).pipe(res);
     } catch (e) { if (!res.headersSent) json(res, e.status || 500, { error: e.message }); else { evt(res, 'error', { error: e.message }); res.end(); } }
   });
-  server.on('close',()=>{tools.close().catch(()=>{});});
-  return { server, store, ollama, tools };
+  server.on('close',()=>{tools.close().catch(()=>{});memory.close().catch(()=>{});});
+  return { server, store, ollama, tools, memory };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';
