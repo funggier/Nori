@@ -1,6 +1,6 @@
 # Nori — Decision Log
 
-Last updated: 2026-12-01 · Nori 0.5.0 OngoingUnderstanding SQLite per SessionGroup
+Last updated: 2026-12-01 · Nori 0.6.0 Creative Apps from VGate
 
 ## Confirmed project choices
 
@@ -42,6 +42,13 @@ Last updated: 2026-12-01 · Nori 0.5.0 OngoingUnderstanding SQLite per SessionGr
 
 - Support DELETE for individual Session (conversation/Checkpoint only) and entire SessionGroup (all Sessions, Plugin settings and dedicated SQLite OngoingUnderstanding database) after exact-name confirmation.
 - Preserve other SessionGroups and Global Memory; reject deletion while active chat or group Understanding refresh is running. Close per-group SQLite handles before removing group data. No automatic undo/Recycle Bin; recommend backup before deleting valuable data.
+
+## Nori 0.6.0: Creative Apps (copied VGate)
+
+- User-facing Plugin renamed **Creative Apps**, based on a copied MIT VGate v0.1.5 MCP Runtime with six optional providers: Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAINT. Source VGate is not modified/launched at runtime. Bundle compiled gateway, production Node dependencies and docs; disable providers initially.
+- User can tell Nori an executable or project path **inside normal Chat**, with no required path form. Agent uses progressive Plugin Discovery → skill.md → `creative_set_program_location` tool via Creative Apps Broker, single-use permission tickets and per-Group Ask Before Use/Allow All.
+- Path must exist and be absolute. Godot project.godot folder, MonoGame project workspace, CLIPStudioPaint.exe can map into VGate settings; Blender/Unity/Roblox installation paths are local machine hints until their independent MCP bridges are ready. Never report a saved path as a connected editor.
+- Machine-specific saved locations persist under Nori Data/Plugins/CreativeApps (portable folder relative), separate from per-SessionGroup authorization. No tunnel/credentials or original VGate configs are copied.
 
 ## Still open
 

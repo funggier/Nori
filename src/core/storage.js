@@ -170,7 +170,7 @@ export function createStore(baseDir) {
       writeJson(file, next); touchGroup(gid); return next;
     },
     setPluginPermission(gid, pluginId, permission, expectedRevision, acknowledgedRisk = false) {
-      if (!['LocalComputer','OngoingUnderstanding'].includes(pluginId)) throw httpError('Unknown Plugin permission scope', 404);
+      if (!['LocalComputer','OngoingUnderstanding','CreativeApps'].includes(pluginId)) throw httpError('Unknown Plugin permission scope', 404);
       if (!['ask', 'allow'].includes(permission)) throw httpError('Permission must be ask or allow');
       if (permission === 'allow' && acknowledgedRisk !== true) throw httpError('Allow All requires risk acknowledgement', 403);
       const file = path.join(groupPath(gid), 'plugins.json');

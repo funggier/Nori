@@ -22,7 +22,7 @@ function Invoke-NoriCmd([string]$scriptName) {
 try{
   Expand-Archive -LiteralPath $Archive -DestinationPath $workspace -Force
   $root=Join-Path $workspace 'Nori-Portable-Windows-x64'
-  foreach($f in @('Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Runtime\node.exe','Plugins\LocalComputer\vendor\LICENSE','Plugins\LocalComputer\vendor\node_modules\@modelcontextprotocol\sdk\package.json','Plugins\OngoingUnderstanding\vendor\store.mjs','Plugins\OngoingUnderstanding\vendor\LICENSE','Plugins\OngoingUnderstanding\skill.md')){
+  foreach($f in @('Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Runtime\node.exe','Plugins\LocalComputer\vendor\LICENSE','Plugins\LocalComputer\vendor\node_modules\@modelcontextprotocol\sdk\package.json','Plugins\OngoingUnderstanding\vendor\store.mjs','Plugins\OngoingUnderstanding\vendor\LICENSE','Plugins\OngoingUnderstanding\skill.md','Plugins\CreativeApps\plugin.json','Plugins\CreativeApps\skill.md','Plugins\CreativeApps\vendor\LICENSE','Plugins\CreativeApps\vendor\dist\server-stdio.js','Plugins\CreativeApps\vendor\nori-client.mjs','Plugins\CreativeApps\vendor\config\nori-default.json','Plugins\CreativeApps\vendor\node_modules\@modelcontextprotocol\client\package.json')){
     if(!(Test-Path -LiteralPath (Join-Path $root $f))){throw "Portable ZIP missing $f"}
   }
   foreach($secret in @('Config\Local.cmd','Data\Global\memory.json','Plugins\LocalComputer\vendor\local-secrets')){
@@ -59,6 +59,27 @@ try{
     if(-not $ou -or -not $ou.capabilities.skill -or -not $ou.capabilities.tools){throw 'OngoingUnderstanding Plugin is not registered correctly'}
     $headers=@{'Content-Type'='application/json'}
     $group=(Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/groups") -Method Post -Headers $headers -Body '{"name":"Portable Memory Test Group"}' -TimeoutSec 5).group
+    $creative=$plugins.plugins|Where-Object {$_.id -eq 'CreativeApps'}|Select-Object -First 1
+    if(-not $creative -or -not $creative.capabilities.skill -or -not $creative.capabilities.tools){throw 'Creative Apps Plugin not registered in relocated ZIP'}
+    $creativeBase="http://127.0.0.1:$port/api/groups/$($group.id)/plugins/CreativeApps"
+    $catalog=Invoke-RestMethod -Uri ("$creativeBase/tools?q=creative_set_program_location") -TimeoutSec 20
+    if(-not ($catalog.tools|Where-Object {$_.name -eq 'creative_set_program_location'})){throw 'Creative Apps path tool metadata unavailable'}
+    $enable=(Invoke-RestMethod -Uri ("$creativeBase/enable") -Method Put -Headers $headers -Body '{"enabled":true,"expectedRevision":0}' -TimeoutSec 5).access
+    if(-not $enable.enabled.CreativeApps){throw 'Creative Apps could not be enabled per Group'}
+    $testDir=Join-Path $root 'Fixture-Blender'
+    New-Item -ItemType Directory -Force -Path $testDir|Out-Null
+    $exe=Join-Path $testDir 'blender.exe'
+    Set-Content -LiteralPath $exe -Value 'Portable smoke test placeholder; not executable' -Encoding UTF8
+    $argsBody=@{toolName='creative_set_program_location';arguments=@{provider='blender';location=$exe;purpose='executable'}}|ConvertTo-Json -Depth 6
+    $approval=(Invoke-RestMethod -Uri ("$creativeBase/prepare") -Method Post -Headers $headers -Body $argsBody -TimeoutSec 15).approval
+    if(-not $approval.requiresConfirmation){throw 'Creative Apps default permission must ask first'}
+    $execBody=@{ticketId=$approval.ticketId;confirmed=$true}|ConvertTo-Json
+    $execution=(Invoke-RestMethod -Uri ("$creativeBase/execute") -Method Post -Headers $headers -Body $execBody -TimeoutSec 15).execution
+    if(-not $execution.success -or $execution.result.structuredContent.configured){throw 'Creative Apps location test unexpectedly failed or claimed MCP bridge connected'}
+    $locationsFile=Join-Path $root 'Data\Plugins\CreativeApps\locations.json'
+    if(-not (Test-Path -LiteralPath $locationsFile)){throw 'Portable Creative Apps locations not saved under relocated Data'}
+    $savedLoc=Get-Content -LiteralPath $locationsFile -Raw|ConvertFrom-Json
+    if($savedLoc.providers.blender.path -ne $exe){throw 'Creative Apps saved incorrect path in relocated copy'}
     $uri="http://127.0.0.1:$port/api/groups/$($group.id)/understanding"
     $saved=(Invoke-RestMethod -Uri $uri -Method Put -Headers $headers -Body '{"expectedRevision":0,"summary":"Memory from relocated folder","decisions":["Portable SQLite"],"facts":[],"nextSteps":[]}' -TimeoutSec 5).understanding
     if($saved.revision -ne 1){throw 'OngoingUnderstanding failed to save revision in relocated copy'}
@@ -71,7 +92,7 @@ try{
     Invoke-NoriCmd 'Status-Nori.cmd'
     if(Test-Path -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json')){throw 'Stop did not remove Nori PID record'}
     if(-not (Test-Path -LiteralPath $sqlite)){throw 'Portable memory was lost after Stop'}
-    Write-Output "PORTABLE_LIFECYCLE_OK port=$port pid=$firstPid LocalComputer=installed SkillOnly=5 References=readable OngoingUnderstanding=SQLite-verified"
+    Write-Output "PORTABLE_LIFECYCLE_OK port=$port pid=$firstPid LocalComputer=installed SkillOnly=5 References=readable OngoingUnderstanding=SQLite-verified CreativeApps=location-saved"
   }finally{Pop-Location}
 }finally{
   if($started -and $root -and (Test-Path (Join-Path $root 'Stop-Nori.cmd'))){

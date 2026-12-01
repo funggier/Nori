@@ -1,0 +1,32 @@
+{
+  "id": "CreativeApps",
+  "name": "Creative Apps",
+  "version": "0.1.5-nori.1",
+  "description": "Connect to creative software and game editors through a local MCP gateway: Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAINT. Find provider availability, configure local bridges and use their tools with Group permissions.",
+  "capabilities": {
+    "skill": true,
+    "tools": true
+  },
+  "entrypoints": {
+    "skill": "skill.md",
+    "tools": "vendor/nori-client.mjs"
+  },
+  "references": [
+    "references/provider-connections.md",
+    "references/gateway-architecture.md",
+    "references/vgate-upstream-readme.md",
+    "references/natural-language-setup.md"
+  ],
+  "permissions": [
+    "creative-apps.provider.metadata",
+    "creative-apps.provider.manage",
+    "creative-apps.provider.invoke"
+  ],
+  "provenance": {
+    "origin": "https://github.com/funggier/VGate",
+    "sourceVersion": "0.1.5",
+    "license": "MIT",
+    "upstreamLocalSource": "T:\\Space\\Products\\MCPTools\\VGate",
+    "distribution": "copy of built runtime, source project not modified"
+  }
+}

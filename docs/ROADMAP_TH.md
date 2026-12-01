@@ -21,6 +21,8 @@
 - [ ] Manual interactive Browser UI acceptance across responsive screen sizes.
 - [ ] Error recovery after crash and context-limit handling beyond basic MVP.
 - [x] Manual Local Computer Tool execution through copied MCP runtime (154 Tools), Group enablement, selectable Ask Before Use / Allow All Permission, discoverable metadata regardless of enablement, single-use approval tickets and audit.
+- [x] Creative Apps Plugin copied from VGate 0.1.5 with all six disabled providers, per-Group permissions, natural language executable/project path setup and explicit unverified MCP bridge status.
+- [ ] Verify real downstream Blender/Unity/Godot/Roblox/MonoGame/CLIP STUDIO Editor bridges on installed targets and expand path-to-connector support where upstream permits.
 - [x] Portable Start / Stop / Status commands with exact process identity validation.
 - [x] AI-driven Plugin discovery/Skill reading/Tool Schema search and single-turn Tool Invocation from Chat with Ask/Allow enforcement; tested with real Ollama model using fake-read-only adapter and separately end-to-end with real copied MCP list_directory on Nori folder.
 - [ ] Durable autonomous Agent task loop across multiple Sessions and automatic context handoff.

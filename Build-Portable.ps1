@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (-not $NodeExe) {
   $candidate = Get-Command node.exe -ErrorAction SilentlyContinue
-  if (-not $candidate) { throw 'node.exe not found. Install Node.js 22+ on the build machine or pass -NodeExe.' }
+  if (-not $candidate) { throw 'node.exe not found. Build requires Node.js 24+ or pass -NodeExe.' }
   $NodeExe = $candidate.Source
 }
 $NodeExe = [System.IO.Path]::GetFullPath($NodeExe)
@@ -30,6 +30,13 @@ if ((Test-Path -LiteralPath (Join-Path $vendor 'package-lock.json')) -and -not (
   Write-Host '[Nori] Installing copied MIT LConnect Plugin dependencies for build...'
   Push-Location $vendor
   try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Local Computer dependencies could not be installed'} }
+  finally { Pop-Location }
+}
+$creativeVendor = Join-Path $root 'Plugins\CreativeApps\vendor'
+if ((Test-Path -LiteralPath (Join-Path $creativeVendor 'package-lock.json')) -and -not (Test-Path -LiteralPath (Join-Path $creativeVendor 'node_modules\@modelcontextprotocol\client'))) {
+  Write-Host '[Nori] Installing copied MIT VGate Creative Apps Plugin production dependencies...'
+  Push-Location $creativeVendor
+  try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Creative Apps MCP dependencies could not be installed'} }
   finally { Pop-Location }
 }
 $items = @('src','web','Plugins','Config','docs','scripts','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd')

@@ -1,0 +1,11 @@
+# Creative Apps — Nori Plugin (VGate-based)
+
+Display name: **Creative Apps**. Source: a **copied MIT-licensed VGate 0.1.5 runtime** at `T:\\Space\\Products\\MCPTools\\VGate`; the original installation is not modified or launched at Runtime. Runtime uses internal `Plugins/CreativeApps/vendor/` and the Node.js executable included in Nori's portable distribution.
+
+MCP Gateway: Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAINT. All six providers are disabled in packaged default config. Runtime requires each editor's own MCP integration/bridge, and external optional tools (`uvx`, `npx`, .NET) as needed. The Plugin does not install any of these applications.
+
+**Natural language setup is supported.** Tell Nori directly in Chat where an app executable/folder or project folder is. Nori discovers Creative Apps via `skill.md`, searches `creative_set_program_location`, and asks for approval according to the SessionGroup's Plugin Permission. Valid paths are saved machine-locally under `Data/Plugins/CreativeApps/locations.json`; VGate settings go under `Data/Plugins/CreativeApps/provider-connections.json`. Supported paths configure the gateway, while others remain saved installation hints until their editor MCP bridge is configured. See `references/natural-language-setup.md`.
+
+The gateway is a child process started only when metadata/Tools are requested (not merely because the Nori Core starts). The Plugin itself defaults to Disabled in every SessionGroup. Tool Metadata is readable even when disabled. Executing any tool requires the Plugin enabled and Group permission: Ask Before Use (default), or Allow All after acknowledgement.
+
+No OpenAI tunnel, VGate credentials, original VGate machine config or prior user connections are copied. An OS sandbox or remote authentication is **not** implemented. Do not expose Nori outside localhost.

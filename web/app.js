@@ -394,6 +394,7 @@ $('pluginsBtn').onclick=async()=>{
           const toggle=btn('','secondary',async()=>{
             if(!gid)return toast('เลือก SessionGroup ก่อน');
             const enabled=access.enabled?.[p.id] ?? (p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
+            if(!enabled&&p.id==='CreativeApps'&&!window.confirm('เปิด Creative Apps ให้ SessionGroup นี้ใช้งานโปรแกรมสร้างงานจริง (Blender/Unity/Godot/Roblox/MonoGame/CLIP STUDIO) ได้หรือไม่? เมื่อเปิดแล้ว การใช้เครื่องมือยังต้องผ่าน Permission ที่กำหนด'))return;
             try{
               access=(await api('/api/groups/'+gid+'/plugins/'+encodeURIComponent(p.id)+'/enable','PUT',{enabled:!enabled,expectedRevision:access.revision})).access;
               refreshStatus();
@@ -405,6 +406,41 @@ $('pluginsBtn').onclick=async()=>{
             toggle.textContent=enabled?'Disable for this Group':'Enable for this Group';toggle.disabled=!gid;
           };
           box.append(status,toggle);refreshStatus();
+          if(p.id==='CreativeApps'){
+            const label=document.createElement('label');label.textContent='Creative Apps Tool Permission';
+            const select=document.createElement('select');select.style.maxWidth='none';select.style.width='100%';
+            for(const [value,desc] of [['ask','Ask Before Use · ขออนุญาตก่อนตั้งค่าหรือเรียก Tool'],['allow','Allow All · AI เรียก Creative Apps Tools ได้โดยไม่ถามซ้ำ']]){
+              const opt=document.createElement('option');opt.value=value;opt.textContent=desc;select.append(opt);
+            }
+            select.value=access?.permissions?.CreativeApps||'ask';select.disabled=!gid;
+            select.onchange=async()=>{
+              if(!gid)return;
+              const next=select.value,previous=access.permissions?.CreativeApps||'ask';
+              if(next==='allow'&&!window.confirm('Allow All จะอนุญาตให้ AI ตั้งค่าการเชื่อมต่อและใช้เครื่องมือแก้โปรเจกต์ใน Creative Apps โดยไม่ถามทุกคำสั่ง ยอมรับความเสี่ยงหรือไม่?')){
+                select.value=previous;return;
+              }
+              try{
+                access=(await api('/api/groups/'+gid+'/plugins/CreativeApps/permission','PUT',
+                  {permission:next,expectedRevision:access.revision,acknowledgedRisk:next==='allow'})).access;
+                select.value=access.permissions?.CreativeApps||'ask';toast('บันทึกสิทธิ์ Creative Apps แล้ว');
+              }catch(e){select.value=previous;toast(e.message)}
+            };
+            label.append(select);
+            const tip=document.createElement('div');tip.className='hint';
+            tip.textContent='ใช้ผ่านแชทได้เลย เช่น “Blender อยู่ที่ T:\\Programs\\Blender\\blender.exe” หรือ “โปรเจกต์ Godot อยู่ที่ T:\\Games\\MyProject” AI จะตรวจพาธและขออนุญาตก่อนบันทึก';
+            const metadataButton=btn('ดู Creative Apps Tools','secondary',async()=>{
+              if(!gid)return toast('กรุณาเลือก SessionGroup');
+              try{
+                const response=await api('/api/groups/'+gid+'/plugins/CreativeApps/tools');
+                openModal('Creative Apps · Tools',content=>{
+                  const head=document.createElement('div');head.className='hint';head.textContent='อ่าน Metadata ได้แม้ไม่ได้เปิดใช้ Plugin · '+response.tools.length+' Tools';
+                  const pre=document.createElement('pre');pre.textContent=JSON.stringify(response.tools.map(x=>({name:x.name,description:x.description,inputSchema:x.inputSchema})),null,2);
+                  content.append(head,pre);
+                });
+              }catch(e){toast(e.message)}
+            });
+            box.append(label,tip,metadataButton);
+          }
           if(p.id==='OngoingUnderstanding'){
             const permissionLabel=document.createElement('label');permissionLabel.textContent='AI Memory Write Permission';
             const mode=document.createElement('select');mode.style.maxWidth='none';mode.style.width='100%';

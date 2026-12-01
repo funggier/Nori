@@ -4,6 +4,9 @@ data/
 Runtime/
 runtime/
 dist/
+# The copied VGate compiled Gateway is intentional source for Nori Creative Apps.
+!Plugins/CreativeApps/vendor/dist/
+!Plugins/CreativeApps/vendor/dist/**
 cache/
 logs/
 temp/
@@ -38,6 +41,7 @@ Thumbs.db
 desktop.ini
 
 # Test and coverage artifacts
+tests/.creative-location-fixture-*/
 .coverage
 coverage/
 .pytest_cache/

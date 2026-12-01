@@ -1,6 +1,6 @@
 # Nori — Browser UI และ API-first Architecture (Draft)
 
-**สถานะ 2026-12-01:** Nori 0.3.0 มี Core API, SessionGroup/Ollama Chat, Local Computer Plugin Manager และ Tool Calling จากแชทผ่าน Agent Runtime พร้อม inline approval/Allow All แล้ว โดยมี API แยกจาก Browser; External OngoingUnderstanding, Autonomous Task Scheduler, Cross-Session Handoff และ LAN Authentication ยังไม่ implement
+**สถานะ 2026-12-01:** Nori 0.6.0 มี Core API แยกจาก Browser, SessionGroup/Ollama Chat, Local Computer MCP, Creative Apps (VGate) Tool Calling, OngoingUnderstanding SQLite รายกลุ่ม และหน้า Plugin Manager กับ Ask/Allow Approval แล้ว โดย Autonomous Task Scheduler, Cross-Session Handoff, Remote Auth และการ Synchronize OngoingUnderstanding กับบริการภายนอกยังไม่ implement
 
 ## ขอบเขต UI ที่ตกลง
 

@@ -1,6 +1,6 @@
 # Nori 0.3.0 — Agent Tool Discovery & Execution (Thai)
 
-**สถานะ: ดำเนินการจริงใน Nori 0.3.0** — Nori เลือกเครื่องมือผ่าน Ollama Native Tool Calling และเชื่อมกับ Local Computer Plugin ได้ แต่ยัง **ไม่ใช่ Autonomous Agent เต็มรูปแบบ** ไม่มี Long-running Task Scheduler และยังไม่เชื่อม External OngoingUnderstanding แบบอัตโนมัติ
+**สถานะ: เริ่มตั้งแต่ Nori 0.3.0; เพิ่ม Creative Apps Tool Calling ใน 0.6.0** — Nori เลือกเครื่องมือผ่าน Ollama Native Tool Calling และเชื่อมกับ Local Computer Plugin ได้ แต่ยัง **ไม่ใช่ Autonomous Agent เต็มรูปแบบ** ไม่มี Long-running Task Scheduler และยังไม่เชื่อม External OngoingUnderstanding แบบอัตโนมัติ
 
 ## วิธีใช้งาน
 
@@ -12,7 +12,8 @@
    - **Allow All**: ต้องกดยอมรับความเสี่ยงตอนเปลี่ยนค่า เมื่อ Plugin Enabled แล้ว AI สามารถใช้ Tool ได้โดยไม่ต้องกดยืนยันทุกครั้ง (ยังมี Core Authorization, Revision Guard และ Audit)
 5. ในช่องแชท เปิด checkbox **Tools**, เลือก Ollama Model ที่รองรับ Tool Calling แล้วส่งคำขอ เช่น `ตรวจสอบรายชื่อไฟล์ในโฟลเดอร์ Nori`
 6. Nori ค้น Plugin จาก Description ก่อน แล้วอ่าน `skill.md` เมื่อพบ Plugin; สำหรับ Skill-only Plugins สามารถอ่าน `references/` หรือ `assets/` เฉพาะที่ประกาศใน Manifest ตามจำเป็น โดยไม่เรียก Tool; สำหรับ Plugin ที่มี Tool จึงค่อยค้น Schema เฉพาะที่เกี่ยวข้องก่อนเรียก ไม่ยัด 154 Tools เข้า Context ตั้งแต่ต้น
-7. ช่องแชทแสดงความคืบหน้า, คำขออนุญาต, ผล Tool และคำตอบท้ายสุด; รายการ Tools ที่ใช้จะแสดงประกอบข้อความ Assistant เมื่อเปิดแชทใหม่
+7. สำหรับ **Creative Apps** (Nori 0.6.0) เปิด Plugin ราย SessionGroup แล้วบอกตำแหน่งโปรแกรม/โฟลเดอร์โปรเจกต์ให้ AI ในแชทได้โดยตรง Nori ใช้ Tool `creative_set_program_location` ผ่าน Ask/Allow เช่นเดียวกับ Local Computer ดู [CREATIVE_APPS_TH.md](CREATIVE_APPS_TH.md)
+8. ช่องแชทแสดงความคืบหน้า, คำขออนุญาต, ผล Tool และคำตอบท้ายสุด; รายการ Tools ที่ใช้จะแสดงประกอบข้อความ Assistant เมื่อเปิดแชทใหม่
 
 ปิด checkbox **Tools** เพื่อใช้ Chat ปกติที่ไม่เรียก Tools (ยังคง Ollama Streaming แบบเดิม) และสามารถสลับ Model ได้ตลอด
 

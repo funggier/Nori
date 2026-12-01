@@ -2,18 +2,19 @@
 
 **Nori** is a portable/relocatable, API-first, model-agnostic AI Agent workspace built around **SessionGroups**. **Ollama is the first external model provider, not part of the Nori installation.**
 
-## Status — 0.5.0 (Windows MVP)
+## Status — 0.6.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
 
 - Browser UI: SessionGroups with child Sessions, Chat history, Ollama model picker and SSE responses; **confirmed deletion of an individual Session or an entire SessionGroup** with scoped data cleanup and active-work protection
 - Core HTTP API: Group/Session persistence, Global Memory and per-Group versioned OngoingUnderstanding SQLite memory
 - **Local Computer Plugin**: copied/adapted from MIT-licensed LConnect 1.3.2 into Nori, with 154 MCP tools, `skill.md`, unified Plugin discovery, always-readable metadata, enable/disable per Group, configurable **Ask Before Use / Allow All**, short-lived single-use tickets and audit
+- **Creative Apps Plugin (renamed VGate copy)**: portable, self-contained MIT VGate 0.1.5 MCP Gateway for Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAINT; tell Nori the actual executable or project directory **directly in Chat**. The model discovers the Plugin's skill.md, selects creative_set_program_location and validates/persists the path after SessionGroup Ask/Allow permission. Directly supported connector paths are sent to VGate; other paths are saved as hints (not falsely reported connected). All six providers default Disabled.
 - **OngoingUnderstanding per SessionGroup**: uses actual MIT-licensed OngoingUnderstanding v0.2.0 SQLite revision store bundled as Nori Plugin, one independent hashed revision chain/database per Group; persistent context bootstrap across Sessions, manual/model-driven note saves with per-Group **Ask Before Use / Allow All**, revision history and integrity verification; preserves legacy JSON and Global Memory separately
 - **Five portable Skill-only Plugins**: ThinkingCNX, ThinkingAR, ThinkingEVO, MakePortableProgram and MakeModularProgram, copied from installed sources with 23 reference files. They use the unified Plugin registry, support per-Group enable/disable and on-demand allowlisted reference reading; no Tool permissions are granted by Skills.
 - **Agent Tool Calling in Chat**: Ollama native tool calls → Plugin Discovery → skill.md → selected Tool Schema → execution via Core permissions; inline Ask Before Use approval, Allow All execution without repeated prompts, event traces and restart-safe interrupted state
 - **Start / Stop / Status**: portable Windows launch controls, PID + creation time + command-line identity checking, duplicate-start handling
-- Windows-x64 portable ZIP with bundled Node.js and copied Local Computer MCP dependencies, no separate Node installation on target
+- Windows-x64 portable ZIP with bundled Node.js and isolated MCP dependencies for Local Computer and Creative Apps; no separate Node installation on target
 - Ollama independent service, configurable URL
 
 **Not implemented yet:** synchronization with the separately installed OngoingUnderstanding MCP (Nori embeds its upstream SQLite Store but does not expose upstream nine MCP tools), durable autonomous task scheduling and cross-Session handoff, authentication for remote access, provider adapters for OpenAI/OpenRouter/OpenCode/ChatGPT. Nori supports **model-driven tool selection in a single chat turn**, but is not yet a fully autonomous long-running Agent.
@@ -45,6 +46,15 @@ The Plugin **runs inside Nori's own folder** via a child MCP stdio process. It d
 
 **Security:** Loopback-only. No user authentication yet; Tool permissions and on-screen confirmations are not an OS security boundary or protection from malicious local programs. Some tools (Shell, Process, Browser, Services) can affect the whole Windows user account. **Never expose this MVP to LAN, a tunnel or the public internet.**
 
+## Creative Apps — set a program location by talking to Nori
+
+1. Open **Plugins → Creative Apps** for your SessionGroup, enable it and choose **Ask Before Use** (recommended) or **Allow All** after risk acknowledgement.
+2. Turn on the **Tools** checkbox in Chat and tell Nori a real absolute program or project location, e.g. “Blender อยู่ที่ `T:\\Apps\\Blender\\blender.exe` ช่วยจำที่อยู่โปรแกรมไว้”.
+3. Nori discovers Creative Apps → reads skill.md → selects `creative_set_program_location` → checks the path and requests user approval if the Group is set to Ask.
+4. The machine-specific path is saved locally within Nori's `Data/Plugins/CreativeApps/`. **Blender/Unity/Roblox executable paths alone do not establish a live MCP Editor connection**; check actual bridge status before using downstream tools. Godot project folders, MonoGame workspaces and CLIP STUDIO PAINT executables can be mapped into VGate settings when validated.
+
+See [Creative Apps Thai guide](docs/CREATIVE_APPS_TH.md). No separate path-entry form is required.
+
 ## Portable package
 
 Run on the build machine:
@@ -67,6 +77,8 @@ node tests/local-computer-live-smoke.js
 node tests/live-agent-smoke.js qwen3.5:4b
 node tests/live-real-mcp-agent-smoke.js qwen3.5:4b
 node tests/live-ongoing-understanding-smoke.js qwen3.5:4b
+node tests/live-creative-gateway-smoke.js
+node tests/live-creative-chat-smoke.js qwen3.5:4b
 node tests/live-ollama-smoke.js qwen3.5:0.8b
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-lifecycle-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-smoke.ps1
@@ -80,6 +92,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-
 - [AI Tool Calling in Chat](docs/AGENT_TOOL_CALLING_TH.md)
 - [นำเข้า 5 Skill-only Plugins](docs/IMPORTED_SKILLS_TH.md)
 - [OngoingUnderstanding ของแต่ละ SessionGroup](docs/ONGOING_UNDERSTANDING_TH.md)
+- [Creative Apps / การบอกตำแหน่งโปรแกรมผ่านแชท](docs/CREATIVE_APPS_TH.md)
 - [Unified Plugin Design](docs/PLUGIN_SYSTEM_ARCHITECTURE_TH.md)
 - [Browser/API Design](docs/WEB_UI_API_ARCHITECTURE_TH.md)
 - [SessionGroup Architecture](docs/SESSION_GROUP_ARCHITECTURE_TH.md)

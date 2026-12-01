@@ -17,10 +17,12 @@ export const DISCOVERY_TOOLS=[
   definition('nori_read_plugin_file','Read one additional reference or asset file from a discovered and inspected Plugin. The file path must exactly match a listed reference. This is documentation only, not execution.',
     {pluginId:{type:'string',description:'Exact Plugin ID already inspected with nori_read_skill'},
      path:{type:'string',description:'A path from that Plugin\'s references list such as references/validation.md'}},['pluginId','path']),
-  definition('nori_find_tools','Search callable Tool metadata (names, descriptions, input schemas) within the inspected Local Computer Plugin. Read-only, even when Plugin disabled.',
-    {query:{type:'string',description:'Relevant tool name/category e.g. list_directory, git_status, file read.'}},['query']),
-  definition('nori_use_tool','Request an actual Local Computer tool with the exact arguments required by its discovered schema. Requires the Plugin enabled and the current group permission.',
-    {name:{type:'string',description:'Exact tool name returned by nori_find_tools'},
+  definition('nori_find_tools','Search callable Tool metadata (name, description, JSON input schema) from an inspected Plugin. Plugin id CreativeApps connects to Blender, Unity, Godot, Roblox, MonoGame or CLIP STUDIO. Discover and read its skill.md first. Metadata discovery does not grant execution.',
+    {pluginId:{type:'string',description:'Exact Plugin ID: CreativeApps or LocalComputer. Defaults to LocalComputer for backward compatibility.'},
+     query:{type:'string',description:'Search tool purpose, e.g. creative_set_program_location for a user-provided executable/project path, vgate_status, list_directory, git_status.'}},['query']),
+  definition('nori_use_tool','Invoke a discovered Local Computer or Creative Apps MCP tool with its validated arguments. A user can tell you where a program is installed in normal conversation; for Creative Apps select creative_set_program_location and supply the absolute path the user gave. Requires per-Group Plugin enablement and Ask/Allow permission.',
+    {pluginId:{type:'string',description:'Plugin ID: CreativeApps or LocalComputer; defaults LocalComputer'},
+     name:{type:'string',description:'Exact tool name returned by nori_find_tools'},
      arguments:{type:'object',description:'Tool input arguments matching its schema, e.g. {"path":"T:\\Space"}'}},['name','arguments'])
 ];
 const parseArgs=(value)=>{
@@ -34,7 +36,7 @@ const reply=(value)=>JSON.stringify(value);
 const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error('Agent stopped'),{name:'AbortError'})};
 
 export async function runAgentTurn({
-  modelBackend, model, messages, registry, broker, groupId, memory,
+  modelBackend, model, messages, registry, broker, creativeBroker, groupId, memory,
   isPluginEnabled=()=>true,
   think, numPredict, signal, onEvent=()=>{}, requestApproval=async()=>false,
   maxRounds=12, maxActions=5
@@ -153,50 +155,58 @@ export async function runAgentTurn({
             onEvent('agent_step',{step:'read_reference',pluginId:id,path:file.path});}
         }
       }else if(name==='nori_find_tools'){
-        if(!inspected.has('LocalComputer'))result={error:'Read LocalComputer skill.md after discovering the Plugin before searching tools'};
+        const pluginId=typeof args.pluginId==='string'?args.pluginId:'LocalComputer';
+        if(!['LocalComputer','CreativeApps'].includes(pluginId))result={error:'Plugin does not provide supported executable Tool Broker'};
+        else if(!inspected.has(pluginId))result={error:'Discover and read '+pluginId+' skill.md before searching Tools'};
+        else if(pluginId==='CreativeApps'&&!creativeBroker)result={error:'Creative Apps Broker is not installed'};
         else{
-          const query=limited(args.query,160);
-          const tools=await broker.tools(groupId,query);
+          const query=limited(args.query,160),selected=pluginId==='CreativeApps'?creativeBroker:broker;
+          const matched=await selected.tools(groupId,query);
+          // Creative Apps has a small, stable 10-tool Gateway catalog. If a
+          // small model uses an imprecise query, show this entire safe metadata
+          // catalog rather than pushing it into guessing a tool name.
+          const fallback=pluginId==='CreativeApps'&&matched.length===0;
+          const tools=fallback?await selected.tools(groupId,''):matched;
           const subset=tools.slice(0,12);
-          subset.forEach(t=>visibleTools.set(t.name,t));
-          result={tools:subset.map(t=>({name:t.name,description:limited(t.description,900),inputSchema:t.inputSchema,risk:t.metadata?.safety})),
-            total:tools.length,notice:'Tool metadata is visible regardless of execution permission; execution requires enabled Plugin.'};
-          onEvent('agent_step',{step:'discover_tools',query,count:subset.length});
+          subset.forEach(t=>visibleTools.set(pluginId+':'+t.name,t));
+          result={pluginId,tools:subset.map(t=>({name:t.name,description:limited(t.description,1400),inputSchema:t.inputSchema,risk:t.metadata?.safety})),
+            total:tools.length,queryFallback:fallback,notice:'Tool metadata is visible regardless of execution permission; actual invocation requires enabling this Plugin for the SessionGroup.'};
+          onEvent('agent_step',{step:'discover_tools',pluginId,query,count:subset.length});
         }
       }else if(name==='nori_use_tool'){
+        const pluginId=typeof args.pluginId==='string'?args.pluginId:'LocalComputer';
+        const selected=pluginId==='CreativeApps'?creativeBroker:broker;
         if(actionCount>=maxActions)result={error:'Tool invocation limit reached for this user message'};
-        else if(!inspected.has('LocalComputer'))result={error:'Read LocalComputer skill.md first'};
-        else if(!visibleTools.has(args.name))result={error:'Discover the requested tool with nori_find_tools first'};
+        else if(!['CreativeApps','LocalComputer'].includes(pluginId)||!selected)result={error:'No executable broker for this Plugin'};
+        else if(!inspected.has(pluginId))result={error:'Read '+pluginId+' skill.md first'};
+        else if(!visibleTools.has(pluginId+':'+args.name))result={error:'Discover the requested tool with nori_find_tools before calling it'};
         else{
           actionCount++;
-          let approval;
           try{
-            approval=await broker.prepare(groupId,args.name,args.arguments);
-            const proposed={toolName:approval.toolName,risk:approval.risk,permission:approval.permission,requiresConfirmation:approval.requiresConfirmation,
-              ticketId:approval.ticketId,arguments:approval.arguments,expiresAt:approval.expiresAt};
-            onEvent('tool_proposed',proposed);
-            let allowed=true;
-            if(approval.requiresConfirmation){
-              allowed=await requestApproval(approval,signal);
-            }
+            const approval=await selected.prepare(groupId,args.name,args.arguments);
+            onEvent('tool_proposed',{plugin:approval.plugin,toolName:approval.toolName,risk:approval.risk,
+              permission:approval.permission,requiresConfirmation:approval.requiresConfirmation,
+              ticketId:approval.ticketId,arguments:approval.arguments,expiresAt:approval.expiresAt});
+            const allowed=approval.requiresConfirmation?await requestApproval(approval,signal):true;
             raiseIfAborted(signal);
             if(!allowed){
-              broker.discard(groupId,approval.ticketId);
-              result={error:'Tool execution declined or approval expired. Do not retry without a new user request.'};
+              selected.discard(groupId,approval.ticketId);
+              result={error:'Tool execution declined or expired. Do not retry without a new user request.'};
               onEvent('tool_result',{toolName:approval.toolName,success:false,status:'denied'});
               trace.push({toolName:approval.toolName,status:'denied'});
             }else{
-              const execution=await broker.execute(groupId,approval.ticketId,approval.requiresConfirmation);
-              const text=JSON.stringify(execution.result);
-              result={status:execution.success?'success':'tool_error',actionId:execution.actionId,toolName:execution.toolName,output:limited(text,10000)};
-              onEvent('tool_result',{toolName:approval.toolName,success:execution.success,status:result.status,actionId:execution.actionId});
-              trace.push({toolName:approval.toolName,status:result.status,actionId:execution.actionId});
+              const execution=await selected.execute(groupId,approval.ticketId,approval.requiresConfirmation);
+              result={status:execution.success?'success':'tool_error',actionId:execution.actionId,
+                pluginId,toolName:execution.toolName,output:limited(JSON.stringify(execution.result),10000)};
+              onEvent('tool_result',{toolName:approval.toolName,success:execution.success,
+                status:result.status,actionId:execution.actionId});
+              trace.push({pluginId,toolName:approval.toolName,status:result.status,actionId:execution.actionId});
             }
           }catch(error){
             if(signal?.aborted)throw error;
             result={error:limited(error.message,350),status:'blocked'};
             onEvent('tool_result',{toolName:limited(args.name,100),success:false,status:'blocked'});
-            trace.push({toolName:limited(args.name,100),status:'blocked'});
+            trace.push({pluginId,toolName:limited(args.name,100),status:'blocked'});
           }
         }
       }else result={error:'Unknown Nori tool; use available discovery tools only'};
