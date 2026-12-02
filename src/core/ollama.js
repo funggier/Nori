@@ -24,7 +24,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
       const out = await res.json();
       return (out.models || []).map(m => ({ id: m.name, name: m.name, size: m.size ?? null, details: m.details || {} }));
     },
-    async chat({ model, messages, onToken, signal, stream = true, think, numPredict, tools, returnMessage = false, format }) {
+    async chat({ model, messages, onToken, onUsage, signal, stream = true, think, numPredict, numCtx, tools, returnMessage = false, format }) {
       if (!model) throw limitError('Select an Ollama model', 400);
       const controller = new AbortController();
       const cancel = () => controller.abort();
@@ -34,16 +34,22 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
       try {
         const res = await fetch(endpoint('/api/chat'), {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model, messages, stream: returnMessage ? false : stream, ...(format ? { format } : {}), ...(Array.isArray(tools) ? { tools } : {}), ...(typeof think === 'boolean' ? { think } : {}), options: { ...(Number.isInteger(numPredict) && numPredict > 0 ? { num_predict: numPredict } : {}) } }), signal: controller.signal
+          body: JSON.stringify({ model, messages, stream: returnMessage ? false : stream, ...(format ? { format } : {}), ...(Array.isArray(tools) ? { tools } : {}), ...(typeof think === 'boolean' ? { think } : {}), options: { ...(Number.isInteger(numPredict) && numPredict > 0 ? { num_predict: numPredict } : {}), ...(Number.isInteger(numCtx) && numCtx >= 1024 ? { num_ctx: numCtx } : {}) } }), signal: controller.signal
         });
         clearTimeout(handshakeTimer);
         if (!res.ok) throw limitError('Ollama HTTP ' + res.status + ': ' + (await res.text()).slice(0, 500));
         if (returnMessage) {
           const data=await res.json();
           const message=data.message||{};
+          if(Number.isInteger(data.prompt_eval_count)&&Number.isInteger(data.eval_count))
+            onUsage?.({promptTokens:data.prompt_eval_count,completionTokens:data.eval_count});
           return {role:'assistant',content:message.content||'',thinking:message.thinking||'',tool_calls:Array.isArray(message.tool_calls)?message.tool_calls:[]};
         }
-        if (!stream) { const json = await res.json(); return json.message?.content || ''; }
+        if (!stream) { const json = await res.json();
+          if(Number.isInteger(json.prompt_eval_count)&&Number.isInteger(json.eval_count))
+            onUsage?.({promptTokens:json.prompt_eval_count,completionTokens:json.eval_count});
+          return json.message?.content || '';
+        }
         if (!res.body) throw limitError('Ollama did not return a response stream');
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -55,7 +61,11 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
           if (item.error) throw limitError('Ollama: ' + item.error);
           const delta = item.message?.content ?? '';
           if (delta) { full += delta; onToken?.(delta); }
-          if (item.done) done = true;
+          if (item.done) {
+            done = true;
+            if(Number.isInteger(item.prompt_eval_count)&&Number.isInteger(item.eval_count))
+              onUsage?.({promptTokens:item.prompt_eval_count,completionTokens:item.eval_count});
+          }
         };
         while (true) {
           const { done: eof, value } = await reader.read();

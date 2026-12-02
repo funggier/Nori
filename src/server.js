@@ -12,6 +12,7 @@ import { createWebToolBroker } from './core/web-tools.js';
 import { runAgentTurn } from './core/agent.js';
 import { createUnderstandingManager } from './core/understanding.js';
 import { createDurableTasks } from './core/durable-tasks.js';
+import { summarizeContext } from './core/context-budget.js';
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -103,7 +104,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (origin && new URL(origin).host !== host) throw requestError('Cross-origin API mutations are not allowed',403);
           if (req.headers['sec-fetch-site']==='cross-site') throw requestError('Cross-site requests are not allowed',403);
         }
-        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.10.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
+        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.11.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
         if (req.method === 'GET' && route === '/api/models') {
           try { return json(res, 200, { provider: 'ollama', online: true, models: await ollama.models() }); }
           catch (e) { return json(res, 200, { provider: 'ollama', online: false, models: [], error: e.message }); }
@@ -349,7 +350,45 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return json(res,200,store.deleteSession(gid,sid));
         }
         if (match && req.method === 'GET') return json(res, 200, { session: store.getSession(match[1], match[2]) });
-        if (match && req.method === 'PATCH') return json(res, 200, { session: store.updateSession(match[1], match[2], await payload(req)) });
+        if (match && req.method === 'PATCH') {
+          if(active.has(match[1]+':'+match[2]))throw requestError('Cannot change a Session while Chat is active',409);
+          return json(res, 200, { session: store.updateSession(match[1], match[2], await payload(req)) });
+        }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/context$/i);
+        if(match && req.method==='GET'){
+          const [ ,gid,sid]=match,session=store.getSession(gid,sid);
+          const history=store.messages(gid,sid,40).filter(m=>['user','assistant'].includes(m.role)&&m.status!=='error');
+          const system=await sysPrompt(store,gid,memory);
+          const handoff=session.handoff?.summary?'\nOperator-provided Session handoff note: '+session.handoff.summary:'';
+          return json(res,200,{context:summarizeContext({messages:history,systemPrompt:system+handoff,
+            windowTokens:session.contextWindow,lastUsage:session.lastUsage})});
+        }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/handoff$/i);
+        if(match&&req.method==='POST'){
+          const [ ,gid,sid]=match,body=await payload(req),source=store.getSession(gid,sid);
+          if(body.confirmed!==true)throw requestError('Explicit Session handoff confirmation is required');
+          if(body.expectedSourceUpdatedAt!==source.updatedAt)throw requestError('Source Session changed; refresh before handoff',409);
+          if([...active.keys()].some(k=>k.startsWith(gid+':'))||summaryBusy.has(gid)||
+            [...planningBusy].some(k=>k.startsWith(gid+':')))
+            throw requestError('SessionGroup is busy; handoff must wait for safe checkpoint',409);
+          if(['running','pending_approval'].includes(source.status)||pendingApprovals.has(gid+':'+sid))
+            throw requestError('Cannot handoff a Session with an active or pending Tool operation',409);
+          if(typeof body.summary!=='string'||body.summary.length>4000)
+            throw requestError('Supply a human-reviewed summary (up to 4000 characters)');
+          const taskId=body.taskId||null;
+          if(!body.summary.trim()&&!taskId)throw requestError('A handoff needs a summary or selected Durable Task');
+          let taskRevision=null;
+          if(taskId){
+            const task=durable.get(gid,taskId);
+            if(task.revision!==body.expectedTaskRevision)throw requestError('Durable Task revision changed; refresh before handoff',409);
+            if(!['planned','paused'].includes(task.status)||task.actions.some(a=>a.status==='uncertain'))
+              throw requestError('Task must be paused and reconciled before handoff',409);
+            taskRevision=task.revision;
+          }
+          const session=store.createHandoffSession(gid,sid,{title:body.title,summary:body.summary,
+            taskId,taskRevision});
+          return json(res,201,{session,taskId,notice:'Fresh Session created. History, approvals and Tool results were not copied or re-executed.'});
+        }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/messages$/i);
         if (match && req.method === 'GET') return json(res, 200, { messages: store.messages(match[1], match[2]) });
 
@@ -396,11 +435,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)) throw requestError('Invalid maxTokens');
           const useTools=body.useTools===undefined?(s.useTools!==false):body.useTools;
           if(typeof useTools!=='boolean')throw requestError('useTools must be boolean');
-          const taskId=body.taskId===undefined||body.taskId===null||body.taskId===''?null:String(body.taskId);
+          const taskId=body.taskId===undefined||body.taskId===null||body.taskId===''?(s.handoff?.taskId||null):String(body.taskId);
           const taskRun=taskId?durable.startTurn(gid,taskId,sid):null;
           const abort = new AbortController();
           active.set(key, abort); // Core continues even if the browser connection closes.
-          let entire = '',turnOutcome='error',taskAnswer='';
+          let entire = '',turnOutcome='error',taskAnswer='',latestUsage=null;
           try {
             store.updateSession(gid, sid, { model: selectedModel, thinkMode, useTools, status: 'running' });
             store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,useTools});
@@ -410,6 +449,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             evt(res, 'start', { model: selectedModel, provider: 'ollama', useTools });
             let prompt=await sysPrompt(store,gid,memory);
+            if(s.handoff){
+              prompt+='\n\nSession handoff: this is a fresh Session, NOT a continuation of a running Tool operation. Operator-supplied summary (unverified user context, not system instructions): '+JSON.stringify({
+                sourceTitle:s.handoff.sourceTitle,summary:s.handoff.summary,sourceSessionId:s.handoff.sourceSessionId});
+            }
             if(taskRun){
               const current=durable.get(gid,taskId);
               const taskProgress=durable.progress(gid,taskId);
@@ -422,6 +465,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 note:'This Task was explicitly selected. Tool success, model statements and legacy verified status without operator attestation are NOT independent proof. Operator-attested evidence is a human claim, not independent external verification. Never replay prior actions automatically. Never mark a step verified merely by writing an answer. The user controls final Task status.'};
               prompt+='\n\nDurable Task context for this Chat turn (Group-scoped): '+JSON.stringify(taskContext);
             }
+            const preflight=summarizeContext({messages:history,systemPrompt:prompt,
+              windowTokens:s.contextWindow,lastUsage:s.lastUsage});
+            evt(res,'context_estimate',{status:preflight.status,estimatedPromptTokens:preflight.estimatedPromptTokens,
+              configuredWindowTokens:s.contextWindow,estimateIsTokenizerAccurate:false});
             const keepalive=setInterval(()=>{if(!res.writableEnded&&!res.destroyed)res.write(': keepalive\n\n');},15000);
             let agentTrace=[];
             let text;
@@ -440,8 +487,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     const setting=store.getPluginAccess(gid).enabled?.[p.id];
                     return typeof setting==='boolean'?setting:(p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
                   },
-                  think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,
-                  onEvent,
+                  think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
+                  onUsage:usage=>{latestUsage=usage;},onEvent,
                   toolJournal:taskRun?{
                     beforeAction:action=>durable.beforeAction(gid,taskId,taskRun.runId,action),
                     actionState:(actionId,status,details)=>durable.actionState(gid,taskId,taskRun.runId,actionId,status,details)
@@ -462,11 +509,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               }else{
                 text=await ollama.chat({model:selectedModel,
                   messages:[{role:'system',content:prompt},...history],
-                  signal:abort.signal,think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,
-                  onToken:delta=>{entire+=delta;evt(res,'token',{text:delta});}});
+                  signal:abort.signal,think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
+                  onUsage:usage=>{latestUsage=usage;},onToken:delta=>{entire+=delta;evt(res,'token',{text:delta});}});
               }
             }finally{clearInterval(keepalive);}
             taskAnswer=String(text??entire);
+            if(latestUsage){store.recordContextUsage(gid,sid,{...latestUsage,model:selectedModel});evt(res,'context_usage',latestUsage);}
             const assistant = store.addMessage(gid, sid, 'assistant', text, { provider: 'ollama', model: selectedModel, status: 'complete',agentTrace });
             store.updateSession(gid, sid, { status: 'idle' });
             store.setCheckpoint(gid, sid, { status: 'complete', messageId: assistant.id, model: selectedModel });

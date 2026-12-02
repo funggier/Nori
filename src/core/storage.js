@@ -97,13 +97,45 @@ export function createStore(baseDir) {
     createSession(gid, title = 'New Session', model = '') {
       const id = crypto.randomUUID(), dir = path.join(groupPath(gid), 'Sessions', id);
       fs.mkdirSync(dir, { recursive: true });
-      const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider: 'ollama', model: clean(model, 200), thinkMode: 'auto', useTools: true, createdAt: now(), updatedAt: now(), status: 'idle' };
+      const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider: 'ollama', model: clean(model, 200), thinkMode: 'auto', useTools: true, contextWindow: null, lastUsage: null, createdAt: now(), updatedAt: now(), status: 'idle' };
       writeJson(path.join(dir, 'session.json'), s);
       fs.writeFileSync(path.join(dir, 'messages.jsonl'), '');
       writeJson(path.join(dir, 'checkpoint.json'), { status: 'idle', updatedAt: now() });
       touchGroup(gid); return s;
     },
     getSession(gid, sid) { return readJson(path.join(sessionPath(gid, sid), 'session.json')); },
+    // An explicit, user-approved handoff creates a clean Session. It does NOT
+    // duplicate conversation, checkpoint, approvals or prior Tool execution.
+    createHandoffSession(gid,sourceId,{title,summary='',taskId=null,taskRevision=null}={}) {
+      const source=this.getSession(gid,sourceId);
+      if(typeof summary!=='string'||summary.length>4000)throw httpError('Handoff summary must be text (up to 4000 characters)');
+      const newSession=this.createSession(gid,title||('ต่อจาก '+source.title),source.model);
+      const file=path.join(sessionPath(gid,newSession.id),'session.json');
+      newSession.thinkMode=source.thinkMode||'auto';
+      newSession.useTools=source.useTools!==false;
+      newSession.contextWindow=source.contextWindow||null;
+      newSession.handoff={sourceSessionId:sourceId,sourceTitle:source.title,
+        summary:summary.trim(),taskId,taskRevision,createdAt:now(),confirmedBy:'operator'};
+      // Invalidate the source revision so two rapid confirmed requests cannot
+      // produce two successor Sessions using the same stale confirmation.
+      const sourceFile=path.join(sessionPath(gid,sourceId),'session.json');
+      source.lastHandoffAt=now();
+      source.updatedAt=new Date(Math.max(Date.now(),Date.parse(source.updatedAt)+1)).toISOString();
+      writeJson(sourceFile,source);
+      newSession.updatedAt=new Date(Math.max(Date.now(),Date.parse(source.updatedAt)+1)).toISOString();
+      writeJson(file,newSession);
+      return newSession;
+    },
+    recordContextUsage(gid,sid,usage) {
+      if(!usage||!Number.isInteger(usage.promptTokens)||usage.promptTokens<0||
+        !Number.isInteger(usage.completionTokens)||usage.completionTokens<0)
+        throw httpError('Invalid Ollama context usage');
+      const file=path.join(sessionPath(gid,sid),'session.json'),s=readJson(file);
+      s.lastUsage={promptTokens:usage.promptTokens,completionTokens:usage.completionTokens,
+        model:clean(usage.model,200),at:now(),source:'ollama_native'};
+      s.updatedAt=now();writeJson(file,s);
+      return s.lastUsage;
+    },
     deleteSession(gid,sid) {
       const directory=sessionPath(gid,sid);
       const session=readJson(path.join(directory,'session.json'));
@@ -115,6 +147,12 @@ export function createStore(baseDir) {
       const f = path.join(sessionPath(gid, sid), 'session.json');
       const s = readJson(f);
       if ('model' in changes) s.model = clean(changes.model, 200);
+      if ('contextWindow' in changes) {
+        const value=changes.contextWindow;
+        if(value!==null && (!Number.isInteger(value)||value<1024||value>262144))
+          throw httpError('contextWindow must be null or 1024–262144 tokens');
+        s.contextWindow=value;
+      }
       if ('useTools' in changes) {
         if (typeof changes.useTools !== 'boolean') throw httpError('useTools must be boolean');
         s.useTools = changes.useTools;

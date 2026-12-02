@@ -36,8 +36,9 @@
 - [x] Durable Task Ledger (v0.8.0 Phase 1): Group-scoped JSON atomic persistence, manual Goal/Plan/Checkpoint, write-ahead Tool Action Journal with argument SHA256, duplicate-write guard, uncertain crash recovery and explicit cross-Session bootstrap.
 - [x] AI Task Plan Proposal (v0.9.0 first Phase 2 increment): selected Ollama model returns structured steps, review/edit in Browser UI, append-only human-confirmed Task update, revision-bound single-use preview token, no Tool Calling or automatic execution.
 - [x] Task Step Evidence (v0.10.0): user-confirmed per-step status/evidence note, optional successful Tool Action references, append-only Progress Event history, revision guard, readable UI distinction between attested verified and legacy verified. This is operator attestation, not automated independent verification.
+- [x] Context Budget Monitoring + Safe User-Confirmed Handoff (v0.11.0): advisory UTF-8 estimate, actual Ollama usage if provided, per-Session configurable num_ctx, revision-bound Task-linked new Session without replaying approvals/side-effects, REST and Browser UI; **not automatic rollover**.
 - [ ] Fully automated Context Bootstrap beyond explicit Task selection; automatic model-driven execution/progress verification and independent proof validation.
-- [ ] Automatically hand off an active task to a new Session when context limits require.
+- [ ] Automatically hand off an active task to a new Session when context limits require (currently manual-confirmed Safe Handoff only).
 - [x] Task-level crash recovery and permission-safe Tool journal: running/dispatching become paused/needs_review after restart, no approval replay or identical repeated side-effect Tool calls in the same Task.
 - [ ] Cross-process scheduling, robust external idempotency keys and fine-grained action reconciliation for concurrent multiple Core Instances.
 - [x] Distinguish Global Memory from per-SessionGroup OngoingUnderstanding and per-Session messages; Context bootstrap loads current group snapshot.

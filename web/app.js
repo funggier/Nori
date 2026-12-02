@@ -52,6 +52,8 @@ function enableControls() {
   ui.send.disabled = !active || !state.online || state.busy || !ui.select.value || !ui.input.value.trim();
   $('stopBtn').classList.toggle('hidden', !state.busy);
   $('renameSession').disabled = !active || state.busy;
+  $('contextBudget').disabled = !active || state.busy;
+  $('handoffSession').disabled = !active || state.busy;
   $('deleteSession').disabled = !active || state.busy;
   $('groupDetails').disabled = !state.groupId || state.busy;
   $('durableTasks').disabled = !state.groupId || state.busy;
@@ -140,6 +142,9 @@ async function showSession() {
     const g=state.groupId,s=state.sessionId;
     const [details,history]=await Promise.all([api('/api/groups/'+g+'/sessions/'+s),api('/api/groups/'+g+'/sessions/'+s+'/messages')]);
     if(g!==state.groupId||s!==state.sessionId)return;
+    if(!state.taskId&&details.session.handoff?.taskId){
+      state.taskId=details.session.handoff.taskId;state.taskGroupId=g;updateTaskButton();
+    }
     $('thinkMode').value=details.session.thinkMode || 'auto';
     $('agentTools').checked=details.session.useTools!==false;
     const selected=details.session.model;
@@ -154,6 +159,12 @@ async function showSession() {
     const waiting=await api('/api/groups/'+g+'/sessions/'+s+'/chat/pending');
     if(waiting.pending){ui.empty.style.display='none';showApproval(g,s,waiting.pending);}
     enableControls();
+    api('/api/groups/'+g+'/sessions/'+s+'/context').then(result=>{
+      if(state.groupId!==g||state.sessionId!==s)return;
+      const ctx=result.context;
+      $('contextBudget').textContent=ctx.estimatedUtilization===null?'Context':'Context ~'+Math.round(ctx.estimatedUtilization*100)+'%';
+      $('contextBudget').title='Context · ค่าประมาณ UTF-8 ไม่ใช่ Tokenizer · '+(ctx.configuredWindowTokens||'Ollama default');
+    }).catch(()=>{});
   }catch(e){toast(e.message);}
 }
 async function newSession(groupId) {
@@ -219,6 +230,68 @@ $('renameSession').onclick=()=> {
   openModal('Rename Session',c=>{
     const title=input('ชื่อ Session',session?.title||'');title.el.id='renameValue';c.append(title.wrapper);title.el.focus();title.el.select();
   },async()=>{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{title:$('renameValue').value});await refreshGroups({selectFirst:false});});
+};
+$('contextBudget').onclick=async()=>{
+  if(!state.groupId||!state.sessionId)return;
+  const gid=state.groupId,sid=state.sessionId;
+  try{
+    const [r,details]=await Promise.all([
+      api('/api/groups/'+gid+'/sessions/'+sid+'/context'),
+      api('/api/groups/'+gid+'/sessions/'+sid)
+    ]);
+    const ctx=r.context;
+    openModal('Context Budget · '+details.session.title,c=>{
+      const figures=document.createElement('p');figures.className='hint';
+      figures.textContent='ประวัติที่ส่งล่าสุด '+ctx.historyMessageCount+' ข้อความ · ~'+ctx.estimatedPromptTokens.toLocaleString()+
+        ' tokens (ประมาณจาก bytes ไม่ใช่ tokenizer)'+(ctx.configuredWindowTokens?' / เป้าหมาย '+ctx.configuredWindowTokens.toLocaleString():' / ไม่กำหนดขนาด Context ใน Nori');
+      const real=document.createElement('p');real.className='hint';
+      real.textContent=ctx.lastOllamaUsage?'Ollama รายงานการเรียกก่อนหน้า: input '+ctx.lastOllamaUsage.promptTokens.toLocaleString()+
+        ' / output '+ctx.lastOllamaUsage.completionTokens.toLocaleString()+' tokens · '+escapeTime(ctx.lastOllamaUsage.at):
+        'ยังไม่มีข้อมูล Prompt Tokens จริงจาก Ollama สำหรับ Session นี้';
+      const note=document.createElement('p');note.className='hint';
+      note.textContent='ค่าเป้าหมายนี้จะส่งเป็น num_ctx ใน Ollama สำหรับ Chat ครั้งถัดไป ไม่ใช่การยืนยันขนาดสูงสุดของโมเดล การนับจาก bytes อาจคลาดเคลื่อนมาก โดยเฉพาะภาษาไทยและ Tool Calls ระบบไม่ตัดข้อความหรือสลับ Session อัตโนมัติ';
+      const limit=input('เป้าหมาย Context (tokens; เว้นว่าง = ใช้ค่า Ollama เดิม)',ctx.configuredWindowTokens??'');
+      limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';limit.el.step='1024';
+      const row=document.createElement('p');row.className='hint';
+      row.textContent=ctx.status==='near_target'?'ใกล้ขนาดเป้าหมายแล้ว แนะนำส่งต่องาน':ctx.status==='over_target'?'ค่าประมาณเกินเป้าหมาย แนะนำส่งต่องานก่อนข้อความถัดไป':'การติดตามนี้ใช้เพื่อประกอบการตัดสินใจ ไม่ได้ตรวจจับ Context เต็มอย่างแม่นยำ';
+      c.append(figures,real,limit.wrapper,row,note);
+    },async()=>{
+      const raw=$('contextWindowInput').value.trim(),contextWindow=raw===''?null:Number(raw);
+      await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{contextWindow});
+      toast('บันทึกเป้าหมาย Context ของ Session แล้ว');
+      await showSession();
+    },'บันทึก Context');
+  }catch(e){toast(e.message);}
+};
+$('handoffSession').onclick=async()=>{
+  if(!state.groupId||!state.sessionId||state.busy)return;
+  const gid=state.groupId,sid=state.sessionId;
+  try{
+    const source=(await api('/api/groups/'+gid+'/sessions/'+sid)).session;
+    const selected=state.taskGroupId===gid?state.taskId:null;
+    const task=selected?(await api('/api/groups/'+gid+'/tasks/'+selected)).task:null;
+    openModal('ส่งต่อไป Session ใหม่',c=>{
+      const expl=document.createElement('p');expl.className='hint';
+      expl.textContent='สร้าง Session ใหม่ที่ว่าง แต่ส่งต่อสรุปที่ผู้ใช้ตรวจทานและ Task Ledger เดิม (ถ้าเลือก) ไม่คัดลอกประวัติ Chat, Tool Results หรือการอนุมัติคำสั่งเดิม ไม่รัน Tool เอง';
+      const title=input('ชื่อ Session ใหม่','ต่อจาก '+source.title);title.el.id='handoffTitle';title.el.maxLength=160;
+      const summary=input('สรุปบริบทสำหรับ Session ใหม่ (ผู้ใช้ตรวจแก้ไขก่อนยืนยัน)',task?.summary||'',true);
+      summary.el.id='handoffSummary';summary.el.maxLength=4000;
+      const info=document.createElement('p');info.className='hint';
+      info.textContent=task?'Task ที่แนบ: '+task.goal+' · '+task.status+' · revision '+task.revision:
+        'ยังไม่ได้เลือก Durable Task: ต้องกรอกสรุปเพื่อส่งต่อ ถ้ามี Task ให้เลือกในแผง Tasks ก่อน';
+      c.append(expl,title.wrapper,summary.wrapper,info);
+    },async()=>{
+      const result=await api('/api/groups/'+gid+'/sessions/'+sid+'/handoff','POST',{
+        confirmed:true,expectedSourceUpdatedAt:source.updatedAt,
+        title:$('handoffTitle').value,summary:$('handoffSummary').value,
+        taskId:task?.id||null,expectedTaskRevision:task?.revision??null
+      });
+      state.groupId=gid;state.sessionId=result.session.id;state.expanded.add(gid);
+      state.taskId=result.taskId||null;state.taskGroupId=result.taskId?gid:null;
+      await refreshGroups({selectFirst:false});await showSession();closeSidebar();
+      toast('สร้าง Session ใหม่และส่งต่อบริบทอย่างปลอดภัยแล้ว');
+    },'ยืนยันและสร้าง Session');
+  }catch(e){toast(e.message);}
 };
 $('groupDetails').onclick=async()=>{
   if(!state.groupId)return;
@@ -912,6 +985,11 @@ async function sendMessage(){
       if(!type)return;
       let item={};try{item=JSON.parse(data);}catch{return;}
       if(type==='token'){bubble.textContent+=item.text||'';scrollBottom();}
+       if(type==='context_estimate'&&['near_target','over_target'].includes(item.status)){
+         showAgentEvent('คำเตือน Context ~'+item.estimatedPromptTokens+' / '+item.configuredWindowTokens+
+           ' tokens (ค่าประมาณ) · พิจารณาใช้ปุ่มส่งต่อ');
+       }
+       if(type==='context_usage')showAgentEvent('Ollama ใช้จริง: input '+item.promptTokens+' / output '+item.completionTokens+' tokens');
       if(type==='agent_step'){showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
       if(type==='tool_proposed'){showAgentEvent('Nori เตรียมใช้: '+item.toolName+' · '+item.permission);}
       if(type==='tool_result'){showAgentEvent((item.success?'สำเร็จ: ':'ไม่สำเร็จ: ')+item.toolName+' · '+item.status);}

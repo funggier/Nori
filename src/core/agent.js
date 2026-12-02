@@ -38,7 +38,7 @@ const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error
 export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, groupId, memory,
   isPluginEnabled=()=>true,
-  think, numPredict, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
+  think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   maxRounds=12, maxActions=5
 }){
   const discovered=new Set(), inspected=new Set(), visibleTools=new Map();
@@ -48,7 +48,7 @@ export async function runAgentTurn({
   for(let round=0;round<maxRounds;round++){
     raiseIfAborted(signal);
     const response=await modelBackend.chat({
-      model,messages:transcript,stream:false,think,numPredict,
+      model,messages:transcript,stream:false,think,numPredict,numCtx,onUsage,
       tools:DISCOVERY_TOOLS,returnMessage:true,signal
     });
     // The provider adapter must return a structured message so tool calls

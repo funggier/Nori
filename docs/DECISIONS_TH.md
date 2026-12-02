@@ -1,8 +1,11 @@
 # Nori — Decision Log
 
-Last updated: 2026-12-01 · Nori 0.6.0 Creative Apps from VGate
+Last updated: 2026-12-02 · Nori 0.11.0 Context Monitoring / Safe Session Handoff
 
 ## Confirmed project choices
+
+- v0.11.0: Per-Session user-configured Ollama `num_ctx` is a requested target, NOT a verified model maximum. Show heuristic byte-based estimates separately from provider-reported per-call token counts; never claim exact context fullness.
+- v0.11.0: Safe Session Handoff requires an explicit human confirmation and current source/Task revisions. Create a fresh Session and link the same Group Task Ledger plus a user-reviewed summary. Do not copy/replay prior approvals, running operations, historical tool results or messages; unresolved Action outcomes block handoff. Automatic rollover remains unimplemented.
 
 - Local folder: `T:\Space\Projects\ProjectsAI\Nori`; repository `https://github.com/funggier/Nori` (initially private).
 - **Nori itself must be portable and relocatable**; config, data, plugin folders and runtime are relative to its folder where feasible.
