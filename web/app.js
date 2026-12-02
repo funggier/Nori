@@ -631,6 +631,44 @@ function updateTaskButton(){
   $('durableTasks').textContent=selected?'Tasks · '+state.taskId.slice(0,8):'Tasks';
   $('durableTasks').title=selected?'Task ที่เลือกจะถูกส่งให้ Nori ใน Chat ถัดไป; คลิกเพื่อตรวจสอบ':'เปิดรายการ Task ของ SessionGroup';
 }
+async function showTaskPlanProposal(gid,tid,revision,button){
+  const model=ui.select.value;
+  if(!model)return toast('เลือก AI Model ในหน้า Chat ก่อน');
+  button.disabled=true;
+  button.textContent='กำลังขอแผนจาก '+model+' ...';
+  try{
+    const {proposal}=await api('/api/groups/'+gid+'/tasks/'+tid+'/plan-preview','POST',{
+      expectedRevision:revision,model
+    });
+    if(gid!==state.groupId)return;
+    openModal('ตรวจทานแผนที่ AI เสนอ',c=>{
+      const note=document.createElement('p');note.className='hint';
+      note.textContent='ข้อเสนอนี้ยังไม่ถูกบันทึกและไม่ได้สั่ง Tool ใด ๆ · เพิ่มเฉพาะขั้นตอนใหม่ โดยไม่ลบหรือเปลี่ยนสถานะขั้นตอนเดิม · แก้ไขก่อนอนุมัติได้';
+      c.append(note);
+      const origin=document.createElement('p');origin.className='hint';
+      origin.textContent='Model: '+proposal.model+' · ใช้ได้จนถึง '+escapeTime(proposal.expiresAt);
+      c.append(origin);
+      if(proposal.rationale){
+        const reasoning=document.createElement('p');reasoning.textContent='เหตุผลที่เสนอ: '+proposal.rationale;
+        c.append(reasoning);
+      }
+      if(proposal.risks?.length){
+        const caution=document.createElement('p');caution.textContent='ประเด็นที่ควรพิจารณา: '+proposal.risks.join(' · ');
+        c.append(caution);
+      }
+      const inputSteps=input('ขั้นตอนใหม่ที่อนุมัติ (หนึ่งบรรทัดต่อหนึ่งขั้นตอน)',proposal.steps.join('\n'),true);
+      inputSteps.el.id='proposedTaskSteps';inputSteps.el.rows=10;inputSteps.el.maxLength=13000;
+      c.append(inputSteps.wrapper);
+    },async()=>{
+      const steps=$('proposedTaskSteps').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+      await api('/api/groups/'+gid+'/tasks/'+tid+'/plan-apply','POST',{
+        token:proposal.token,expectedRevision:proposal.expectedRevision,steps,confirmed:true
+      });
+      toast('บันทึกแผนที่ตรวจทานแล้ว · ขั้นตอนเดิมยังอยู่');
+    },'อนุมัติและเพิ่มขั้นตอน');
+  }catch(e){toast(e.message)}
+  finally{button.disabled=false;button.textContent='ให้ AI เสนอขั้นตอนงาน';}
+}
 async function showTaskDetail(gid,id){
   const {task}=await api('/api/groups/'+gid+'/tasks/'+id);
   if(gid!==state.groupId)return;
@@ -649,6 +687,12 @@ async function showTaskDetail(gid,id){
       $('dialog').close();
     });
     container.append(attach,detach);
+    if(['planned','paused'].includes(task.status)){
+      const propose=btn('ให้ AI เสนอขั้นตอนงาน','secondary',()=>showTaskPlanProposal(gid,id,task.revision,propose));
+      propose.disabled=!state.online||!ui.select.value||state.busy;
+      propose.title='ใช้ AI Model ที่เลือกใน Chat เพื่อเสนอแผน โดยต้องตรวจทานและอนุมัติก่อนบันทึก';
+      container.append(propose);
+    }
     const summary=input('Checkpoint / ข้อมูลสำหรับทำต่อใน Session ถัดไป',task.summary||'',true);
     summary.el.rows=4;summary.el.maxLength=12000;
     const steps=input('ขั้นตอน (หนึ่งบรรทัดต่อหนึ่งขั้นตอน)',(task.steps||[]).map(s=>s.title).join('\n'),true);

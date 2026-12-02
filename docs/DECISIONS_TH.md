@@ -78,6 +78,13 @@ Last updated: 2026-12-01 · Nori 0.6.0 Creative Apps from VGate
 - Group deletion removes Tasks, Session deletion preserves Group Tasks. Existing per-Group Ask/Allow permissions remain authoritative. No change to non-Task Chat behavior.
 - Automatic context-limit handoff, autonomous multi-turn task planning and OS-level isolation remain future work; report Phase 1 honestly rather than claiming an autonomous scheduler.
 
+## Nori v0.9.0: AI Task Plan Proposal (Durable Agent Phase 2, increment 1)
+
+- Selected Ollama model can propose **new** Task steps as JSON through a dedicated Core endpoint without Tool Calling or any autonomous action. Proposal includes model-written rationale and risks for review; the output is unverified guidance, not a completion report.
+- Proposed plan is ephemeral and read-only until an explicit human confirms in Browser Tasks dialog. User may edit the proposed step titles; approved steps are appended as `pending`, never overwriting existing verified/in-progress steps or Tool Action Journal.
+- A per-Group/Task, 10-minute single-use preview token and optimistic Task revision guard prevent silent stale or repeated application. Plan generation blocks SessionGroup deletion until the request finishes, with no Core restart/Tool replay.
+- Current phase does **not** include background task execution, model-driven step completion, autonomous handoff, proof validation, OS isolation or non-Ollama Model Providers.
+
 ## Still open
 
 - Backend/framework evolution, SessionGroup synchronization with **external** OngoingUnderstanding MCP, autonomous handoff, reliable tool execution.

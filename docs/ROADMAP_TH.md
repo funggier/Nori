@@ -34,7 +34,8 @@
 - [x] Integrate **upstream OngoingUnderstanding SQLite revision store** as a portable Nori Plugin, physically separate per SessionGroup, preserving legacy JSON and Global Memory; optimistic revisions, hash-chain verification, context bootstrap and native AI memory notes.
 - [ ] Synchronize with independently installed OngoingUnderstanding MCP runtime/database (not included in this milestone).
 - [x] Durable Task Ledger (v0.8.0 Phase 1): Group-scoped JSON atomic persistence, manual Goal/Plan/Checkpoint, write-ahead Tool Action Journal with argument SHA256, duplicate-write guard, uncertain crash recovery and explicit cross-Session bootstrap.
-- [ ] Fully automated Context Bootstrap beyond explicit Task selection; model-driven Task Planning and verified per-step updates.
+- [x] AI Task Plan Proposal (v0.9.0 first Phase 2 increment): selected Ollama model returns structured steps, review/edit in Browser UI, append-only human-confirmed Task update, revision-bound single-use preview token, no Tool Calling or automatic execution.
+- [ ] Fully automated Context Bootstrap beyond explicit Task selection; automatic model-driven execution/progress verification and per-step evidence.
 - [ ] Automatically hand off an active task to a new Session when context limits require.
 - [x] Task-level crash recovery and permission-safe Tool journal: running/dispatching become paused/needs_review after restart, no approval replay or identical repeated side-effect Tool calls in the same Task.
 - [ ] Cross-process scheduling, robust external idempotency keys and fine-grained action reconciliation for concurrent multiple Core Instances.

@@ -125,6 +125,32 @@ export function createDurableTasks({store}){
      }
      return save(gid,task);
    },
+   applySuggestedPlan(gid,tid,{expectedRevision,steps,model,confirmed}={}){
+     if(confirmed!==true)throw fail('Explicit user confirmation is required',400);
+     const task=load(gid,tid);expect(task,expectedRevision);
+     if(!['planned','paused'].includes(task.status)||unsettled(task))
+       throw fail('Only a settled, open Task can accept suggested steps',409);
+     if(!Array.isArray(steps)||steps.length<1||steps.length>30)
+       throw fail('Suggested plan must contain 1–30 steps',400);
+     // A model never gets to assert completion. Existing statuses are immutable here.
+     const suggested=safeSteps(steps.map(step=>{
+       if(typeof step!=='string')throw fail('Suggested steps must be plain titles',400);
+       return step;
+     }));
+     const known=new Set(task.steps.map(step=>step.title.toLocaleLowerCase()));
+     let added=0;
+     for(const item of suggested){
+       const key=item.title.toLocaleLowerCase();
+       if(known.has(key))continue;
+       if(task.steps.length>=100)throw fail('Task step limit (100) reached',409);
+       known.add(key);
+       task.steps.push({id:task.steps.length+1,title:item.title,status:'pending'});
+       added++;
+     }
+     if(!added)throw fail('The proposal contains no new steps',409);
+     task.lastPlanning={model:truncate(model,128),acceptedAt:iso(),addedSteps:added,source:'model_proposal_confirmed_by_user'};
+     return save(gid,task);
+   },
    startTurn(gid,tid,sid,expectedRevision){
      store.getSession(gid,sid);
      const task=load(gid,tid);

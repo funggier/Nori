@@ -1,10 +1,10 @@
-# Nori Durable Tasks — คู่มือการทำงานต่อข้าม Session (v0.8.0)
+# Nori Durable Tasks — คู่มือการทำงานต่อข้าม Session (v0.9.0)
 
 ## เป้าหมาย
 
 **Durable Tasks** เป็น Module ของ Nori Core ที่เก็บสถานะของงานต่อเนื่องแยกตาม SessionGroup และแยกจากทั้งประวัติ Chat และ OngoingUnderstanding (ความจำระยะยาวเชิงข้อเท็จจริง) โดยบันทึกข้อมูลลงใน Portable Data เพื่อย้ายโฟลเดอร์พร้อมโปรแกรมได้
 
-**ขอบเขตเวอร์ชัน 0.8.0:** มี Task Ledger, ขั้นตอนงาน, Checkpoint, Tool Action Journal, การป้องกันเรียก Tool ที่เคยสำเร็จซ้ำด้วยอาร์กิวเมนต์เดิม, การพัก/กู้คืนหลัง Core Restart และการทำงานต่อใน Session ใหม่ **โดยผู้ใช้เลือก Task และส่งข้อความ Chat เอง**. ยังไม่มี Background Scheduler/Autonomous Continuous Loop หรือระบบสร้าง Session อัตโนมัติเมื่อ Context เต็ม
+**ขอบเขตเวอร์ชัน 0.9.0:** มี Task Ledger, ขั้นตอนงาน, Checkpoint, Tool Action Journal, การป้องกันเรียก Tool ที่เคยสำเร็จซ้ำด้วยอาร์กิวเมนต์เดิม, การพัก/กู้คืนหลัง Core Restart และการทำงานต่อใน Session ใหม่ **โดยผู้ใช้เลือก Task และส่งข้อความ Chat เอง**. ยังไม่มี Background Scheduler/Autonomous Continuous Loop หรือระบบสร้าง Session อัตโนมัติเมื่อ Context เต็ม
 
 ## วิธีใช้งานผ่านหน้าเว็บ
 
@@ -28,6 +28,20 @@
 - ต้องจำไว้ว่า “ตรวจว่าไม่สำเร็จ” อาจหมายถึง **มีผลบางส่วนแล้ว** ก่อนสั่งใหม่ควรตรวจ State ภายนอกให้ครบ
 
 ถ้า Core หยุดระหว่างรอ **Ask Before Use** ระบบจะยกเลิกคำอนุญาตเก่าและพัก Task โดย **ไม่** ย้าย Ticket อนุมัติเดิมไป Session ใหม่
+
+## AI Task Plan Proposal (เพิ่มใน v0.9.0)
+
+เมื่อสร้าง Task แล้วสามารถเปิด **Tasks → เลือก Task → ให้ AI เสนอขั้นตอนงาน** โดยต้องเลือก Ollama Model ในหน้า Chat ไว้ก่อน
+
+1. Nori ส่ง Goal, Summary, ขั้นตอนเดิมและ Checkpoint ให้โมเดลที่เลือก **เพื่อขอ JSON ข้อเสนอ** โดยไม่เปิด Tool Calling
+2. Model เสนอ 1–12 ขั้นตอนตามคำสั่ง (API ปฏิเสธผลที่มีจำนวนเกิน 30 หรือรูปแบบไม่ถูกต้อง) และคืนเหตุผล/ข้อควรระวังที่โมเดลเขียน
+3. การสร้างข้อเสนอ **ไม่มีผลต่อ Task ที่บันทึกไว้** ไม่แก้ Status/Steps และไม่เรียก Plugin หรือ Tool
+4. ผู้ใช้ตรวจทานและแก้ชื่อขั้นตอนในหน้าต่าง Preview ได้ จากนั้นกด **อนุมัติและเพิ่มขั้นตอน** จึงบันทึก
+5. ขั้นตอนใหม่ถูกเพิ่มเป็น `pending` เท่านั้น ถ้าชื่อซ้ำกับที่มีแล้วจะข้าม ไม่ลบ/รีเซ็ตขั้นตอนเดิมที่เป็น `verified` หรือ `in_progress`
+6. Preview Token ใช้งานได้ครั้งเดียวภายใน 10 นาที ผูกกับ SessionGroup/Task และ Task Revision; ถ้ามีการแก้ Task ระหว่างนั้นจะต้องขอข้อเสนอใหม่
+7. Task ที่กำลัง `running`, `needs_review`, `completed` หรือ `cancelled` ไม่สามารถใช้ AI Plan Proposal ได้ และจะไม่ข้ามกฎ Reconciliation
+
+นี่คือ **การเสนอแผนที่ต้องให้มนุษย์อนุมัติ** ไม่ใช่ Background Scheduler หรือระบบตรวจสอบความสำเร็จของขั้นตอนโดย AI ผลจากโมเดลยังอาจผิดพลาดได้ ผู้ใช้ควรตรวจสอบก่อนยืนยัน การ Generate แผนต้องติดต่อ Ollama ที่ตั้งค่าไว้และส่งข้อมูล Task ไปยัง Model Provider ที่เลือก
 
 ## ที่เก็บข้อมูลและความเป็น Portable
 
@@ -78,13 +92,15 @@ Ledger เก็บ `pluginId`, ชื่อ Tool, ประเภทควา�
 | `GET` | `/api/groups/:gid/tasks/:tid` | รายละเอียด/Checkpoint/Action Ledger |
 | `PATCH` | `/api/groups/:gid/tasks/:tid` | แก้ Goal/Summary/Steps/Status พร้อม `expectedRevision` |
 | `POST` | `/api/groups/:gid/tasks/:tid/reconcile` | ผู้ใช้ยืนยันสถานะ Action `uncertain` พร้อมหลักฐาน |
+| `POST` | `/api/groups/:gid/tasks/:tid/plan-preview` | รับข้อเสนอจากโมเดลโดยไม่แก้ Task (ส่ง `expectedRevision,model`) |
+| `POST` | `/api/groups/:gid/tasks/:tid/plan-apply` | ยืนยันข้อเสนอ Token แบบใช้ครั้งเดียว (ส่ง `token,expectedRevision,steps,confirmed:true`) |
 | `POST` | `/api/groups/:gid/sessions/:sid/chat` | ส่ง Chat เดิม โดยเพิ่ม `taskId` เพื่อทำงานภายใต้ Task ที่เลือก |
 
 **API ไม่ทำงานในเบื้องหลัง:** การสร้าง Task ไม่ได้เปิด Agent ทันที; การทำงานต้องเกิดจาก Chat ที่ผู้ใช้ส่ง และ Agent จะยังใช้ Permission ของ Plugins / Ask Before Use / Allow All ตามเดิม
 
 ## ข้อจำกัดที่เหลือ
 
-- ยังไม่มี **การวางแผน/อัปเดต Task โดย AI ผ่าน Tool โดยตรง** ต้องใช้ UI/API สำหรับการเปลี่ยน Task Plan และ Checkpoint ของงาน
+- AI สามารถ **เสนอขั้นตอน** ให้ตรวจทานได้แล้ว แต่ยังไม่อัปเดตสถานะ/ความสำเร็จของขั้นตอนเอง และไม่มี AI Tool สำหรับปรับแผนที่ได้รับอนุมัติ
 - ยังไม่มี Scheduler สำหรับให้ Nori ทำงานเองระหว่างที่ผู้ใช้ไม่ได้ส่ง Chat, ไม่มีอัตโนมัติสร้าง Session ใหม่เมื่อ Context เต็ม และไม่มี Dynamic Context Compression แบบเต็ม
 - ยังไม่ได้ตรวจการนำ Workflow นี้ไปใช้กับระบบ External Tools ทุกชนิดโดยเฉพาะที่ไม่มี Idempotency Key ฝั่งผู้ให้บริการ
 - ยังไม่มี OS Sandbox สำหรับ Tool ทำงานกับเครื่องหรือ Authentication สำหรับ LAN
@@ -94,7 +110,9 @@ Ledger เก็บ `pluginId`, ชื่อ Tool, ประเภทควา�
 
 ```powershell
 npm test
-node --test tests/durable-tasks.test.js
+node --test tests/durable-tasks.test.js tests/task-planning.test.js
+node tests/live-task-planning-smoke.js qwen3.5:4b
+node tests/live-task-planning-ui-smoke.js
 powershell -NoProfile -ExecutionPolicy Bypass -File Build-Portable.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/portable-relocation-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/portable-lifecycle-smoke.ps1

@@ -1,4 +1,4 @@
-# Nori 0.8.0 — คู่มือเริ่มใช้งาน (MVP)
+# Nori 0.9.0 — คู่มือเริ่มใช้งาน (MVP)
 
 ## สิ่งที่ใช้งานได้
 
@@ -36,6 +36,12 @@
 - ต้องพิมพ์ชื่อให้ตรงในหน้าต่างยืนยันก่อนลบถาวร ระบบจะไม่ลบขณะ Chat/Understanding refresh กำลังทำงาน และการลบไม่กระทบ Global Memory หรือกลุ่มอื่น
 - การลบนี้ไม่มี Undo/Recycle Bin แนะนำ Backup Data โดย Stop Nori ก่อนหากเป็นข้อมูลสำคัญ
 
+## ใช้ AI เสนอขั้นตอน Durable Task (v0.9.0)
+
+เปิด **Tasks → เลือก Task → ให้ AI เสนอขั้นตอนงาน** โดยเลือกโมเดล Ollama ในช่อง Chat ก่อน ระบบจะแสดงแผนที่ยังไม่บันทึกให้ตรวจและแก้ไข ก่อนกด **อนุมัติและเพิ่มขั้นตอน** ซึ่งเพิ่มเฉพาะขั้นตอนใหม่เป็น `pending` โดยไม่ลบ/เปลี่ยนสถานะขั้นตอนเดิม
+
+ระบบนี้ไม่ได้เปิด Tool หรือสั่งทำงานเอง และไม่สามารถใช้กับ Task ที่กำลังทำงาน, ปิดแล้ว หรือรอตรวจผล Tool ดูรายละเอียดใน [DURABLE_TASKS_TH.md](DURABLE_TASKS_TH.md)
+
 ## API ที่มีในรุ่นนี้
 
 - `GET /api/health`, `GET /api/models`, `GET /api/providers`
@@ -46,6 +52,7 @@
 - `POST /api/groups/:groupId/sessions/:sessionId/chat/stop`
 - `GET /api/groups/:groupId/sessions/:sessionId/chat/pending`
 - `POST /api/groups/:groupId/sessions/:sessionId/chat/approve`
+- `POST /api/groups/:gid/tasks/:tid/plan-preview` และ `plan-apply` (AI Model Proposal → Review → Explicit Confirm)
 - `GET/PUT /api/memory/global`
 - `GET/PUT /api/groups/:groupId/understanding`; `POST /api/groups/:groupId/understanding/refresh`
 - `GET /api/plugins?q=...` และ `GET /api/plugins/:pluginId/skill`
