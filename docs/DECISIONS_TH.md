@@ -70,6 +70,14 @@ Last updated: 2026-12-01 · Nori 0.6.0 Creative Apps from VGate
 - Proxy credentials are generated for the browser instance and are never returned through Chat Tool APIs. Browser/proxy lifetime follows SessionGroup and closes on normal Browser close/Core shutdown; the browser still lacks a true OS firewall/network sandbox.
 - Tests include HTTP proxy credential/SSRF/IPv6/rebinding simulation and real Chromium opening example.com while failing to reach a local fixture, including JavaScript fetch. Search/Reader functionality and permissions remain unchanged.
 
+## Nori v0.8.0: Durable Tasks Phase 1
+
+- Introduce first-party `src/core/durable-tasks.js`: per-SessionGroup `Data/SessionGroups/<gid>/Tasks/<task-id>/task.json` with Atomic Writes, optimistic revisions, Goal/Steps/Summary/Last Answer and running/paused/needs_review lifecycle. Task data does not replace chat history or OngoingUnderstanding SQLite.
+- A Task is explicitly created/selected by user through new Chat Tasks panel or Core API; it is passed to an existing Chat turn via `taskId`. It never runs in the background; another Session in the same Group can resume through another *user-initiated* Chat turn.
+- Tool Actions under a Task are persisted **before** external Broker dispatch. Store SHA256 hash of Tool arguments, not Raw Args or Secrets. After Core restart, in-flight dispatched Actions become `uncertain` and block continuation until explicit evidence-based operator reconciliation. Awaiting approvals expire. Repeated identical side-effect Tool actions already confirmed succeeded in the same Task are blocked.
+- Group deletion removes Tasks, Session deletion preserves Group Tasks. Existing per-Group Ask/Allow permissions remain authoritative. No change to non-Task Chat behavior.
+- Automatic context-limit handoff, autonomous multi-turn task planning and OS-level isolation remain future work; report Phase 1 honestly rather than claiming an autonomous scheduler.
+
 ## Still open
 
 - Backend/framework evolution, SessionGroup synchronization with **external** OngoingUnderstanding MCP, autonomous handoff, reliable tool execution.

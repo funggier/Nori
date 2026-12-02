@@ -38,7 +38,7 @@ const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error
 export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, groupId, memory,
   isPluginEnabled=()=>true,
-  think, numPredict, signal, onEvent=()=>{}, requestApproval=async()=>false,
+  think, numPredict, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   maxRounds=12, maxActions=5
 }){
   const discovered=new Set(), inspected=new Set(), visibleTools=new Map();
@@ -119,26 +119,40 @@ export async function runAgentTurn({
           };
           onEvent('tool_proposed',{plugin:approval.plugin,toolName:approval.toolName,
             risk:approval.risk,permission,requiresConfirmation:approval.requiresConfirmation});
+          let journalAction=null,dispatched=false;
           try{
+            if(toolJournal)journalAction=await toolJournal.beforeAction({pluginId:'OngoingUnderstanding',
+              toolName:'nori_record_understanding',args:approval.arguments,risk:approval.risk});
             const consent=approval.requiresConfirmation?await requestApproval(approval,signal):true;
             raiseIfAborted(signal);
             if(!consent){
+              if(journalAction)await toolJournal.actionState(journalAction.id,'denied');
               result={error:'User declined the memory write. Do not retry this save without a new user request.',status:'denied'};
               trace.push({toolName:approval.toolName,status:'denied'});
               onEvent('tool_result',{toolName:approval.toolName,success:false,status:'denied'});
             }else if(memory.accessRevision(groupId)!==accessRevision){
+              if(journalAction)await toolJournal.actionState(journalAction.id,'blocked');
               result={error:'Plugin permissions changed while awaiting approval. New request required.',status:409};
               trace.push({toolName:approval.toolName,status:'blocked'});
               onEvent('tool_result',{toolName:approval.toolName,success:false,status:'blocked'});
             }else{
+              if(journalAction)await toolJournal.actionState(journalAction.id,'dispatching');
+              dispatched=true;
               const record=await memory.note(groupId,{kind:args.kind,text:args.text,
                 expectedRevision:args.expectedRevision,source:'Conversation: user-reported'});
+              if(journalAction)await toolJournal.actionState(journalAction.id,'succeeded',
+                {note:record.saved?'Memory revision saved':'Memory write was unchanged'});
               result={saved:!!record.saved,unchanged:!!record.unchanged,revision:record.revision,kind:args.kind};
               trace.push({toolName:approval.toolName,status:record.saved?'success':'unchanged'});
               onEvent('tool_result',{toolName:approval.toolName,success:true,status:record.saved?'success':'unchanged'});
               onEvent('agent_step',{step:'save_understanding',revision:record.revision});
             }
           }catch(error){
+            if(journalAction){
+              try{await toolJournal.actionState(journalAction.id,dispatched?'uncertain':'blocked',
+                {note:dispatched?'Memory write may have changed state; inspect current revision before continuing':'Memory write was never dispatched'});
+              }catch{/* Prior write-ahead record remains for recovery. */}
+            }
             if(signal?.aborted)throw error;
             result={error:limited(error.message,350),status:error.status||400};
             trace.push({toolName:approval.toolName,status:'blocked'});
@@ -183,8 +197,12 @@ export async function runAgentTurn({
         else if(!visibleTools.has(pluginId+':'+args.name))result={error:'Discover the requested tool with nori_find_tools before calling it'};
         else{
           actionCount++;
+          let journalAction=null,dispatched=false,approval=null;
           try{
-            const approval=await selected.prepare(groupId,args.name,args.arguments);
+            approval=await selected.prepare(groupId,args.name,args.arguments);
+            // Write-ahead journal BEFORE approval or any external action.
+            // If journaling fails, fail closed: never dispatch a Tool.
+            if(toolJournal)journalAction=await toolJournal.beforeAction({pluginId,toolName:args.name,args:args.arguments,risk:approval.risk});
             onEvent('tool_proposed',{plugin:approval.plugin,toolName:approval.toolName,risk:approval.risk,
               permission:approval.permission,requiresConfirmation:approval.requiresConfirmation,
               ticketId:approval.ticketId,arguments:approval.arguments,expiresAt:approval.expiresAt});
@@ -192,11 +210,18 @@ export async function runAgentTurn({
             raiseIfAborted(signal);
             if(!allowed){
               selected.discard(groupId,approval.ticketId);
+              if(journalAction)await toolJournal.actionState(journalAction.id,'denied');
               result={error:'Tool execution declined or expired. Do not retry without a new user request.'};
               onEvent('tool_result',{toolName:approval.toolName,success:false,status:'denied'});
               trace.push({toolName:approval.toolName,status:'denied'});
             }else{
+              if(journalAction)await toolJournal.actionState(journalAction.id,'dispatching');
+              dispatched=true;
               const execution=await selected.execute(groupId,approval.ticketId,approval.requiresConfirmation);
+              if(journalAction)await toolJournal.actionState(journalAction.id,
+                execution.success?'succeeded':'uncertain',
+                {externalActionId:execution.actionId,
+                 note:execution.success?'Broker reported success':'Broker reported tool error; partial effects may require review'});
               result={status:execution.success?'success':'tool_error',actionId:execution.actionId,
                 pluginId,toolName:execution.toolName,output:limited(JSON.stringify(execution.result),10000)};
               onEvent('tool_result',{toolName:approval.toolName,success:execution.success,
@@ -204,8 +229,17 @@ export async function runAgentTurn({
               trace.push({pluginId,toolName:approval.toolName,status:result.status,actionId:execution.actionId});
             }
           }catch(error){
+            // A prepared but never dispatched ticket must be invalidated; no
+            // stale approval may survive a journal refusal or model error.
+            if(!dispatched&&approval?.ticketId)selected.discard?.(groupId,approval.ticketId);
+            if(journalAction){
+              try{await toolJournal.actionState(journalAction.id,
+                dispatched?'uncertain':'blocked',
+                {note:dispatched?'Tool dispatch was attempted; external outcome cannot be assumed':'Tool was not dispatched: '+limited(error.message,220)});
+              }catch{/* Preserve original error; write-ahead record still needs review on restart. */}
+            }
             if(signal?.aborted)throw error;
-            result={error:limited(error.message,350),status:'blocked'};
+            result={error:limited(error.message,350),status:dispatched?'uncertain':'blocked'};
             onEvent('tool_result',{toolName:limited(args.name,100),success:false,status:'blocked'});
             trace.push({pluginId,toolName:limited(args.name,100),status:'blocked'});
           }

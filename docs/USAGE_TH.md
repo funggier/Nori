@@ -1,4 +1,4 @@
-# Nori 0.7.0 — คู่มือเริ่มใช้งาน (MVP)
+# Nori 0.8.0 — คู่มือเริ่มใช้งาน (MVP)
 
 ## สิ่งที่ใช้งานได้
 
@@ -8,6 +8,7 @@
 - คุยกับ **Ollama** ผ่าน `/api/chat` พร้อม Streaming และเลือกโมเดลจากรายการที่ Ollama ติดตั้งจริง
 - เปลี่ยนโมเดลใน Session เดิมได้ และบันทึกโมเดลที่ใช้ในแต่ละคำตอบ
 - Global Memory (แก้ไขเอง) และ Group Understanding (แก้ไขเองหรือสรุปข้อความผ่าน Ollama) พร้อม Revision Control
+- **Durable Tasks**: เปิดจากปุ่ม Tasks ใน Chat สร้างแผน/บันทึก Checkpoint ทำต่อข้าม Session ของกลุ่มเดิมได้ ต้องสั่ง Chat เองทุกครั้ง; ป้องกัน Tool ที่เคยทำสำเร็จซ้ำและให้ตรวจสอบผลที่ไม่แน่นอนก่อนดำเนินการต่อ ดู [DURABLE_TASKS_TH.md](DURABLE_TASKS_TH.md)
 - **Web Access**: ค้นหา/อ่านเว็บไซต์สาธารณะจาก AI ได้ทันทีเมื่อเปิด Plugin; Search ทั่วเว็บใช้ SearXNG/Brave ส่วน Wikipedia ค้นเฉพาะบทความ Wikipedia; Browser Chromium แบบ Portable พร้อม Ask Before Use และ Downloads; ดู [WEB_ACCESS_TH.md](WEB_ACCESS_TH.md)
 - **Creative Apps**: แปลง VGate Runtime เป็น Plugin ชื่อใหม่ รองรับ Blender, Unity, Godot, Roblox Studio, MonoGame, CLIP STUDIO PAINT โดยบอกพาธโปรแกรม/โปรเจกต์กับ AI ทางแชทได้โดยตรง เปิด Plugin และ Ask/Allow ราย SessionGroup; ดู [CREATIVE_APPS_TH.md](CREATIVE_APPS_TH.md)
 - OngoingUnderstanding SQLite per SessionGroup: ใช้ Revision ของต้นฉบับจริง แยกฐานข้อมูลรายกลุ่ม ใช้ต่อข้าม Session, เก็บ Global Memory แยก; มี Revision History และตรวจ hash chain ดู [ONGOING_UNDERSTANDING_TH.md](ONGOING_UNDERSTANDING_TH.md)

@@ -1,0 +1,218 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+const iso=()=>new Date().toISOString();
+const fail=(message,status=400)=>Object.assign(new Error(message),{status});
+const uuid=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i.test(id);
+const text=(s,max=4000)=>String(s??'').trim().slice(0,max);
+const STATUSES=new Set(['planned','running','paused','needs_review','completed','cancelled']);
+const ACTIONS=new Set(['awaiting_approval','dispatching','succeeded','denied','blocked','uncertain']);
+const shallow=x=>JSON.parse(JSON.stringify(x));
+function atomicWrite(target,obj){
+ fs.mkdirSync(path.dirname(target),{recursive:true});
+ const temp=target+'.'+crypto.randomUUID()+'.tmp';
+ try{fs.writeFileSync(temp,JSON.stringify(obj,null,2)+'\n',{encoding:'utf8',flag:'wx'});fs.renameSync(temp,target)}
+ finally{if(fs.existsSync(temp))fs.rmSync(temp,{force:true})}
+}
+const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
+const truncate=(s,max)=>text(s,max);
+const safeSteps=items=>{
+ if(!Array.isArray(items)||items.length>100)throw fail('Task steps must be an array of at most 100 items');
+ return items.map((item,i)=>{
+   const title=typeof item==='string'?item:item?.title;
+   if(typeof title!=='string'||!title.trim()||title.length>400)throw fail('Each task step must have a title (max 400 characters)');
+   const status=typeof item==='string'?'pending':item.status||'pending';
+   if(!['pending','in_progress','verified','blocked','skipped'].includes(status))throw fail('Invalid task step status');
+   return{id:i+1,title:title.trim(),status};
+ });
+};
+export function createDurableTasks({store}){
+ const root=store.baseDir;
+ const rootDir=gid=>{
+   // Never trust caller-supplied IDs to build paths until Store validated them.
+   store.getGroup(gid);
+   return path.join(root,'SessionGroups',gid,'Tasks');
+ };
+ const file=(gid,tid)=>{
+   if(!uuid(tid))throw fail('Invalid Task ID',400);
+   const dir=path.join(rootDir(gid),tid);
+   const p=path.join(dir,'task.json');
+   if(!fs.existsSync(p))throw fail('Task not found',404);
+   return p;
+ };
+ const load=(gid,tid)=>read(file(gid,tid));
+ function save(gid,task){
+   task.revision++;
+   task.updatedAt=iso();
+   atomicWrite(file(gid,task.id),task);
+   return shallow(task);
+ }
+ function expect(task,revision){
+   if(!Number.isInteger(revision)||task.revision!==revision)throw fail('Task revision conflict',409);
+ }
+ function unsettled(task){return task.actions.some(x=>x.status==='dispatching'||x.status==='uncertain')}
+ function recover(task){
+   let dirty=false;
+   for(const action of task.actions){
+     if(action.status==='dispatching'||action.status==='awaiting_approval'){
+       // Approval is never usable after process restart. Dispatch may have
+       // reached an external service before the Core crashed.
+       action.status=action.status==='dispatching'?'uncertain':'blocked';
+       action.updatedAt=iso();
+       action.note=action.status==='uncertain'
+         ?'Core restarted during tool dispatch; external outcome is unknown. Inspect before continuing.'
+         :'Previous approval expired on Core restart. A new authorization is required.';
+       dirty=true;
+     }
+   }
+   if(task.status==='running'||unsettled(task)){
+     task.status=unsettled(task)?'needs_review':'paused';
+     task.runningSessionId=null;task.runId=null;
+     task.pauseReason=task.status==='needs_review'
+       ?'One or more external Tool outcomes require review; no action was automatically replayed.'
+       :'Nori Core restarted; resume must be explicitly requested.';
+     dirty=true;
+   }
+   return dirty;
+ }
+ // Scan only known Group roots and known Task files. Never execute anything.
+ for(const group of store.listGroups()){
+   const dir=rootDir(group.id);
+   if(!fs.existsSync(dir))continue;
+   for(const entry of fs.readdirSync(dir,{withFileTypes:true}).filter(x=>x.isDirectory())){
+     if(!uuid(entry.name))continue;
+     const p=path.join(dir,entry.name,'task.json');
+     if(!fs.existsSync(p))continue;
+     const task=read(p);
+     if(recover(task)){task.revision++;task.updatedAt=iso();atomicWrite(p,task)}
+   }
+ }
+ return{
+   create(gid,{goal,sessionId=null,steps=[],summary=''}={}){
+     const g=rootDir(gid);
+     if(typeof goal!=='string'||!goal.trim()||goal.length>8000)throw fail('Task goal is required (1–8000 characters)');
+     if(sessionId)store.getSession(gid,sessionId);
+     const id=crypto.randomUUID(),created=iso();
+     const record={schema:1,id,groupId:gid,goal:goal.trim(),summary:truncate(summary,12000),
+       steps:safeSteps(steps),status:'planned',revision:0,actions:[],
+       createdAt:created,updatedAt:created,originSessionId:sessionId,
+       runningSessionId:null,runId:null,pauseReason:null,checkpoint:null,lastAnswer:null};
+     atomicWrite(path.join(g,id,'task.json'),record);
+     return shallow(record);
+   },
+   list(gid){
+     const dir=rootDir(gid);
+     if(!fs.existsSync(dir))return[];
+     return fs.readdirSync(dir,{withFileTypes:true}).filter(x=>x.isDirectory()&&uuid(x.name))
+       .flatMap(x=>{try{const p=path.join(dir,x.name,'task.json');return fs.existsSync(p)?[read(p)]:[]}catch{return[]}})
+       .map(x=>({id:x.id,goal:x.goal,status:x.status,revision:x.revision,
+         updatedAt:x.updatedAt,actionCount:x.actions.length,unresolved:x.actions.filter(a=>a.status==='uncertain').length,
+         originSessionId:x.originSessionId,runningSessionId:x.runningSessionId}))
+       .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+   },
+   get(gid,tid){return shallow(load(gid,tid))},
+   update(gid,tid,{expectedRevision,goal,summary,steps,status,note}={}){
+     const task=load(gid,tid);expect(task,expectedRevision);
+     if(task.status==='running')throw fail('Cannot edit Task while a Chat turn is executing',409);
+     if(goal!==undefined){if(typeof goal!=='string'||!goal.trim()||goal.length>8000)throw fail('Invalid Task goal');task.goal=goal.trim()}
+     if(summary!==undefined){if(typeof summary!=='string'||summary.length>12000)throw fail('Invalid Task summary');task.summary=summary}
+     if(steps!==undefined)task.steps=safeSteps(steps);
+     if(status!==undefined){
+       if(!['planned','paused','completed','cancelled'].includes(status))throw fail('Invalid manually editable Task status');
+       if(unsettled(task))throw fail('Uncertain external actions require reconciliation before changing Task status',409);
+       task.status=status;task.pauseReason=note?truncate(note,1000):null;
+     }
+     return save(gid,task);
+   },
+   startTurn(gid,tid,sid,expectedRevision){
+     store.getSession(gid,sid);
+     const task=load(gid,tid);
+     if(expectedRevision!==undefined)expect(task,expectedRevision);
+     if(task.status==='running')throw fail('Task already has a running Chat turn',409);
+     if(task.status==='needs_review'||unsettled(task))throw fail('Task contains unresolved tool outcomes. Reconcile first; never replay automatically.',409);
+     if(['completed','cancelled'].includes(task.status))throw fail('Task is closed; create another Task to continue',409);
+     const runId=crypto.randomUUID();
+     task.status='running';task.runId=runId;task.runningSessionId=sid;
+     task.pauseReason=null;task.checkpoint={status:'running',reason:'Chat turn started',updatedAt:iso(),runId};
+     return{task:save(gid,task),runId};
+   },
+   beforeAction(gid,tid,runId,{pluginId,toolName,args,risk='unknown'}={}){
+     const task=load(gid,tid);
+     if(task.status!=='running'||task.runId!==runId)throw fail('Task run no longer owns this Tool call',409);
+     if(task.actions.length>=500)throw fail('Task Tool Action limit (500) reached',429);
+     const digest=crypto.createHash('sha256').update(JSON.stringify(args??{})).digest('hex');
+     const safeRisk=truncate(risk,60);
+     const readOnly=['read-only','read','read_only'].includes(safeRisk);
+     if(!readOnly&&task.actions.some(a=>a.pluginId===pluginId&&a.toolName===toolName&&
+       a.argsSha256===digest&&a.status==='succeeded'))
+       throw fail('This side-effect Tool call already succeeded in this Task. Automatic duplicate execution is blocked. Verify the prior action before making a new deliberate request.',409);
+     const action={id:crypto.randomUUID(),runId,pluginId:truncate(pluginId,96),toolName:truncate(toolName,160),
+       risk:safeRisk,argsSha256:digest,status:'awaiting_approval',createdAt:iso(),updatedAt:iso(),note:null,externalActionId:null};
+     task.actions.push(action);save(gid,task);
+     return shallow(action);
+   },
+   actionState(gid,tid,runId,aid,status,{note,externalActionId}={}){
+     if(!ACTIONS.has(status))throw fail('Invalid Task Tool action status');
+     const task=load(gid,tid);
+     if(task.runId!==runId||task.status!=='running')throw fail('Task run no longer owns this Tool call',409);
+     const action=task.actions.find(x=>x.id===aid&&x.runId===runId);
+     if(!action)throw fail('Task action not found',404);
+     const allowed={
+       awaiting_approval:['dispatching','denied','blocked'],
+       dispatching:['succeeded','blocked','uncertain']
+     };
+     if(!allowed[action.status]?.includes(status))throw fail('Invalid Task action transition '+action.status+' -> '+status,409);
+     action.status=status;action.updatedAt=iso();
+     action.note=note?truncate(note,700):null;
+     if(externalActionId)action.externalActionId=truncate(externalActionId,120);
+     if(status==='uncertain'){task.status='needs_review';task.pauseReason='Tool outcome unknown; reconcile before resuming'}
+     return save(gid,task);
+   },
+   finishTurn(gid,tid,runId,{result='paused',answer='',summary}={}){
+     const task=load(gid,tid);
+     if(task.runId!==runId)return shallow(task); // Older turn cannot overwrite a newer run.
+     // An approval not yet granted when the turn ended is unusable. Never
+     // carry a previous approval into a future Session or turn.
+     for(const action of task.actions){
+       if(action.runId===runId&&action.status==='awaiting_approval'){
+         action.status='blocked';action.updatedAt=iso();
+         action.note='Approval expired when the Chat turn ended.';
+       }
+     }
+     const uncertain=unsettled(task);
+     task.status=uncertain?'needs_review':'paused';
+     task.runningSessionId=null;task.runId=null;
+     task.pauseReason=uncertain?'Tool outcome unknown; review required'
+       :result==='interrupted'?'Chat stopped/interrupted; explicit resume required'
+       :result==='error'?'Chat failed; review before another turn'
+       :'Chat turn complete; Task remains open until explicitly marked complete';
+     task.checkpoint={status:task.status,reason:task.pauseReason,updatedAt:iso(),runId};
+     task.lastAnswer=answer?truncate(answer,6000):null;
+     if(summary!==undefined&&typeof summary==='string'&&summary.length<=12000)task.summary=summary;
+     return save(gid,task);
+   },
+   reconcile(gid,tid,{expectedRevision,actionId,outcome,note}={}){
+     const task=load(gid,tid);expect(task,expectedRevision);
+     if(task.status==='running')throw fail('Cannot reconcile while Task is running',409);
+     if(!['verified_succeeded','verified_failed','not_executed'].includes(outcome))
+       throw fail('Invalid action reconciliation outcome');
+     if(typeof note!=='string'||note.trim().length<10||note.length>2000)
+       throw fail('Reconciliation requires a meaningful operator note (10–2000 characters)');
+     const action=task.actions.find(x=>x.id===actionId);
+     if(!action||action.status!=='uncertain')throw fail('Only an uncertain action may be reconciled',409);
+     action.status=outcome==='verified_succeeded'?'succeeded':outcome==='not_executed'?'blocked':'uncertain';
+     // verified_failed remains uncertain in execution sense: a partial
+     // side effect may have happened. Explicitly record reviewed evidence
+     // separately and permit continuation without replay.
+     if(outcome==='verified_failed')action.status='blocked';
+     action.reconciliation={outcome,note:note.trim(),at:iso()};
+     action.updatedAt=iso();
+     if(!unsettled(task)){
+       task.status='paused';
+       task.pauseReason='All uncertain outcomes reconciled; explicit user resume required';
+     }
+     return save(gid,task);
+   }
+ };
+}

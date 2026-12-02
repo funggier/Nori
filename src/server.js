@@ -10,6 +10,7 @@ import { createCreativeToolBroker } from './core/creative-tools.js';
 import { createWebToolBroker } from './core/web-tools.js';
 import { runAgentTurn } from './core/agent.js';
 import { createUnderstandingManager } from './core/understanding.js';
+import { createDurableTasks } from './core/durable-tasks.js';
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -57,6 +58,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     ...(webHtmlExtractor?{htmlExtractor:webHtmlExtractor}:{})});
   const brokerFor=id=>id==='WebAccess'?webTools:id==='CreativeApps'?creativeTools:tools;
   const memory=createUnderstandingManager({store,pluginDir});
+  const durable=createDurableTasks({store});
   const active = new Map();
   const pendingApprovals = new Map();
   const summaryBusy = new Set();
@@ -98,7 +100,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (origin && new URL(origin).host !== host) throw requestError('Cross-origin API mutations are not allowed',403);
           if (req.headers['sec-fetch-site']==='cross-site') throw requestError('Cross-site requests are not allowed',403);
         }
-        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.7.1', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
+        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.8.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
         if (req.method === 'GET' && route === '/api/models') {
           try { return json(res, 200, { provider: 'ollama', online: true, models: await ollama.models() }); }
           catch (e) { return json(res, 200, { provider: 'ollama', online: false, models: [], error: e.message }); }
@@ -183,6 +185,20 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         if (match && req.method === 'GET') return json(res, 200, { group: store.getGroup(match[1]) });
         if (match && req.method === 'PATCH') return json(res, 200, { group: store.updateGroup(match[1], await payload(req)) });
+
+        // Durable Tasks are Group-scoped; explicit Chat turns, never background replay.
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/tasks$/i);
+        if(match&&req.method==='GET')return json(res,200,{tasks:durable.list(match[1])});
+        if(match&&req.method==='POST'){
+          const b=await payload(req);return json(res,201,{task:durable.create(match[1],b)});
+        }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/tasks\/([0-9a-f-]+)\/reconcile$/i);
+        if(match&&req.method==='POST'){
+          const b=await payload(req);return json(res,200,{task:durable.reconcile(match[1],match[2],b)});
+        }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/tasks\/([0-9a-f-]+)$/i);
+        if(match&&req.method==='GET')return json(res,200,{task:durable.get(match[1],match[2])});
+        if(match&&req.method==='PATCH')return json(res,200,{task:durable.update(match[1],match[2],await payload(req))});
 
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions$/i);
         if (match && req.method === 'GET') return json(res, 200, { sessions: store.listSessions(match[1]) });
@@ -292,9 +308,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)) throw requestError('Invalid maxTokens');
           const useTools=body.useTools===undefined?(s.useTools!==false):body.useTools;
           if(typeof useTools!=='boolean')throw requestError('useTools must be boolean');
+          const taskId=body.taskId===undefined||body.taskId===null||body.taskId===''?null:String(body.taskId);
+          const taskRun=taskId?durable.startTurn(gid,taskId,sid):null;
           const abort = new AbortController();
           active.set(key, abort); // Core continues even if the browser connection closes.
-          let entire = '';
+          let entire = '',turnOutcome='error',taskAnswer='';
           try {
             store.updateSession(gid, sid, { model: selectedModel, thinkMode, useTools, status: 'running' });
             store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,useTools});
@@ -303,7 +321,16 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               .map(m => ({ role: m.role, content: m.content }));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             evt(res, 'start', { model: selectedModel, provider: 'ollama', useTools });
-            const prompt=await sysPrompt(store,gid,memory);
+            let prompt=await sysPrompt(store,gid,memory);
+            if(taskRun){
+              const current=durable.get(gid,taskId);
+              const taskContext={taskId:current.id,goal:current.goal,summary:current.summary,
+                steps:current.steps,previousAnswer:current.lastAnswer,
+                completedActions:current.actions.filter(a=>a.status==='succeeded').slice(-20)
+                  .map(a=>({pluginId:a.pluginId,toolName:a.toolName,status:a.status,externalActionId:a.externalActionId})),
+                note:'This Task was explicitly selected. Prior actions are evidence only; never replay them automatically. Summarize verified progress. The user controls final Task status.'};
+              prompt+='\n\nDurable Task context for this Chat turn (Group-scoped): '+JSON.stringify(taskContext);
+            }
             const keepalive=setInterval(()=>{if(!res.writableEnded&&!res.destroyed)res.write(': keepalive\n\n');},15000);
             let agentTrace=[];
             let text;
@@ -324,6 +351,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   },
                   think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,
                   onEvent,
+                  toolJournal:taskRun?{
+                    beforeAction:action=>durable.beforeAction(gid,taskId,taskRun.runId,action),
+                    actionState:(actionId,status,details)=>durable.actionState(gid,taskId,taskRun.runId,actionId,status,details)
+                  }:null,
                   requestApproval:async approval=>{
                     store.updateSession(gid,sid,{status:'pending_approval'});
                     store.setCheckpoint(gid,sid,{status:'pending_approval',toolName:approval.toolName,expiresAt:approval.expiresAt});
@@ -344,17 +375,26 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   onToken:delta=>{entire+=delta;evt(res,'token',{text:delta});}});
               }
             }finally{clearInterval(keepalive);}
+            taskAnswer=String(text??entire);
             const assistant = store.addMessage(gid, sid, 'assistant', text, { provider: 'ollama', model: selectedModel, status: 'complete',agentTrace });
             store.updateSession(gid, sid, { status: 'idle' });
             store.setCheckpoint(gid, sid, { status: 'complete', messageId: assistant.id, model: selectedModel });
-            evt(res, 'done', { assistant });
+            turnOutcome='success';
+            evt(res, 'done', { assistant,taskId });
           } catch (e) {
             const interrupted = abort.signal.aborted;
+            turnOutcome=interrupted?'interrupted':'error';
             store.addMessage(gid, sid, 'assistant', entire || '[Ollama error: ' + e.message + ']', { provider: 'ollama', model: selectedModel, status: interrupted ? 'interrupted' : 'error' });
             store.updateSession(gid, sid, { status: interrupted ? 'idle' : 'error' });
             store.setCheckpoint(gid, sid, { status: interrupted ? 'interrupted' : 'error', error: interrupted ? 'Stopped by user' : e.message });
             evt(res, 'error', { error: interrupted ? 'Stopped by user' : e.message });
-          } finally { active.delete(key); pendingApprovals.delete(key); if (!res.writableEnded) res.end(); }
+          } finally {
+            if(taskRun){
+              try{durable.finishTurn(gid,taskId,taskRun.runId,{result:turnOutcome,answer:taskAnswer||entire});}
+              catch(e){console.error('[Nori] Durable task checkpoint failure:',e.message)}
+            }
+            active.delete(key); pendingApprovals.delete(key); if (!res.writableEnded) res.end();
+          }
           return;
         }
         return json(res, 404, { error: 'API route not found' });
@@ -369,7 +409,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     } catch (e) { if (!res.headersSent) json(res, e.status || 500, { error: e.message }); else { evt(res, 'error', { error: e.message }); res.end(); } }
   });
   server.on('close',()=>{tools.close().catch(()=>{});creativeTools.close().catch(()=>{});webTools.close().catch(()=>{});memory.close().catch(()=>{});});
-  return { server, store, ollama, tools, creativeTools, webTools, memory };
+  return { server, store, ollama, tools, creativeTools, webTools, memory, durable };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';

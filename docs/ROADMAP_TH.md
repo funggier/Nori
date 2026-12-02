@@ -33,9 +33,11 @@
 ## M2 — Continuity / Understanding
 - [x] Integrate **upstream OngoingUnderstanding SQLite revision store** as a portable Nori Plugin, physically separate per SessionGroup, preserving legacy JSON and Global Memory; optimistic revisions, hash-chain verification, context bootstrap and native AI memory notes.
 - [ ] Synchronize with independently installed OngoingUnderstanding MCP runtime/database (not included in this milestone).
-- [ ] Durable task ledger and confirmed external actions, checkpoints and automated Context Bootstrap.
+- [x] Durable Task Ledger (v0.8.0 Phase 1): Group-scoped JSON atomic persistence, manual Goal/Plan/Checkpoint, write-ahead Tool Action Journal with argument SHA256, duplicate-write guard, uncertain crash recovery and explicit cross-Session bootstrap.
+- [ ] Fully automated Context Bootstrap beyond explicit Task selection; model-driven Task Planning and verified per-step updates.
 - [ ] Automatically hand off an active task to a new Session when context limits require.
-- [ ] Concurrency and crash recovery with idempotency, and permission/approval policies.
+- [x] Task-level crash recovery and permission-safe Tool journal: running/dispatching become paused/needs_review after restart, no approval replay or identical repeated side-effect Tool calls in the same Task.
+- [ ] Cross-process scheduling, robust external idempotency keys and fine-grained action reconciliation for concurrent multiple Core Instances.
 - [x] Distinguish Global Memory from per-SessionGroup OngoingUnderstanding and per-Session messages; Context bootstrap loads current group snapshot.
 - [ ] Fine-grained memory provenance, policy and scope precedence for multiple model providers.
 
@@ -45,7 +47,8 @@
 - [ ] Install/update/enable/disable Plugins and resolve dependencies/capabilities.
 - [x] Local Computer (adapted copy of LConnect 1.3.2, MIT) MCP Tool invocation via manual UI, per-Group access and audit; 154 tools discovered and safe tool exercised.
 - [x] Bounded model-driven Tool Calls through skill.md + progressive discovery and user approvals; Core approval/pending status and audit.
-- [ ] Durable multi-session execution handoff, complete tool-result persistence and robust restoration.
+- [x] Explicit Task selection supports manual continuation in another Session with Goal/Plan/Checkpoint/Last Answer context without replaying executed Tool Actions.
+- [ ] Automatic Session creation/context rollover and complete Tool-result/provenance persistence.
 - [x] Import 5 Skill-only Plugins with original skill.md plus 23 references, on-demand reference reads, per-Group toggle and path allowlisting.
 - [ ] Full plugin installation/update/uninstallation, dependency/version compatibility and package provenance verification.
 - [ ] Full provider capability inspection, stream/tool compatibility and rich model settings.
