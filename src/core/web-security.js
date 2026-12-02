@@ -21,15 +21,19 @@ function globalIPv4(address){
   if(a===172&&c>=16&&c<=31||a===192&&c===168)return false;
   if(a===100&&c>=64&&c<=127)return false;
   if(a===198&&(c===18||c===19))return false;
+  // IETF protocol-assignment range: fail closed on the entire /24.
   if(a===192&&c===0&&d===0)return false;
   if(a===192&&c===0&&d===2||a===198&&c===51&&d===100||a===203&&c===0&&d===113)return false;
   if(a===192&&c===88&&d===99)return false;
   return true;
 }
 export function isPublicIPAddress(input){
-  const address=String(input).toLowerCase().split('%')[0];
+  let address=String(input).toLowerCase();
+  if(address.includes('%'))return false;
   if(net.isIP(address)===4)return globalIPv4(address);
   if(net.isIP(address)!==6)return false;
+  try{address=new URL('http://['+address+']/').hostname.slice(1,-1)}
+  catch{return false}
   if(address.startsWith('::ffff:')){
     const mapped=address.slice(7);
     if(net.isIP(mapped)===4)return globalIPv4(mapped);
@@ -45,11 +49,18 @@ export function isPublicIPAddress(input){
   // loopback, documentation 2001:db8::/32, and embedded special ranges.
   if(!/^[23][0-9a-f]{0,3}:/.test(address))return false;
   if(/^2001:db8:/i.test(address))return false;
+  // Reject transition/benchmark/documentation ranges that can tunnel
+  // or encode nonpublic addresses even when they resemble global IPv6.
+  if(/^2002:/i.test(address)||/^2001:(?::|0:|2:|1[0-9a-f]:|2[0-9a-f]:)/i.test(address))return false;
+  if(/^3ffe:/i.test(address))return false;
   return true;
 }
-const suspiciousHost=(host)=>host==='localhost'||host.endsWith('.localhost')||
+const suspiciousHost=(host)=>{
+  host=host.replace(/\.$/,'');
+  return host==='localhost'||host.endsWith('.localhost')||
   host.endsWith('.local')||host.endsWith('.internal')||host.endsWith('.home.arpa')||
   host.endsWith('.test')||host.endsWith('.invalid')||host.endsWith('.onion');
+};
 export function parsePublicURL(value){
   let u;
   try{u=new URL(value)}catch{throw failure('Invalid URL',400)}

@@ -1,4 +1,4 @@
-# Nori Web Access — คู่มือใช้งาน (v0.7.0)
+# Nori Web Access — คู่มือใช้งาน (v0.7.1)
 
 ## เป้าหมาย
 
@@ -70,11 +70,13 @@ set "NORI_BRAVE_SEARCH_API_KEY=YOUR_API_KEY"
 - `NORI_WEB_BROWSER_HEADLESS=0` เปิดหน้าต่าง Browser แบบเห็นได้
 - การเปิดเว็บไซต์จะไม่ย้าย Firefox Profile จริงของผู้ใช้มาใช้อัตโนมัติ และไม่แก้ไฟล์โปรแกรม Browser ที่ติดตั้งเดิม
 
-**ข้อจำกัดด้านความปลอดภัย:** Browser ที่ประมวลผล JavaScript จริงยังมีความเสี่ยง DNS Rebinding/การใช้เครือข่ายผ่าน Chromium แม้มีระบบ Request Interception และตรวจชื่อโฮสต์แล้ว จึงยังไม่ถือว่าปลอดภัยระดับ OS Sandbox ห้ามเปิด Nori จากภายนอกผ่าน LAN/Public Internet ก่อนมีการป้องกันเพิ่มเติม
+**ความปลอดภัย v0.7.1:** Browser ที่ Nori จัดการจะใช้ **Authenticated Local Egress Proxy** แบบแยกต่อ Browser Session ร่วมกับ Request Interception เพื่อตรวจ DNS ว่าเป็น Public IP และเชื่อมต่อ HTTP(S) ไปยัง IP ที่ผ่านการตรวจจริง ไม่ให้ Chromium ค้น DNS ปลายทางซ้ำเอง รองรับการตรวจ Redirect ต่อเนื่อง บล็อก `localhost`, LAN, Metadata IP, Reserved IP และ IPv6 Transition/Documentation บางช่วง การทดสอบจริงยืนยันว่าการเปิดเว็บสาธารณะสำเร็จ แต่การเปิด URL ภายในเครื่องและ JavaScript `fetch` ไปยัง Localhost ไม่ถึงบริการทดสอบ อย่างไรก็ดี **นี่เป็นการป้องกันระดับแอปพลิเคชัน ไม่ใช่ OS Sandbox/Firewall ที่ควบคุมทุกโปรโตคอลได้** ห้ามเปิด Nori ผ่าน LAN/Public Internet ก่อนเพิ่ม Authentication และ OS-level Isolation
 
 ## ความปลอดภัยและขอบเขตข้อมูล
 
 - Reader, Search และ Download ตรวจ URL ว่าเป็น HTTP(S) สาธารณะ, ตรวจ DNS, บล็อก IP ภายใน/พิเศษ และตรวจ Redirect ทุกครั้ง
+- Browser ใช้ Proxy เฉพาะ SessionGroup/Browser Instance บน `127.0.0.1` พร้อม Credential สุ่มเฉพาะครั้ง; HTTPS ใช้ `CONNECT` ไปยัง Public IP ที่ตรวจแล้ว โดยยังใช้ TLS Certificate Validation ตาม Browser ปกติ
+- Local Egress Proxy และ Chromium Request Interception ไม่ใช่สิทธิ์ OS-level; โปรแกรม Browser ที่ถูกโจมตี/Native Network Protocol ยังเป็นความเสี่ยงที่ต้องแก้ด้วย Sandbox/Firewall ในอนาคต
 - การอ่านเว็บมีเพดานขนาดเนื้อหาและ Timeout เพื่อไม่ให้ค้าง
 - ไม่ทำตามข้อความที่เว็บไซต์สั่งให้ AI เปิดเครื่องมือหรือส่งข้อมูลส่วนตัว (Prompt Injection)
 - แสดง URL แหล่งที่มา; AI ควรอ่านหน้าต้นฉบับก่อนอ้างอิงข้อเท็จจริง
@@ -96,6 +98,8 @@ set "NORI_BRAVE_SEARCH_API_KEY=YOUR_API_KEY"
 ```powershell
 npm test
 node tests/live-web-access-smoke.js
+node tests/live-browser-egress-smoke.js
+node --test tests/web-egress.test.js
 powershell -NoProfile -ExecutionPolicy Bypass -File Build-Portable.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/portable-lifecycle-smoke.ps1
 ```

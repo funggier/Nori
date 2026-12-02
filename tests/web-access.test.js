@@ -20,7 +20,9 @@ const mockResponse=(url,body,type='text/html')=>({
 });
 const fn=(name,args)=>({function:{name,arguments:args}});
 test('SSRF guard refuses private IPs, special IPv6, credentials and unsafe protocols',async()=>{
- for(const ip of ['127.0.0.1','10.0.1.1','192.168.1.165','172.16.0.1','100.64.1.1','169.254.169.254','0.0.0.0','::1','fe80::1','fc00::1','::ffff:127.0.0.1','::ffff:7f00:1','2001:db8::1','224.0.0.1']){
+ for(const ip of ['127.0.0.1','10.0.1.1','192.168.1.165','172.16.0.1','100.64.1.1','169.254.169.254','0.0.0.0','::1','fe80::1','fc00::1','::ffff:127.0.0.1','::ffff:7f00:1','::ffff:192.168.1.1',
+   '2001:db8::1','2002:7f00:1::','2001:0:4136:e378:8000:63bf:3fff:fdd2',
+   '2001:2::1','2001:10::1','224.0.0.1','192.0.0.8','192.88.99.2']){
    assert.equal(isPublicIPAddress(ip),false,ip);
  }
  for(const ip of ['8.8.8.8','1.1.1.1','2606:4700:4700::1111'])assert(isPublicIPAddress(ip),ip);

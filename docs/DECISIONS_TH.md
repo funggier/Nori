@@ -64,6 +64,12 @@ Last updated: 2026-12-01 · Nori 0.6.0 Creative Apps from VGate
 - Web Access Plugin defaults Disabled per SessionGroup; after enabling, Search/Reader are read-only and do not prompt per call, while Browser navigation/interactions and downloads default Ask Before Use. Group can opt into Allow All after risk acknowledgement. Never execute downloaded files.
 - Web Access was intentionally prioritized at the user's request ahead of Durable Agent Core; OngoingUnderstanding project memory records this decision.
 
+## Nori v0.7.1: Web Browser egress hardening
+
+- A per-Browser **authenticated loopback HTTP(S) Egress Proxy** checks DNS and pins the dialed public IP for HTTP requests and HTTPS CONNECT, blocking private/loopback/reserved addresses and mixed public/private DNS answers; browser URL intercept, WebSocket restrictions and Chromium network flags remain defense in depth.
+- Proxy credentials are generated for the browser instance and are never returned through Chat Tool APIs. Browser/proxy lifetime follows SessionGroup and closes on normal Browser close/Core shutdown; the browser still lacks a true OS firewall/network sandbox.
+- Tests include HTTP proxy credential/SSRF/IPv6/rebinding simulation and real Chromium opening example.com while failing to reach a local fixture, including JavaScript fetch. Search/Reader functionality and permissions remain unchanged.
+
 ## Still open
 
 - Backend/framework evolution, SessionGroup synchronization with **external** OngoingUnderstanding MCP, autonomous handoff, reliable tool execution.

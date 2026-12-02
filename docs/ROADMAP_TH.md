@@ -1,4 +1,4 @@
-# Nori Roadmap (2026-12-01)
+# Nori Roadmap (2026-12-02)
 
 **Status legend**: [x] implemented / verified in MVP, [ ] not yet implemented; no checkbox represents completion of an entire higher-level architecture.
 
@@ -7,7 +7,7 @@
 - [x] Document SessionGroup-only Browser UI and API-first architecture.
 - [x] Document Unified Plugin model: Skill Only, Tool Only, Both; metadata-first lookup.
 - [x] Choose portable/relocatable Nori as baseline, with Ollama **external** to its package.
-- [ ] Choose license and public release policy.
+- [x] Apache-2.0 Core and upstream MIT Plugin notices recorded; GitHub repository currently private. Public release decision remains separate.
 
 ## M1 — Working Browser + Ollama MVP (0.1.0)
 - [x] HTTP Core API and Browser UI.
@@ -23,7 +23,8 @@
 - [x] Manual Local Computer Tool execution through copied MCP runtime (154 Tools), Group enablement, selectable Ask Before Use / Allow All Permission, discoverable metadata regardless of enablement, single-use approval tickets and audit.
 - [x] Creative Apps Plugin copied from VGate 0.1.5 with all six disabled providers, per-Group permissions, natural language executable/project path setup and explicit unverified MCP bridge status.
 - [x] Web Access Plugin Phase 1: Wikipedia-only fallback / configurable general SearXNG & Brave, public URL Reader with DNS-pinned SSRF/redirect checks, Playwright Core/portable Chromium Browser, controlled downloads and per-SessionGroup Ask/Allow.
-- [ ] Harden Browser network isolation against Chromium DNS rebinding (current URL request routing is defense in depth, not a full sandbox), add authenticated provider settings UI and broad multi-site real-world acceptance testing.
+- [x] Web Access Browser egress hardening (v0.7.1): authenticated per-browser loopback HTTP(S) CONNECT proxy, public DNS/IP pinning, intercept and reject local addresses, IPv6 transition ranges, live Chromium localhost and JavaScript-fetch denial tests; this is application-level protection, **not** an OS sandbox/firewall.
+- [ ] Add OS-level egress sandbox, authenticated provider settings UI and broad multi-site acceptance testing across Chromium/Firefox/WebKit and search providers.
 - [ ] Verify real downstream Blender/Unity/Godot/Roblox/MonoGame/CLIP STUDIO Editor bridges on installed targets and expand path-to-connector support where upstream permits.
 - [x] Portable Start / Stop / Status commands with exact process identity validation.
 - [x] AI-driven Plugin discovery/Skill reading/Tool Schema search and single-turn Tool Invocation from Chat with Ask/Allow enforcement; tested with real Ollama model using fake-read-only adapter and separately end-to-end with real copied MCP list_directory on Nori folder.

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {createWebEgressProxy} from '../../../src/core/web-egress.js';
 import {parsePublicURL,safeResolve} from '../../../src/core/web-security.js';
 
 const err=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -23,21 +23,34 @@ export function createWebBrowser({dataDir,browsersDir,executablePath,engine='chr
     fs.mkdirSync(dir,{recursive:true});
     const resolvedExe=executablePath?path.resolve(executablePath):undefined;
     if(resolvedExe&&!fs.existsSync(resolvedExe))throw err('Configured browser executable does not exist',503);
+    // Start a short-lived authenticated loopback proxy BEFORE the browser.
+    // Its dial target is the public IP validated by the Nori DNS guard.
+    const egress=await createWebEgressProxy();
     let context;
     try{
       context=await playwright[engine].launchPersistentContext(dir,{
         ...(resolvedExe?{executablePath:resolvedExe}:{}),
+        proxy:egress.proxyOptions,
         headless,acceptDownloads:false,serviceWorkers:'block',javaScriptEnabled:true,
         ignoreHTTPSErrors:false,
-        args:['--no-first-run','--disable-extensions','--disable-background-networking']
+        ...(engine==='chromium'?{args:[
+          '--no-first-run','--disable-extensions','--disable-background-networking',
+          // Chromium must not fall back to its own DNS or implicit direct
+          // connections to loopback. The local proxy is the sole DNS exception.
+          '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+          '--proxy-bypass-list=<-loopback>',
+          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'
+        ]}:{})
       });
     }catch(error){
+      await egress.close();
       throw err('Browser runtime unavailable. Install the optional '+engine+' browser into Runtime/Browsers using scripts/Install-WebBrowser.ps1 or configure NORI_WEB_BROWSER_EXECUTABLE. '+error.message,503);
     }
     let tab=context.pages()[0]||await context.newPage();
     // All page/network subrequests have their URLs checked independently.
-    // Browser DNS resolution is handled by Chromium, so this is defense in depth,
-    // NOT a substitute for an OS/network sandbox against DNS rebinding.
+    // A local authenticated egress proxy checks public DNS and pins each
+    // connection's destination IP. This interception adds defense in depth;
+    // neither mechanism replaces an OS firewall/network sandbox.
     await context.route('**/*',async route=>{
       try{
         await requirePublic(route.request().url());
@@ -51,7 +64,7 @@ export function createWebBrowser({dataDir,browsersDir,executablePath,engine='chr
     });
     tab.on('dialog',d=>d.dismiss().catch(()=>{}));
     tab.on('download',d=>d.cancel().catch(()=>{}));
-    const instance={context,tab};
+    const instance={context,tab,egress};
     groups.set(groupId,instance);
     return instance;
   }
@@ -97,7 +110,8 @@ export function createWebBrowser({dataDir,browsersDir,executablePath,engine='chr
     },
     async close(groupId){
       const b=groups.get(groupId);if(!b)return{closed:false};
-      groups.delete(groupId);await b.context.close();
+      groups.delete(groupId);
+      try{await b.context.close()}finally{await b.egress.close()}
       return{closed:true};
     },
     async closeAll(){
