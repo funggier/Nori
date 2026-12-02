@@ -472,6 +472,7 @@ $('pluginsBtn').onclick=async()=>{
             const enabled=access.enabled?.[p.id] ?? (p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
             if(!enabled&&p.id==='CreativeApps'&&!window.confirm('เปิด Creative Apps ให้ SessionGroup นี้ใช้งานโปรแกรมสร้างงานจริง (Blender/Unity/Godot/Roblox/MonoGame/CLIP STUDIO) ได้หรือไม่? เมื่อเปิดแล้ว การใช้เครื่องมือยังต้องผ่าน Permission ที่กำหนด'))return;
             if(!enabled&&p.id==='WebAccess'&&!window.confirm('เปิด Web Access ให้ Nori ค้นหา/อ่านเว็บไซต์สาธารณะผ่านอินเทอร์เน็ตใน SessionGroup นี้หรือไม่? คำค้นหาอาจถูกส่งให้ผู้ให้บริการ Search และเว็บไซต์ปลายทางจะเห็นคำขอที่ส่งไป'))return;
+            if(!enabled&&p.id==='EpiWeave'&&!window.confirm('EpiWeave ใช้คลังความรู้ส่วนกลางหนึ่งชุดร่วมกันทุก SessionGroup การเปิดใช้จะทำให้กลุ่มนี้สามารถค้นข้อมูลที่บันทึกจากกลุ่มอื่นได้ และการลบ Session/SessionGroup จะไม่ลบความรู้ที่เก็บไว้ เปิดใช้งานหรือไม่?'))return;
             try{
               access=(await api('/api/groups/'+gid+'/plugins/'+encodeURIComponent(p.id)+'/enable','PUT',{enabled:!enabled,expectedRevision:access.revision})).access;
               refreshStatus();
@@ -550,6 +551,43 @@ $('pluginsBtn').onclick=async()=>{
               }catch(e){toast(e.message)}
             });
             box.append(label,tip,metadataButton);
+          }
+          if(p.id==='EpiWeave'){
+            const hint=document.createElement('div');hint.className='hint';
+            hint.textContent='Global Knowledge Graph · คลังความรู้ชุดเดียวทุก SessionGroup · ข้อมูลอยู่ใน Data/Global/EpiWeave · การลบ Session/Group ไม่ลบคลังนี้ · Reset-Data.cmd เป็นคำสั่งผู้ใช้เท่านั้น';
+            const modeLabel=document.createElement('label');modeLabel.textContent='EpiWeave Knowledge Tool Permission';
+            const mode=document.createElement('select');mode.style.width='100%';mode.style.maxWidth='none';
+            for(const [value,label] of [['ask','Ask Before Use · ยืนยันก่อนค้นหรือบันทึกความรู้'],['allow','Allow All · AI ค้นและบันทึกความรู้ในคลังกลางได้โดยไม่ถามซ้ำ']]){
+              const option=document.createElement('option');option.value=value;option.textContent=label;mode.append(option);
+            }
+            mode.value=access?.permissions?.EpiWeave||'ask';mode.disabled=!gid;
+            mode.onchange=async()=>{
+              if(!gid)return;
+              const previous=access.permissions?.EpiWeave||'ask',selected=mode.value;
+              if(selected==='allow'&&!window.confirm('Allow All ของ EpiWeave อนุญาตให้ Nori ค้นและเขียนความรู้ที่ทุก SessionGroup เข้าถึงได้โดยไม่ขออนุญาตรายครั้ง คุณยอมรับการใช้คลังร่วมกันนี้หรือไม่?')){
+                mode.value=previous;return;
+              }
+              try{
+                access=(await api('/api/groups/'+gid+'/plugins/EpiWeave/permission','PUT',
+                  {permission:selected,expectedRevision:access.revision,acknowledgedRisk:selected==='allow'})).access;
+                mode.value=access.permissions?.EpiWeave||'ask';
+                toast('บันทึก EpiWeave Knowledge Tool Permission แล้ว');
+              }catch(e){mode.value=previous;toast(e.message);}
+            };
+            modeLabel.append(mode);
+            const inspect=btn('ดู EpiWeave Tools','secondary',async()=>{
+              if(!gid)return toast('เลือก SessionGroup ก่อน');
+              try{
+                const result=await api('/api/groups/'+gid+'/plugins/EpiWeave/tools');
+                openModal('EpiWeave · Knowledge Tools',container=>{
+                  const note=document.createElement('div');note.className='hint';
+                  note.textContent='ดู Tool Metadata ได้แม้ยังไม่ได้ Enable · คลังความรู้ทั้งหมดอยู่ที่ Data/Global/EpiWeave ไม่อยู่ใต้ SessionGroup';
+                  const pre=document.createElement('pre');pre.textContent=JSON.stringify(result.tools,null,2);
+                  container.append(note,pre);
+                });
+              }catch(e){toast(e.message);}
+            });
+            box.append(hint,modeLabel,inspect);
           }
           if(p.id==='OngoingUnderstanding'){
             const permissionLabel=document.createElement('label');permissionLabel.textContent='AI Memory Write Permission';

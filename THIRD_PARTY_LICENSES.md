@@ -29,6 +29,16 @@ Although the upstream projects share the same owner, their previously
 published MIT copyright notices and license grants remain in force.
 Apache-2.0 on Nori Core does not replace them.
 
+## Copied EpiWeave component with preserved Apache-2.0 license
+
+The optional EpiWeave Knowledge Plugin includes upstream files from
+[funggier/EpiWeave](https://github.com/funggier/EpiWeave)
+(v0.1.0, source revision 04dc0b6), under **Apache-2.0**, see
+[Plugins/EpiWeave/LICENSE](Plugins/EpiWeave/LICENSE).
+
+Nori-specific Tool Broker and UI adaptations are Nori-authored code under
+Apache-2.0; the upstream EpiWeave project remains independently usable.
+
 ## Node.js runtime bundled in the Portable ZIP
 
 - Runtime: **Node.js v24.18.0**, copyright Node.js contributors and its other

@@ -1,0 +1,28 @@
+{
+  "id": "EpiWeave",
+  "name": "EpiWeave — Global Knowledge Graph",
+  "version": "0.1.0-nori.1",
+  "description": "Persistent shared temporal knowledge for every SessionGroup. Search and record evidence-linked knowledge. Session/Group deletion never deletes knowledge; operator-only reset.",
+  "capabilities": {
+    "skill": true,
+    "tools": true
+  },
+  "entrypoints": {
+    "skill": "skill.md",
+    "tools": "vendor/mcp.mjs"
+  },
+  "transport": "stdio",
+  "references": [
+    "references/USER_GUIDE_TH.md"
+  ],
+  "permissions": [
+    "knowledge.global.read",
+    "knowledge.global.write"
+  ],
+  "provenance": {
+    "upstream": "https://github.com/funggier/EpiWeave",
+    "revision": "04dc0b6bd43bdcd7357190554b14a14db84064db",
+    "license": "Apache-2.0"
+  },
+  "storage": "Data/Global/EpiWeave/epiweave.sqlite"
+}

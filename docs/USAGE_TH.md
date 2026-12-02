@@ -1,4 +1,4 @@
-# Nori 0.11.0 — คู่มือเริ่มใช้งาน (MVP)
+# Nori 0.12.0 — คู่มือเริ่มใช้งาน (MVP)
 
 ## สิ่งที่ใช้งานได้
 
@@ -120,3 +120,6 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 5. Nori แสดงผลลัพธ์จริง และบันทึก Audit (ไม่เก็บ Arguments/Output ทั้งหมด)
 
 **Nori 0.3.0** รองรับให้ AI เลือก Tool ผ่านช่องแชทได้แล้วโดยเปิด checkbox **Tools** ใน Composer: ระบบค้น Plugin Description → อ่าน skill.md → เลือก Tool Schema → เรียกตาม Permission ของ SessionGroup โดย Ask Before Use แสดงกล่องอนุมัติในแชท และ Allow All ข้ามคำถามรายครั้ง ดู [AGENT_TOOL_CALLING_TH.md](AGENT_TOOL_CALLING_TH.md) และ [LOCAL_COMPUTER_PLUGIN_TH.md](LOCAL_COMPUTER_PLUGIN_TH.md) สำหรับรายละเอียดและข้อจำกัด
+
+## EpiWeave (v0.12.0)
+เปิด Plugins → EpiWeave ใน SessionGroup เพื่อใช้คลังความรู้ส่วนกลาง (Data/Global/EpiWeave). ทุกกลุ่มที่เปิดสามารถค้น Knowledge เดียวกันได้ และการลบ Session/SessionGroup จะไม่ลบความรู้. การล้างคลังทั้งหมดต้องใช้ Plugins/EpiWeave/Reset-Data.cmd โดยยืนยัน Y/y เท่านั้น; ทำได้ขณะ Nori เปิดหรือปิด. รายละเอียดอยู่ใน docs/EPIWEAVE_TH.md

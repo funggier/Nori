@@ -11,6 +11,12 @@ The included OngoingUnderstanding Plugin incorporates its upstream SQLite
 revision store. These three upstream projects retain their MIT licenses
 and original copyright notices (also held by funggier).
 
+The EpiWeave Global Knowledge Plugin bundles the upstream EpiWeave v0.1.0
+MCP server and SQLite store from funggier/EpiWeave under the Apache License,
+Version 2.0; see Plugins/EpiWeave/LICENSE. Nori's broker adaptations
+are also under Apache-2.0. The original EpiWeave project remains
+independently distributed.
+
 The portable distribution also includes the Node.js runtime, npm
 dependencies, and optional Chromium/Chrome for Testing browser binaries
 with their original notices and license terms, which are not replaced

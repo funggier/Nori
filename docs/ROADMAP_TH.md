@@ -68,3 +68,14 @@
 - Do not trim target capabilities to fit present hardware. Expose controls/presets for genuine performance/quality tradeoffs.
 - Preserve relative paths; explicitly disclose any nonportable external dependency.
 - Record milestones, evidence, remaining issues and Git commit in OngoingUnderstanding.
+
+## M6 — EpiWeave Shared Knowledge Plugin (v0.12.0)
+- [x] Bundle standalone EpiWeave MCP (SQLite temporal knowledge graph) as a new optional Skill + Tool Plugin.
+- [x] Global knowledge database under Data/Global/EpiWeave: one store for every SessionGroup, outside the deletion lifecycle of Session/Group.
+- [x] Agent Nori tool-discovery, Ask/Allow, single-use approval ticket, permission revision checks, and minimal audit integration.
+- [x] Atomic EpiWeave write, FTS/graph retrieval, historical claims/events, confidence and provenance; Group/Session identity stamped by Nori broker rather than trusted from Model output.
+- [x] Independent Reset-Data.cmd with Y/y; runs when Nori is running or stopped; does not erase Nori/OngoingUnderstanding.
+- [x] Integration tests cross-Group retrieval, Group/Session deletion persistence, CLI Reset, API permission, Agent MCP discovery/use.
+- [x] No EpiWeave start on ordinary chat fast path.
+- [ ] Production UI/Ollama manual acceptance after installing v0.12.0 on the user instance.
+- [ ] Automatic extraction from user-authorized Context/OngoingUnderstanding, evidence reliability evaluation, semantic graph embeddings and scoped knowledge privacy policies beyond this trusted local global store.

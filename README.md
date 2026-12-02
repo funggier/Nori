@@ -8,9 +8,11 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.11.0 (Windows MVP)
+## Status — 0.12.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
+
+- **EpiWeave Global Knowledge (v0.12.0)**: a shared temporal/evidence-linked Knowledge Graph across all SessionGroups, independent of Session/Group deletion, with MCP Tool Broker, Ask/Allow permissions, and operator-only Reset-Data.cmd (see [EpiWeave Thai Guide](docs/EPIWEAVE_TH.md)).
 
 - Browser UI: SessionGroups with child Sessions, Chat history, Ollama model picker and SSE responses; **confirmed deletion of an individual Session or an entire SessionGroup** with scoped data cleanup and active-work protection
 - Core HTTP API: Group/Session persistence, Global Memory and per-Group versioned OngoingUnderstanding SQLite memory
