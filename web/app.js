@@ -669,6 +669,61 @@ async function showTaskPlanProposal(gid,tid,revision,button){
   }catch(e){toast(e.message)}
   finally{button.disabled=false;button.textContent='ให้ AI เสนอขั้นตอนงาน';}
 }
+async function showTaskStepEvidence(gid,tid,stepId){
+  const {task}=await api('/api/groups/'+gid+'/tasks/'+tid);
+  if(gid!==state.groupId)return;
+  const step=task.steps.find(s=>s.id===stepId);
+  if(!step)return toast('ไม่พบขั้นตอนใน Task');
+  openModal('บันทึกผลการตรวจสอบ: '+step.title.slice(0,75),container=>{
+    const hint=document.createElement('p');hint.className='hint';
+    hint.textContent='การบันทึกนี้ต้องได้รับการยืนยันจากผู้ใช้ ไม่ใช่เพียงคำตอบของ AI หรือผล Tool ว่าสำเร็จ หากเลือก verified ต้องอธิบายหลักฐานจากการตรวจจริงอย่างน้อย 20 ตัวอักษร';
+    container.append(hint);
+    const statusLabel=document.createElement('label');
+    statusLabel.textContent='สถานะที่ต้องการบันทึก';
+    const status=document.createElement('select');
+    status.id='taskEvidenceStatus';
+    for(const [value,label] of [
+      ['pending','ยังไม่เริ่ม'],['in_progress','กำลังดำเนินการ'],
+      ['blocked','ติดปัญหา'],['skipped','ข้ามขั้นตอน'],['verified','ตรวจสอบและยืนยันแล้ว']]){
+      const option=document.createElement('option');option.value=value;option.textContent=label;status.append(option);
+    }
+    status.value=step.status;
+    statusLabel.append(status);container.append(statusLabel);
+    const note=input('เหตุผลและหลักฐานที่ผู้ใช้ตรวจแล้ว',step.verification?.evidenceNote||'',true);
+    note.el.id='taskEvidenceNote';note.el.rows=4;note.el.maxLength=2000;
+    container.append(note.wrapper);
+    const successes=task.actions.filter(a=>a.status==='succeeded').slice(-20);
+    const selected=[];
+    if(successes.length){
+      const heading=document.createElement('p');heading.className='hint';
+      heading.textContent='เชื่อม Tool Action ที่สำเร็จ (ไม่ถือว่าเป็นการตรวจผลสุดท้ายโดยอัตโนมัติ)';
+      container.append(heading);
+      for(const action of successes){
+        const label=document.createElement('label');
+        const check=document.createElement('input');check.type='checkbox';
+        check.checked=!!step.verification?.actionIds?.includes(action.id);
+        selected.push({id:action.id,check});
+        const desc=document.createElement('span');
+        desc.textContent=' '+action.pluginId+' / '+action.toolName+' · '+action.id.slice(0,8);
+        label.append(check,desc);container.append(label);
+      }
+    }
+    const save=btn('ยืนยันผลและบันทึกหลักฐาน','primary',async()=>{
+      save.disabled=true;
+      try{
+        await api('/api/groups/'+gid+'/tasks/'+tid+'/progress','POST',{
+          expectedRevision:task.revision,stepId:step.id,status:status.value,
+          note:note.el.value,actionIds:selected.filter(x=>x.check.checked).map(x=>x.id),
+          confirmed:true
+        });
+        await showTaskDetail(gid,tid);
+        toast('บันทึกผลการตรวจสอบพร้อมประวัติแล้ว');
+      }catch(e){toast(e.message)}
+      finally{save.disabled=false}
+    });
+    container.append(save);
+  });
+}
 async function showTaskDetail(gid,id){
   const {task}=await api('/api/groups/'+gid+'/tasks/'+id);
   if(gid!==state.groupId)return;
@@ -720,6 +775,39 @@ async function showTaskDetail(gid,id){
       }catch(e){toast(e.message)}
     });
     container.append(summary.wrapper,steps.wrapper,save);
+    const evidenceTitle=document.createElement('h3');
+    evidenceTitle.textContent='ความคืบหน้าและหลักฐาน';
+    container.append(evidenceTitle);
+    const verified=task.steps.filter(s=>s.status==='verified').length;
+    const attested=task.steps.filter(s=>s.status==='verified'&&s.verification?.kind==='operator_attestation').length;
+    const progressHint=document.createElement('p');progressHint.className='hint';
+    progressHint.textContent='ทั้งหมด '+task.steps.length+' ขั้นตอน · verified '+verified+
+      ' · มีการยืนยันพร้อมหลักฐาน '+attested+' · ยังไม่มีหลักฐาน '+(verified-attested)+
+      ' · คำตอบ AI หรือ Tool success ไม่ถือเป็นหลักฐานที่ผู้ใช้ยืนยันแล้ว';
+    container.append(progressHint);
+    for(const step of task.steps){
+      const entry=document.createElement('div');entry.className='agentEvent';
+      const proof=step.verification?.kind==='operator_attestation'
+        ?' · ผู้ใช้ยืนยันพร้อมหลักฐาน'+(step.verification.actionIds?.length?' · อ้างอิง Tool '+step.verification.actionIds.length+' รายการ':'')
+        :step.status==='verified'?' · ยังไม่มีหลักฐานประกอบ':'';
+      const line=document.createElement('div');
+      line.textContent='#'+step.id+' '+step.title+' — '+step.status+proof;
+      entry.append(line);
+      if(step.verification?.evidenceNote){
+        const note=document.createElement('p');note.className='hint';
+        note.textContent='บันทึกตรวจสอบ: '+step.verification.evidenceNote;
+        entry.append(note);
+      }
+      if(['planned','paused'].includes(task.status)){
+        entry.append(btn('บันทึกสถานะพร้อมหลักฐาน','secondary',()=>showTaskStepEvidence(gid,id,step.id)));
+      }
+      container.append(entry);
+    }
+    if(task.progressEvents?.length){
+      const history=document.createElement('p');history.className='hint';
+      history.textContent='บันทึกการยืนยันความคืบหน้า: '+task.progressEvents.length+' รายการ (ดูย้อนหลังได้ใน Task API)';
+      container.append(history);
+    }
     if(task.pauseReason){const warning=document.createElement('p');warning.className='hint';warning.textContent=task.pauseReason;container.append(warning);}
     if(task.actions.length){
       const title=document.createElement('h3');title.textContent='Tool Action Ledger';

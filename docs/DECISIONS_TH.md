@@ -85,6 +85,13 @@ Last updated: 2026-12-01 · Nori 0.6.0 Creative Apps from VGate
 - A per-Group/Task, 10-minute single-use preview token and optimistic Task revision guard prevent silent stale or repeated application. Plan generation blocks SessionGroup deletion until the request finishes, with no Core restart/Tool replay.
 - Current phase does **not** include background task execution, model-driven step completion, autonomous handoff, proof validation, OS isolation or non-Ollama Model Providers.
 
+## Nori v0.10.0: Operator-attested Task Step Progress
+
+- Store Task `progressEvents` append-only in Group Task JSON. API `GET/POST /api/groups/:gid/tasks/:tid/progress` supports progress summary and explicit status+evidence update with optimistic Task revision and optional references to succeeded Actions from the same Task. This is human-confirmed locally, not a security/authentication boundary or independently verified external execution.
+- Task Step `verification` only exists after explicit operator attestation (20+ character evidence note for `verified`). Old manually marked `verified` steps remain valid legacy status but count separately as `legacyVerifiedWithoutAttestation`; the UI shows the distinction instead of inventing provenance.
+- Never auto-mark steps verified from model output, Tool success or draft plans. Evidence metadata injected through a generic Task PATCH is ignored, unchanged uniquely named verified steps retain their evidence on normal edits, and renaming invalidates the association. No privileged access is granted through stored evidence.
+- Continue toward model-driven progress suggestions and independent proof tools only after this operator-attested baseline; keep Group permissions/Tool journal rules intact.
+
 ## Still open
 
 - Backend/framework evolution, SessionGroup synchronization with **external** OngoingUnderstanding MCP, autonomous handoff, reliable tool execution.

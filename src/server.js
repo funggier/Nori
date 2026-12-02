@@ -103,7 +103,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (origin && new URL(origin).host !== host) throw requestError('Cross-origin API mutations are not allowed',403);
           if (req.headers['sec-fetch-site']==='cross-site') throw requestError('Cross-site requests are not allowed',403);
         }
-        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.9.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
+        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.10.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
         if (req.method === 'GET' && route === '/api/models') {
           try { return json(res, 200, { provider: 'ollama', online: true, models: await ollama.models() }); }
           catch (e) { return json(res, 200, { provider: 'ollama', online: false, models: [], error: e.message }); }
@@ -273,6 +273,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             expectedRevision:b.expectedRevision,steps:b.steps,model:preview.model,confirmed:true
           })});
         }
+        // Evidence-backed operator progress: model text and Tool success alone
+        // never attest a Task step. This does not invoke any Plugin or Tool.
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/tasks\/([0-9a-f-]+)\/progress$/i);
+        if(match&&req.method==='GET')
+          return json(res,200,{progress:durable.progress(match[1],match[2])});
+        if(match&&req.method==='POST')
+          return json(res,200,{task:durable.recordProgress(match[1],match[2],await payload(req))});
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/tasks\/([0-9a-f-]+)\/reconcile$/i);
         if(match&&req.method==='POST'){
           const b=await payload(req);return json(res,200,{task:durable.reconcile(match[1],match[2],b)});
@@ -405,11 +412,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             let prompt=await sysPrompt(store,gid,memory);
             if(taskRun){
               const current=durable.get(gid,taskId);
+              const taskProgress=durable.progress(gid,taskId);
               const taskContext={taskId:current.id,goal:current.goal,summary:current.summary,
                 steps:current.steps,previousAnswer:current.lastAnswer,
+                progress:{total:taskProgress.total,verifiedWithAttestation:taskProgress.verifiedWithAttestation,
+                  legacyVerifiedWithoutAttestation:taskProgress.legacyVerifiedWithoutAttestation},
                 completedActions:current.actions.filter(a=>a.status==='succeeded').slice(-20)
                   .map(a=>({pluginId:a.pluginId,toolName:a.toolName,status:a.status,externalActionId:a.externalActionId})),
-                note:'This Task was explicitly selected. Prior actions are evidence only; never replay them automatically. Summarize verified progress. The user controls final Task status.'};
+                note:'This Task was explicitly selected. Tool success, model statements and legacy verified status without operator attestation are NOT independent proof. Operator-attested evidence is a human claim, not independent external verification. Never replay prior actions automatically. Never mark a step verified merely by writing an answer. The user controls final Task status.'};
               prompt+='\n\nDurable Task context for this Chat turn (Group-scoped): '+JSON.stringify(taskContext);
             }
             const keepalive=setInterval(()=>{if(!res.writableEnded&&!res.destroyed)res.write(': keepalive\n\n');},15000);

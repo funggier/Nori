@@ -17,14 +17,22 @@ function atomicWrite(target,obj){
 }
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 const truncate=(s,max)=>text(s,max);
-const safeSteps=items=>{
+const safeSteps=(items,previous=[])=>{
  if(!Array.isArray(items)||items.length>100)throw fail('Task steps must be an array of at most 100 items');
  return items.map((item,i)=>{
    const title=typeof item==='string'?item:item?.title;
    if(typeof title!=='string'||!title.trim()||title.length>400)throw fail('Each task step must have a title (max 400 characters)');
    const status=typeof item==='string'?'pending':item.status||'pending';
    if(!['pending','in_progress','verified','blocked','skipped'].includes(status))throw fail('Invalid task step status');
-   return{id:i+1,title:title.trim(),status};
+   const cleanTitle=title.trim();
+   const step={id:i+1,title:cleanTitle,status};
+   // Only preserve human-reviewed evidence on unchanged, uniquely named,
+   // still-verified steps; never trust verification objects from API payloads.
+   const before=previous.filter(s=>s.title===cleanTitle&&s.status==='verified');
+   const afterCount=items.filter(s=>(typeof s==='string'?s:s?.title)?.trim()===cleanTitle).length;
+   if(status==='verified'&&before.length===1&&afterCount===1&&before[0].verification)
+     step.verification=before[0].verification;
+   return step;
  });
 };
 export function createDurableTasks({store}){
@@ -117,7 +125,7 @@ export function createDurableTasks({store}){
      if(task.status==='running')throw fail('Cannot edit Task while a Chat turn is executing',409);
      if(goal!==undefined){if(typeof goal!=='string'||!goal.trim()||goal.length>8000)throw fail('Invalid Task goal');task.goal=goal.trim()}
      if(summary!==undefined){if(typeof summary!=='string'||summary.length>12000)throw fail('Invalid Task summary');task.summary=summary}
-     if(steps!==undefined)task.steps=safeSteps(steps);
+     if(steps!==undefined)task.steps=safeSteps(steps,task.steps);
      if(status!==undefined){
        if(!['planned','paused','completed','cancelled'].includes(status))throw fail('Invalid manually editable Task status');
        if(unsettled(task))throw fail('Uncertain external actions require reconciliation before changing Task status',409);
@@ -149,6 +157,59 @@ export function createDurableTasks({store}){
      }
      if(!added)throw fail('The proposal contains no new steps',409);
      task.lastPlanning={model:truncate(model,128),acceptedAt:iso(),addedSteps:added,source:'model_proposal_confirmed_by_user'};
+     return save(gid,task);
+   },
+   progress(gid,tid){
+     const task=load(gid,tid);
+     const count=status=>task.steps.filter(s=>s.status===status).length;
+     return{
+       taskId:task.id,revision:task.revision,total:task.steps.length,
+       pending:count('pending'),inProgress:count('in_progress'),blocked:count('blocked'),
+       skipped:count('skipped'),verified:count('verified'),
+       verifiedWithAttestation:task.steps.filter(s=>s.status==='verified'&&s.verification?.kind==='operator_attestation').length,
+       legacyVerifiedWithoutAttestation:task.steps.filter(s=>s.status==='verified'&&!s.verification).length,
+       events:shallow((task.progressEvents||[]).slice(-100))
+     };
+   },
+   recordProgress(gid,tid,{expectedRevision,stepId,status,note='',actionIds=[],confirmed}={}){
+     if(confirmed!==true)throw fail('Explicit operator confirmation is required',400);
+     const task=load(gid,tid);expect(task,expectedRevision);
+     if(!['planned','paused'].includes(task.status)||unsettled(task))
+       throw fail('Task must be paused and free of uncertain Tool actions before progress can change',409);
+     if(!Number.isInteger(stepId)||stepId<1)throw fail('Invalid Task step ID',400);
+     const step=task.steps.find(s=>s.id===stepId);
+     if(!step)throw fail('Task step not found',404);
+     if(!['pending','in_progress','blocked','skipped','verified'].includes(status))
+       throw fail('Invalid progress status',400);
+     if(typeof note!=='string'||note.length>2000)
+       throw fail('Progress evidence must be text up to 2000 characters',400);
+     if(!Array.isArray(actionIds)||actionIds.length>20||actionIds.some(x=>!uuid(x))||
+        new Set(actionIds).size!==actionIds.length)
+       throw fail('Invalid or duplicate Tool Action evidence references',400);
+     for(const id of actionIds){
+       if(!task.actions.some(a=>a.id===id&&a.status==='succeeded'))
+         throw fail('Only succeeded Tool Actions from this Task may be referenced',400);
+     }
+     if(status==='verified'&&note.trim().length<20)
+       throw fail('Verified status requires an operator evidence note (20–2000 characters)',400);
+     if(step.status===status && !(status==='verified'&&!step.verification))
+       throw fail('The step already has that status; no progress event was recorded',409);
+     if((task.progressEvents||[]).length>=500)
+       throw fail('Task Progress Event limit reached (500)',429);
+     const when=iso(),event={
+       id:crypto.randomUUID(),stepId:step.id,stepTitleSha256:crypto.createHash('sha256').update(step.title).digest('hex'),
+       fromStatus:step.status,toStatus:status,source:'operator_confirmation',
+       note:note.trim(),actionIds:[...actionIds],at:when
+     };
+     step.status=status;
+     // Verified is a user attestation, NOT cryptographic or model proof.
+     // Discard old evidence when status changes, retain the immutable event.
+     delete step.verification;
+     if(status==='verified')step.verification={
+       kind:'operator_attestation',evidenceNote:note.trim(),actionIds:[...actionIds],verifiedAt:when,eventId:event.id
+     };
+     if(!task.progressEvents)task.progressEvents=[];
+     task.progressEvents.push(event);
      return save(gid,task);
    },
    startTurn(gid,tid,sid,expectedRevision){

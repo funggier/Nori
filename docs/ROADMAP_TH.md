@@ -35,7 +35,8 @@
 - [ ] Synchronize with independently installed OngoingUnderstanding MCP runtime/database (not included in this milestone).
 - [x] Durable Task Ledger (v0.8.0 Phase 1): Group-scoped JSON atomic persistence, manual Goal/Plan/Checkpoint, write-ahead Tool Action Journal with argument SHA256, duplicate-write guard, uncertain crash recovery and explicit cross-Session bootstrap.
 - [x] AI Task Plan Proposal (v0.9.0 first Phase 2 increment): selected Ollama model returns structured steps, review/edit in Browser UI, append-only human-confirmed Task update, revision-bound single-use preview token, no Tool Calling or automatic execution.
-- [ ] Fully automated Context Bootstrap beyond explicit Task selection; automatic model-driven execution/progress verification and per-step evidence.
+- [x] Task Step Evidence (v0.10.0): user-confirmed per-step status/evidence note, optional successful Tool Action references, append-only Progress Event history, revision guard, readable UI distinction between attested verified and legacy verified. This is operator attestation, not automated independent verification.
+- [ ] Fully automated Context Bootstrap beyond explicit Task selection; automatic model-driven execution/progress verification and independent proof validation.
 - [ ] Automatically hand off an active task to a new Session when context limits require.
 - [x] Task-level crash recovery and permission-safe Tool journal: running/dispatching become paused/needs_review after restart, no approval replay or identical repeated side-effect Tool calls in the same Task.
 - [ ] Cross-process scheduling, robust external idempotency keys and fine-grained action reconciliation for concurrent multiple Core Instances.

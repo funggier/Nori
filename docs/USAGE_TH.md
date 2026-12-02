@@ -1,4 +1,4 @@
-# Nori 0.9.0 — คู่มือเริ่มใช้งาน (MVP)
+# Nori 0.10.0 — คู่มือเริ่มใช้งาน (MVP)
 
 ## สิ่งที่ใช้งานได้
 
@@ -42,6 +42,12 @@
 
 ระบบนี้ไม่ได้เปิด Tool หรือสั่งทำงานเอง และไม่สามารถใช้กับ Task ที่กำลังทำงาน, ปิดแล้ว หรือรอตรวจผล Tool ดูรายละเอียดใน [DURABLE_TASKS_TH.md](DURABLE_TASKS_TH.md)
 
+## บันทึกความคืบหน้าพร้อมหลักฐาน (v0.10.0)
+
+เปิด **Tasks → เลือก Task → ความคืบหน้าและหลักฐาน → บันทึกสถานะพร้อมหลักฐาน** เพื่อยืนยันสถานะพร้อมเหตุผลที่ผู้ใช้ตรวจสอบเอง โดยสถานะ `verified` ต้องมีหมายเหตุอย่างน้อย 20 ตัวอักษร สามารถเชื่อมการยืนยันกับ Tool Action ที่สำเร็จแล้วใน Task ได้ แต่ `success` จาก Tool เพียงอย่างเดียวไม่ใช่หลักฐานยืนยันที่เพียงพอ
+
+ระบบจะแสดงจำนวน `verified` ที่มี Operator Attestation เทียบกับ `verified` เดิมที่ยังไม่มีหลักฐาน ส่วน UI แก้สถานะแบบเดิมยังใช้ได้แต่ไม่เพิ่ม Attestation. ประวัติ `progressEvents` เก็บใน Task ที่ Data/ และตรวจสอบย้อนหลังผ่าน API. การยืนยันนี้ไม่ใช่ระบบ Login/ลายเซ็นดิจิทัลหรือผลพิสูจน์โดยอิสระ
+
 ## API ที่มีในรุ่นนี้
 
 - `GET /api/health`, `GET /api/models`, `GET /api/providers`
@@ -53,6 +59,7 @@
 - `GET /api/groups/:groupId/sessions/:sessionId/chat/pending`
 - `POST /api/groups/:groupId/sessions/:sessionId/chat/approve`
 - `POST /api/groups/:gid/tasks/:tid/plan-preview` และ `plan-apply` (AI Model Proposal → Review → Explicit Confirm)
+- `GET/POST /api/groups/:gid/tasks/:tid/progress` (Operator-confirmed evidence and status journal)
 - `GET/PUT /api/memory/global`
 - `GET/PUT /api/groups/:groupId/understanding`; `POST /api/groups/:groupId/understanding/refresh`
 - `GET /api/plugins?q=...` และ `GET /api/plugins/:pluginId/skill`

@@ -1,10 +1,10 @@
-# Nori Durable Tasks — คู่มือการทำงานต่อข้าม Session (v0.9.0)
+# Nori Durable Tasks — คู่มือการทำงานต่อข้าม Session (v0.10.0)
 
 ## เป้าหมาย
 
 **Durable Tasks** เป็น Module ของ Nori Core ที่เก็บสถานะของงานต่อเนื่องแยกตาม SessionGroup และแยกจากทั้งประวัติ Chat และ OngoingUnderstanding (ความจำระยะยาวเชิงข้อเท็จจริง) โดยบันทึกข้อมูลลงใน Portable Data เพื่อย้ายโฟลเดอร์พร้อมโปรแกรมได้
 
-**ขอบเขตเวอร์ชัน 0.9.0:** มี Task Ledger, ขั้นตอนงาน, Checkpoint, Tool Action Journal, การป้องกันเรียก Tool ที่เคยสำเร็จซ้ำด้วยอาร์กิวเมนต์เดิม, การพัก/กู้คืนหลัง Core Restart และการทำงานต่อใน Session ใหม่ **โดยผู้ใช้เลือก Task และส่งข้อความ Chat เอง**. ยังไม่มี Background Scheduler/Autonomous Continuous Loop หรือระบบสร้าง Session อัตโนมัติเมื่อ Context เต็ม
+**ขอบเขตเวอร์ชัน 0.10.0:** มี Task Ledger, ขั้นตอนงาน, Checkpoint, Tool Action Journal, การป้องกันเรียก Tool ที่เคยสำเร็จซ้ำด้วยอาร์กิวเมนต์เดิม, การพัก/กู้คืนหลัง Core Restart และการทำงานต่อใน Session ใหม่ **โดยผู้ใช้เลือก Task และส่งข้อความ Chat เอง**. ยังไม่มี Background Scheduler/Autonomous Continuous Loop หรือระบบสร้าง Session อัตโนมัติเมื่อ Context เต็ม
 
 ## วิธีใช้งานผ่านหน้าเว็บ
 
@@ -42,6 +42,20 @@
 7. Task ที่กำลัง `running`, `needs_review`, `completed` หรือ `cancelled` ไม่สามารถใช้ AI Plan Proposal ได้ และจะไม่ข้ามกฎ Reconciliation
 
 นี่คือ **การเสนอแผนที่ต้องให้มนุษย์อนุมัติ** ไม่ใช่ Background Scheduler หรือระบบตรวจสอบความสำเร็จของขั้นตอนโดย AI ผลจากโมเดลยังอาจผิดพลาดได้ ผู้ใช้ควรตรวจสอบก่อนยืนยัน การ Generate แผนต้องติดต่อ Ollama ที่ตั้งค่าไว้และส่งข้อมูล Task ไปยัง Model Provider ที่เลือก
+
+## Evidence-backed Step Progress (เพิ่มใน v0.10.0)
+
+ในหน้า **Tasks → เลือก Task → ความคืบหน้าและหลักฐาน** ระบบจะแสดงสถานะรายขั้นตอน พร้อมแยกความแตกต่างระหว่าง:
+- **verified พร้อมหลักฐาน:** ผู้ใช้กด **บันทึกสถานะพร้อมหลักฐาน** และส่งข้อความบรรยายสิ่งที่ตนตรวจจริงอย่างน้อย 20 ตัวอักษร โดยอาจเลือกเชื่อมเลข Tool Action ที่สำเร็จใน Task เดียวกัน
+- **verified ที่ไม่มีหลักฐานประกอบ:** เป็นสถานะที่ตั้งด้วยระบบเดิม เช่น dropdown ขั้นตอน ไม่มี Operator Attestation จึง **ไม่ถูกนับ** ใน `verifiedWithAttestation`
+
+ขั้นตอนใหม่: เลือกขั้นตอน → กด **บันทึกสถานะพร้อมหลักฐาน** → กำหนด `pending`, `in_progress`, `blocked`, `skipped` หรือ `verified` → ใส่เหตุผล/หลักฐานที่ตรวจ → (ไม่บังคับ) เลือก Tool Action ที่สำเร็จ → ยืนยันบันทึก
+
+**ข้อจำกัดของหลักฐาน:** หลักฐานนี้เป็น *คำยืนยันของผู้ใช้ผ่าน localhost API* ไม่ใช่หลักฐานเข้ารหัสที่พิสูจน์ความสำเร็จโดยอิสระ, การยืนยันตัวตน, digital signature หรือผลตรวจด้วยเครื่องมือภายนอกแบบอัตโนมัติ การคืน `success` จาก Tool หรือ AI รายงานว่าเสร็จ **ไม่ทำให้ขั้นตอนมี attestation เอง**. เมื่อ Task อยู่ใน `running`, `needs_review`, `completed`, `cancelled` หรือติด Action `uncertain` จะไม่สามารถบันทึกความคืบหน้าผ่าน API นี้ได้
+
+ทุกรายการที่กดยืนยันด้วย Flow ใหม่จะเพิ่ม `progressEvents` (สูงสุด 500 รายการ) พร้อมเวลา, สถานะก่อน/หลัง, หมายเหตุ, SHA256 ของชื่อขั้นตอน และ Action IDs ที่อ้างอิง โดยเก็บใน `task.json` ภายใน `Data/` ของ SessionGroup เดิม ไม่คัดลอกข้อมูลเหล่านี้ไปใน Release. หากแก้ชื่อขั้นตอนที่เคยมี attestation หลักฐานบนขั้นตอนจะถูกยกเลิกความสัมพันธ์อย่างปลอดภัย ส่วน event เดิมยังอยู่ในประวัติ
+
+**ความเข้ากันได้:** หน้าต่างแก้ขั้นตอนเดิมที่ให้เลือก `verified` ได้ยังคงอยู่ แต่จะไม่ถือเป็น attestation; แนะนำให้ใช้ปุ่มใหม่สำหรับการยืนยันที่ต้องการหลักฐาน ใน Task เก่าที่ `verified` อยู่แล้วสามารถกดปุ่มใหม่เพื่อเพิ่ม attestation ให้สถานะเดิมได้
 
 ## ที่เก็บข้อมูลและความเป็น Portable
 
@@ -91,6 +105,8 @@ Ledger เก็บ `pluginId`, ชื่อ Tool, ประเภทควา�
 | `POST` | `/api/groups/:gid/tasks` | สร้าง Task โดยส่ง `goal,steps,sessionId` |
 | `GET` | `/api/groups/:gid/tasks/:tid` | รายละเอียด/Checkpoint/Action Ledger |
 | `PATCH` | `/api/groups/:gid/tasks/:tid` | แก้ Goal/Summary/Steps/Status พร้อม `expectedRevision` |
+| `GET` | `/api/groups/:gid/tasks/:tid/progress` | สรุปจำนวนขั้นตอน, แยก attested / legacy verified และอ่าน Progress Events |
+| `POST` | `/api/groups/:gid/tasks/:tid/progress` | บันทึกสถานะและหลักฐานหลังผู้ใช้ยืนยัน (`expectedRevision,stepId,status,note,actionIds,confirmed:true`) |
 | `POST` | `/api/groups/:gid/tasks/:tid/reconcile` | ผู้ใช้ยืนยันสถานะ Action `uncertain` พร้อมหลักฐาน |
 | `POST` | `/api/groups/:gid/tasks/:tid/plan-preview` | รับข้อเสนอจากโมเดลโดยไม่แก้ Task (ส่ง `expectedRevision,model`) |
 | `POST` | `/api/groups/:gid/tasks/:tid/plan-apply` | ยืนยันข้อเสนอ Token แบบใช้ครั้งเดียว (ส่ง `token,expectedRevision,steps,confirmed:true`) |
@@ -113,6 +129,7 @@ npm test
 node --test tests/durable-tasks.test.js tests/task-planning.test.js
 node tests/live-task-planning-smoke.js qwen3.5:4b
 node tests/live-task-planning-ui-smoke.js
+node tests/live-task-progress-ui-smoke.js
 powershell -NoProfile -ExecutionPolicy Bypass -File Build-Portable.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/portable-relocation-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/portable-lifecycle-smoke.ps1

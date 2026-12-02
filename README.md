@@ -8,7 +8,7 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.9.0 (Windows MVP)
+## Status — 0.10.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
 
@@ -17,6 +17,7 @@ Implemented and exercised on Windows 10:
 - **Local Computer Plugin**: copied/adapted from MIT-licensed LConnect 1.3.2 into Nori, with 154 MCP tools, `skill.md`, unified Plugin discovery, always-readable metadata, enable/disable per Group, configurable **Ask Before Use / Allow All**, short-lived single-use tickets and audit
 - **Durable Tasks (Phase 1)**: Group-scoped persistent Task Ledger with Goal, Steps, Summary, Checkpoint, Action Journal, optimistic revision control, and explicit continuation across Sessions. A write-ahead record is persisted before Tool dispatch, and uncertain outcomes require operator reconciliation rather than automatic replay; repeated identical side-effect calls within one Task are blocked. Web UI Tasks panel and Core Task APIs. No background scheduling/automatic context rollover yet.
 - **Durable Tasks (Phase 2, first increment)**: AI Task Plan Proposal uses the selected Ollama model in JSON mode to recommend new steps. The Web UI lets the user review/edit and explicitly approve the plan; single-use preview token, revision check and append-only merge preserve existing verified/in-progress steps. No planning-time Tools, no AI-authored completion claims, no autonomous execution.
+- **Durable Tasks (Phase 2, evidence increment)**: per-step operator-attested evidence notes with optional references to succeeded Tool Action IDs, append-only Progress Event history and Group/Task revision guards. Browser Task details distinguishes attested `verified` from legacy `verified` without attestation. Tool success or an AI answer alone never creates attested verification. Progress APIs are localhost-only and not an authentication mechanism.
 - **Web Access Plugin**: public web search (configurable SearXNG/Brave; Wikipedia-only fallback with no key), secure URL Reader using Mozilla Readability and public DNS/redirect checks, optional Playwright Chromium Browser with per-Group profiles and an authenticated loopback egress proxy enforcing DNS-checked, IP-pinned HTTP/HTTPS connections, and controlled file downloads with SHA256. Permission: Plugin disabled until enabled, read-only tools allowed on enable, Ask Before Use for browser/navigation/interactions/downloads, Allow All with explicit Group risk consent.
 - **Creative Apps Plugin (renamed VGate copy)**: portable, self-contained MIT VGate 0.1.5 MCP Gateway for Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAINT; tell Nori the actual executable or project directory **directly in Chat**. The model discovers the Plugin's skill.md, selects creative_set_program_location and validates/persists the path after SessionGroup Ask/Allow permission. Directly supported connector paths are sent to VGate; other paths are saved as hints (not falsely reported connected). All six providers default Disabled.
 - **OngoingUnderstanding per SessionGroup**: uses actual MIT-licensed OngoingUnderstanding v0.2.0 SQLite revision store bundled as Nori Plugin, one independent hashed revision chain/database per Group; persistent context bootstrap across Sessions, manual/model-driven note saves with per-Group **Ask Before Use / Allow All**, revision history and integrity verification; preserves legacy JSON and Global Memory separately
@@ -57,7 +58,7 @@ The Plugin **runs inside Nori's own folder** via a child MCP stdio process. It d
 
 ## Durable Tasks — explicit continuity and safe recovery
 
-Click **Tasks** in the Chat toolbar to create/select a SessionGroup-scoped Task. Send Chat with that Task selected; the most recent answer, manually reviewed checkpoint, and Tool Action hashes are persisted. Model-written statements are not automatically treated as verified facts. For another Session in the same Group, select the Task again and send a new user turn. In **Tasks → Task details → ให้ AI เสนอขั้นตอนงาน**, Nori can draft a proposal using the current Chat model; you may edit it before approval. This appends new pending steps while keeping existing steps and their statuses. Generating a proposal never calls external Tools or changes the Task. Nori **does not automatically execute or replay** work on Core restart. Any Tool dispatch that may have happened during a crash becomes **needs_review** and requires evidence-based manual reconciliation. See the [Thai Durable Tasks guide](docs/DURABLE_TASKS_TH.md).
+Click **Tasks** in the Chat toolbar to create/select a SessionGroup-scoped Task. Send Chat with that Task selected; the most recent answer, manually reviewed checkpoint, and Tool Action hashes are persisted. Model-written statements are not automatically treated as verified facts. For another Session in the same Group, select the Task again and send a new user turn. In **Tasks → Task details → บันทึกสถานะพร้อมหลักฐาน**, a human can record a step change with a reviewed evidence note (minimum 20 characters for `verified`). Existing manual step-status editing still works but does not create operator attestation. In **Tasks → Task details → ให้ AI เสนอขั้นตอนงาน**, Nori can draft a proposal using the current Chat model; you may edit it before approval. This appends new pending steps while keeping existing steps and their statuses. Generating a proposal never calls external Tools or changes the Task. Nori **does not automatically execute or replay** work on Core restart. Any Tool dispatch that may have happened during a crash becomes **needs_review** and requires evidence-based manual reconciliation. See the [Thai Durable Tasks guide](docs/DURABLE_TASKS_TH.md).
 
 ## Web Access — research public websites
 
@@ -99,6 +100,7 @@ node tests/live-creative-chat-smoke.js qwen3.5:4b
 node tests/live-web-access-smoke.js
 node tests/live-task-planning-smoke.js qwen3.5:4b
 node tests/live-task-planning-ui-smoke.js
+node tests/live-task-progress-ui-smoke.js
 node tests/live-ollama-smoke.js qwen3.5:0.8b
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-lifecycle-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-smoke.ps1
