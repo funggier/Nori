@@ -20,7 +20,12 @@ export function validateEvidence(entries,stored=true){
      !time(e.observedAt)||!(e.reviewedAt===null||time(e.reviewedAt))||
      !(e.confidence===null||(typeof e.confidence==='number'&&Number.isFinite(e.confidence)&&e.confidence>=0&&e.confidence<=1))||
      (e.kind!=='inferred'&&e.confidence!==null)||
-     e.sourceType!=='operator_input'||
+     !['operator_input','nori_user_message'].includes(e.sourceType)||
+     (e.sourceType==='nori_user_message'&&(
+       !uuid(e.sourceGroupId)||!uuid(e.sourceSessionId)||!uuid(e.sourceMessageId)||
+       !nonblank(e.sourceQuote,300)||!time(e.autoAppliedAt)||
+       !nonblank(e.topic,80)||!e.sourceRef.includes(e.sourceMessageId)
+     ))||
      (e.originGroupId!==undefined&&!uuid(e.originGroupId))||
      (e.originEntryId!==undefined&&!uuid(e.originEntryId))||
      ((e.originGroupId===undefined)!==(e.originEntryId===undefined))){
@@ -64,6 +69,29 @@ export function copyForGlobal(entry,groupId){
   originEntryId:entry.id,status:'pending',reviewedAt:null};
  // Global recipient must independently review; source scope does not grant approval.
  return copied;
+}
+// Only the trusted Core creates these after checking the real stored user message.
+export function autoDraftEvidence(candidate,{groupId,sessionId,message,model}){
+ if(!uuid(groupId)||!uuid(sessionId)||!uuid(message?.id)||
+    message.role!=='user'||typeof message.content!=='string'||
+    !time(message.createdAt))throw error('Invalid trusted user-message provenance');
+ if(!candidate||typeof candidate!=='object'||Array.isArray(candidate)||
+    !kinds.has(candidate.kind)||!nonblank(candidate.text,800)||
+    !nonblank(candidate.sourceQuote,300)||!message.content.includes(candidate.sourceQuote)||
+    !nonblank(candidate.topic,80))throw error('Unfounded automatic Memory candidate');
+ const confidence=candidate.kind==='inferred'?candidate.confidence:null;
+ if(candidate.kind==='inferred'&&
+    !(confidence===null||(typeof confidence==='number'&&Number.isFinite(confidence)&&confidence>=0&&confidence<=0.8)))
+    throw error('Inferred confidence must not exceed 0.8');
+ const e={id:crypto.randomUUID(),kind:candidate.kind,text:candidate.text.trim(),
+  sourceRef:'nori-session:'+sessionId+'/message:'+message.id,
+  sourceType:'nori_user_message',sourceGroupId:groupId,sourceSessionId:sessionId,
+  sourceMessageId:message.id,sourceQuote:candidate.sourceQuote,
+  topic:candidate.topic.toLowerCase().trim(),observedAt:message.createdAt,
+  autoAppliedAt:new Date().toISOString(),model:String(model||'').slice(0,200),
+  confidence:confidence??null,status:'active',reviewedAt:null};
+ validateEvidence([e],false);
+ return e;
 }
 export function promptEvidence(record,limit=10){
  return (record.entries||[]).filter(e=>e.status==='active').slice(-limit)

@@ -99,7 +99,7 @@ export function createProfileMemory({baseDir,groupPath}){
   write([file,stored]);
   return copy(stored);
  }
- function changeEvidence(file,expectedRevision,transform){
+ function changeEvidence(file,expectedRevision,transform,source='operator_review'){
   const record=open(file);validate(record);
   if(expectedRevision!==record.revision)throw problem('Memory revision conflict',409);
   const previous=record.entries||[];
@@ -107,7 +107,7 @@ export function createProfileMemory({baseDir,groupPath}){
   if(result.unchanged)return {...copy(record),unchanged:true};
   const entries=validateEvidence(result.entries,false);
   const next={...profileValue(record),entries,revision:record.revision+1,
-    source:'operator_review',updatedAt:now()};
+    source,updatedAt:now()};
   const history=record.retention===0?[]:
     [...record.history,...(record.missing?[]:[seal(record)])].slice(-record.retention);
   const stored={...seal(next),history};
@@ -141,6 +141,36 @@ export function createProfileMemory({baseDir,groupPath}){
    return {entries:[...old,copyForGlobal(entry,gid)]};
   });
  }
+ function applyAutoEvidence(file,expectedRevision,candidates){
+  if(!Array.isArray(candidates)||candidates.length>6)throw problem('Invalid automatic Memory batch');
+  return changeEvidence(file,expectedRevision,old=>{
+   const entries=old.map(e=>({...e}));let applied=0;
+   for(const entry of candidates){
+    validateEvidence([entry],false);
+    if(entry.sourceType!=='nori_user_message'||entry.status!=='active')
+     throw problem('Untrusted automatic Memory candidate');
+    // Idempotent even when the processing queue is recovered after a restart.
+    if(entries.some(e=>e.sourceMessageId===entry.sourceMessageId&&
+       e.topic===entry.topic&&e.sourceType===entry.sourceType))continue;
+    // Repeated stable preferences are not appended endlessly.
+    if(entries.some(e=>e.status==='active'&&e.topic===entry.topic&&
+       e.text.trim().toLowerCase()===entry.text.trim().toLowerCase()))continue;
+    if(entries.length>=evidenceLimit){
+      const index=entries.findIndex(e=>e.sourceType==='nori_user_message'&&
+        ['disputed','rejected'].includes(e.status));
+      if(index<0)continue; // Do not discard current profile to make room.
+      entries.splice(index,1);
+    }
+    // A new statement replaces the older *automatic* interpretation for the same topic.
+    for(const prior of entries){
+     if(prior.status==='active'&&prior.sourceType==='nori_user_message'&&prior.topic===entry.topic)
+       prior.status='disputed';
+    }
+    entries.push(entry);applied++;
+   }
+   return {entries,unchanged:applied===0};
+  },'automatic');
+ }
  function history(file){const record=open(file);const verification=validate(record);
   return {retention:record.retention,currentRevision:record.revision,
    totalRetained:record.history.length+1,previousCount:record.history.length,
@@ -151,12 +181,14 @@ export function createProfileMemory({baseDir,groupPath}){
     history:()=>history(globalFile),revision:rev=>getRevision(globalFile,rev),
     verify:()=>validate(open(globalFile)),
     addEvidence:data=>addEvidence(globalFile,data),
-    reviewEvidence:data=>reviewEvidence(globalFile,data)},
+    reviewEvidence:data=>reviewEvidence(globalFile,data),
+    applyAuto:(revision,items)=>applyAutoEvidence(globalFile,revision,items)},
   group:{read:gid=>read(groupFile(gid)),update:(gid,data)=>update(groupFile(gid),data),
     history:gid=>history(groupFile(gid)),revision:(gid,rev)=>getRevision(groupFile(gid),rev),
     verify:gid=>validate(open(groupFile(gid))),
     addEvidence:(gid,data)=>addEvidence(groupFile(gid),data),
     reviewEvidence:(gid,data)=>reviewEvidence(groupFile(gid),data),
-    promoteEvidence:(gid,data)=>promoteEvidence(gid,data)}
+    promoteEvidence:(gid,data)=>promoteEvidence(gid,data),
+    applyAuto:(gid,revision,items)=>applyAutoEvidence(groupFile(gid),revision,items)}
  };
 }

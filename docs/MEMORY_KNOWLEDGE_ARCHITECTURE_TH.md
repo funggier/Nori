@@ -70,3 +70,7 @@ Memory อาจถือเพียง **มุมมองใช้งาน�
 ## v0.17.0 — Memory Evidence & Review
 
 เพิ่มรายการ Memory พร้อม explicit/observed/inferred, ที่มาที่ operator ระบุเอง, confidence, เวลา และสถานะ pending/active/disputed/rejected. รายการใหม่ไม่เข้าสู่บริบท Agent จนได้รับการ Review แบบ active. การคัดลอกจาก Group ไป Global ต้องมีการยืนยัน Global Sharing พร้อมตรวจ Revision ทั้งสองขอบเขต และ Global ต้อง Review รายการอีกครั้ง. รายละเอียดใน docs/MEMORY_EVIDENCE_REVIEW_TH.md. ฟีเจอร์นี้ไม่ใช่การตรวจสอบข้อเท็จจริงภายนอกหรือ automatic AI memory synthesis.
+
+## v0.18.0 — Automatic Profile Memory (ไม่ต้อง Review ทุกครั้ง)
+
+Nori เรียนรู้ Profile Memory อัตโนมัติจากข้อความ User ที่ Chat Turn สำเร็จ หลังส่งคำตอบแล้ว โดยแยก Global/SessionGroup ตามบริบท ไม่ต้องอนุมัติทีละรายการ. รายการอัตโนมัติ active ได้ทันทีแต่ไม่ได้กลายเป็น verified truth; inferred ยังคงเป็นสมมติฐาน. Core ผูกกับ Message/Session/Group ID, sourceQuote และเวลาจริง ไม่รับการกล่าวอ้าง Source ID จากโมเดล. ระบบเดิมสำหรับแก้ไข/ปฏิเสธรายการยังคงอยู่แต่ไม่บังคับ Review ก่อนใช้รายการใหม่. Memory ไม่เพิ่มสิทธิ์ Tool/Task/Policy หรือเขียน EpiWeave. ดู docs/AUTOMATIC_MEMORY_TH.md

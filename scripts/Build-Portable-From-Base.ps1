@@ -57,6 +57,8 @@ $requiredRelease=@(
   'src\core\epiweave-tools.js',
   'src\core\knowledge-ingestion.js',
   'src\core\profile-memory.js',
+  'src\core\auto-profile-memory.js',
+  'docs\AUTOMATIC_MEMORY_TH.md',
   'docs\TWO_LEVEL_MEMORY_TH.md',
   'docs\KNOWLEDGE_IMPORT_TH.md',
   'Runtime\LICENSE-Node.js.txt'
@@ -81,6 +83,8 @@ try {
     'src/core/epiweave-tools.js',
     'src/core/knowledge-ingestion.js',
     'src/core/profile-memory.js',
+    'src/core/auto-profile-memory.js',
+    'docs/AUTOMATIC_MEMORY_TH.md',
     'docs/TWO_LEVEL_MEMORY_TH.md',
     'docs/KNOWLEDGE_IMPORT_TH.md'
   )){

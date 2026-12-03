@@ -352,9 +352,9 @@ $('groupDetails').onclick=async()=>{
 async function openProfileEvidence(scope,gid=null){
   const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
   const {memory:m}=await api(url);
-  openModal((scope==='global'?'Global':'SessionGroup')+' Memory — Evidence & Review',c=>{
+  openModal((scope==='global'?'Global':'SessionGroup')+' Memory — Records & Corrections',c=>{
     const hint=document.createElement('p');hint.className='hint';
-    hint.textContent='Source references are provided by the operator, not independently verified. New items are Pending until reviewed. Inferences are always tentative. Memory evidence is NOT task permission or policy.';
+    hint.textContent='Nori automatically learns from completed user chats. Auto learned items are usable as context immediately; you can mark errors disputed or rejected. Earlier manually pending records remain pending. No review required.';
     c.append(hint);
     const entries=m.entries||[];
     for(const e of entries.slice().reverse()){
@@ -362,12 +362,12 @@ async function openProfileEvidence(scope,gid=null){
       box.style.cssText='border:1px solid #414651;border-radius:8px;padding:10px;margin-bottom:8px;display:grid;gap:7px';
       const info=document.createElement('div');info.className='hint';
       info.textContent=e.kind+' | '+e.status+' | '+escapeTime(e.observedAt)+
-        (e.originGroupId?' | copied from Group':'')+
+        (e.originGroupId?' | copied from Group':'')+(e.sourceType==='nori_user_message'?' | Auto learned':' | Manual')+
         (e.confidence===null?'':' | confidence '+e.confidence);
       const content=document.createElement('div');content.textContent=e.text;
-      const source=document.createElement('div');source.className='hint';source.textContent='Operator source reference: '+e.sourceRef;
+      const source=document.createElement('div');source.className='hint';source.textContent='Source: '+e.sourceRef+(e.sourceQuote?' | Original: '+e.sourceQuote:'');
       box.append(info,content,source);
-      for(const [status,label] of [['active','Review: use as context'],['disputed','Mark disputed'],['rejected','Reject']]){
+      for(const [status,label] of [['active','Use as context'],['disputed','Mark incorrect / disputed'],['rejected','Reject']]){
         if(e.status===status)continue;
         const action=btn(label,'secondary compact',async()=>{
           try{
@@ -424,7 +424,7 @@ async function openProfileEvidence(scope,gid=null){
 async function openProfileMemory(scope,gid=null){
   const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
   const title=scope==='global'?'Global Memory':'SessionGroup Memory';
-  const {memory:m}=await api(url);
+  const [{memory:m},{settings:auto}]=await Promise.all([api(url),api('/api/memory/auto')]);
   openModal(title,c=>{
     const info=document.createElement('div');info.className='hint';
     info.textContent=(scope==='global'?
@@ -433,6 +433,34 @@ async function openProfileMemory(scope,gid=null){
       ' · Revision '+m.revision+
       ' · ประวัติย้อนหลัง '+m.retention+' รุ่น (ฉบับปัจจุบันเก็บเสมอ)';
     c.append(info);
+    const autoStatus=document.createElement('p');autoStatus.className='hint';
+    autoStatus.textContent='Automatic Memory: '+(auto.enabled?'ON':'OFF')+
+      '. Nori learns from completed user messages without approval. Memory never grants Tool permissions or changes tasks.';
+    c.append(autoStatus);
+    c.append(btn(auto.enabled?'Pause Automatic Memory':'Enable Automatic Memory','secondary',async()=>{
+      try{
+        await api('/api/memory/auto','PUT',{expectedRevision:auto.revision,enabled:!auto.enabled});
+        await openProfileMemory(scope,gid);
+      }catch(e){toast(e.message)}
+    }));
+    const autoModelLabel=document.createElement('label');
+    autoModelLabel.textContent='Automatic Memory extraction model (optional)';
+    const autoModel=document.createElement('select');autoModel.id='auto_memory_model';
+    const choices=[{id:'',name:'Use the model chosen in Chat'},...state.models];
+    if(auto.model&&!choices.some(x=>x.id===auto.model))choices.push({id:auto.model,name:auto.model+' (configured)'});
+    for(const choice of choices){
+      const option=document.createElement('option');option.value=choice.id;option.textContent=choice.name;
+      autoModel.append(option);
+    }
+    autoModel.value=auto.model||'';
+    autoModelLabel.append(autoModel);c.append(autoModelLabel);
+    c.append(btn('Save Auto Memory model','secondary',async()=>{
+      try{
+        await api('/api/memory/auto','PUT',{expectedRevision:auto.revision,
+          enabled:auto.enabled,model:autoModel.value});
+        await openProfileMemory(scope,gid);
+      }catch(e){toast(e.message)}
+    }));
     for(const [key,label] of [
       ['preferences','ความชอบ / รูปแบบการสนทนา'],
       ['notes','บริบท / สิ่งแวดล้อม / หมายเหตุ'],
@@ -478,7 +506,7 @@ async function openProfileMemory(scope,gid=null){
       }catch(e){toast(e.message)}
     });
     c.append(history);
-    c.append(btn('Evidence & Review','secondary',()=>openProfileEvidence(scope,gid).catch(e=>toast(e.message))));
+    c.append(btn('Memory Records & Corrections','secondary',()=>openProfileEvidence(scope,gid).catch(e=>toast(e.message))));
   },async()=>{
     const updated=await api(url,'PUT',{
       expectedRevision:m.revision,

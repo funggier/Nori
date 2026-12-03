@@ -217,7 +217,7 @@ test('Task-bound live HTTP Chat persists context and can continue in another Ses
      return 'Verified turn '+seen.length;
    }
  };
- const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend});
+ const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend,enableAutomaticMemory:false});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+app.server.address().port;
  const req=async(method,url,data)=>{

@@ -55,7 +55,7 @@ test('Handoff creates a clean Session and preserves other Sessions, global memor
 
 test('Handoff HTTP requires consent, current revisions, same Group Task and safe checkpoint',async()=>{
   const dir=temp();const model={base:'fake://',async models(){return[]},async chat(){return 'okay'}};
-  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model});
+  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model,enableAutomaticMemory:false});
   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+app.server.address().port;
   try{
@@ -103,7 +103,7 @@ test('Context API and Ollama telemetry persist real counts and num_ctx; handoff 
       payload.onUsage?.({promptTokens:456,completionTokens:78});
       return 'Test provider completed';
     }};
-  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model});
+  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model,enableAutomaticMemory:false});
   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+app.server.address().port;
   try{
@@ -148,7 +148,7 @@ test('Context API and Ollama telemetry persist real counts and num_ctx; handoff 
 
 test('Uncertain Tool outcomes prevent handoff and never create a new Session',async()=>{
   const dir=temp(),model={base:'fake://',async models(){return[]},async chat(){return ''}};
-  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model});
+  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model,enableAutomaticMemory:false});
   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+app.server.address().port;
   try{
