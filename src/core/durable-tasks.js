@@ -11,6 +11,15 @@ export const isReadOnlyAction=risk=>['read-only','read','read_only','knowledge-r
 const ACTIONS=new Set(['awaiting_approval','dispatching','succeeded','denied','blocked','uncertain']);
 const shallow=x=>JSON.parse(JSON.stringify(x));
 const hashArgs=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// Persist only a digest of a file target, never the raw path or file data.
+function fileWriteTargetHash(pluginId,toolName,args){
+ if(pluginId!=='LocalComputer'||toolName!=='write_file'||typeof args?.path!=='string')return null;
+ const target=args.path.trim();if(!target)return null;
+ const windows=path.win32.isAbsolute(target),posix=path.posix.isAbsolute(target);
+ if(!windows&&!posix)return null;
+ const normalized=windows?path.win32.normalize(target).replace(/\\/g,'/').toLowerCase():path.posix.normalize(target);
+ return crypto.createHash('sha256').update('LocalComputer/write_file\u0000'+normalized).digest('hex');
+}
 function canonicalArgs(value){
  if(Array.isArray(value))return value.map(canonicalArgs);
  if(value===null||typeof value!=='object')return value;
@@ -261,6 +270,15 @@ export function createDurableTasks({store}){
      if(task.status!=='running'||task.runId!==runId)throw fail('Task run no longer owns this Tool call',409);
      if(task.actions.length>=500)throw fail('Task Tool Action limit (500) reached',429);
      const digest=hashArgs(args??{}),canonicalDigest=hashArgs(canonicalArgs(args??{}));
+      const fileTargetSha256=fileWriteTargetHash(pluginId,toolName,args);
+      // A model must not rewrite a file already written in this same Run's
+      // source Session merely because context was compacted and transferred.
+      // Deliberate edits in a later user Chat turn have a separate runId.
+      const transferAt=task.checkpoint?.continuation?.at;
+      if(fileTargetSha256&&transferAt&&task.actions.some(a=>a.runId===runId&&
+        a.pluginId===pluginId&&a.toolName===toolName&&a.status==='succeeded'&&
+        a.fileTargetSha256===fileTargetSha256&&a.createdAt<=transferAt))
+        throw fail('This file was already written successfully before automatic Session continuation. Do not replay the write; continue remaining steps or request an explicit edit.',409);
      const safeRisk=truncate(risk,60);
      const readOnly=isReadOnlyAction(safeRisk);
      if(!readOnly&&task.actions.some(a=>a.pluginId===pluginId&&a.toolName===toolName&&
@@ -268,7 +286,8 @@ export function createDurableTasks({store}){
        (a.canonicalArgsSha256===canonicalDigest||a.argsSha256===digest||a.argsSha256===canonicalDigest)))
        throw fail('This side-effect Tool call already succeeded in this Task. Automatic duplicate execution is blocked. Verify the prior action before making a new deliberate request.',409);
      const action={id:crypto.randomUUID(),runId,pluginId:truncate(pluginId,96),toolName:truncate(toolName,160),
-       risk:safeRisk,argsSha256:digest,canonicalArgsSha256:canonicalDigest,status:'awaiting_approval',createdAt:iso(),updatedAt:iso(),note:null,externalActionId:null};
+       risk:safeRisk,argsSha256:digest,canonicalArgsSha256:canonicalDigest,
+        ...(fileTargetSha256?{fileTargetSha256}:{}),status:'awaiting_approval',createdAt:iso(),updatedAt:iso(),note:null,externalActionId:null};
      task.actions.push(action);save(gid,task);
      return shallow(action);
    },
