@@ -46,7 +46,22 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter}){
     async tools(groupId,query=''){
       const list=await availableTools(groupId);
       const q=String(query).trim().toLowerCase();
-      return list.filter(t=>!q||(t.name+' '+t.description+' '+t.metadata?.family).toLowerCase().includes(q));
+      if(!q)return list;
+      const direct=list.filter(t=>(t.name+' '+t.description+' '+t.metadata?.family).toLowerCase().includes(q));
+      if(direct.length)return direct;
+      // Natural language and MCP snake_case names differ. Rank read-only metadata;
+      // execution still requires exact discovered tool names and Group permissions.
+      const norm=s=>String(s||'').toLowerCase().replace(/[_-]/g,' ').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+      const ignored=new Set(['a','an','the','my','please','find','use','tool','tools','to','for','with','in','on','new']);
+      const canonical=w=>({writing:'write',writer:'write',writes:'write',reading:'read',reader:'read',
+        running:'run',runner:'run',tests:'test',testing:'test',files:'file',directories:'directory'}[w]||w);
+      const terms=[...new Set(norm(q).split(/\s+/).map(canonical).filter(w=>w&&w.length>1&&!ignored.has(w)))];
+      if(!terms.length)return [];
+      return list.map(t=>{
+        const name=norm(t.name),info=norm(t.description+' '+(t.metadata?.family||''));
+        const score=terms.reduce((n,word)=>n+(name.includes(word)?5:info.includes(word)?1:0),0);
+        return {tool:t,score};
+      }).filter(v=>v.score>0).sort((a,b)=>b.score-a.score||a.tool.name.localeCompare(b.tool.name)).map(v=>v.tool);
     },
     async prepare(groupId,toolName,args){
       ensureEnabled(groupId);
