@@ -89,13 +89,13 @@ test('Invalid, forged, incomplete or disabled broker results do not produce proc
   session:{session_id:session,cwd:root,started_at:startedAt}},{project_path:root},{success:false}),false);
  assert.equal(f.start(f.gid,'run_build',session),true);
  assert.equal(f.action(f.gid,'read_process_events',{session:{
-  session_id:session,running:false,streams_closed:false,exit_code:0,completed_at:finishedAt}
+  session_id:session,started_at:startedAt,running:false,streams_closed:false,exit_code:0,completed_at:finishedAt}
  },{session_id:session}),false);
  assert.equal(f.action(f.gid,'read_process_events',{session:{
-  session_id:session,running:false,streams_closed:true,exit_code:0,completed_at:finishedAt}
+  session_id:session,started_at:startedAt,running:false,streams_closed:true,exit_code:0,completed_at:finishedAt}
  },{session_id:'proc-999-9'}),false);
  assert.equal(f.action(f.gid,'read_process_events',{session:{
-  session_id:session,running:false,streams_closed:true,exit_code:0,completed_at:finishedAt}
+  session_id:session,started_at:startedAt,running:false,streams_closed:true,exit_code:0,completed_at:finishedAt}
  },{session_id:session},{success:false}),false);
  assert.equal(f.knowledge.listProcesses(f.gid)[0].status,'started');
 });
@@ -111,7 +111,7 @@ test('Managed process completion remains after reopening storage and Group Sessi
  assert.equal(reopened.listProcesses(f.gid)[0].status,'started');
  const apply=(toolName,data,args)=>reopened.observe(f.gid,{sessionId:f.sid,taskId:f.taskId,
   pluginId:'LocalComputer',args,execution:{success:true,toolName,actionId:id(),result:result(data)}});
- assert.equal(apply('read_process_output',{session:{session_id:run,running:false,
+ assert.equal(apply('read_process_output',{session:{session_id:run,started_at:startedAt,running:false,
   streams_closed:true,completed_at:finishedAt,exit_code:0}},{session_id:run}),true);
  assert.equal(reopened.listProcesses(f.gid)[0].status,'passed');
  const db=new DatabaseSync(path.join(f.baseDir,'Global','workspace-knowledge.sqlite'),{readOnly:true});

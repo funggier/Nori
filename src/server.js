@@ -24,6 +24,7 @@ import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/wor
 import {liveTaskContinuation} from './core/task-continuation.js';
 import {automaticTaskGoal,taskForChat,tracksWorkEffect} from './core/automatic-chat-task.js';
 import {createWorkspaceKnowledge} from './core/workspace-knowledge.js';
+import {createProcessKnowledgeObserver} from './core/process-knowledge-observer.js';
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -100,6 +101,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const epiweaveBroker=createEpiWeaveToolBroker({pluginDir,store});
   const workspaceKnowledge=createWorkspaceKnowledge({store,isInstalled:()=>
     fs.existsSync(path.join(pluginDir,'EpiWeave','plugin.json'))});
+  const processObserver=createProcessKnowledgeObserver({store,tools,knowledge:workspaceKnowledge});
   const brokerFor=id=>id==='EpiWeave'?epiweaveBroker:id==='WebAccess'?webTools:id==='CreativeApps'?creativeTools:tools;
   const memory=createUnderstandingManager({store,pluginDir});
   const knowledgeIngestion=createKnowledgeIngestion({store,memory,broker:epiweaveBroker,ollama});
@@ -787,7 +789,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   onUsage:usage=>{latestUsage=usage;},onEvent,
                   beforeToolRound:details=>continuation?.(details),
                   onExecution:({pluginId,execution,args})=>{
-                    try{workspaceKnowledge.observe(gid,{sessionId:sid,taskId,pluginId,execution,args});}
+                    try{
+                      const saved=workspaceKnowledge.observe(gid,{sessionId:sid,taskId,pluginId,execution,args});
+                      if(saved&&(execution.toolName==='run_tests'||execution.toolName==='run_build'))
+                        processObserver.track(gid,execution.actionId);
+                    }
                     catch(error){console.error('[Nori] Could not save Workspace Knowledge:',error.code||'unknown');}
                   },
                   toolJournal:{
@@ -908,11 +914,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     })();
   });
   server.on('close',()=>{
-    autoMemory.close().catch(()=>{});tools.close().catch(()=>{});creativeTools.close().catch(()=>{});
+    processObserver.close();autoMemory.close().catch(()=>{});tools.close().catch(()=>{});creativeTools.close().catch(()=>{});
     webTools.close().catch(()=>{});epiweaveBroker.close().catch(()=>{});workspaceKnowledge.close();
     Promise.allSettled([recoveryWork,autoRollover.close()]).then(()=>memory.close()).catch(()=>{});
   });
-  return { server, store, ollama, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, memory, durable, autoMemory, safeRollover, autoRollover, groupContinuity };
+  return { server, store, ollama, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, autoMemory, safeRollover, autoRollover, groupContinuity };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';

@@ -121,7 +121,7 @@ try{
  assert.equal(processEvidence('run_tests',{started:true,operation:'test',project_path:repo,
   session:{session_id:processSession,cwd:repo,started_at:startedAt}},{project_path:repo}),true);
  assert.equal(processEvidence('read_process_events',{session:{session_id:processSession,
-  running:false,streams_closed:true,completed_at:new Date().toISOString(),exit_code:0}},
+  started_at:startedAt,running:false,streams_closed:true,completed_at:new Date().toISOString(),exit_code:0}},
   {session_id:processSession}),true);
  await page.locator('#workspaceMenu').click();
  await page.locator('#groupKnowledge').click();

@@ -95,15 +95,16 @@ export function createWorkspaceKnowledge({store,isInstalled}){
   }
   const run=data.session;
   if(!processSession(args?.session_id)||run?.session_id!==args.session_id||
-   run.running!==false||run.streams_closed!==true||!isoTime(run.completed_at))return false;
+   run.running!==false||run.streams_closed!==true||!isoTime(run.completed_at)||
+   !isoTime(run.started_at))return false;
   const code=run.exit_code;
   if(code!==null&&(!Number.isSafeInteger(code)||code<0||code>255))return false;
   if(code===null&&(typeof run.signal!=='string'||!/^SIG[A-Z0-9]+$/.test(run.signal)))return false;
   const status=code===0?'passed':code===null?'terminated':'failed';
   const conn=open();
   return conn.prepare("UPDATE process_observations SET status=?,exit_code=?,end_action_id=?,finished_at=? "+
-   "WHERE group_id=? AND process_session_id=? AND status='started' AND started_at<=?")
-   .run(status,code,execution.actionId,run.completed_at,gid,run.session_id,run.completed_at).changes>0;
+   "WHERE group_id=? AND process_session_id=? AND status='started' AND started_at=? AND started_at<=?")
+   .run(status,code,execution.actionId,run.completed_at,gid,run.session_id,run.started_at,run.completed_at).changes>0;
  }
  function observe(gid,{sessionId,taskId,pluginId,execution,args}){
   if(!supported.has(execution?.toolName)||!enabled(gid)||!uuid(sessionId))return false;
@@ -135,6 +136,14 @@ export function createWorkspaceKnowledge({store,isInstalled}){
     clean:row.clean===null?null:row.clean===1,includesUntracked:row.includes_untracked===null?null:row.includes_untracked===1,
     source:{tool:row.kind,actionId:row.action_id,sessionId:row.session_id,taskId:row.task_id,observedAt:row.observed_at}}));
  }
+ // Internal-only: never expose raw managed process session IDs through public Knowledge API.
+ function pendingForStart(gid,startActionId){
+  if(!uuid(startActionId)||!enabled(gid)||(!db&&!fs.existsSync(filename)))return null;
+  store.getGroup(gid);
+  const row=open().prepare('SELECT process_session_id,session_id,task_id FROM process_observations '+
+   "WHERE group_id=? AND start_action_id=? AND status='started'").get(gid,startActionId);
+  return row?{processSessionId:row.process_session_id,sessionId:row.session_id,taskId:row.task_id}:null;
+ }
  function listProcesses(gid,{limit=30}={}){
   store.getGroup(gid);
   if(!db&&!fs.existsSync(filename))return [];
@@ -155,5 +164,5 @@ export function createWorkspaceKnowledge({store,isInstalled}){
    '. A started process does NOT establish completion. Passed means only exit code 0 from a later completed-process receipt, not independent verification of test counts, artifacts or output assertions. Do not treat stale receipts as current state.');
   return sections.join('\n');
  }
- return {observe,list,listProcesses,enabled,prompt,close(){db?.close();db=null;}};
+ return {observe,list,listProcesses,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
 }
