@@ -1,4 +1,4 @@
-# แผนพัฒนา Nori — ปรับปรุง 3 ธันวาคม 2026 (ฐาน v0.25.2)
+# แผนพัฒนา Nori — ปรับปรุง 4 ธันวาคม 2026 (ฐาน Runtime v0.25.2)
 
 **หลักการปัจจุบัน:** แก้ปัญหาที่พบจริงก่อน ทำให้ผู้ใช้สั่งงานผ่านแชทแล้ว Nori ทำงานต่อได้อย่างต่อเนื่อง จากนั้นจึงเพิ่มความสามารถใหม่ตามความจำเป็น โดยไม่สร้างระบบหรือกระบวนการที่ซับซ้อนล่วงหน้า
 
@@ -19,15 +19,15 @@
 
 ## P1 — ทำงานต่อเนื่องผ่านแชทให้ใช้งานได้จริง
 
-- [ ] ทดลองโปรเจกต์เขียนโปรแกรมขนาดเล็กแบบหลายขั้นตอนกับ **Ollama จริง** ใน SessionGroup ทดสอบที่แยกจากผู้ใช้: สั่งผ่านแชท → สร้าง Task → ใช้ Tool ตามสิทธิ์ → Build/Test → บันทึก OngoingUnderstanding/Knowledge → เปลี่ยน Session เมื่อจำเป็น → ทำงานต่อ → สรุปผล
+- [x] ทดลองโปรเจกต์เขียนโปรแกรมขนาดเล็กแบบหลายขั้นตอนกับ **Ollama จริง** ภายใน SessionGroup/โปรเจกต์แยก: แชท → Task → Tool ตามสิทธิ์ → Test → OngoingUnderstanding/Knowledge → ย้าย Session ด้วย **ค่า Context ที่จำลอง** → ทำต่อและสรุปผลเป็นภาษาไทย ผ่านครบใน Run เดียว (`qwen3.5:9b`, `tests/live-p1-integrated-natural.mjs`, โปรเซส `proc-1796318109205-801` Exit Code 0). การย้ายจาก Context เต็มจริงตามธรรมชาติยังไม่ผ่านการพิสูจน์
 - [x] ทดลองกรณีเริ่ม Core ใหม่ด้วย **สองโปรเซส Windows คนละตัว** บน Data ของ Group ทดสอบเดิม: Tool `run_tests` ทำงานจริงครั้งเดียว แต่จงใจปล่อย Action Journal สถานะ `dispatching` ก่อนเริ่มโปรเซสใหม่ พบ Task เป็น `needs_review`, Tool เป็น `uncertain`, ห้ามกลับไปรันซ้ำอัตโนมัติ, Knowledge และ Group ยังอยู่ ตรวจด้วย `tests/live-p1-os-restart-smoke.mjs` ผ่าน; ยังไม่ใช่การบังคับ Kill กลางคำสั่งขณะกำลังทำงาน
 - [ ] ทำให้ผู้ใช้จัดการผ่านบทสนทนาเป็นหลัก เพิ่มหน้าต่างหรือปุ่มเฉพาะที่จำเป็นและช่วยแก้ปัญหาการใช้งานจริง
 - [x] ผลทดสอบย่อยของ P1: Ollama `qwen3.5:4b` เลือก Tool เองผ่าน Skill Discovery แล้วสร้างไฟล์ `hello.js` ด้วย LocalComputer `write_file` จริง 1 ครั้ง และรัน Node ได้ข้อความ `Hello Nori` ตรงตามคำสั่ง; เก็บ Smoke Test ไว้ที่ `tests/live-p1-natural-program-smoke.mjs` โดยจำกัดพาธให้อยู่ในโปรเจกต์ทดสอบเท่านั้น
 - [x] ทดสอบหลายขั้นตอนแบบ **Ollama จริงไม่กำหนด Tool Calls ล่วงหน้า** ใน Group/โปรเจกต์จำลอง: `qwen3.5:9b` ค้น Plugin/Skill/Tool เอง → เขียน `main.js` ผ่าน MCP 1 ครั้ง → เรียก `run_tests` 1 ครั้ง → `read_process_events` → Test exit code 0 และ `SYNTHETIC_TEST_PASSED` → Workspace Knowledge `passed` → OngoingUnderstanding work revision 4 → ตอบภาษาไทย เสร็จด้วย Script Exit Code 0 (`tests/live-p1-integrated-natural.mjs`). ปรับค้นหา Tool ชื่อ snake_case ด้วยวลีธรรมชาติ และ Prompt ให้ไม่จบแค่บอกว่าจะทำขั้นต่อไป; Regression 162/162 ผ่าน. เป็นการทดสอบแยก ไม่ใช่การพิสูจน์ Context Rollover แบบธรรมชาติครบวงจร.
 
-- [x] ทดลอง **จำลอง** Context ใกล้เต็มระหว่าง Tool Boundary ด้วย `qwen3.5:9b` และ LocalComputer MCP จริง: Nori ออก `session_continued`, สร้าง Session ใหม่ใน Group เดิม, OU Work Revision 5 และ Knowledge Test passed; แต่ Test แบบรวม **ไม่ผ่าน** เพราะโมเดลสั่งเขียนไฟล์เดิมซ้ำหลัง Rollover ด้วย Contents ต่างจากเดิม และชนขีดจำกัด Model Rounds ก่อนคำตอบสุดท้าย. จึงเพิ่ม Guard สำหรับ `write_file` ไฟล์เป้าหมายเดิมใน Task Run เดียวหลังโอน Session โดยเก็บเพียง Hash ของ Path (ไม่เก็บ Path/Contents จริง), ไม่บล็อกการแก้ไขเมื่อผู้ใช้สั่งใหม่คนละ Run พร้อมแก้ข้อความ Context Bootstrap ให้บอกชัดว่า Tool ที่มี Receipt สำเร็จแล้วได้ทำไปแล้วจริง. Unit และ Node Regression **163/163** ผ่าน. **ยังไม่ได้ทำซ้ำด้วย Ollama จริงหลังแพตช์** จึงห้ามนับว่าปัญหา end-to-end นี้แก้ยืนยันครบแล้ว.
+- [x] **ทดสอบ Rollover หลังแก้ปัญหาแล้วผ่าน:** รอบแรกที่จำลอง Context ใกล้เต็มด้วย `qwen3.5:9b` และ LocalComputer MCP จริงพบโมเดลสั่งเขียนไฟล์เดิมซ้ำโดยเปลี่ยนเนื้อหา แล้วติด Round Limit (Exit 2) จึงเพิ่ม Guard โดยเก็บเฉพาะ Hash ของ Path สำหรับ `write_file` ที่สำเร็จก่อนเปลี่ยน Session ใน Task Run เดียว และปรับข้อความรับช่วงงานให้แยกคำสั่งที่ทำไปแล้วออกจากข้อเสนอที่ไม่ได้รัน. Unit/Node Regression **163/163** ผ่าน. รอบทดสอบซ้ำ *หลังแพตช์* (`proc-1796318109205-801`) ผ่าน Exit 0: `write_file` 1 ครั้ง, `session_continued` 1 ครั้ง, 2 Sessions, `run_tests` 1 ครั้ง, ตรวจ Process 2 ครั้ง, `SYNTHETIC_TEST_PASSED`, Knowledge `passed` Exit Code 0, Group OngoingUnderstanding Revision 5 และจบภายใน 11 Model Calls. ไม่พบการพยายามเขียนซ้ำในรอบนี้; กรณีโมเดลเสนอเขียนซ้ำแล้วถูก Block ยืนยันโดย Unit Test แยก ไม่ใช่ผลจากรอบ Ollama นี้.
 
-**ส่วนที่ยังต้องตรวจใน P1:** ทดลองการย้าย Session ระหว่างงานหลายขั้นตอนภายใต้ Context Pressure จริง และยืนยันด้วยโมเดลจริงอีกครั้งว่าหลังแพตช์ไม่มีการเขียนไฟล์ซ้ำและทำงานจนจบโดยไม่ชน Round Limit. การทดสอบ Threshold แบบจำลองไม่ใช่หลักฐานว่า Context จริงใกล้เต็ม.
+**ส่วนที่ยังต้องตรวจใน P1:** การย้าย Session เมื่อ Context Usage ของ Ollama ขยายถึง Threshold ตามจริงระหว่างงานต่อเนื่อง (ไม่จำลองค่า) ยังไม่ผ่านการทดสอบ เพราะมีต้นทุนเวลาและทรัพยากรมากกว่า; ทดสอบแบบจำลองกับ Ollama/MCP จริงผ่านแล้ว แต่ไม่ใช่หลักฐานว่าบริบทเต็มตามธรรมชาติ. หลีกเลี่ยงการทำซ้ำ Side Effect ไม่แน่นอนระหว่าง Core Crash ตามนโยบายเดิม.
 - [ ] ก่อนออกรุ่นใหม่ ตรวจส่วนที่แก้ด้วย Regression/Portable Smoke Test ตามความเหมาะสม และสำรอง Data/Config ที่ใช้งานอยู่พร้อมตรวจ Hash ก่อน Deploy
 
 ## P2 — Memory และ Knowledge ที่ใช้งานได้จริง
