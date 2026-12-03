@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {validateEvidence,evidenceLimit,draftEvidence,setReview,copyForGlobal} from './profile-evidence.js';
 
 const now=()=>new Date().toISOString();
 const problem=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -20,6 +21,7 @@ const safeRetention=value=>{
 };
 const profileValue=(record,retention=defaultRetention)=>({
  revision:record.revision, ...memoryFields(record),
+ ...(Object.hasOwn(record,'entries')?{entries:record.entries}:{}),
  retention:record.retention??retention,updatedAt:record.updatedAt??null,source:record.source||'manual'
 });
 const checksum=record=>digest(profileValue(record));
@@ -38,6 +40,7 @@ const open=file=>{
  if(raw.history!==undefined&&!Array.isArray(raw.history))
    throw problem('Memory history must be an array',409);
  return { ...baseline(raw),...memoryFields(raw),
+   ...(Object.hasOwn(raw,'entries')?{entries:raw.entries}:{}),
    retention:ret,source:raw.source||'legacy',hash:raw.hash||null,
    history:raw.history||[],missing:false };
 };
@@ -57,6 +60,7 @@ const validate=record=>{
    if(!isPlain(version)||!Number.isSafeInteger(version.revision)||version.revision<=last)
      throw problem('Memory history revision order is invalid',409);
    last=version.revision;
+   if(Object.hasOwn(version,'entries'))validateEvidence(version.entries);
    if(version.hash!==null&&version.hash!==undefined&&version.hash!==checksum(version))
      throw problem('Memory history checksum mismatch; edits are blocked',409);
  }
@@ -95,6 +99,48 @@ export function createProfileMemory({baseDir,groupPath}){
   write([file,stored]);
   return copy(stored);
  }
+ function changeEvidence(file,expectedRevision,transform){
+  const record=open(file);validate(record);
+  if(expectedRevision!==record.revision)throw problem('Memory revision conflict',409);
+  const previous=record.entries||[];
+  const result=transform(previous,record);
+  if(result.unchanged)return {...copy(record),unchanged:true};
+  const entries=validateEvidence(result.entries,false);
+  const next={...profileValue(record),entries,revision:record.revision+1,
+    source:'operator_review',updatedAt:now()};
+  const history=record.retention===0?[]:
+    [...record.history,...(record.missing?[]:[seal(record)])].slice(-record.retention);
+  const stored={...seal(next),history};
+  write([file,stored]);return copy(stored);
+ }
+ function addEvidence(file,data){
+  if(!isPlain(data))throw problem('Evidence input must be an object');
+  return changeEvidence(file,data.expectedRevision,old=>{
+   if(old.length>=evidenceLimit)throw problem('Memory evidence capacity reached');
+   return {entries:[...old,draftEvidence(data)]};
+  });
+ }
+ function reviewEvidence(file,data){
+  if(!isPlain(data))throw problem('Review input must be an object');
+  return changeEvidence(file,data.expectedRevision,old=>setReview(old,data.id,data.status));
+ }
+ function promoteEvidence(gid,data){
+  if(!isPlain(data)||data.acknowledgeGlobalSharing!==true)
+    throw problem('Explicit global-sharing consent required',403);
+  // Read and check BOTH scopes at the instant of the write. No Group mutation.
+  const local=open(groupFile(gid));validate(local);
+  if(local.revision!==data.expectedGroupRevision)throw problem('Group Memory revision conflict',409);
+  const entry=(local.entries||[]).find(e=>e.id===data.id);
+  if(!entry)throw problem('Group evidence not found',404);
+  const global=open(globalFile);validate(global);
+  if(global.revision!==data.expectedGlobalRevision)throw problem('Global Memory revision conflict',409);
+  if((global.entries||[]).some(e=>e.originGroupId===gid&&e.originEntryId===entry.id))
+    throw problem('Evidence already copied to Global Memory',409);
+  return changeEvidence(globalFile,data.expectedGlobalRevision,old=>{
+   if(old.length>=evidenceLimit)throw problem('Global Memory evidence capacity reached');
+   return {entries:[...old,copyForGlobal(entry,gid)]};
+  });
+ }
  function history(file){const record=open(file);const verification=validate(record);
   return {retention:record.retention,currentRevision:record.revision,
    totalRetained:record.history.length+1,previousCount:record.history.length,
@@ -103,9 +149,14 @@ export function createProfileMemory({baseDir,groupPath}){
  return {
   global:{read:()=>read(globalFile),update:data=>update(globalFile,data),
     history:()=>history(globalFile),revision:rev=>getRevision(globalFile,rev),
-    verify:()=>validate(open(globalFile))},
+    verify:()=>validate(open(globalFile)),
+    addEvidence:data=>addEvidence(globalFile,data),
+    reviewEvidence:data=>reviewEvidence(globalFile,data)},
   group:{read:gid=>read(groupFile(gid)),update:(gid,data)=>update(groupFile(gid),data),
     history:gid=>history(groupFile(gid)),revision:(gid,rev)=>getRevision(groupFile(gid),rev),
-    verify:gid=>validate(open(groupFile(gid)))}
+    verify:gid=>validate(open(groupFile(gid))),
+    addEvidence:(gid,data)=>addEvidence(groupFile(gid),data),
+    reviewEvidence:(gid,data)=>reviewEvidence(groupFile(gid),data),
+    promoteEvidence:(gid,data)=>promoteEvidence(gid,data)}
  };
 }

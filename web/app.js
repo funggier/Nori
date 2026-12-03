@@ -349,6 +349,78 @@ $('groupDetails').onclick=async()=>{
     });
   }catch(e){toast(e.message);}
 };
+async function openProfileEvidence(scope,gid=null){
+  const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
+  const {memory:m}=await api(url);
+  openModal((scope==='global'?'Global':'SessionGroup')+' Memory — Evidence & Review',c=>{
+    const hint=document.createElement('p');hint.className='hint';
+    hint.textContent='Source references are provided by the operator, not independently verified. New items are Pending until reviewed. Inferences are always tentative. Memory evidence is NOT task permission or policy.';
+    c.append(hint);
+    const entries=m.entries||[];
+    for(const e of entries.slice().reverse()){
+      const box=document.createElement('div');
+      box.style.cssText='border:1px solid #414651;border-radius:8px;padding:10px;margin-bottom:8px;display:grid;gap:7px';
+      const info=document.createElement('div');info.className='hint';
+      info.textContent=e.kind+' | '+e.status+' | '+escapeTime(e.observedAt)+
+        (e.originGroupId?' | copied from Group':'')+
+        (e.confidence===null?'':' | confidence '+e.confidence);
+      const content=document.createElement('div');content.textContent=e.text;
+      const source=document.createElement('div');source.className='hint';source.textContent='Operator source reference: '+e.sourceRef;
+      box.append(info,content,source);
+      for(const [status,label] of [['active','Review: use as context'],['disputed','Mark disputed'],['rejected','Reject']]){
+        if(e.status===status)continue;
+        const action=btn(label,'secondary compact',async()=>{
+          try{
+            await api(url+'/evidence/review','POST',{expectedRevision:m.revision,id:e.id,status});
+            await openProfileEvidence(scope,gid);
+          }catch(err){toast(err.message);}
+        });
+        box.append(action);
+      }
+      if(scope==='group'&&e.status==='active'){
+        box.append(btn('Copy to Global for independent review','secondary compact',async()=>{
+          const warning='Copy this Group Memory item to Global? It may be visible across ALL SessionGroups after separate Global review. No facts are verified. The item is copied as PENDING.';
+          if(!window.confirm(warning))return;
+          try{
+            const global=(await api('/api/memory/global')).memory;
+            await api(url+'/evidence/promote','POST',{
+              id:e.id,expectedGroupRevision:m.revision,
+              expectedGlobalRevision:global.revision,acknowledgeGlobalSharing:true
+            });
+            toast('Copied to Global as pending; review it in Global Memory before use');
+            await openProfileEvidence(scope,gid);
+          }catch(err){toast(err.message);}
+        }));
+      }
+      c.append(box);
+    }
+    if(entries.length>=100)return;
+    const heading=document.createElement('p');heading.className='hint';
+    heading.textContent='Add operator-supplied memory item (max 100 / scope)';c.append(heading);
+    const kind=document.createElement('select');kind.id='evidence_kind';
+    for(const [value,label] of [['explicit','Explicit user report'],['observed','Observation'],['inferred','Tentative inference']]){
+      const option=document.createElement('option');option.value=value;option.textContent=label;kind.append(option);
+    }
+    const kindLabel=document.createElement('label');kindLabel.textContent='Evidence type';
+    kindLabel.append(kind);c.append(kindLabel);
+    const content=input('Memory statement', '', true);content.el.id='evidence_text';content.el.maxLength=800;c.append(content.wrapper);
+    const reference=input('Source reference / who said it and when', '',true);
+    reference.el.id='evidence_source';reference.el.maxLength=500;c.append(reference.wrapper);
+    const confidence=input('Tentative inference confidence 0..1 (leave blank if unknown)');
+    confidence.el.id='evidence_confidence';confidence.el.inputMode='decimal';
+    confidence.el.disabled=true;
+    kind.addEventListener('change',()=>{confidence.el.disabled=kind.value!=='inferred';confidence.el.value='';});
+    c.append(confidence.wrapper);
+  },(m.entries||[]).length>=100?null:async()=>{
+    const value=$('evidence_confidence').value.trim();
+    const result=await api(url+'/evidence','POST',{
+      expectedRevision:m.revision,kind:$('evidence_kind').value,
+      text:$('evidence_text').value,sourceRef:$('evidence_source').value,
+      confidence:value===''?null:Number(value)
+    });
+    toast('Evidence saved as pending at Revision '+result.memory.revision);
+  },'Add as Pending');
+}
 async function openProfileMemory(scope,gid=null){
   const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
   const title=scope==='global'?'Global Memory':'SessionGroup Memory';
@@ -406,6 +478,7 @@ async function openProfileMemory(scope,gid=null){
       }catch(e){toast(e.message)}
     });
     c.append(history);
+    c.append(btn('Evidence & Review','secondary',()=>openProfileEvidence(scope,gid).catch(e=>toast(e.message))));
   },async()=>{
     const updated=await api(url,'PUT',{
       expectedRevision:m.revision,

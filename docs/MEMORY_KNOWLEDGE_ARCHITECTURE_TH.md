@@ -66,3 +66,7 @@ Memory อาจถือเพียง **มุมมองใช้งาน�
 - Legacy Global Memory ยังใช้ Data/Global/memory.json เดิม ส่วน SessionGroup Memory ใหม่อยู่ใน profile-memory.json แยกจาก OU SQLite
 
 รายละเอียดและข้อควรระวัง: docs/TWO_LEVEL_MEMORY_TH.md
+
+## v0.17.0 — Memory Evidence & Review
+
+เพิ่มรายการ Memory พร้อม explicit/observed/inferred, ที่มาที่ operator ระบุเอง, confidence, เวลา และสถานะ pending/active/disputed/rejected. รายการใหม่ไม่เข้าสู่บริบท Agent จนได้รับการ Review แบบ active. การคัดลอกจาก Group ไป Global ต้องมีการยืนยัน Global Sharing พร้อมตรวจ Revision ทั้งสองขอบเขต และ Global ต้อง Review รายการอีกครั้ง. รายละเอียดใน docs/MEMORY_EVIDENCE_REVIEW_TH.md. ฟีเจอร์นี้ไม่ใช่การตรวจสอบข้อเท็จจริงภายนอกหรือ automatic AI memory synthesis.
