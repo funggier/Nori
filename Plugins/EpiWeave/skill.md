@@ -28,3 +28,6 @@ Discover EpiWeave with nori_find_plugins and read this skill through nori_read_s
 - Reset all knowledge **only** through the operator-owned Plugins/EpiWeave/Reset-Data.cmd, not through an Agent tool. Requires Y/y; works while Nori or EpiWeave is running.
 - Nori's global path is Data/Global/EpiWeave/epiweave.sqlite. The standalone EpiWeave application uses its own Data directory unless explicitly pointed to the same location. Do not assume separate installations share the same database.
 - Any authorized Group can read global knowledge. Do not ingest private secrets or confidential material for wider retrieval without consent.
+
+## Nori v0.13.0 opt-in Knowledge Import
+In Nori's Plugins UI, select EpiWeave -> "วิเคราะห์ความรู้จาก OngoingUnderstanding". This reads ONLY the current Nori Group's OngoingUnderstanding (evidence, decisions and requirements), not external ChatGPT memory or the current Chat history. Model output is never trusted as verification; explicit user review and a global-sharing checkbox are mandatory before committing selected claims. It shows nearby existing claims but does not create automatic supersedes/contradicts links. Do not treat this as background auto-harvesting or scientific fact-checking. See docs/KNOWLEDGE_IMPORT_TH.md.

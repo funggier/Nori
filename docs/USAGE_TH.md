@@ -123,3 +123,6 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 
 ## EpiWeave (v0.12.0)
 เปิด Plugins → EpiWeave ใน SessionGroup เพื่อใช้คลังความรู้ส่วนกลาง (Data/Global/EpiWeave). ทุกกลุ่มที่เปิดสามารถค้น Knowledge เดียวกันได้ และการลบ Session/SessionGroup จะไม่ลบความรู้. การล้างคลังทั้งหมดต้องใช้ Plugins/EpiWeave/Reset-Data.cmd โดยยืนยัน Y/y เท่านั้น; ทำได้ขณะ Nori เปิดหรือปิด. รายละเอียดอยู่ใน docs/EPIWEAVE_TH.md
+
+## Nori v0.13.0 — Reviewed Knowledge Import
+ผู้ใช้สามารถเปิด EpiWeave ใน SessionGroup แล้วคลิก "วิเคราะห์ความรู้จาก OngoingUnderstanding" เพื่อให้โมเดลที่เลือกเสนอ Atomic Claims จาก OngoingUnderstanding ของ **Nori SessionGroup นั้นเท่านั้น** จากนั้นตรวจข้อมูลเดิม เลือกรายการและยืนยันการบันทึกเข้าคลัง Global โดยมนุษย์ก่อนเสมอ ไม่ใช่การนำเข้าอัตโนมัติ ไม่ใช่การอ่าน ChatGPT Context/OngoingUnderstanding ข้ามแอป ไม่ยืนยันว่าข้อมูลที่ AI เสนอถูกต้อง ดู docs/KNOWLEDGE_IMPORT_TH.md

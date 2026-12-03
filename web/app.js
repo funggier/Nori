@@ -587,7 +587,72 @@ $('pluginsBtn').onclick=async()=>{
                 });
               }catch(e){toast(e.message);}
             });
-            box.append(hint,modeLabel,inspect);
+            const extract=btn('วิเคราะห์ความรู้จาก OngoingUnderstanding','secondary',async()=>{
+              if(!gid)return toast('กรุณาเลือก SessionGroup');
+              if(!access.enabled?.EpiWeave)return toast('ต้อง Enable EpiWeave ก่อน');
+              const model=ui.select.value||state.models?.[0]?.id;
+              if(!model)return toast('เลือก Ollama Model ก่อน');
+              if(!window.confirm('ต้องการให้โมเดลในเครื่องวิเคราะห์ OngoingUnderstanding ของ SessionGroup นี้เพื่อสร้างรายการความรู้ให้ตรวจสอบหรือไม่? ยังไม่บันทึกอะไรลงคลังกลางในขั้นนี้'))return;
+              extract.disabled=true;
+              try{
+                const response=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-preview','POST',{model});
+                const proposal=response.preview;
+                openModal('EpiWeave · ตรวจความรู้ก่อนนำเข้า',container=>{
+                  const label=document.createElement('div');label.className='hint';
+                  label.textContent='ข้อมูลมาจาก OngoingUnderstanding revision '+proposal.sourceRevision+
+                    ' · เป็นข้อมูลที่ได้รับรายงาน ไม่ถือว่าพิสูจน์แล้ว · การเลือกบันทึกจะทำให้ทุก SessionGroup ที่เปิด EpiWeave อ่านข้อมูลนี้ได้';
+                  container.append(label);
+                  const selected=[];
+                  for(const [i,claim] of proposal.claims.entries()){
+                    const wrapper=document.createElement('label');wrapper.style.display='block';wrapper.style.margin='12px 0';
+                    const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=false;
+                    checkbox.dataset.proposalIndex=String(i);
+                    const title=document.createElement('strong');
+                    title.textContent=' '+claim.subject.name+' / '+claim.predicate+' / '+claim.object;
+                    const source=document.createElement('div');source.className='hint';
+                    source.textContent='ต้นทาง: '+(claim.evidence?.[0]?.excerpt||'ไม่ระบุ')+
+                      ' · Verification: '+claim.verification;
+                    wrapper.append(checkbox,title,source);
+                    if(claim.groundingWarnings?.length){
+                      const warning=document.createElement('div');warning.className='hint';
+                      warning.style.fontWeight='700';
+                      warning.textContent='⚠ คำสำคัญที่ไม่พบตรงในหลักฐานต้นทาง: '+
+                        claim.groundingWarnings.join(', ')+
+                        ' · อาจเป็นการถอดความหรือการตีความผิด ต้องตรวจสอบเองก่อนเลือกบันทึก';
+                      wrapper.append(warning);
+                    }
+                    if(claim.existingClaims?.length){
+                      const prior=document.createElement('pre');
+                      prior.textContent='ความรู้ที่พบอยู่แล้ว (ต้องตรวจสอบ ไม่ถือว่าเป็นความขัดแย้งโดยอัตโนมัติ):\n'+
+                        claim.existingClaims.map(v=>v.subject+' / '+v.predicate+' / '+v.object+' ['+v.verification+']').join('\n');
+                      wrapper.append(prior);
+                    }
+                    container.append(wrapper);
+                    selected.push(checkbox);
+                  }
+                  const acknowledge=document.createElement('label');
+                  const consent=document.createElement('input');consent.type='checkbox';consent.id='epiweaveReviewGlobalConsent';
+                  acknowledge.append(consent,document.createTextNode(' ฉันได้ตรวจข้อมูลที่เลือก และยืนยันให้บันทึกลงคลังความรู้กลางซึ่งทุก SessionGroup ที่เปิดใช้สามารถเข้าถึงได้'));
+                  container.append(acknowledge);
+                  container.dataset.epiweaveImportToken=proposal.token;
+                  container._epiweaveSelection=selected;
+                  container._epiweaveConsent=consent;
+                },async()=>{
+                  const container=$('dialogContent');
+                  const chosen=container._epiweaveSelection.map((checkbox,i)=>checkbox.checked?i:null).filter(v=>v!==null);
+                  if(!chosen.length)throw Error('กรุณาเลือกอย่างน้อยหนึ่ง Claim');
+                  if(!container._epiweaveConsent.checked)throw Error('ต้องยืนยันการบันทึกความรู้ร่วมกันทุก SessionGroup');
+                  const result=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-apply','POST',{
+                    token:container.dataset.epiweaveImportToken,selected:chosen,acknowledgedGlobalSharing:true
+                  });
+                  toast('EpiWeave บันทึก '+result.savedCount+' รายการ · ซ้ำ '+result.duplicateCount+' รายการ');
+                },'บันทึกความรู้ที่เลือก');
+              }catch(e){toast(e.message)}
+              finally{extract.disabled=false;}
+            });
+            const noteImport=document.createElement('div');noteImport.className='hint';
+            noteImport.textContent='Preview ด้วยโมเดลที่เลือกใน Chat (ต้องมี Ollama) → ตรวจ Claims/หลักฐานและข้อมูลเดิม → เลือกเฉพาะรายการที่ต้องการบันทึก ไม่มีการนำเข้าข้อมูลอัตโนมัติ';
+            box.append(hint,modeLabel,inspect,noteImport,extract);
           }
           if(p.id==='OngoingUnderstanding'){
             const permissionLabel=document.createElement('label');permissionLabel.textContent='AI Memory Write Permission';

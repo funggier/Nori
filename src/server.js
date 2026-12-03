@@ -10,6 +10,7 @@ import { createToolBroker } from './core/plugin-tools.js';
 import { createCreativeToolBroker } from './core/creative-tools.js';
 import { createWebToolBroker } from './core/web-tools.js';
 import { createEpiWeaveToolBroker } from './core/epiweave-tools.js';
+import { createKnowledgeIngestion } from './core/knowledge-ingestion.js';
 import { runAgentTurn } from './core/agent.js';
 import { createUnderstandingManager } from './core/understanding.js';
 import { createDurableTasks } from './core/durable-tasks.js';
@@ -62,6 +63,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const epiweaveBroker=createEpiWeaveToolBroker({pluginDir,store});
   const brokerFor=id=>id==='EpiWeave'?epiweaveBroker:id==='WebAccess'?webTools:id==='CreativeApps'?creativeTools:tools;
   const memory=createUnderstandingManager({store,pluginDir});
+  const knowledgeIngestion=createKnowledgeIngestion({store,memory,broker:epiweaveBroker,ollama});
   const durable=createDurableTasks({store});
   const active = new Map();
   const pendingApprovals = new Map();
@@ -106,7 +108,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (origin && new URL(origin).host !== host) throw requestError('Cross-origin API mutations are not allowed',403);
           if (req.headers['sec-fetch-site']==='cross-site') throw requestError('Cross-site requests are not allowed',403);
         }
-        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.12.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
+        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.13.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
         if (req.method === 'GET' && route === '/api/models') {
           try { return json(res, 200, { provider: 'ollama', online: true, models: await ollama.models() }); }
           catch (e) { return json(res, 200, { provider: 'ollama', online: false, models: [], error: e.message }); }
@@ -173,18 +175,29 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const body=await payload(req);
           return json(res,200,{execution:await brokerFor(match[2]).execute(match[1],body.ticketId,body.confirmed)});
         }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/EpiWeave\/import-preview$/i);
+        if(match&&req.method==='POST'){
+          const preview=await knowledgeIngestion.preview(match[1],await payload(req));
+          return json(res,200,{preview});
+        }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/EpiWeave\/import-apply$/i);
+        if(match&&req.method==='POST'){
+          const result=await knowledgeIngestion.apply(match[1],await payload(req));
+          return json(res,200,{...result});
+        }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)$/i);
         if(match && req.method==='DELETE'){
           const gid=match[1],group=store.getGroup(gid);
           const body=await payload(req);
           if(body.permanent!==true||body.confirmName!==group.name)
             throw requestError('Confirm the exact SessionGroup name and permanent deletion',400);
-          if([...active.keys()].some(k=>k.startsWith(gid+':'))||summaryBusy.has(gid)||[...planningBusy].some(k=>k.startsWith(gid+':')))
+          if([...active.keys()].some(k=>k.startsWith(gid+':'))||summaryBusy.has(gid)||knowledgeIngestion.isBusy(gid)||[...planningBusy].some(k=>k.startsWith(gid+':')))
             throw requestError('SessionGroup has an active Chat or Understanding refresh; stop or finish it before deleting',409);
           deletingGroups.add(gid);
           try {
             await webTools.closeGroup(gid);
             await memory.closeGroup(gid);
+            knowledgeIngestion.clearGroup(gid);
             for(const key of planPreviews.keys())if(key.startsWith(gid+':'))planPreviews.delete(key);
             const deleted=store.deleteGroup(gid);
             return json(res,200,deleted);
@@ -550,7 +563,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     } catch (e) { if (!res.headersSent) json(res, e.status || 500, { error: e.message }); else { evt(res, 'error', { error: e.message }); res.end(); } }
   });
   server.on('close',()=>{tools.close().catch(()=>{});creativeTools.close().catch(()=>{});webTools.close().catch(()=>{});epiweaveBroker.close().catch(()=>{});memory.close().catch(()=>{});});
-  return { server, store, ollama, tools, creativeTools, webTools, epiweaveBroker, memory, durable };
+  return { server, store, ollama, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, memory, durable };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';

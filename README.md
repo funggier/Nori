@@ -8,9 +8,12 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.12.0 (Windows MVP)
+## Status — 0.13.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
+
+- **Reviewed Knowledge Import (v0.13.0)**: opt-in AI proposal from Nori's per-Group OngoingUnderstanding, source-linked previews with related existing claims, manual selection and global-sharing confirmation before atomic EpiWeave write. No automatic ingestion of ChatGPT memory or raw context. See [Knowledge Import Thai Guide](docs/KNOWLEDGE_IMPORT_TH.md).
+
 
 - **EpiWeave Global Knowledge (v0.12.0)**: a shared temporal/evidence-linked Knowledge Graph across all SessionGroups, independent of Session/Group deletion, with MCP Tool Broker, Ask/Allow permissions, and operator-only Reset-Data.cmd (see [EpiWeave Thai Guide](docs/EPIWEAVE_TH.md)).
 

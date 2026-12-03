@@ -79,3 +79,6 @@
 - [x] No EpiWeave start on ordinary chat fast path.
 - [ ] Production UI/Ollama manual acceptance after installing v0.12.0 on the user instance.
 - [ ] Automatic extraction from user-authorized Context/OngoingUnderstanding, evidence reliability evaluation, semantic graph embeddings and scoped knowledge privacy policies beyond this trusted local global store.
+
+## Nori v0.13.0 — Reviewed Knowledge Import
+ผู้ใช้สามารถเปิด EpiWeave ใน SessionGroup แล้วคลิก "วิเคราะห์ความรู้จาก OngoingUnderstanding" เพื่อให้โมเดลที่เลือกเสนอ Atomic Claims จาก OngoingUnderstanding ของ **Nori SessionGroup นั้นเท่านั้น** จากนั้นตรวจข้อมูลเดิม เลือกรายการและยืนยันการบันทึกเข้าคลัง Global โดยมนุษย์ก่อนเสมอ ไม่ใช่การนำเข้าอัตโนมัติ ไม่ใช่การอ่าน ChatGPT Context/OngoingUnderstanding ข้ามแอป ไม่ยืนยันว่าข้อมูลที่ AI เสนอถูกต้อง ดู docs/KNOWLEDGE_IMPORT_TH.md

@@ -46,3 +46,6 @@ MCP Tools ที่มีจริง: epiweave_record, epiweave_ingest, epiweav
 - Automated Nori 58/58 ผ่านหลังตั้ง dependency WebAccess ใน Git Worktree; EpiWeave tests เพิ่ม 5 cases
 - Real MCP STDIO tool discovery/calls, cross-Group retrieval, Group/Session deletion survival, permission Ask/Allow, stale approval, operator Reset ขณะ Nori Mock App ทำงาน และ offline reset ผ่าน CMD
 - ยังต้องทดสอบ Real Ollama UI หลังติดตั้ง build ใหม่บน Nori ที่ใช้งานจริง; ชุดทดสอบใช้ isolated temporary Data folder เพื่อไม่แก้ User Data
+
+## Nori v0.13.0 — Reviewed Knowledge Import
+ผู้ใช้สามารถเปิด EpiWeave ใน SessionGroup แล้วคลิก "วิเคราะห์ความรู้จาก OngoingUnderstanding" เพื่อให้โมเดลที่เลือกเสนอ Atomic Claims จาก OngoingUnderstanding ของ **Nori SessionGroup นั้นเท่านั้น** จากนั้นตรวจข้อมูลเดิม เลือกรายการและยืนยันการบันทึกเข้าคลัง Global โดยมนุษย์ก่อนเสมอ ไม่ใช่การนำเข้าอัตโนมัติ ไม่ใช่การอ่าน ChatGPT Context/OngoingUnderstanding ข้ามแอป ไม่ยืนยันว่าข้อมูลที่ AI เสนอถูกต้อง ดู docs/KNOWLEDGE_IMPORT_TH.md
