@@ -116,7 +116,8 @@ Nori สามารถอ่านข้อมูล Group เก่าที�
 - การเปลี่ยน Group Policy ใช้ Revision กันการบันทึกจากหน้าเว็บที่ข้อมูลเก่า และปฏิเสธการเปลี่ยนระหว่าง Group มี Chat/Rollover ทำงานอยู่
 
 ## การทดสอบ
-- `node --test tests/group-workspace.test.js tests/group-permissions.test.js`
+- `node --test tests/group-workspace.test.js tests/group-permissions.test.js tests/workspace-knowledge-query.test.js tests/process-knowledge-observer.test.js`
+- `node tests/live-managed-process-evidence-smoke.js` — ทดสอบกับ **LocalComputer MCP จริง** ในโฟลเดอร์จำลองใต้ `dist/` โดยรัน Test จริง 1 ครั้งแล้วตรวจว่าการติดตามใช้ read-only Tool Receipt และไม่รันซ้ำ (ต้องมี dependency ของ Plugin)
 - `node tests/live-chat-first-ui-smoke.js`
 - `node tests/live-group-workspace-ui-smoke.js`
 - `node tests/live-group-plugin-permissions-ui-smoke.js`
