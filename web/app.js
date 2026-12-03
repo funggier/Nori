@@ -624,8 +624,14 @@ $('pluginsBtn').onclick=async()=>{
                     const title=document.createElement('strong');
                     title.textContent=' '+claim.subject.name+' / '+claim.predicate+' / '+claim.object;
                     const source=document.createElement('div');source.className='hint';
+                    const observedAt=claim.evidence?.[0]?.observedAt;
+                    const messageId=claim.source?.kind==='context'?
+                      (claim.source.ref.match(/message:([0-9a-f-]{36})/)?.[1]||''):'';
                     source.textContent='ต้นทาง: '+(claim.evidence?.[0]?.excerpt||'ไม่ระบุ')+
+                      (observedAt?' · เวลาส่งข้อความ: '+escapeTime(observedAt):'')+
+                      (messageId?' · Message ID: '+messageId.slice(0,8)+'…':'')+
                       ' · Verification: '+claim.verification;
+                    if(messageId)source.title=claim.source.ref;
                     wrapper.append(checkbox,title,source);
                     if(claim.groundingWarnings?.length){
                       const warning=document.createElement('div');warning.className='hint';

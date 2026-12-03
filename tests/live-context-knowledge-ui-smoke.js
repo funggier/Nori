@@ -49,6 +49,7 @@ try{
  const content=await page.locator('#dialogContent').innerText();
  if(!content.includes('ข้อมูลจากข้อความผู้ใช้ใน Session ที่เลือก'))throw Error('Context source not displayed');
  if(!content.includes(message.content))throw Error('Cited message not shown for operator review');
+ if(!content.includes('เวลาส่งข้อความ:')||!content.includes(message.id.slice(0,8)))throw Error('Message timestamp/ID missing from reviewed preview');
  if(!content.includes('Verification: reported'))throw Error('Model-supplied verified incorrectly trusted');
  const stats=await app.epiweaveBroker.execute(group.id,(await app.epiweaveBroker.prepare(group.id,'epiweave_stats',{})).ticketId,true);
  if(stats.result.structuredContent.result.counts.claims!==0)throw Error('Preview must not write knowledge');
