@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {createApp} from '../src/server.js';
+import {taskOriginalRequest} from '../src/core/automatic-chat-task.js';
 
 const oldHead='a'.repeat(40),newHead='b'.repeat(40);
 const sampleRoot=path.resolve(os.tmpdir(),'private-repo-fixture');
@@ -213,6 +214,45 @@ test('Context can route the same reply to different outcomes, and unknown model 
  assert.equal(app.durable.list(group.id).length,1);
 });
 
+test('Resuming an older Chat Task in a fresh Session reloads its original requirement by source ID',async t=>{
+ const {app,group,base,session,sessionUrl,prompts}=await fixture(t,{forcePermission:'allow',
+  route:({newestMessage})=>({intent:newestMessage==='ช่วยเก็บงานเดิมต่อให้ครบครับ'?'resume':'reply',taskLabel:'unspecified'})});
+ const requirement='เงื่อนไขหลังตรวจ Git ให้สรุปเฉพาะรายการสีครามรหัส P2-INDIGO-341';
+ let taskId;
+ for await(const [event,data] of events(await post(sessionUrl+'/chat',{model:modelName,content:'จัดการตัวอย่าง Git\n'+requirement}))){
+  if(event==='done')taskId=data.taskId;
+ }
+ assert.ok(taskId);
+ const origin=app.store.messages(group.id,session.id).find(message=>message.role==='user');
+ const otherThread=app.store.createSession(group.id,'Other conversation',modelName);
+ for(let i=0;i<4;i++){
+  const unrelated=app.store.addMessage(group.id,otherThread.id,'user','ขอคุยเรื่องอื่น '+i);
+  const answer=app.store.addMessage(group.id,otherThread.id,'assistant','ตอบเรื่องอื่น '+i,{status:'complete'});
+  app.store.recordGroupTurn(group.id,{sessionId:otherThread.id,userMessage:unrelated,assistantMessage:answer});
+ }
+ const fresh=app.store.createSession(group.id,'Fresh Session',modelName);
+ const url=base+'/sessions/'+fresh.id+'/chat';
+ for await(const [event,data] of events(await post(url,{model:modelName,content:'ขอทราบเรื่องใหม่ครับ'}))){
+  if(event==='done')assert.equal(data.taskId,null);
+ }
+ assert.ok(!prompts.at(-1).includes(requirement),'Ordinary Chat should not receive the older Task request');
+
+ for(const retained of [true,false]){
+  if(!retained)app.store.deleteSession(group.id,session.id);
+  let resumed;
+  for await(const [event,data] of events(await post(url,{model:modelName,content:'ช่วยเก็บงานเดิมต่อให้ครบครับ'}))){
+   if(event==='done')resumed=data.taskId;
+  }
+  assert.equal(resumed,taskId);
+  const taskContext=JSON.parse(prompts.at(-1).split('Durable Task context for this Chat turn (Group-scoped): ')[1].split('\n\n')[0]);
+  assert.equal(taskContext.originalRequest?.messageId,origin.id);
+  assert.equal(taskContext.originalRequest?.sessionId,session.id);
+  assert.equal(taskContext.originalRequest?.excerpt,origin.content);
+  assert.equal(taskContext.originalRequest?.via,retained?'session-message':'workspace-checkpoint');
+ }
+ assert.equal(app.durable.list(group.id).length,1);
+});
+
 test('A declined mutation leaves no automatic Task or Knowledge',async t=>{
  const {app,group,sessionUrl,calls}=await fixture(t);
  let asked=false;
@@ -301,4 +341,7 @@ test('An approved Ask creates one Task and avoids copying a credential-shaped Ch
  assert.equal(task.goal,'Work requested in Chat');
  assert.equal(task.actions[0].status,'succeeded');
  assert.ok(!JSON.stringify(task).includes(credential));
+ assert.equal(taskOriginalRequest(app.store,group.id,task),undefined);
+ app.store.deleteSession(group.id,task.originSessionId);
+ assert.equal(taskOriginalRequest(app.store,group.id,task),undefined);
 });

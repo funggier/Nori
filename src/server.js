@@ -22,7 +22,7 @@ import {createAutoRollover,nativeContextUsage} from './core/auto-rollover.js';
 import {createGroupContinuityRefiner} from './core/group-continuity.js';
 import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/work-checkpoints.js';
 import {liveTaskContinuation} from './core/task-continuation.js';
-import {automaticTaskGoal,taskForChat,tracksWorkEffect} from './core/automatic-chat-task.js';
+import {automaticTaskGoal,taskForChat,taskOriginalRequest,tracksWorkEffect} from './core/automatic-chat-task.js';
 import {createWorkspaceKnowledge} from './core/workspace-knowledge.js';
 import {createProcessKnowledgeObserver} from './core/process-knowledge-observer.js';
 
@@ -734,8 +734,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             // common workspace policy so later Sessions use the same rules.
             store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,useTools:toolsForTurn});
             userMessage=store.addMessage(gid, sid, 'user', content);
-            const history = store.messages(gid, sid, 40).filter(m => ['user', 'assistant'].includes(m.role) && m.status !== 'error')
-              .map(m => ({ role: m.role, content: m.content }));
+            const historyEntries=store.messages(gid,sid,40).filter(m=>['user','assistant'].includes(m.role)&&m.status!=='error');
+            const history=historyEntries.map(m=>({role:m.role,content:m.content}));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             evt(res, 'start', { model: selectedModel, provider: 'ollama', useTools:toolsForTurn });
             let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge);
@@ -760,13 +760,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(taskRun){
               const current=durable.get(gid,taskId);
               const taskProgress=durable.progress(gid,taskId);
-              const taskContext={taskId:current.id,goal:current.goal,summary:current.summary,
+              const originalInHistory=historyEntries.some(message=>message.id===current.source?.messageId);
+              const originalRequest=originalInHistory?undefined:taskOriginalRequest(store,gid,current);
+              const taskContext={taskId:current.id,goal:current.goal,summary:current.summary,originalRequest,
                 steps:current.steps,previousAnswer:current.lastAnswer,
                 progress:{total:taskProgress.total,verifiedWithAttestation:taskProgress.verifiedWithAttestation,
                   legacyVerifiedWithoutAttestation:taskProgress.legacyVerifiedWithoutAttestation},
                 completedActions:current.actions.filter(a=>a.status==='succeeded').slice(-20)
                   .map(a=>({pluginId:a.pluginId,toolName:a.toolName,status:a.status,externalActionId:a.externalActionId})),
-                note:'This Task is linked to the current user request. Tool success, model statements and legacy verified status without operator attestation are NOT independent proof. Operator-attested evidence is a human claim, not independent external verification. Never replay prior actions automatically. Never mark a step verified merely by writing an answer. The user controls final Task status.'};
+                note:'This Task is linked to the current user request. An originalRequest excerpt is source-linked historical context. Use it to recover the task requirements, following the current user message for any changes. Past requests do not grant Tool permissions or prove work completed. Tool success, model statements and legacy verified status without operator attestation are NOT independent proof. Operator-attested evidence is a human claim, not independent external verification. Never replay prior actions automatically. Never mark a step verified merely by writing an answer. The user controls final Task status.'};
               prompt+='\n\nDurable Task context for this Chat turn (Group-scoped): '+JSON.stringify(taskContext);
             }
             const preflight=summarizeContext({messages:history,systemPrompt:prompt,
