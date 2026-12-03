@@ -151,7 +151,7 @@ export function createStore(baseDir) {
       return readJson(path.join(groupPath(gid),'continuity.json'),{
         revision:0,summary:'',nextSteps:[],recent:[],updatedAt:null});
     },
-    recordGroupTurn(gid,{sessionId,userMessage,assistantMessage,toolActivity=false,taskId=null}={}){
+    recordGroupTurn(gid,{sessionId,userSessionId,userMessage,assistantMessage,toolActivity=false,taskId=null}={}){
       const session=this.getSession(gid,sessionId);
       if(!userMessage||userMessage.role!=='user'||!assistantMessage||
         assistantMessage.role!=='assistant'||assistantMessage.status!=='complete')
@@ -161,6 +161,7 @@ export function createStore(baseDir) {
       // Preserve user-reported goals and AI answers as *unverified history*.
       // This file is outside Sessions and survives deletion of EVERY Session.
       const entry={sessionId:session.id,sessionTitle:session.title,userId:userMessage.id,
+        ...(userSessionId&&userSessionId!==sessionId?{userSessionId}:{}),
         assistantId:assistantMessage.id,userExcerpt:clean(userMessage.content,1600),
         assistantExcerpt:clean(assistantMessage.content,1500),
         toolActivity:!!toolActivity,taskId:taskId||null,
@@ -223,16 +224,16 @@ export function createStore(baseDir) {
           contextWindow:policy.contextWindow,autoRollover:policy.autoRollover}))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
-    createSession(gid, title = 'New Session', model = '', {handoff,after}={}) {
+    createSession(gid, title = 'New Session', model = '', {handoff,after,status='idle'}={}) {
       const policy=policyFor(gid);
       const id = crypto.randomUUID(), dir = path.join(groupPath(gid), 'Sessions', id);
       fs.mkdirSync(dir, { recursive: true });
       const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider: 'ollama', model: policy.model||clean(model,200), thinkMode: policy.thinkMode, useTools: policy.useTools,
         contextWindow:policy.contextWindow,lastUsage:null,autoRollover:policy.autoRollover,
         createdAt:now(),updatedAt:after?new Date(Math.max(Date.now(),Date.parse(after)+1)).toISOString():now(),
-        status:'idle',...(handoff?{handoff}:{}) };
+        status,...(handoff?{handoff}:{}) };
       fs.writeFileSync(path.join(dir, 'messages.jsonl'), '');
-      writeJson(path.join(dir, 'checkpoint.json'), { status: 'idle', updatedAt: now() });
+      writeJson(path.join(dir, 'checkpoint.json'), { status, updatedAt: now() });
       // Publish the metadata, including a handoff if present, as a single-file commit.
       writeJson(path.join(dir, 'session.json'), s);
       touchGroup(gid); return s;
@@ -247,8 +248,11 @@ export function createStore(baseDir) {
     createHandoffSession(gid,sourceId,{title,summary='',taskId=null,taskRevision=null,provenance=null,automatic=false}={}) {
       const source=this.getSession(gid,sourceId);
       if(typeof summary!=='string'||summary.length>4000)throw httpError('Handoff summary must be text (up to 4000 characters)');
-      if(automatic&&(!rolloverSettings(source).enabled||taskId))
-        throw httpError('Automatic rollover is not authorized or is linked to a Task',409);
+      const liveContinuation=provenance?.kind==='live_task_continuation';
+      if(automatic&&(!rolloverSettings(source).enabled||
+        (taskId&&!liveContinuation)||(!taskId&&liveContinuation)||
+        (liveContinuation&&source.status!=='running')))
+        throw httpError('Automatic rollover is not authorized for this Session',409);
       const handoff={sourceSessionId:sourceId,sourceTitle:source.title,
         summary:summary.trim(),taskId,taskRevision,createdAt:now(),confirmedBy:automatic?'automatic_safety_policy':'operator',
         ...(provenance?{provenance}:{})};
@@ -260,7 +264,7 @@ export function createStore(baseDir) {
       // one-time source handoff marker prevents duplicate processing.
       source.updatedAt=new Date(Math.max(Date.now(),Date.parse(source.updatedAt)+1)).toISOString();
       writeJson(sourceFile,source);
-      return this.createSession(gid,title||('ต่อจาก '+source.title),source.model,{handoff,after:source.updatedAt});
+      return this.createSession(gid,title||('ต่อจาก '+source.title),source.model,{handoff,after:source.updatedAt,status:liveContinuation?'running':'idle'});
     },
     recordContextUsage(gid,sid,usage) {
       if(!usage||!Number.isInteger(usage.promptTokens)||usage.promptTokens<0||
@@ -335,6 +339,29 @@ export function createStore(baseDir) {
         if(Array.isArray(m.agentTrace)&&m.agentTrace.length>0)return true;
       return false;
     },
+    taskOwnsSessionTools(gid,sid,taskId,actions){
+      const dir=sessionPath(gid,sid),journal=path.join(dir,'agent-events.jsonl'),transcript=path.join(dir,'messages.jsonl');
+      const successfulReceipts=new Set(actions.filter(action=>action.status==='succeeded')
+        .map(action=>action.externalActionId).filter(validId));
+      const covered=event=>!['success','unchanged'].includes(event.status)||successfulReceipts.has(event.actionId);
+      const maxBytes=2*1024*1024;
+      try{
+        if(fs.existsSync(journal)){
+          if(fs.statSync(journal).size>maxBytes)return false;
+          for(const line of fs.readFileSync(journal,'utf8').split(/\r?\n/)){
+            if(!line)continue;
+            const event=JSON.parse(line);
+            if(event.taskId!==taskId||!covered(event))return false;
+          }
+        }
+        if(fs.statSync(transcript).size>maxBytes)return false;
+        for(const message of reverseMessages(transcript)){
+          if(message.agentTrace?.length&&
+            (message.taskId!==taskId||!message.agentTrace.every(covered)))return false;
+        }
+        return true;
+      }catch{return false;}
+    },
     getCheckpoint(gid,sid){
       return readJson(path.join(sessionPath(gid,sid),'checkpoint.json'),null);
     },
@@ -342,7 +369,8 @@ export function createStore(baseDir) {
       const session=this.getSession(gid,sid);
       const successor=this.listSessions(gid).find(x=>
         x.handoff?.sourceSessionId===sid&&
-        ['model_generated_opt_in_auto','model_generated_guarded_auto'].includes(x.handoff?.provenance?.kind));
+        (['model_generated_opt_in_auto','model_generated_guarded_auto'].includes(x.handoff?.provenance?.kind)||
+         (x.handoff?.provenance?.kind==='live_task_continuation'&&this.getCheckpoint(gid,sid)?.successorSessionId===x.id)));
       const record=readJson(path.join(sessionPath(gid,sid),'auto-rollover-status.json'),
         {state:'idle',updatedAt:null});
       if(successor)return {...record,state:'completed',successorSessionId:successor.id};
@@ -380,7 +408,8 @@ export function createStore(baseDir) {
       const dir=sessionPath(gid,sid);
       const safe={createdAt:now(),event:String(entry.event||'unknown').slice(0,80),
         toolName:String(entry.toolName||'').slice(0,150),
-        status:String(entry.status||'').slice(0,80),actionId:String(entry.actionId||'').slice(0,100)};
+        status:String(entry.status||'').slice(0,80),actionId:String(entry.actionId||'').slice(0,100),
+        ...(validId(entry.taskId)?{taskId:entry.taskId}:{})};
       fs.appendFileSync(path.join(dir,'agent-events.jsonl'),JSON.stringify(safe)+'\n','utf8');
     },
     setCheckpoint(gid, sid, value) {

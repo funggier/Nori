@@ -7,8 +7,15 @@ const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const uuid=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i.test(id);
 const text=(s,max=4000)=>String(s??'').trim().slice(0,max);
 const STATUSES=new Set(['planned','running','paused','needs_review','completed','cancelled']);
+export const isReadOnlyAction=risk=>['read-only','read','read_only','knowledge-read'].includes(risk);
 const ACTIONS=new Set(['awaiting_approval','dispatching','succeeded','denied','blocked','uncertain']);
 const shallow=x=>JSON.parse(JSON.stringify(x));
+const hashArgs=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function canonicalArgs(value){
+ if(Array.isArray(value))return value.map(canonicalArgs);
+ if(value===null||typeof value!=='object')return value;
+ return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalArgs(value[key])]));
+}
 function atomicWrite(target,obj){
  fs.mkdirSync(path.dirname(target),{recursive:true});
  const temp=target+'.'+crypto.randomUUID()+'.tmp';
@@ -80,6 +87,7 @@ export function createDurableTasks({store}){
      task.pauseReason=task.status==='needs_review'
        ?'One or more external Tool outcomes require review; no action was automatically replayed.'
        :'Nori Core restarted; resume must be explicitly requested.';
+     task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:iso()};
      dirty=true;
    }
    return dirty;
@@ -233,18 +241,33 @@ export function createDurableTasks({store}){
      task.pauseReason=null;task.checkpoint={status:'running',reason:'Chat turn started',updatedAt:iso(),runId};
      return{task:save(gid,task),runId};
    },
+   transferTurn(gid,tid,{runId,sourceSessionId,successorSessionId,expectedRevision,understandingCheckpoint}){
+     const task=load(gid,tid);expect(task,expectedRevision);
+     if(task.status!=='running'||task.runId!==runId||task.runningSessionId!==sourceSessionId||unsettled(task))
+       throw fail('Task is no longer safe to transfer',409);
+     const successor=store.getSession(gid,successorSessionId);
+     if(successor.status!=='running'||successor.handoff?.taskId!==tid||
+       successor.handoff.sourceSessionId!==sourceSessionId||
+       successor.handoff.provenance?.runId!==runId)
+       throw fail('Successor Session does not own this Task continuation',409);
+     task.runningSessionId=successorSessionId;
+     const continuation={sourceSessionId,successorSessionId,understandingCheckpoint,at:iso()};
+     task.checkpoint={...task.checkpoint,updatedAt:iso(),continuation};
+     return save(gid,task);
+   },
    beforeAction(gid,tid,runId,{pluginId,toolName,args,risk='unknown'}={}){
      const task=load(gid,tid);
      if(task.status!=='running'||task.runId!==runId)throw fail('Task run no longer owns this Tool call',409);
      if(task.actions.length>=500)throw fail('Task Tool Action limit (500) reached',429);
-     const digest=crypto.createHash('sha256').update(JSON.stringify(args??{})).digest('hex');
+     const digest=hashArgs(args??{}),canonicalDigest=hashArgs(canonicalArgs(args??{}));
      const safeRisk=truncate(risk,60);
-     const readOnly=['read-only','read','read_only'].includes(safeRisk);
+     const readOnly=isReadOnlyAction(safeRisk);
      if(!readOnly&&task.actions.some(a=>a.pluginId===pluginId&&a.toolName===toolName&&
-       a.argsSha256===digest&&a.status==='succeeded'))
+       a.status==='succeeded'&&
+       (a.canonicalArgsSha256===canonicalDigest||a.argsSha256===digest||a.argsSha256===canonicalDigest)))
        throw fail('This side-effect Tool call already succeeded in this Task. Automatic duplicate execution is blocked. Verify the prior action before making a new deliberate request.',409);
      const action={id:crypto.randomUUID(),runId,pluginId:truncate(pluginId,96),toolName:truncate(toolName,160),
-       risk:safeRisk,argsSha256:digest,status:'awaiting_approval',createdAt:iso(),updatedAt:iso(),note:null,externalActionId:null};
+       risk:safeRisk,argsSha256:digest,canonicalArgsSha256:canonicalDigest,status:'awaiting_approval',createdAt:iso(),updatedAt:iso(),note:null,externalActionId:null};
      task.actions.push(action);save(gid,task);
      return shallow(action);
    },
@@ -283,7 +306,7 @@ export function createDurableTasks({store}){
        :result==='interrupted'?'Chat stopped/interrupted; explicit resume required'
        :result==='error'?'Chat failed; review before another turn'
        :'Chat turn complete; Task remains open until explicitly marked complete';
-     task.checkpoint={status:task.status,reason:task.pauseReason,updatedAt:iso(),runId};
+     task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:iso(),runId};
      task.lastAnswer=answer?truncate(answer,6000):null;
      if(summary!==undefined&&typeof summary==='string'&&summary.length<=12000)task.summary=summary;
      return save(gid,task);

@@ -30,7 +30,7 @@ export function toolCheckpointResult(event){
  return {toolName:name(event.toolName),status:toolStates[event.status],
   externalActionId:validId(event.actionId)?event.actionId:null};
 }
-export function workCheckpoint({task,sid,turnId,assistantId,outcome,tools=[]}){
+export function workCheckpoint({task,sid,sourceSid,turnId,assistantId,outcome,tools=[]}){
  if(task){
   const status=taskStates.has(task.status)?task.status:'unknown';
   const pending=task.steps.filter(step=>stepStates.includes(step.status)).length;
@@ -42,6 +42,7 @@ export function workCheckpoint({task,sid,turnId,assistantId,outcome,tools=[]}){
   for(const action of task.actions.slice(-4))if(validId(action.id))refs.push('task-action:'+action.id);
   for(const event of (task.progressEvents||[]).slice(-3))if(validId(event.id))refs.push('task-progress:'+event.id);
   if(validId(sid))refs.push('session:'+sid);
+  if(validId(sourceSid)&&sourceSid!==sid)refs.push('user-session:'+sourceSid);
   if(validId(turnId))refs.push('user-message:'+turnId);
   if(validId(assistantId))refs.push('assistant-message:'+assistantId);
   return {key:'task:'+task.id,sequence:task.revision,refs,

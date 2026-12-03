@@ -202,15 +202,18 @@ async function showSession() {
       const [details,history,waiting]=await Promise.all([
         api(base),api(base+'/messages?limit=80'),api(base+'/chat/pending')
       ]);
+      const continuation=details.session.handoff?.provenance?.kind==='live_task_continuation'&&!history.paging?.hasMore?
+        await api(base+'/continuation-source').catch(()=>null):null;
       if(!current())return;
       if(!state.taskId&&details.session.handoff?.taskId){
         state.taskId=details.session.handoff.taskId;state.taskGroupId=g;updateTaskButton();
       }
       applyComposerPolicy(details.session);
+      if(continuation?.message)createMessage('user',continuation.message.content);
       for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace);
       state.messagePage={cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore,loading:false};
       showOlderButton();
-      if(history.messages.length||waiting.pending){ui.empty.style.display='none';scrollBottom();}
+      if(history.messages.length||waiting.pending||continuation?.message){ui.empty.style.display='none';scrollBottom();}
       if(details.session.status==='running')toast('Session กำลังประมวลผลที่ Core');
       if(waiting.pending)showApproval(g,s,waiting.pending);
     }
@@ -302,7 +305,7 @@ async function openContextBudget(){
         ' / output '+ctx.lastOllamaUsage.completionTokens.toLocaleString()+' tokens · '+escapeTime(ctx.lastOllamaUsage.at):
         'ยังไม่มีข้อมูล Prompt Tokens จริงจาก Ollama สำหรับ Session นี้';
       const note=document.createElement('p');note.className='hint';
-      note.textContent='Nori ใช้ Context Window ที่ Ollama โหลดจริงเมื่อเรียกดูได้ (หากกำหนดค่าจะส่งเป็น num_ctx); จำนวน Tokens ประมาณจาก bytes ไม่ใช้สั่งย้ายอัตโนมัติ ระบบส่งต่อได้เองหลัง Chat สำเร็จเฉพาะเมื่อไม่มี Task/ผล Tool ที่เสี่ยง หากข้อมูลไม่พอจะไม่ย้าย';
+      note.textContent='Nori ใช้จำนวน Tokens ที่ Ollama รายงานจริง การส่งต่อระหว่างรอบงานต้องผูก Task และมีหลักฐานเรียก Tool ครบ การส่งต่อหลังจบแชทใช้เงื่อนไขปลอดภัยเดิม';
       const limit=input('เป้าหมาย Context (tokens; เว้นว่าง = ใช้ค่า Ollama เดิม)',ctx.configuredWindowTokens??'');
       limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';limit.el.step='1024';
       const row=document.createElement('p');row.className='hint';
@@ -321,7 +324,7 @@ async function openContextBudget(){
       const labelAuto=()=>{
         autoLabel.textContent='Automatic Safe Rollover: '+(auto.settings.enabled?'ON (default)':'OFF · คุณปิดไว้')+
           ' · เมื่อ Ollama รายงาน Prompt Tokens ≥ 85% ของ Context จริงที่โหลดอยู่' +
-          ' · ไม่มี Durable Task หรือประวัติการใช้ Tool และไม่มีงานค้าง' +
+          ' · ส่งต่อในรอบงานเดิมเมื่อ Task มีหลักฐานเรียก Tool ครบ หรือส่งต่อหลังจบแชทที่ไม่มี Task และประวัติ Tools' +
           (auto.settings.enabled?' · ส่งต่อเองเมื่อปลอดภัย':'');
       };
       labelAuto();
@@ -1749,6 +1752,13 @@ async function sendMessage(){
       }
       if(!type)return;
       let item={};try{item=JSON.parse(data);}catch{return;}
+      if(type==='session_continued'){
+        sid=state.sessionId=item.sessionId;
+        const sessions=state.sessionLists.get(gid)||[];
+        if(!sessions.some(session=>session.id===sid))
+          state.sessionLists.set(gid,[{id:sid,title:item.title},...sessions]);
+        renderSidebar();updateHeader();
+      }
       if(type==='token'){bubble.textContent+=item.text||'';scrollBottom();}
       if(type==='agent_step'){showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
       if(type==='tool_proposed'){showAgentEvent('Nori เตรียมใช้: '+item.toolName+' · '+item.permission);}

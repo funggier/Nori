@@ -39,16 +39,19 @@ export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, groupId, sessionId=null, memory,
   isPluginEnabled=()=>true,
   think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
-  maxRounds=12, maxActions=5
+  beforeToolRound=null, maxRounds=12, maxActions=5
 }){
   const discovered=new Set(), inspected=new Set(), visibleTools=new Map();
   const transcript=[...messages];
   let actionCount=0, memoryWrites=0, tooling=false;
+  const recentResults=[];
   const trace=[];
   for(let round=0;round<maxRounds;round++){
     raiseIfAborted(signal);
+    let usage=null;
     const response=await modelBackend.chat({
-      model,messages:transcript,stream:false,think,numPredict,numCtx,onUsage,
+      model,messages:transcript,stream:false,think,numPredict,numCtx,
+      onUsage:reported=>{usage=reported;onUsage(reported);},
       tools:DISCOVERY_TOOLS,returnMessage:true,signal
     });
     // The provider adapter must return a structured message so tool calls
@@ -68,6 +71,16 @@ export async function runAgentTurn({
     }
     tooling=true;
     if(response.tool_calls.length>4)throw new Error('Model requested too many tools in one round');
+    if(beforeToolRound&&usage&&trace.length&&round+1<maxRounds&&actionCount<maxActions){
+      const continuation=await beforeToolRound({usage,trace,recentResults});
+      raiseIfAborted(signal);
+      if(continuation){
+        sessionId=continuation.sessionId;
+        transcript.splice(0,transcript.length,...continuation.messages);
+        // Start from fresh instructions. The old, unexecuted model draft is discarded.
+        continue;
+      }
+    }
     for(const call of response.tool_calls){
       raiseIfAborted(signal);
       const fn=call?.function||{};
@@ -247,6 +260,11 @@ export async function runAgentTurn({
           }
         }
       }else result={error:'Unknown Nori tool; use available discovery tools only'};
+      if(beforeToolRound&&result?.status==='success'&&result.actionId){
+        recentResults.push({actionId:result.actionId,toolName:result.toolName,
+          excerpt:limited(result.output,1100)});
+        if(recentResults.length>2)recentResults.shift();
+      }
       const toolName=typeof name==='string'?name:'invalid';
       transcript.push({role:'tool',tool_name:toolName,content:limited(reply(result),15000)});
     }

@@ -12,7 +12,7 @@ Nori ต้องลดขั้นตอนที่ผู้ใช้ต้อ
 
 ผู้ใช้ไม่ต้องกำหนด Context Window เองล่วงหน้า หาก Ollama รายงานขนาด Context จริงได้. ถ้า Ollama ไม่รายงานและผู้ใช้กำหนด Context Window เอง Nori ใช้ค่าที่ร้องขอเป็นตัวเทียบพร้อมระบุว่าไม่ใช่ค่าที่วัดจาก Runtime; แต่จะไม่เดาขนาด Context จาก Model Card / UTF-8 / ค่าเริ่มต้นสมมุติ
 
-## ตรวจสอบความปลอดภัยก่อนย้ายอัตโนมัติ
+## ตรวจสอบความปลอดภัยก่อนย้ายหลังคำตอบเสร็จ
 - Session/Group ต้อง idle, Chat Turn ล่าสุดสำเร็จและมี Checkpoint+Assistant Message ID ตรงกัน
 - **ไม่มี Durable Task ใน SessionGroup** และไม่มี Task ที่แนบกับ Session (รวม Task ที่จบแล้วเพื่อความระมัดระวัง)
 - **ไม่มีประวัติ Agent Tool Activity ใน Session** (รวม Tool ที่เสนอ/ถูกปฏิเสธ/สำเร็จ/ผิดพลาด). การเปิด **Agent Tools** ใน UI อย่างเดียวไม่ได้หมายความว่าเคยใช้ Tool; ไม่บังคับปิดความสามารถ Tool เพื่อเปิด Auto
@@ -21,6 +21,10 @@ Nori ต้องลดขั้นตอนที่ผู้ใช้ต้อ
 - คง Session เดิมเมื่อบันทึก OngoingUnderstanding ไม่สำเร็จ หรือเมื่อ Session, เป้าหมาย, การตั้งค่า, ข้อความ หรือสถานะ Task เปลี่ยนระหว่างเตรียมส่งต่อ
 - ตัวสรุป AI ต้องคืน JSON พร้อม Message IDs ที่ตรงกับข้อความต้นทางจริง และต้องมี User Message อย่างน้อยหนึ่งรายการ
 - Summary ที่อาจมี Email/Access Token/เลขระบุส่วนบุคคลจะถูกคัดกรองเบื้องต้น (**ไม่ใช่ระบบ DLP สมบูรณ์**)
+
+## การส่งต่อในรอบงานที่ผูก Task
+
+รอบงานที่ยังขอเรียก Tools ต่อมีเงื่อนไขต่างจากการส่งต่อหลังจบคำตอบ Core ใช้ค่า Prompt Tokens ล่าสุดที่ Ollama รายงาน และตรวจว่ารอบเดิมมีผล Tool ที่ลงหลักฐานใน Task ledger แล้วครบ เมื่อผ่านเงื่อนไข จะยืนยัน Revision ของ OngoingUnderstanding ก่อนย้าย Run เดิมไป Session ใหม่และให้โมเดลสร้างการกระทำถัดไปจากคำสั่งเดิม สิทธิ์ Ask และ Allow ยังใช้กับ Tool ใหม่ตามปกติ การย้ายเกิดได้หนึ่งครั้งต่อรอบ Chat ดูรายละเอียดใน [SessionGroup Workspace](SESSIONGROUP_WORKSPACE_TH.md)
 
 ## การควบคุมของผู้ใช้
 เข้า **Workspace → Context** แล้วดูสถานะ **Automatic Safe Rollover: ON (default)**. สามารถกด **Disable Automatic Rollover** เพื่อปิดสำหรับกลุ่มได้ทันที และกด **Enable Automatic Rollover** เพื่อเปิดใหม่ภายหลัง โดยไม่ต้องอนุมัติทีละรอบหรือกำหนดค่า Context ล่วงหน้า
