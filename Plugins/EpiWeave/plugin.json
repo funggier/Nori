@@ -1,7 +1,7 @@
 {
   "id": "EpiWeave",
   "name": "EpiWeave — Global Knowledge Graph",
-  "version": "0.1.0-nori.2",
+  "version": "0.1.0-nori.3",
   "description": "Persistent shared temporal knowledge for every SessionGroup. Search and record evidence-linked knowledge. Session/Group deletion never deletes knowledge; operator-only reset.",
   "capabilities": {
     "skill": true,

@@ -15,13 +15,13 @@ try{
   Move-Item -LiteralPath $original -Destination $relocated
   $node=Join-Path $relocated 'Runtime\node.exe'
   if(-not(Test-Path -LiteralPath $node)){throw 'Bundled runtime missing after relocation'}
-  foreach($script in @('portable-epiweave-smoke.mjs','portable-knowledge-import-smoke.mjs')){
+  foreach($script in @('portable-epiweave-smoke.mjs','portable-knowledge-import-smoke.mjs','portable-context-knowledge-smoke.mjs')){
     & $node (Join-Path $root ('tests\'+$script)) $relocated
     if($LASTEXITCODE -ne 0){throw "Portable acceptance test failed: $script (exit $LASTEXITCODE)"}
   }
   $data=Join-Path $relocated 'Data\Global\EpiWeave\epiweave.sqlite'
   if(-not(Test-Path -LiteralPath $data)){throw 'Relocated Global Knowledge SQLite not created in portable Data'}
-  'PORTABLE_RELOCATION_AND_REVIEWED_IMPORT_VERIFIED'
+  'PORTABLE_RELOCATION_OU_AND_SESSION_CONTEXT_IMPORT_VERIFIED'
 }
 finally{
   # This directory is created under dist using a fresh GUID for the current test.

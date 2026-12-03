@@ -587,20 +587,34 @@ $('pluginsBtn').onclick=async()=>{
                 });
               }catch(e){toast(e.message);}
             });
-            const extract=btn('วิเคราะห์ความรู้จาก OngoingUnderstanding','secondary',async()=>{
+            const reviewKnowledge=async(sourceMode='understanding')=>{
+              const isContext=sourceMode==='session_context';
               if(!gid)return toast('กรุณาเลือก SessionGroup');
               if(!access.enabled?.EpiWeave)return toast('ต้อง Enable EpiWeave ก่อน');
               const model=ui.select.value||state.models?.[0]?.id;
               if(!model)return toast('เลือก Ollama Model ก่อน');
-              if(!window.confirm('ต้องการให้โมเดลในเครื่องวิเคราะห์ OngoingUnderstanding ของ SessionGroup นี้เพื่อสร้างรายการความรู้ให้ตรวจสอบหรือไม่? ยังไม่บันทึกอะไรลงคลังกลางในขั้นนี้'))return;
+              const selectedSessionId=isContext?state.sessionId:null;
+              if(isContext&&!selectedSessionId)return toast('กรุณาเลือก Session ที่ต้องการวิเคราะห์');
+              const maxMessages=Number(contextMax.value),offset=Number(contextOffset.value);
+              if(isContext&&(!Number.isInteger(maxMessages)||maxMessages<1||maxMessages>30||
+                !Number.isInteger(offset)||offset<0||offset>500))
+                return toast('จำนวนข้อความหรือค่าข้ามข้อความไม่ถูกต้อง');
+              const question=isContext?
+                'ให้ Ollama อ่านข้อความที่ผู้ใช้ส่งใน Session ที่เลือก ('+maxMessages+' ข้อความ, ข้ามล่าสุด '+offset+' ข้อความ ภายใน 500 ข้อความ Chat ล่าสุด) เพื่อเสนอ Knowledge Claims หรือไม่? ไม่รวมคำตอบ AI และจะไม่บันทึกจนกว่าจะตรวจและยืนยัน':
+                'ให้ Ollama วิเคราะห์ Evidence / Decisions / Requirements จาก OngoingUnderstanding ของ SessionGroup นี้ เพื่อเสนอ Knowledge Claims หรือไม่? ขั้นนี้ยังไม่บันทึกความรู้';
+              if(!window.confirm(question))return;
               extract.disabled=true;
+              extractContext.disabled=true;
               try{
-                const response=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-preview','POST',{model});
+                const response=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-preview','POST',
+                  isContext?{model,source:'session_context',sessionId:selectedSessionId,maxMessages,offset}:{model});
                 const proposal=response.preview;
                 openModal('EpiWeave · ตรวจความรู้ก่อนนำเข้า',container=>{
                   const label=document.createElement('div');label.className='hint';
-                  label.textContent='ข้อมูลมาจาก OngoingUnderstanding revision '+proposal.sourceRevision+
-                    ' · เป็นข้อมูลที่ได้รับรายงาน ไม่ถือว่าพิสูจน์แล้ว · การเลือกบันทึกจะทำให้ทุก SessionGroup ที่เปิด EpiWeave อ่านข้อมูลนี้ได้';
+                  label.textContent=(isContext?
+                    'ข้อมูลจากข้อความผู้ใช้ใน Session ที่เลือก (ID '+proposal.sourceSessionId+') · ช่วงที่เลือก '+proposal.sourceMessageCount+'/'+proposal.sourceEligibleCount+' ข้อความ (ข้ามล่าสุด '+proposal.sourceOffset+')':
+                    'ข้อมูลจาก OngoingUnderstanding Revision '+proposal.sourceRevision)+
+                    ' · ข้อมูลทั้งหมดเป็นเพียงสิ่งที่ได้รับรายงาน ไม่ถือว่าพิสูจน์แล้ว · หากเลือกบันทึก ทุก SessionGroup ที่เปิด EpiWeave จะค้นพบได้';
                   container.append(label);
                   const selected=[];
                   for(const [i,claim] of proposal.claims.entries()){
@@ -648,11 +662,31 @@ $('pluginsBtn').onclick=async()=>{
                   toast('EpiWeave บันทึก '+result.savedCount+' รายการ · ซ้ำ '+result.duplicateCount+' รายการ');
                 },'บันทึกความรู้ที่เลือก');
               }catch(e){toast(e.message)}
-              finally{extract.disabled=false;}
-            });
+              finally{extract.disabled=false;extractContext.disabled=false;}
+            };
+            const extract=btn('วิเคราะห์ความรู้จาก OngoingUnderstanding','secondary',()=>reviewKnowledge('understanding'));
+            const extractContext=btn('วิเคราะห์ข้อความจาก Session ปัจจุบัน','secondary',()=>reviewKnowledge('session_context'));
+            const contextControls=document.createElement('div');
+            contextControls.className='hint';
+            const contextMaxLabel=document.createElement('label');
+            contextMaxLabel.textContent='Session Context: จำนวนข้อความผู้ใช้ต่อรอบ';
+            const contextMax=document.createElement('select');
+            for(const n of [5,12,20,30]){
+              const option=document.createElement('option');option.value=String(n);option.textContent=String(n);
+              contextMax.append(option);
+            }
+            contextMax.value='12';contextMax.style.maxWidth='none';
+            contextMaxLabel.append(contextMax);
+            const contextOffsetLabel=document.createElement('label');
+            contextOffsetLabel.textContent='ข้ามข้อความผู้ใช้ล่าสุด เพื่ออ่านช่วงเก่ากว่า (0–500)';
+            const contextOffset=document.createElement('input');
+            contextOffset.type='number';contextOffset.min='0';contextOffset.max='500';contextOffset.step='1';
+            contextOffset.value='0';contextOffset.style.width='100%';contextOffset.style.maxWidth='150px';
+            contextOffsetLabel.append(contextOffset);
+            contextControls.append(contextMaxLabel,contextOffsetLabel);
             const noteImport=document.createElement('div');noteImport.className='hint';
-            noteImport.textContent='Preview ด้วยโมเดลที่เลือกใน Chat (ต้องมี Ollama) → ตรวจ Claims/หลักฐานและข้อมูลเดิม → เลือกเฉพาะรายการที่ต้องการบันทึก ไม่มีการนำเข้าข้อมูลอัตโนมัติ';
-            box.append(hint,modeLabel,inspect,noteImport,extract);
+            noteImport.textContent='เลือกอ่าน OngoingUnderstanding หรือเฉพาะข้อความผู้ใช้ใน Session ที่เปิดอยู่ → Ollama สร้าง Preview → ตรวจต้นทางและข้อมูลเดิม → ติ๊กเฉพาะ Claim ที่อนุมัติ ไม่มีการนำเข้าอัตโนมัติ';
+            box.append(hint,modeLabel,inspect,noteImport,extract,contextControls,extractContext);
           }
           if(p.id==='OngoingUnderstanding'){
             const permissionLabel=document.createElement('label');permissionLabel.textContent='AI Memory Write Permission';

@@ -77,8 +77,20 @@
 - [x] Independent Reset-Data.cmd with Y/y; runs when Nori is running or stopped; does not erase Nori/OngoingUnderstanding.
 - [x] Integration tests cross-Group retrieval, Group/Session deletion persistence, CLI Reset, API permission, Agent MCP discovery/use.
 - [x] No EpiWeave start on ordinary chat fast path.
-- [ ] Production UI/Ollama manual acceptance after installing v0.12.0 on the user instance.
+- [x] Controlled upgrade of the real local Nori installation to v0.13.0, with SHA-256-verified Data/Config backup and original Session retained (2026-12-03); synthetic Chromium/Ollama acceptance passed. User-data import intentionally not performed.
 - [ ] Automatic extraction from user-authorized Context/OngoingUnderstanding, evidence reliability evaluation, semantic graph embeddings and scoped knowledge privacy policies beyond this trusted local global store.
 
 ## Nori v0.13.0 — Reviewed Knowledge Import
 ผู้ใช้สามารถเปิด EpiWeave ใน SessionGroup แล้วคลิก "วิเคราะห์ความรู้จาก OngoingUnderstanding" เพื่อให้โมเดลที่เลือกเสนอ Atomic Claims จาก OngoingUnderstanding ของ **Nori SessionGroup นั้นเท่านั้น** จากนั้นตรวจข้อมูลเดิม เลือกรายการและยืนยันการบันทึกเข้าคลัง Global โดยมนุษย์ก่อนเสมอ ไม่ใช่การนำเข้าอัตโนมัติ ไม่ใช่การอ่าน ChatGPT Context/OngoingUnderstanding ข้ามแอป ไม่ยืนยันว่าข้อมูลที่ AI เสนอถูกต้อง ดู docs/KNOWLEDGE_IMPORT_TH.md
+
+## v0.14.0 — Session Context Knowledge Import
+ผู้ใช้สามารถเลือกวิเคราะห์เฉพาะข้อความที่ผู้ใช้ส่งใน Session ปัจจุบันของ Nori ได้โดยไม่ต้องมี OngoingUnderstanding Snapshot. จำกัดช่วงต่อรอบแบบปรับได้ 5/12/20/30 ข้อความและ Offset ภายใน 500 Chat Messages ล่าสุด พร้อมตรวจ Source, เวลา, ความรู้เดิมและยืนยัน Global Sharing ก่อนบันทึก ไม่ใช่การอ่าน ChatGPT Context หรือพิสูจน์ข้อเท็จจริงแบบอัตโนมัติ ดู docs/SESSION_CONTEXT_KNOWLEDGE_TH.md
+
+## M7 — Reviewed Session Context Knowledge (v0.14.0)
+- [x] Explicit Session Context source (complete user messages only), Message/Session/Group provenance and createdAt evidence time.
+- [x] Operator preview, adjustable batch 5/12/20/30 and offset 0–500 within last 500 Chat Messages, 10-minute single-use token.
+- [x] Ignore assistant/tool output; force reported/null and show lexical warning + prior related claims. Never silently create contradicted/superseded links.
+- [x] Recheck source snapshot, Session existence, Global revision/generation and access before selected atomic import.
+- [x] Integration tests, real Chromium UI and Ollama isolated preview tests; portable relocation acceptance remains Release gate.
+- [ ] Expand scalable/streaming retrieval across long full-session histories and evidence quality/conflict review without unapproved global import.
+- [ ] Controlled upgrade of live Nori v0.13.0 to v0.14.0 after release, preserving Data/Config.

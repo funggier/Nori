@@ -13,3 +13,6 @@ EpiWeave เป็น Plugin คลังความรู้กลางร่
 ใช้ได้แม้ Nori กำลังทำงานหรือหยุดอยู่ ระบบรับเฉพาะ Y/y เพื่อยืนยัน ไม่กระทบ Session, SessionGroup, OngoingUnderstanding, Config และ Credentials ของ Nori
 
 รายละเอียดเพิ่มเติมที่ docs/EPIWEAVE_TH.md
+
+## Reviewed Knowledge Import (Nori v0.14.0)
+เลือก SessionGroup และ Session ใน Nori → Plugins → เปิด EpiWeave → กด **วิเคราะห์ข้อความจาก Session ปัจจุบัน**. เลือกจำนวนข้อความผู้ใช้ 5/12/20/30 ต่อรอบและ Offset 0–500 เพื่ออ่านข้อความเก่าในกรอบ 500 Chat Messages ล่าสุด. ระบบให้ Ollama เสนอ Claims จาก User Messages ที่สมบูรณ์เท่านั้น **ไม่เอาคำตอบ AI หรือ Tool Outputs เป็นหลักฐานต้นทาง**. ตรวจ Source/เวลา/คำเตือนและเลือก Claim ที่ต้องการ พร้อมยืนยันการแชร์ Global ก่อนบันทึกจริง. ข้อมูลเป็น reported ไม่ใช่ verified. อ่าน docs/SESSION_CONTEXT_KNOWLEDGE_TH.md และ docs/KNOWLEDGE_IMPORT_TH.md
