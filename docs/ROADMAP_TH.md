@@ -20,8 +20,11 @@
 ## P1 — ทำงานต่อเนื่องผ่านแชทให้ใช้งานได้จริง
 
 - [ ] ทดลองโปรเจกต์เขียนโปรแกรมขนาดเล็กแบบหลายขั้นตอนกับ **Ollama จริง** ใน SessionGroup ทดสอบที่แยกจากผู้ใช้: สั่งผ่านแชท → สร้าง Task → ใช้ Tool ตามสิทธิ์ → Build/Test → บันทึก OngoingUnderstanding/Knowledge → เปลี่ยน Session เมื่อจำเป็น → ทำงานต่อ → สรุปผล
-- [ ] ทดลองปัญหาระหว่างทางอย่างน้อยหนึ่งกรณี เช่น Core รีสตาร์ต, Tool ทำงานล้มเหลว หรือ Context ใกล้เต็ม และแก้ข้อบกพร่องที่พบจริง โดยรักษา Checkpoint และ **ไม่สั่ง Tool ที่อาจทำสำเร็จไปแล้วซ้ำอัตโนมัติ**
+- [x] ทดลองกรณีเริ่ม Core ใหม่ด้วย **สองโปรเซส Windows คนละตัว** บน Data ของ Group ทดสอบเดิม: Tool `run_tests` ทำงานจริงครั้งเดียว แต่จงใจปล่อย Action Journal สถานะ `dispatching` ก่อนเริ่มโปรเซสใหม่ พบ Task เป็น `needs_review`, Tool เป็น `uncertain`, ห้ามกลับไปรันซ้ำอัตโนมัติ, Knowledge และ Group ยังอยู่ ตรวจด้วย `tests/live-p1-os-restart-smoke.mjs` ผ่าน; ยังไม่ใช่การบังคับ Kill กลางคำสั่งขณะกำลังทำงาน
 - [ ] ทำให้ผู้ใช้จัดการผ่านบทสนทนาเป็นหลัก เพิ่มหน้าต่างหรือปุ่มเฉพาะที่จำเป็นและช่วยแก้ปัญหาการใช้งานจริง
+- [x] ผลทดสอบย่อยของ P1: Ollama `qwen3.5:4b` เลือก Tool เองผ่าน Skill Discovery แล้วสร้างไฟล์ `hello.js` ด้วย LocalComputer `write_file` จริง 1 ครั้ง และรัน Node ได้ข้อความ `Hello Nori` ตรงตามคำสั่ง; เก็บ Smoke Test ไว้ที่ `tests/live-p1-natural-program-smoke.mjs` โดยจำกัดพาธให้อยู่ในโปรเจกต์ทดสอบเท่านั้น
+
+**ส่วนที่ยังต้องตรวจใน P1:** งานเขียนโปรแกรมหลายขั้นตอนแบบธรรมชาติที่เชื่อม Task → Build/Test → Knowledge/Understanding → Context Rollover → Continue ทั้งหมดใน Run เดียว โดยไม่ใช้ scripted Tool calls หรือ simulated Context Pressure; ผลทดสอบแยกส่วนด้านบนยังไม่ใช่หลักฐานว่ากรณีนี้ทำได้ครบ
 - [ ] ก่อนออกรุ่นใหม่ ตรวจส่วนที่แก้ด้วย Regression/Portable Smoke Test ตามความเหมาะสม และสำรอง Data/Config ที่ใช้งานอยู่พร้อมตรวจ Hash ก่อน Deploy
 
 ## P2 — Memory และ Knowledge ที่ใช้งานได้จริง
