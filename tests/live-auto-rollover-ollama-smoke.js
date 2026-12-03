@@ -17,7 +17,7 @@ const model={base:native.base,models:()=>native.models(),activeContextWindow:m=>
  arg.onUsage?.({promptTokens:simulatedNativePromptTokens,completionTokens:21});
  return 'Chat response completed.';
 }};
-const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),
+const app=createApp({dataDir:path.join(dir,'Data'),
  modelBackend:model,enableAutomaticMemory:false});
 try{
  const g=app.store.createGroup('Synthetic Thai Auto Rollover','พัฒนา Nori ให้ต่อเนื่องและตรวจสอบความปลอดภัย');
@@ -47,12 +47,16 @@ try{
  const next=app.store.getSession(g.id,state.status.successorSessionId);
  assert.equal(next.handoff.provenance.kind,'model_generated_guarded_auto');
  assert.ok(next.handoff.provenance.sourceMessageIds.includes(original.id));
+ const checkpoint=next.handoff.provenance.understandingCheckpoint;
+ const stored=await app.memory.readWork(g.id,checkpoint.revision);
+ assert.equal(stored.hash,checkpoint.hash);
+ assert.equal(stored.understanding.current_state,next.handoff.summary);
  assert.equal(app.store.messages(g.id,next.id).length,0);
  assert.equal(app.durable.list(g.id).length,0);
  assert.equal(realSummaries,1);
  console.log('LIVE_OLLAMA_AUTO_ROLLOVER_PASS '+JSON.stringify({model:targetModel,
    nativePromptTokensSimulatedForTrigger:simulatedNativePromptTokens,activeOllamaWindow:actualWindow,realModelSummaries:realSummaries,
-   sourceIds:next.handoff.provenance.sourceMessageIds,
+   checkpointRevision:checkpoint.revision,sourceIds:next.handoff.provenance.sourceMessageIds,
    summary:next.handoff.summary.slice(0,500),toolsReplayed:0,successorEmpty:true}));
 }finally{
  if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));

@@ -240,9 +240,10 @@ export async function runAgentTurn({
               }catch{/* Preserve original error; write-ahead record still needs review on restart. */}
             }
             if(signal?.aborted)throw error;
-            result={error:limited(error.message,350),status:dispatched?'uncertain':'blocked'};
-            onEvent('tool_result',{toolName:limited(args.name,100),success:false,status:'blocked'});
-            trace.push({pluginId,toolName:limited(args.name,100),status:'blocked'});
+            const status=dispatched?'uncertain':'blocked';
+            result={error:limited(error.message,350),status};
+            onEvent('tool_result',{toolName:limited(args.name,100),success:false,status});
+            trace.push({pluginId,toolName:limited(args.name,100),status});
           }
         }
       }else result={error:'Unknown Nori tool; use available discovery tools only'};

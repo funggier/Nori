@@ -1,11 +1,12 @@
 // Automatic-by-default, post-Chat, conservative Context rollover.
 // No tool calls, task continuation, historical action replay, or startup retries.
-// The operator can always opt out per Session; guard rails cannot be disabled.
+// Group policy controls whether it runs. The Core verifies the OU checkpoint before switching.
 const MAX_SOURCE=24;
 const result=(code,eligible=false,extra={})=>({eligible,reason:code,...extra});
 
 
-export function createAutoRollover({store,durable,safeRollover,modelBackend,isBusy=()=>false,onSettled=()=>{}}){
+export function createAutoRollover({store,durable,safeRollover,modelBackend,saveCheckpoint,
+ canCheckpoint=()=>true,isBusy=()=>false,onSettled=()=>{}}){
  const busyGroups=new Set(),jobs=new Set();
  function eligibility(gid,sid,assistantId=null,activeWindowTokens=null){
   const session=store.getSession(gid,sid),settings=store.autoRolloverSettings(gid,sid);
@@ -20,7 +21,7 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,isBu
    return result('no_completed_turn');
   if(assistantId&&latest.id!==assistantId)return result('source_changed');
   if(!Number.isInteger(session.lastUsage?.promptTokens)||session.lastUsage.promptTokens<0||
-    session.lastUsage.source!=='ollama_native'||session.lastUsage.model!==session.model)
+    session.lastUsage.source!=='ollama_native'||session.lastUsage.model!==session.model||session.lastUsage.messageId!==latest.id)
     return result('no_matching_native_usage');
   const actual=Number.isInteger(activeWindowTokens)&&activeWindowTokens>=1024?activeWindowTokens:null;
   const configured=Number.isInteger(session.contextWindow)&&session.contextWindow>=1024?session.contextWindow:null;
@@ -30,6 +31,7 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,isBu
   if(fraction<settings.thresholdPercent/100)return result('below_threshold',false,{
     actualPromptTokens:session.lastUsage.promptTokens,windowTokens,thresholdPercent:settings.thresholdPercent,
     windowSource:actual?'ollama_active_runtime':'operator_requested'});
+  if(!canCheckpoint(gid))return result('understanding_unavailable');
   const recent=store.contextWindow(gid,sid,{limit:MAX_SOURCE,roles:'both'}).messages;
   const userCount=recent.filter(m=>m.role==='user').length;
   if(userCount<2)return result('insufficient_user_history',false,{userCount});
@@ -55,7 +57,8 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,isBu
     return false;
    const latest=store.messages(gid,sid,1).at(-1);
    if(latest?.id!==assistantId||latest.role!=='assistant'||latest.status!=='complete')return false;
-   if(session.lastUsage?.source!=='ollama_native'||session.lastUsage.model!==session.model)return false;
+   if(session.lastUsage?.source!=='ollama_native'||session.lastUsage.model!==session.model||
+    session.lastUsage.messageId!==assistantId)return false;
    const prior=store.getAutoRolloverStatus(gid,sid);
    if(prior.sourceAssistantId===assistantId)return false;
    preliminary={model:session.model,revision:store.autoRolloverSettings(gid,sid).revision};
@@ -83,10 +86,16 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,isBu
    check=eligibility(gid,sid,assistantId,active);
    if(!check.eligible||check.settingsRevision!==preliminary.revision)
     throw Object.assign(new Error('Conditions changed while AI was summarizing'),{status:409});
+   const checkpoint=await saveCheckpoint(gid,{sid,assistantId,preview,context:check});
+   check=eligibility(gid,sid,assistantId,active);
+   if(!check.eligible||check.settingsRevision!==preliminary.revision)
+    throw Object.assign(new Error('Conditions changed while saving the OngoingUnderstanding checkpoint'),{status:409});
    const outcome=safeRollover.commitAutomatically(gid,sid,{
-    token:preview.token,expectedRevision:preliminary.revision,sourceAssistantId:assistantId});
+    token:preview.token,expectedRevision:preliminary.revision,sourceAssistantId:assistantId,
+    understandingCheckpoint:checkpoint});
    store.writeAutoRolloverStatus(gid,sid,{...stamp,state:'completed',
-    successorSessionId:outcome.session.id,reason:'automatic_guarded_handoff_complete'});
+    successorSessionId:outcome.session.id,understandingCheckpoint:checkpoint,
+    reason:'automatic_guarded_handoff_complete'});
    settled={state:'completed',summary:outcome.session.handoff.summary,
     sourceMessageIds:outcome.session.handoff.provenance?.sourceMessageIds||[],
     successorSessionId:outcome.session.id};

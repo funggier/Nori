@@ -223,15 +223,18 @@ export function createStore(baseDir) {
           contextWindow:policy.contextWindow,autoRollover:policy.autoRollover}))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
-    createSession(gid, title = 'New Session', model = '') {
+    createSession(gid, title = 'New Session', model = '', {handoff,after}={}) {
       const policy=policyFor(gid);
       const id = crypto.randomUUID(), dir = path.join(groupPath(gid), 'Sessions', id);
       fs.mkdirSync(dir, { recursive: true });
       const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider: 'ollama', model: policy.model||clean(model,200), thinkMode: policy.thinkMode, useTools: policy.useTools,
-        contextWindow:policy.contextWindow,lastUsage:null,autoRollover:policy.autoRollover, createdAt: now(), updatedAt: now(), status: 'idle' };
-      writeJson(path.join(dir, 'session.json'), s);
+        contextWindow:policy.contextWindow,lastUsage:null,autoRollover:policy.autoRollover,
+        createdAt:now(),updatedAt:after?new Date(Math.max(Date.now(),Date.parse(after)+1)).toISOString():now(),
+        status:'idle',...(handoff?{handoff}:{}) };
       fs.writeFileSync(path.join(dir, 'messages.jsonl'), '');
       writeJson(path.join(dir, 'checkpoint.json'), { status: 'idle', updatedAt: now() });
+      // Publish the metadata, including a handoff if present, as a single-file commit.
+      writeJson(path.join(dir, 'session.json'), s);
       touchGroup(gid); return s;
     },
     getSession(gid, sid) {
@@ -246,13 +249,7 @@ export function createStore(baseDir) {
       if(typeof summary!=='string'||summary.length>4000)throw httpError('Handoff summary must be text (up to 4000 characters)');
       if(automatic&&(!rolloverSettings(source).enabled||taskId))
         throw httpError('Automatic rollover is not authorized or is linked to a Task',409);
-      const newSession=this.createSession(gid,title||('ต่อจาก '+source.title),source.model);
-      const file=path.join(sessionPath(gid,newSession.id),'session.json');
-      newSession.thinkMode=source.thinkMode||'auto';
-      newSession.useTools=source.useTools!==false;
-      newSession.contextWindow=source.contextWindow||null;
-      if(automatic)newSession.autoRollover=policyFor(gid).autoRollover;
-      newSession.handoff={sourceSessionId:sourceId,sourceTitle:source.title,
+      const handoff={sourceSessionId:sourceId,sourceTitle:source.title,
         summary:summary.trim(),taskId,taskRevision,createdAt:now(),confirmedBy:automatic?'automatic_safety_policy':'operator',
         ...(provenance?{provenance}:{})};
       // Invalidate the source revision so two rapid confirmed requests cannot
@@ -263,9 +260,7 @@ export function createStore(baseDir) {
       // one-time source handoff marker prevents duplicate processing.
       source.updatedAt=new Date(Math.max(Date.now(),Date.parse(source.updatedAt)+1)).toISOString();
       writeJson(sourceFile,source);
-      newSession.updatedAt=new Date(Math.max(Date.now(),Date.parse(source.updatedAt)+1)).toISOString();
-      writeJson(file,newSession);
-      return newSession;
+      return this.createSession(gid,title||('ต่อจาก '+source.title),source.model,{handoff,after:source.updatedAt});
     },
     recordContextUsage(gid,sid,usage) {
       if(!usage||!Number.isInteger(usage.promptTokens)||usage.promptTokens<0||
@@ -273,7 +268,8 @@ export function createStore(baseDir) {
         throw httpError('Invalid Ollama context usage');
       const file=path.join(sessionPath(gid,sid),'session.json'),s=readJson(file);
       s.lastUsage={promptTokens:usage.promptTokens,completionTokens:usage.completionTokens,
-        model:clean(usage.model,200),at:now(),source:'ollama_native'};
+        model:clean(usage.model,200),at:now(),source:'ollama_native',
+        ...(validId(usage.messageId)?{messageId:usage.messageId}:{})};
       s.updatedAt=now();writeJson(file,s);
       return s.lastUsage;
     },

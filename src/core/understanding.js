@@ -11,6 +11,8 @@ const legacyEvidence=values=>(Array.isArray(values)?values:[])
   .slice(0,100).map(claim=>({claim:clamp(claim,1600),source:'Previous Nori understanding.json',status:'reported'}))
   .filter(e=>e.claim);
 const dedup=values=>[...new Set(values.filter(Boolean))];
+const workProject='work-checkpoints';
+const retainedWork=24;
 const emptySnapshot=group=>({
   goal:clamp(group.goal||('Maintain ongoing understanding for SessionGroup '+group.name),12000),
   requirements:[],decisions:[],current_state:'',open_questions:[],next_steps:[],evidence:[]
@@ -149,11 +151,47 @@ export function createUnderstandingManager({store,pluginDir}){
     return save(groupId,{expectedRevision:current.revision,understanding:snapshot,
       changeReason:'Nori recorded '+kind+' from the current conversation',sourceRefs:['nori:agent-note']});
   }
+  async function readWork(groupId,revision){
+    const database=await open(groupId);
+    return revision===undefined?database.readCurrent(workProject):database.readRevision(workProject,revision);
+  }
+  async function saveWork(groupId,checkpoint){
+    const database=await open(groupId);
+    if(!enabled(groupId))throw httpError('OngoingUnderstanding is disabled for this SessionGroup',403);
+    const current=database.readCurrent(workProject);
+    const previous=current.understanding||{
+      ...emptySnapshot({goal:'Retain source-linked Core work checkpoints for this SessionGroup'}),
+      current_state:''
+    };
+    const prefix=checkpoint.key+'#';
+    const old=previous.evidence.find(entry=>entry.source.startsWith(prefix));
+    if(old){
+      const sequence=Number(old.source.slice(prefix.length).split(' ')[0]);
+      // Slow writers and retries must not replace newer Task readings.
+      if(sequence>=checkpoint.sequence)
+        return {revision:current.revision,hash:current.hash};
+    }
+    const entry={claim:checkpoint.claim,status:checkpoint.status,
+      source:prefix+checkpoint.sequence+' '+checkpoint.refs.join(' ')};
+    const saved=database.save({
+      project_id:workProject,kind:'project',title:'Nori work checkpoints',
+      expected_revision:current.revision,
+      understanding:{...previous,current_state:checkpoint.summary??previous.current_state,
+        evidence:[...previous.evidence.filter(item=>!item.source.startsWith(prefix)),entry].slice(-retainedWork)},
+      change_reason:'Nori Core saved a source-linked work checkpoint',
+      source_refs:checkpoint.refs
+    });
+    // readCurrent verifies the stored revision checksum before returning it.
+    const persisted=database.readCurrent(workProject);
+    if(persisted.revision!==saved.revision||persisted.hash!==saved.hash||
+      persisted.understanding.evidence.at(-1)?.source!==entry.source)
+      throw httpError('The work checkpoint could not be verified after saving',409);
+    return {revision:persisted.revision,hash:persisted.hash};
+  }
   async function bootstrap(groupId){
     if(!enabled(groupId))return '';
     const record=await read(groupId),u=record.understanding;
-    if(!record.exists)return '';
-    const content=[
+    const content=record.exists?[
       'SessionGroup OngoingUnderstanding revision '+record.revision+' (persistent across Sessions):',
       u.goal?'Group goal: '+u.goal:'',
       u.current_state?'Current understanding: '+u.current_state:'',
@@ -161,15 +199,25 @@ export function createUnderstandingManager({store,pluginDir}){
       u.decisions.length?'Decisions: '+u.decisions.join('; '):'',
       u.next_steps.length?'Next steps: '+u.next_steps.join('; '):'',
       u.evidence.length?'Previously reported/observed evidence (check provenance): '+u.evidence.map(e=>e.claim+' ['+e.status+']').join('; '):''
-    ].filter(Boolean).join('\n');
-    return content.slice(0,15000);
+    ].filter(Boolean).join('\n'):'';
+    let work='';
+    try{
+      const checkpoints=await readWork(groupId);
+      if(checkpoints.exists){
+        const entries=checkpoints.understanding.evidence.slice(-6).map(item=>item.claim+' ['+item.source+']');
+        work='Core OngoingUnderstanding work checkpoints R'+checkpoints.revision+
+          ' (metadata observed in the Group ledger; a broker receipt does not attest a project outcome or authorize a Tool):\n'+
+          entries.join('\n').slice(0,5000);
+      }
+    }catch(error){console.error('[Nori] Work checkpoint read failed:',error.code||error.status||'unknown');}
+    return [content.slice(0,15000),work].filter(Boolean).join('\n\n');
   }
   return {
     available:()=>fs.existsSync(vendor),
     enabled,
     permission:gid=>store.getPluginAccess(gid).permissions?.OngoingUnderstanding==='allow'?'allow':'ask',
     accessRevision:gid=>store.getPluginAccess(gid).revision,
-    read,save,view,updateLegacyView,note,bootstrap,
+    read,save,view,updateLegacyView,note,bootstrap,readWork,saveWork,
     async listRevisions(gid,{limit=30,offset=0}={}){return(await open(gid)).listRevisions('sessiongroup',{limit,offset})},
     async readRevision(gid,revision){return(await open(gid)).readRevision('sessiongroup',revision)},
     async verify(gid){return(await open(gid)).verifyProject('sessiongroup')},

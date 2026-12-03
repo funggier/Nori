@@ -26,7 +26,7 @@ const makeModel=({usage=925,summaryError=false,gate=null}={})=>({
 });
 async function fixture(t,{model=makeModel()}={}){
  const dir=tmp();
- const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),
+ const app=createApp({dataDir:path.join(dir,'Data'),
   modelBackend:model,enableAutomaticMemory:false});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{
@@ -99,6 +99,10 @@ test('Opted-in Task-free, Tools-OFF Nori creates one empty successor after actua
   'Automatic setting now belongs to the durable Group, not the retired Session');
  assert.equal(app.store.messages(g.id,sid).length,0);
  assert.equal(app.durable.list(g.id).length,0);
+ const checkpoint=successor.handoff.provenance.understandingCheckpoint;
+ const persisted=(await req('/api/groups/'+g.id+'/understanding/work-checkpoints')).data.record;
+ assert.deepEqual(checkpoint,{revision:persisted.revision,hash:persisted.hash});
+ assert.equal(persisted.understanding.current_state,successor.handoff.summary);
  assert.ok(successor.handoff.provenance.sourceMessageIds.length>0);
  assert.ok(successor.handoff.provenance.uncertainties.length===1);
  assert.equal(app.autoRollover.afterChat({gid:g.id,sid:s.id,assistantId:completed.status.sourceAssistantId}),false);
@@ -202,9 +206,9 @@ test('No explicit num_ctx: active Ollama runtime window triggers autonomous Sess
  assert.equal(app.store.getSession(g.id,s.id).contextWindow,null);
  assert.equal(app.store.getSession(g.id,s.id).useTools,true);
  app.store.addMessage(g.id,s.id,'user','Please continue safely after this message');
- app.store.recordContextUsage(g.id,s.id,{promptTokens:925,completionTokens:12,model:'mock'});
  const assistant=app.store.addMessage(g.id,s.id,'assistant','This completed answer had no Tool calls',
   {status:'complete',model:'mock',agentTrace:[]});
+ app.store.recordContextUsage(g.id,s.id,{promptTokens:925,completionTokens:12,model:'mock',messageId:assistant.id});
  app.store.setCheckpoint(g.id,s.id,{status:'complete',messageId:assistant.id,model:'mock'});
  assert.equal(app.autoRollover.afterChat({gid:g.id,sid:s.id,assistantId:assistant.id,usedTools:true}),true);
  const done=await waitFor(req,pre+'/auto-rollover');
@@ -221,11 +225,79 @@ test('Without a verifiable active Ollama window or configured context, automatic
  const {app,req,g,s,pre}=await fixture(t,{model});
  const assistant=app.store.addMessage(g.id,s.id,'assistant','Another complete assistant response',
   {status:'complete',model:'mock'});
- app.store.recordContextUsage(g.id,s.id,{promptTokens:4000,completionTokens:1,model:'mock'});
+ app.store.recordContextUsage(g.id,s.id,{promptTokens:4000,completionTokens:1,model:'mock',messageId:assistant.id});
  app.store.setCheckpoint(g.id,s.id,{status:'complete',messageId:assistant.id});
  assert.equal(app.autoRollover.afterChat({gid:g.id,sid:s.id,assistantId:assistant.id}),true);
  const result=await waitFor(req,pre+'/auto-rollover',['idle']);
  assert.equal(result.status.state,'idle');
  assert.equal(result.status.reason,'runtime_window_unknown');
  assert.equal(app.store.listSessions(g.id).length,1);
+});
+test('Automatic rollover stays in the original Session if the OngoingUnderstanding write fails',async t=>{
+ const {app,req,g,s,pre}=await fixture(t);
+ app.store.updateSession(g.id,s.id,{contextWindow:1024,useTools:false});
+ app.memory.saveWork=async()=>{throw Error('synthetic disk failure')};
+ const chat=await req(pre+'/chat','POST',{content:'Continue after checking the saved work',model:'mock',useTools:false});
+ assert.match(chat.data,/event: done/);
+ const interrupted=await waitFor(req,pre+'/auto-rollover');
+ assert.equal(interrupted.status.state,'failed');
+ assert.equal(app.store.listSessions(g.id).length,1);
+ assert.equal((await app.memory.readWork(g.id)).exists,false);
+});
+
+test('Automatic rollover ignores a previous turn\'s native token usage when the latest turn did not report any',async t=>{
+ const {app,req,g,s,pre}=await fixture(t,{model:makeModel({usage:null})});
+ app.store.updateSession(g.id,s.id,{contextWindow:1024,useTools:false});
+ const prior=app.store.messages(g.id,s.id,1).at(-1);
+ app.store.recordContextUsage(g.id,s.id,{promptTokens:925,completionTokens:12,model:'mock',messageId:prior.id});
+ const chat=await req(pre+'/chat','POST',{content:'This turn does not report tokens',model:'mock',useTools:false});
+ assert.match(chat.data,/event: done/);
+ assert.equal(app.autoRollover.eligibility(g.id,s.id).reason,'no_matching_native_usage');
+ assert.equal(app.store.listSessions(g.id).length,1);
+ assert.equal((await app.memory.readWork(g.id)).exists,false);
+});
+
+test('A successor reads the pinned OngoingUnderstanding revision even after the source Session is deleted',async t=>{
+ const model=makeModel();
+ const baseChat=model.chat;
+ let nextPrompt='';
+ model.chat=async command=>{
+  if(!command.format)nextPrompt=command.messages[0].content;
+  return baseChat(command);
+ };
+ const {app,req,g,s,pre}=await fixture(t,{model});
+ app.store.updateSession(g.id,s.id,{contextWindow:1024,useTools:false});
+ await req(pre+'/chat','POST',{content:'Keep the source summary across Sessions',model:'mock',useTools:false});
+ const completed=await waitFor(req,pre+'/auto-rollover',['completed']);
+ const successor=app.store.getSession(g.id,completed.status.successorSessionId);
+ const persisted=await app.memory.readWork(g.id,successor.handoff.provenance.understandingCheckpoint.revision);
+ const savedSummary=persisted.understanding.current_state;
+ const filename=path.join(app.store.baseDir,'SessionGroups',g.id,'Sessions',successor.id,'session.json');
+ const copy=JSON.parse(fs.readFileSync(filename,'utf8'));
+ copy.handoff.summary='Stale cached summary used only as a test sentinel';
+ fs.writeFileSync(filename,JSON.stringify(copy));
+ await app.memory.saveWork(g.id,{key:'rollover:other',sequence:0,refs:['fixture:later-work'],
+  claim:'Later fake rollover checkpoint to change the head',status:'observed',summary:'Unrelated newer summary sentinel'});
+ app.store.deleteSession(g.id,s.id);
+ const response=await req('/api/groups/'+g.id+'/sessions/'+successor.id+'/chat','POST',
+  {content:'Continue with the saved context',model:'mock',useTools:false});
+ assert.match(response.data,/event: done/);
+ assert.ok(nextPrompt.includes(savedSummary));
+ assert.ok(!nextPrompt.includes('Stale cached summary used only as a test sentinel'));
+ assert.ok(!nextPrompt.includes('Unrelated newer summary sentinel'));
+});
+
+test('A failure after saving the rollover checkpoint leaves no successor and does not replay the turn',async t=>{
+ const {app,req,g,s,pre}=await fixture(t);
+ app.store.updateSession(g.id,s.id,{contextWindow:1024,useTools:false});
+ app.safeRollover.commitAutomatically=()=>{throw Error('synthetic commit failure')};
+ const chat=await req(pre+'/chat','POST',{content:'Persist a useful checkpoint',model:'mock',useTools:false});
+ assert.match(chat.data,/event: done/);
+ const interrupted=await waitFor(req,pre+'/auto-rollover');
+ assert.equal(interrupted.status.state,'failed');
+ const locked=await app.memory.readWork(g.id);
+ assert.ok(locked.hash);
+ assert.equal(app.store.listSessions(g.id).length,1);
+ assert.equal(app.autoRollover.afterChat({gid:g.id,sid:s.id,assistantId:interrupted.status.sourceAssistantId}),false);
+ assert.equal((await app.memory.readWork(g.id)).hash,locked.hash);
 });

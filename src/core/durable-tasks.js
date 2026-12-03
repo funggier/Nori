@@ -36,7 +36,7 @@ const safeSteps=(items,previous=[])=>{
  });
 };
 export function createDurableTasks({store}){
- const root=store.baseDir;
+ const root=store.baseDir,checkpointTasks=[];
  const rootDir=gid=>{
    // Never trust caller-supplied IDs to build paths until Store validated them.
    store.getGroup(gid);
@@ -74,7 +74,7 @@ export function createDurableTasks({store}){
        dirty=true;
      }
    }
-   if(task.status==='running'||unsettled(task)){
+   if(task.status==='running'||(unsettled(task)&&(task.status!=='needs_review'||task.runId||task.runningSessionId))){
      task.status=unsettled(task)?'needs_review':'paused';
      task.runningSessionId=null;task.runId=null;
      task.pauseReason=task.status==='needs_review'
@@ -88,15 +88,24 @@ export function createDurableTasks({store}){
  for(const group of store.listGroups()){
    const dir=rootDir(group.id);
    if(!fs.existsSync(dir))continue;
+   const recent=[];
    for(const entry of fs.readdirSync(dir,{withFileTypes:true}).filter(x=>x.isDirectory())){
      if(!uuid(entry.name))continue;
      const p=path.join(dir,entry.name,'task.json');
      if(!fs.existsSync(p))continue;
      const task=read(p);
-     if(recover(task)){task.revision++;task.updatedAt=iso();atomicWrite(p,task)}
+     if(recover(task)){
+       task.revision++;
+       task.updatedAt=iso();
+       atomicWrite(p,task);
+     }
+     if(task.checkpoint)recent.push(task);
    }
+   recent.sort((a,b)=>a.updatedAt.localeCompare(b.updatedAt));
+   for(const task of recent.slice(-12))checkpointTasks.push({gid:group.id,taskId:task.id});
  }
  return{
+   takeStartupCheckpoints(){return checkpointTasks.splice(0)},
    create(gid,{goal,sessionId=null,steps=[],summary=''}={}){
      const g=rootDir(gid);
      if(typeof goal!=='string'||!goal.trim()||goal.length>8000)throw fail('Task goal is required (1–8000 characters)');

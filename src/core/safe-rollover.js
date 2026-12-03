@@ -142,7 +142,10 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
  // Background commit is callable only from the opt-in Core controller, not an HTTP route.
  // It verifies persisted consent again AFTER model generation and marks provenance
  // distinctly from an operator-reviewed draft.
- function commitAutomatically(gid,sid,{token,expectedRevision,sourceAssistantId}={}){
+ function commitAutomatically(gid,sid,{token,expectedRevision,sourceAssistantId,understandingCheckpoint}={}){
+  if(!Number.isInteger(understandingCheckpoint?.revision)||understandingCheckpoint.revision<1||
+    !/^[0-9a-f]{64}$/.test(understandingCheckpoint.hash))
+   throw failure('A verified OngoingUnderstanding checkpoint is required before automatic rollover',409);
   const session=ensureIdle(gid,sid),settings=store.autoRolloverSettings(gid,sid);
   if(settings.enabled!==true||settings.revision!==expectedRevision)
    throw failure('Auto Rollover opt-in changed during generation',409);
@@ -165,7 +168,7 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
    provenance:{kind:'model_generated_guarded_auto',model:draft.model,
     sourceSessionId:sid,sourceMessageIds:draft.sourceMessageIds,
     sourceFingerprint:draft.sourceFingerprint,
-    uncertainties:draft.uncertainties,createdAt:new Date().toISOString(),
+    uncertainties:draft.uncertainties,understandingCheckpoint,createdAt:new Date().toISOString(),
     note:'Generated automatically under fail-closed Session safety checks; unreviewed and unverified.'}
   });
   return {session:successor,taskId:null};

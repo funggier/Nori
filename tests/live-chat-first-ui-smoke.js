@@ -91,6 +91,13 @@ try{
  await page.getByRole('button',{name:'‹ Workspace'}).click();
  await page.locator('#groupUnderstanding').click();
  await page.locator('#editSummary').waitFor();
+ const taskResponse=await page.request.post(url+'/api/groups/'+group.id+'/tasks',{
+  data:{goal:'Workspace test task',steps:['Inspect the result']}});
+ assert.equal(taskResponse.status(),201);
+ await page.getByRole('button',{name:'ดูบันทึกงานอัตโนมัติ'}).click();
+ await page.getByText(/planned.*open step/).waitFor();
+ assert.match(await page.locator('#dialogContent').innerText(),/Revision 1/);
+ await page.getByRole('button',{name:'‹ OngoingUnderstanding'}).click();
  await page.getByRole('button',{name:'‹ Workspace'}).click();
  await page.locator('#groupKnowledge').click();
  await page.locator('#knowledgeQuery').fill('Workspace Example');

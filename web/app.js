@@ -770,7 +770,7 @@ async function openGroupUnderstanding(gid){
           });
         }catch(e){toast(e.message);}
       });
-      c.append(revisions);
+      c.append(revisions,btn('ดูบันทึกงานอัตโนมัติ','secondary',()=>openWorkCheckpoints(gid)));
   },async()=>{
     const summary=$('editSummary').value;
     if(summary===understanding.summary)return;
@@ -781,6 +781,36 @@ async function openGroupUnderstanding(gid){
       expectedRevision:understanding.revision,summary,
       decisions:understanding.decisions,facts:understanding.facts,nextSteps:understanding.nextSteps,source:'manual'});
   });
+}
+async function openWorkCheckpoints(gid){
+  try{
+    const {enabled,record}=await api('/api/groups/'+gid+'/understanding/work-checkpoints');
+    openModal('บันทึกงานอัตโนมัติ',c=>{
+      c.append(btn('‹ OngoingUnderstanding','secondary compact dialogBack',()=>
+        openGroupUnderstanding(gid).catch(e=>toast(e.message))));
+      const info=document.createElement('p');info.className='hint';
+      info.textContent=enabled?'บันทึกอัตโนมัติจาก Task และสถานะการเรียก Tools':'หยุดบันทึกอัตโนมัติสำหรับ Workspace นี้';
+      c.append(info);
+      if(!record.exists){
+        const empty=document.createElement('p');empty.textContent='ยังไม่มีบันทึกงาน';c.append(empty);
+        return;
+      }
+      const revision=document.createElement('p');revision.className='hint';
+      revision.textContent='Revision '+record.revision+' · '+escapeTime(record.created_at);c.append(revision);
+      if(record.understanding.current_state){
+        const note=document.createElement('p');note.className='hint';
+        note.textContent='สรุปสำหรับเปลี่ยน Session โดยโมเดล ยังไม่ได้ตรวจทาน';
+        const summary=document.createElement('pre');summary.textContent=record.understanding.current_state;
+        c.append(note,summary);
+      }
+      for(const item of record.understanding.evidence.slice().reverse()){
+        const card=document.createElement('article');card.className='pluginItem knowledgeResults';
+        const claim=document.createElement('div');claim.textContent=item.claim;
+        const sources=document.createElement('small');sources.className='hint';sources.textContent=item.source;
+        card.append(claim,sources);c.append(card);
+      }
+    });
+  }catch(error){toast(error.message);}
 }
 async function openProfileEvidence(scope,gid=null){
   const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
@@ -1725,6 +1755,7 @@ async function sendMessage(){
       if(type==='tool_result'){showAgentEvent((item.success?'สำเร็จ: ':'ไม่สำเร็จ: ')+item.toolName+' · '+item.status);}
       if(type==='approval_required'){showApproval(gid,sid,item);}
       if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();}
+      if(type==='work_checkpoint_error')toast('บันทึกงานลง OngoingUnderstanding ไม่สำเร็จ');
       if(type==='error'){lastError=item.error||'Unknown Ollama error';}
       if(type==='done')finished=true;
     };
