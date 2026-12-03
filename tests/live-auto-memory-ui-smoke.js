@@ -60,6 +60,11 @@ try{
  assert.equal((await fetch(host+'/api/memory/auto').then(r=>r.json())).settings.enabled,false);
  await page.getByRole('button',{name:'Enable Automatic Memory'}).click();
  await page.waitForFunction(()=>document.getElementById('dialogContent').textContent.includes('Automatic Memory: ON'),null,{timeout:8000});
+ await page.locator('#dialogClose').click();
+ await page.locator('#groupMemory').click();
+ await page.waitForFunction(()=>document.getElementById('dialogContent').textContent.includes('Memory queue'),null,{timeout:8000});
+ assert.match(await page.locator('#dialogContent').innerText(),/Memory queue/);
+ assert.match(await page.locator('#dialogContent').innerText(),/completed 1/);
  await page.setViewportSize({width:390,height:800});
  const size=await page.evaluate(()=>({viewport:innerWidth,width:document.documentElement.scrollWidth}));
  assert.ok(size.width<=size.viewport+1,'Mobile horizontal overflow');

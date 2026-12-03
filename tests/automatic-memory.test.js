@@ -161,3 +161,227 @@ test('Failed automatic extraction retries after Core restart without duplicating
   assert.equal(store.getGlobal().entries.length,1);
  }finally{await recovered.close();cleanup(dir)}
 });
+
+test('Queue does not silently lose messages at saturation; status reports overflow',async()=>{
+ const dir=temp(),store=createStore(path.join(dir,'Data')),g=store.createGroup('Queue');
+ const session=store.createSession(g.id,'Long Session','mock');
+ const worker=createAutoMemory({store,modelBackend:mock(),isChatBusy:()=>true});
+ try{
+  for(let i=0;i<125;i++){
+   const msg=store.addMessage(g.id,session.id,'user','This is a durable preference for topic '+i);
+   const reply=worker.enqueue({groupId:g.id,sessionId:session.id,message:msg,model:'mock'});
+   assert.equal(reply.queued,true);
+   if(i>=120)assert.equal(reply.deferred,true);
+  }
+  const status=worker.status(g.id);
+  assert.equal(status.queued,120);
+  assert.equal(status.outstanding,120);
+  assert.equal(status.queueOverflowCount,5);
+  assert.equal(status.deferred,5);
+  const queue=JSON.parse(fs.readFileSync(path.join(dir,'Data','SessionGroups',g.id,'profile-auto-queue.json'),'utf8'));
+  assert.equal(queue.jobs.length,120);
+  assert.equal(queue.deferred.length,5);
+  assert.equal(queue.jobs[0].state,'queued');
+ }finally{await worker.close();cleanup(dir)}
+});
+
+test('Queued user messages remain retrievable by ID beyond latest 500 transcript messages',async()=>{
+ const dir=temp(),store=createStore(path.join(dir,'Data')),g=store.createGroup('Long history');
+ const session=store.createSession(g.id,'Many turns','mock');
+ const worker=createAutoMemory({store,modelBackend:mock(),isChatBusy:()=>false});
+ try{
+  const old=store.addMessage(g.id,session.id,'user',message1);
+  assert.equal(worker.enqueue({groupId:g.id,sessionId:session.id,message:old,model:'mock'}).queued,true);
+  for(let i=0;i<560;i++)store.addMessage(g.id,session.id,'assistant','filler '+i,{status:'complete'});
+  assert.equal(store.messages(g.id,session.id,500).some(x=>x.id===old.id),false);
+  assert.equal(store.messageById(g.id,session.id,old.id).id,old.id);
+  await worker.idle();
+  assert.equal(store.getGlobal().entries[0].sourceMessageId,old.id);
+  assert.equal(store.getGroupMemory(g.id).entries[0].sourceMessageId,old.id);
+ }finally{await worker.close();cleanup(dir)}
+});
+
+test('Manual rejection blocks future automated overwrite for the same topic',async()=>{
+ const dir=temp(),store=createStore(path.join(dir,'Data')),g=store.createGroup('Corrections');
+ const session=store.createSession(g.id,'Chat','mock');
+ let items=[itemGlobal];
+ const backend={base:'mock://memory',chat:async()=>JSON.stringify({items})};
+ const worker=createAutoMemory({store,modelBackend:backend});
+ try{
+  const first=store.addMessage(g.id,session.id,'user',message1);
+  worker.enqueue({groupId:g.id,sessionId:session.id,message:first,model:'mock'});
+  await worker.idle();
+  const old=store.getGlobal().entries[0];
+  store.reviewGlobalMemoryEvidence({expectedRevision:store.getGlobal().revision,id:old.id,status:'rejected'});
+  const correction='I now prefer detailed English answers in all my projects';
+  items=[{scope:'global',kind:'explicit',topic:itemGlobal.topic,
+   text:'User now wants detailed English responses in all projects',
+   sourceQuote:correction,confidence:null}];
+  const second=store.addMessage(g.id,session.id,'user',correction);
+  worker.enqueue({groupId:g.id,sessionId:session.id,message:second,model:'mock'});
+  await worker.idle();
+  const after=store.getGlobal().entries;
+  assert.equal(after.length,1,'Reject must not be bypassed by autonomous extraction');
+  assert.equal(after[0].status,'rejected');
+  assert.equal(after[0].reviewedAt!==null,true);
+ }finally{await worker.close();cleanup(dir)}
+});
+
+test('Group-only preferences cannot be promoted to Global by a malformed model scope',async()=>{
+ const dir=temp(),store=createStore(path.join(dir,'Data')),g=store.createGroup('Private project');
+ const session=store.createSession(g.id,'Chat','mock');
+ const phrase='For this group I prefer detailed technical logs';
+ const backend={base:'mock',chat:async()=>JSON.stringify({items:[{
+  scope:'global',kind:'explicit',topic:'local-technical-logs',
+  text:'User prefers detailed logs for this group',
+  sourceQuote:phrase,confidence:null
+ }]})};
+ const worker=createAutoMemory({store,modelBackend:backend});
+ try{
+  const user=store.addMessage(g.id,session.id,'user',phrase);
+  worker.enqueue({groupId:g.id,sessionId:session.id,message:user,model:'mock'});
+  await worker.idle();
+  assert.equal(store.getGlobal().entries,undefined);
+  assert.equal(store.getGroupMemory(g.id).entries[0].sourceMessageId,user.id);
+ }finally{await worker.close();cleanup(dir)}
+});
+
+test('Automatic extraction skips personal email/secret sources conservatively',async()=>{
+ const dir=temp(),store=createStore(path.join(dir,'Data')),g=store.createGroup('Private');
+ const session=store.createSession(g.id,'Chat','mock'),worker=createAutoMemory({store,modelBackend:mock()});
+ try{
+  const user=store.addMessage(g.id,session.id,'user','Email me at hello@example.com; '+message1);
+  worker.enqueue({groupId:g.id,sessionId:session.id,message:user,model:'mock'});
+  await worker.idle();
+  assert.equal(store.getGlobal().entries,undefined);
+  assert.equal(worker.status(g.id).skipped,1);
+ }finally{await worker.close();cleanup(dir)}
+});
+
+test('New Chat preempts Memory and pending extraction resumes after Chat completes',async()=>{
+ const dir=temp(),store=createStore(path.join(dir,'Data')),g=store.createGroup('Latency');
+ const session=store.createSession(g.id,'Chat','mock');
+ let busy=false,calls=0,started;
+ const onceStarted=new Promise(resolve=>{started=resolve});
+ const backend={base:'mock',chat:async({signal})=>{
+  calls++;
+  if(calls===1){
+   started();
+   await new Promise((resolve,reject)=>{
+    if(signal?.aborted)return reject(new Error('Abort expected'));
+    signal?.addEventListener('abort',()=>reject(new Error('Auto Memory cancelled for active Chat')),{once:true});
+   });
+  }
+  return JSON.stringify({items:[itemGlobal]});
+ }};
+ const worker=createAutoMemory({store,modelBackend:backend,isChatBusy:()=>busy});
+ try{
+  const user=store.addMessage(g.id,session.id,'user',message1);
+  worker.enqueue({groupId:g.id,sessionId:session.id,message:user,model:'mock'});
+  await onceStarted;
+  busy=true;worker.chatStarted();
+  await worker.idle();
+  assert.equal(worker.status(g.id).queued,1);
+  busy=false;worker.chatFinished();
+  await worker.idle();
+  assert.equal(worker.status(g.id).done,1);
+  assert.equal(store.getGlobal().entries.length,1);
+  assert.equal(calls,2);
+ }finally{await worker.close();cleanup(dir)}
+});
+
+test('Manual retry resets exhausted Memory attempts after source/model issue is resolved',async()=>{
+ const dir=temp(),store=createStore(path.join(dir,'Data')),g=store.createGroup('Error recovery');
+ const session=store.createSession(g.id,'Chat','mock');
+ let fails=true;
+ const backend={base:'mock',chat:async()=>{if(fails)throw new Error('Model offline');return JSON.stringify({items:[itemGlobal]})}};
+ const worker=createAutoMemory({store,modelBackend:backend});
+ try{
+  const message=store.addMessage(g.id,session.id,'user',message1);
+  worker.enqueue({groupId:g.id,sessionId:session.id,message,model:'mock'});
+  await worker.idle();
+  assert.equal(worker.status(g.id).failed,1);
+  fails=false;
+  const retry=worker.retryFailed(g.id);
+  assert.equal(retry.retried,1);
+  await worker.idle();
+  assert.equal(worker.status(g.id).done,1);
+  assert.equal(store.getGlobal().entries.length,1);
+  assert.equal(worker.retryFailed(g.id).retried,0);
+ }finally{await worker.close();cleanup(dir)}
+});
+
+test('Deferred overflow tasks are drained without silently losing source IDs',async()=>{
+ const dir=temp(),store=createStore(path.join(dir,'Data')),g=store.createGroup('Overflow drain');
+ const session=store.createSession(g.id,'Long chat','mock');
+ let busy=true,processed=0;
+ const backend={base:'mock',chat:async()=>{processed++;return JSON.stringify({items:[]})}};
+ const worker=createAutoMemory({store,modelBackend:backend,isChatBusy:()=>busy});
+ try{
+  for(let i=0;i<126;i++){
+   const source=store.addMessage(g.id,session.id,'user','Test preference '+i);
+   const result=worker.enqueue({groupId:g.id,sessionId:session.id,message:source,model:'mock'});
+   assert.equal(result.queued,true);
+  }
+  assert.equal(worker.status(g.id).queued,120);
+  assert.equal(worker.status(g.id).deferred,6);
+  busy=false;worker.chatFinished();
+  await worker.idle();
+  const st=worker.status(g.id);
+  assert.equal(processed,126);
+  assert.equal(st.done,80,'Retain a bounded history of completed jobs');
+  assert.equal(st.deferred,0);
+  assert.equal(st.queued,0);
+  assert.equal(st.outstanding,0);
+  assert.equal(st.failed,0);
+ }finally{await worker.close();cleanup(dir)}
+});
+
+test('HTTP auto queue reports errors and supports voluntary retry without per-item review',async()=>{
+ const dir=temp();
+ let available=false;
+ const backend={base:'mock://memory',
+  models:async()=>[{id:'mock',name:'Mock'}],
+  chat:async({format,onToken})=>{
+   if(format){if(!available)throw new Error('Synthetic offline extractor');return JSON.stringify({items:[itemGroup]})}
+   onToken?.('OK');return 'OK';
+  }};
+ const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),modelBackend:backend});
+ const server=app.server;
+ await new Promise(done=>server.listen(0,'127.0.0.1',done));
+ const base='http://127.0.0.1:'+server.address().port;
+ const query=async(route,method='GET',value)=>{
+  const resp=await fetch(base+route,{method,headers:{'content-type':'application/json'},
+   body:value?JSON.stringify(value):undefined});
+  return {code:resp.status,body:await resp.json()};
+ };
+ try{
+  const g=app.store.createGroup('HTTP retry'),session=app.store.createSession(g.id,'Chat','mock');
+  const prefix='/api/groups/'+g.id+'/memory/auto';
+  const turn=await fetch(base+'/api/groups/'+g.id+'/sessions/'+session.id+'/chat',{
+   method:'POST',headers:{'content-type':'application/json'},
+   body:JSON.stringify({content:message1,model:'mock',useTools:false})});
+  assert.equal(turn.status,200);
+  assert.match(await turn.text(),/event: done/);
+ }catch(e){throw e;}
+ try{
+  await app.autoMemory.idle();
+  const g=app.store.listGroups()[0];
+  const prefix='/api/groups/'+g.id+'/memory/auto';
+  const failed=await query(prefix);
+  assert.equal(failed.code,200);
+  assert.equal(failed.body.status.failed,1);
+  assert.match(failed.body.status.lastError,/Synthetic offline/);
+  available=true;
+  const retried=await query(prefix+'/retry','POST',{});
+  assert.equal(retried.code,200);
+  assert.equal(retried.body.retried,1);
+  await app.autoMemory.idle();
+  assert.equal((await query(prefix)).body.status.done,1);
+  assert.equal(app.store.getGroupMemory(g.id).entries.length,1);
+ }finally{
+  await new Promise(done=>server.close(done));await app.autoMemory.close();
+  for(const key of ['epiweaveBroker','memory','tools','creativeTools','webTools'])await app[key].close();
+  cleanup(dir);
+ }
+});

@@ -121,7 +121,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (origin && new URL(origin).host !== host) throw requestError('Cross-origin API mutations are not allowed',403);
           if (req.headers['sec-fetch-site']==='cross-site') throw requestError('Cross-site requests are not allowed',403);
         }
-        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.18.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
+        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.19.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
         if (req.method === 'GET' && route === '/api/models') {
           try { return json(res, 200, { provider: 'ollama', online: true, models: await ollama.models() }); }
           catch (e) { return json(res, 200, { provider: 'ollama', online: false, models: [], error: e.message }); }
@@ -141,6 +141,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         let autoStatusMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/memory\/auto$/i);
         if(req.method==='GET'&&autoStatusMatch)
           return json(res,200,{status:autoMemory.status(autoStatusMatch[1])});
+        const retryAutoMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/memory\/auto\/retry$/i);
+        if(req.method==='POST'&&retryAutoMatch)
+          return json(res,200,autoMemory.retryFailed(retryAutoMatch[1]));
         if (req.method === 'GET' && route === '/api/memory/global') return json(res, 200, { memory: store.getGlobal() });
         if (req.method === 'PUT' && route === '/api/memory/global') return json(res, 200, { memory: store.updateGlobal(await payload(req)) });
         if(req.method==='POST'&&route==='/api/memory/global/evidence')

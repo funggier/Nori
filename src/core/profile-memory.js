@@ -152,12 +152,18 @@ export function createProfileMemory({baseDir,groupPath}){
     // Idempotent even when the processing queue is recovered after a restart.
     if(entries.some(e=>e.sourceMessageId===entry.sourceMessageId&&
        e.topic===entry.topic&&e.sourceType===entry.sourceType))continue;
+    // Human rejection of an automatically learned topic is a durable veto.
+    // A later model run must not quietly reactivate the rejected inference.
+    if(entries.some(e=>e.topic===entry.topic&&e.sourceType==='nori_user_message'&&
+       e.status==='rejected'&&e.reviewedAt!==null))continue;
     // Repeated stable preferences are not appended endlessly.
     if(entries.some(e=>e.status==='active'&&e.topic===entry.topic&&
        e.text.trim().toLowerCase()===entry.text.trim().toLowerCase()))continue;
     if(entries.length>=evidenceLimit){
+      // Only recycle an automatically superseded item, never a user-corrected
+      // or explicitly rejected record. Manual corrections must survive saturation.
       const index=entries.findIndex(e=>e.sourceType==='nori_user_message'&&
-        ['disputed','rejected'].includes(e.status));
+        e.status==='disputed'&&e.reviewedAt===null);
       if(index<0)continue; // Do not discard current profile to make room.
       entries.splice(index,1);
     }

@@ -172,6 +172,26 @@ export function createStore(baseDir) {
       const lines = fs.readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean);
       return lines.slice(-Math.min(Math.max(limit, 1), 500)).map(line => JSON.parse(line));
     },
+    messageById(gid, sid, messageId) {
+      if(typeof messageId!=='string'||!/^[0-9a-f-]{36}$/i.test(messageId))
+        throw Object.assign(new Error('Invalid message ID'),{status:400});
+      const f=path.join(sessionPath(gid,sid),'messages.jsonl');
+      const source=fs.readFileSync(f,'utf8');
+      // Search from newest backwards. Preserve provenance even after >500 turns.
+      let end=source.length;
+      while(end>0){
+        if(source.charCodeAt(end-1)===10)end--;
+        const start=source.lastIndexOf('\n',end-1)+1;
+        if(start>=end)break;
+        const line=source.slice(start,end);
+        if(line.includes(messageId)){
+          const item=JSON.parse(line);
+          if(item.id===messageId)return item;
+        }
+        end=start;
+      }
+      return null;
+    },
     addMessage(gid, sid, role, content, extras = {}) {
       const dir = sessionPath(gid, sid);
       const m = { id: crypto.randomUUID(), role, content: String(content), createdAt: now(), ...extras };

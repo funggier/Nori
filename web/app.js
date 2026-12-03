@@ -424,7 +424,10 @@ async function openProfileEvidence(scope,gid=null){
 async function openProfileMemory(scope,gid=null){
   const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
   const title=scope==='global'?'Global Memory':'SessionGroup Memory';
-  const [{memory:m},{settings:auto}]=await Promise.all([api(url),api('/api/memory/auto')]);
+  const [{memory:m},{settings:auto},queueReport]=await Promise.all([
+    api(url),api('/api/memory/auto'),
+    scope==='group'?api('/api/groups/'+gid+'/memory/auto'):Promise.resolve(null)
+  ]);
   openModal(title,c=>{
     const info=document.createElement('div');info.className='hint';
     info.textContent=(scope==='global'?
@@ -437,6 +440,29 @@ async function openProfileMemory(scope,gid=null){
     autoStatus.textContent='Automatic Memory: '+(auto.enabled?'ON':'OFF')+
       '. Nori learns from completed user messages without approval. Memory never grants Tool permissions or changes tasks.';
     c.append(autoStatus);
+    if(scope==='group'&&queueReport?.status){
+      const report=queueReport.status;
+      const counts=document.createElement('p');counts.className='hint';
+      counts.textContent='Memory queue · pending '+report.queued+
+        ' · deferred '+(report.deferred||0)+' · processing '+report.running+' · completed '+report.done+
+        ' · failed '+report.failed+' · skipped '+report.skipped+
+        ' · overflow '+(report.queueOverflowCount||0);
+      c.append(counts);
+      if(report.lastError){
+        const error=document.createElement('p');error.className='hint';
+        error.textContent='Latest extraction error: '+report.lastError;
+        c.append(error);
+      }
+      if(report.failed>0){
+        c.append(btn('Retry failed Memory jobs','secondary',async()=>{
+          try{
+            const result=await api('/api/groups/'+gid+'/memory/auto/retry','POST',{});
+            toast('Requeued '+result.retried+' Memory jobs');
+            await openProfileMemory(scope,gid);
+          }catch(e){toast(e.message)}
+        }));
+      }
+    }
     c.append(btn(auto.enabled?'Pause Automatic Memory':'Enable Automatic Memory','secondary',async()=>{
       try{
         await api('/api/memory/auto','PUT',{expectedRevision:auto.revision,enabled:!auto.enabled});

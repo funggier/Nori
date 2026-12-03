@@ -38,3 +38,14 @@ Nori เรียนรู้ Memory อัตโนมัติจากข้�
 - node tests/live-auto-memory-ui-smoke.js
 - node tests/live-auto-memory-ollama-smoke.js
 - scripts/Test-Portable-Relocation.ps1
+## เพิ่มเติม v0.19.0 — ความทนทานของ Automatic Memory
+
+- **รักษาข้อมูลต้นทางระยะยาว:** Core ค้นข้อความจาก Message ID จริงได้แม้ข้อความนั้นเก่ากว่า 500 ข้อความล่าสุดใน Session
+- **Queue และ Deferred:** ขณะมีงานค้างถึง 120 รายการต่อกลุ่ม งานที่เกินจะบันทึก Message/Session ID ในคิว Deferred แทนการทิ้ง โดยเก็บเพิ่มได้ 1,000 รายการ; หากเต็มทั้งสองชั้น ระบบไม่เขียนข้อความลง Memory และเพิ่มตัวนับ Overflow เพื่อแจ้งข้อจำกัดชัดเจน
+- **Chat First:** เมื่อแชทเริ่ม Core หยุดงาน Extractor หากต้องแย่ง Ollama; เมื่อแชทจบจะปลุก Worker อีกครั้ง แม้ Worker ก่อนหน้ายังอยู่ระหว่างยกเลิก
+- **Human Rejection Veto:** หากผู้ใช้กด Reject รายการอัตโนมัติของหัวข้อใด Nori จะไม่สร้างข้อมูลอัตโนมัติในหัวข้อเดียวกันขึ้นมาแทนอย่างเงียบ ๆ จนกว่าผู้ใช้จะเปลี่ยนสถานะรายการที่ Reject เอง; การแก้ผิดนี้เป็นทางเลือก ไม่ใช่ขั้นตอนตรวจทานบังคับ
+- **ลดความเสี่ยงแชร์ข้าม Group:** เมื่อ Source Quote บอกว่าจำกัดเฉพาะโปรเจกต์หรือกลุ่ม ระบบจะเก็บใน Group แม้โมเดลเสนอให้บันทึก Global
+- **Privacy Gate:** เพิ่มตัวคัดกรองเบื้องต้นสำหรับอีเมลและรูปแบบ Credentials/Identifiers ชัดเจน นอกเหนือจากตัวคัดกรองรุ่นก่อน (ยังไม่ใช่ระบบ DLP สมบูรณ์)
+- **Queue UI:** ใน Group Memory มีจำนวน Queued, Deferred, Running, Done, Failed, Skipped และ Overflow รวมถึง Error ล่าสุด และปุ่ม Retry failed jobs เฉพาะเมื่อจำเป็น
+- **API เพิ่มเติม:** POST /api/groups/{gid}/memory/auto/retry จะนำงานที่ Failed กลับเข้าคิวใหม่โดยไม่ขออนุมัติ Memory ทีละรายการ แต่ต้องสั่งด้วยผู้ใช้เมื่อครบความพยายามหรือพบความผิดปกติ
+- ข้อมูลเก่าของ Global/Group Memory, EpiWeave, OngoingUnderstanding, และ User Sessions ไม่ถูกโยกย้ายหรือแปลงโดยการอ่าน
