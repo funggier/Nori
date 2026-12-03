@@ -84,6 +84,9 @@ test('HTTP API serves web, groups, Ollama models and streaming messages',async()
     };
     const main=await request('/');
     assert.equal(main.status,200);assert.match(main.data,/Nori/);
+    const health=await request('/api/health');
+    const packageVersion=JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
+    assert.equal(health.data.version,packageVersion,'/api/health version must match portable package.json');
     const models=await request('/api/models');assert.equal(models.data.online,true);assert.equal(models.data.models[0].id,'qwen3:test');
     const providers=await request('/api/providers');assert.equal(providers.data.providers.filter(p=>p.available).length,1);
     const group=(await request('/api/groups','POST',{name:'Research'})).data.group;
