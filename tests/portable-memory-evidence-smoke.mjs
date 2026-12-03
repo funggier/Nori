@@ -20,13 +20,13 @@ try{
  const reviewed=app.store.reviewGroupMemoryEvidence(a.id,{expectedRevision:1,id:entryId,status:'active'});
  assert.equal(reviewed.revision,2);
  const global=app.store.promoteGroupMemoryEvidence(a.id,{id:entryId,
-  expectedGroupRevision:2,expectedGlobalRevision:0,acknowledgeGlobalSharing:true});
- assert.equal(global.entries[0].status,'pending');
- assert.equal(global.entries[0].originGroupId,a.id);
- app.store.reviewGlobalMemoryEvidence({expectedRevision:1,id:global.entries[0].id,status:'active'});
+  expectedGroupRevision:2,expectedGlobalRevision:app.store.getGlobal().revision,acknowledgeGlobalSharing:true});
+ assert.equal(global.entries.at(-1).status,'pending');
+ assert.equal(global.entries.at(-1).originGroupId,a.id);
+ app.store.reviewGlobalMemoryEvidence({expectedRevision:global.revision,id:global.entries.at(-1).id,status:'active'});
  app.store.deleteGroup(a.id);
- assert.equal(app.store.getGlobal().entries[0].status,'active');
- assert.equal(app.store.getGlobal().entries[0].originEntryId,entryId);
+ assert.equal(app.store.getGlobal().entries.at(-1).status,'active');
+ assert.equal(app.store.getGlobal().entries.at(-1).originEntryId,entryId);
  assert.equal(app.store.getGroupMemory(b.id).revision,0);
  assert.equal(app.store.verifyGlobalMemory().valid,true);
  assert.equal(fs.existsSync(path.join(dest,'Data','Global','memory.json')),true);
