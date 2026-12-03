@@ -461,12 +461,12 @@ async function openGroupKnowledge(gid){
   openModal('Knowledge · EpiWeave',content=>{
     workspaceBack(content);
     const workspace=document.createElement('details');workspace.className='knowledgeImport';
-    workspace.open=!!privateFacts.observations?.length;
-    const title=document.createElement('summary');title.textContent='หลักฐาน Git ของ Workspace';
+    workspace.open=!!(privateFacts.observations?.length||privateFacts.processes?.length);
+    const title=document.createElement('summary');title.textContent='หลักฐาน Git / Test / Build ของ Workspace';
     workspace.append(title);
     const note=document.createElement('p');note.className='hint';
     note.textContent=privateFacts.error||(!privateFacts.enabled?'หยุดบันทึกข้อมูล Git อัตโนมัติ':
-      privateFacts.observations.length?'':'ยังไม่มีหลักฐาน Git ใน Workspace นี้');
+      (privateFacts.observations?.length||privateFacts.processes?.length)?'':'ยังไม่มีหลักฐาน Git / Test / Build ใน Workspace นี้');
     if(note.textContent)workspace.append(note);
     for(const item of privateFacts.observations||[]){
       const card=document.createElement('article');card.className='pluginItem knowledgeResults';
@@ -481,6 +481,21 @@ async function openGroupKnowledge(gid){
         item.previousHead?'HEAD ก่อนหน้า '+item.previousHead:null].filter(Boolean).join(' · ');
       card.append(label,head,source);workspace.append(card);
     }
+    for(const run of privateFacts.processes||[]){
+      const card=document.createElement('article');card.className='pluginItem knowledgeResults';
+      const title=document.createElement('strong');
+      const phase=run.status==='started'?'เริ่มแล้ว · ยังไม่ยืนยันผล':
+        run.status==='passed'?'สิ้นสุด · Exit Code 0':
+        run.status==='failed'?'สิ้นสุด · Exit Code '+run.exitCode:'หยุดโดยสัญญาณ';
+      title.textContent=(run.kind==='test'?'Test':'Build')+' · '+phase;
+      const source=document.createElement('p');source.className='hint';
+      source.textContent=[escapeTime(run.source.finishedAt||run.source.startedAt),
+        'Project '+run.repositoryId.slice(0,8),
+        'Start receipt '+run.source.startActionId,
+        run.source.endActionId?'Finish receipt '+run.source.endActionId:null].filter(Boolean).join(' · ');
+      card.append(title,source);workspace.append(card);
+    }
+    if(privateFacts.processes?.length&&!(privateFacts.observations?.length)&&privateFacts.enabled)note.textContent='';
     content.append(workspace);
     const hint=document.createElement('p');hint.className='hint';
     hint.textContent='คลังความรู้ร่วมของทุก SessionGroup';

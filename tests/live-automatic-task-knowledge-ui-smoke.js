@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -111,9 +112,21 @@ try{
  assert.equal(moved.handoff.provenance.automaticTask,true);
  assert.deepEqual(calls,['git_status','git_commit']);
  assert.equal(git('rev-list','--count','HEAD'),'2');
+ // Synthetic managed-process Tool receipts complement the actual Git fixture in the Knowledge UI smoke.
+ const processSession='proc-54321-333',startedAt=new Date().toISOString();
+ const processEvidence=(name,data,args)=>app.workspaceKnowledge.observe(group.id,{
+  sessionId:moved.id,taskId:app.durable.list(group.id)[0].id,pluginId:'LocalComputer',args,
+  execution:{success:true,toolName:name,actionId:crypto.randomUUID(),
+   result:{content:[{type:'text',text:JSON.stringify(data)}]}}});
+ assert.equal(processEvidence('run_tests',{started:true,operation:'test',project_path:repo,
+  session:{session_id:processSession,cwd:repo,started_at:startedAt}},{project_path:repo}),true);
+ assert.equal(processEvidence('read_process_events',{session:{session_id:processSession,
+  running:false,streams_closed:true,completed_at:new Date().toISOString(),exit_code:0}},
+  {session_id:processSession}),true);
  await page.locator('#workspaceMenu').click();
  await page.locator('#groupKnowledge').click();
- await page.getByText('หลักฐาน Git ของ Workspace',{exact:true}).waitFor();
+ await page.getByText('หลักฐาน Git / Test / Build ของ Workspace',{exact:true}).waitFor();
+ await page.getByText('Test · สิ้นสุด · Exit Code 0',{exact:true}).waitFor();
  await page.getByText(committed,{exact:true}).waitFor();
  assert.match(await page.locator('#dialogContent').innerText(),/Git commit ที่เครื่องมือรายงาน/);
  assert.deepEqual(errors,[]);
