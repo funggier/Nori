@@ -7,7 +7,11 @@ $zip=if($PortableZipPath){(Resolve-Path -LiteralPath $PortableZipPath).Path}else
 if(-not(Test-Path -LiteralPath $zip)){throw "Portable ZIP not found: $zip"}
 $destination=Join-Path $root ('dist\Portable Acceptance '+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
+$previousTemp=$env:TEMP
+$previousTmp=$env:TMP
 try{
+  $env:TEMP=$destination
+  $env:TMP=$destination
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [IO.Compression.ZipFile]::ExtractToDirectory($zip,$destination)
   $original=Join-Path $destination 'Nori-Portable-Windows-x64'
@@ -20,11 +24,25 @@ try{
     & $node (Join-Path $root ('tests\'+$script)) $relocated
     if($LASTEXITCODE -ne 0){throw "Portable acceptance test failed: $script (exit $LASTEXITCODE)"}
   }
+  $taskSuites=@('work-checkpoints.test.js','live-task-continuation.test.js','automatic-chat-task.test.js') |
+    ForEach-Object {Join-Path $relocated ('tests\'+$_)}
+  & $node --test @taskSuites
+  if($LASTEXITCODE -ne 0){throw "Relocated Task and Git Knowledge tests failed (exit $LASTEXITCODE)"}
+  $browser=Join-Path $relocated 'Runtime\Browsers'
+  if(Test-Path -LiteralPath $browser){
+    Push-Location -LiteralPath $relocated
+    try{
+      & $node (Join-Path $relocated 'tests\live-automatic-task-knowledge-ui-smoke.js')
+      if($LASTEXITCODE -ne 0){throw "Relocated Chromium/Git smoke failed (exit $LASTEXITCODE)"}
+    }finally{Pop-Location}
+  }
   $data=Join-Path $relocated 'Data\Global\EpiWeave\epiweave.sqlite'
   if(-not(Test-Path -LiteralPath $data)){throw 'Relocated Global Knowledge SQLite not created in portable Data'}
   'PORTABLE_RELOCATION_ALL_IMPORTS_AND_BOUNDED_MEMORY_VERIFIED'
 }
 finally{
+  $env:TEMP=$previousTemp
+  $env:TMP=$previousTmp
   # This directory is created under dist using a fresh GUID for the current test.
   # It contains only ephemeral synthetic test data; never remove any user installation.
   if(Test-Path -LiteralPath $destination){

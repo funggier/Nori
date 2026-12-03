@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {request as httpRequest} from 'node:http';
 import {createApp} from '../src/server.js';
 import {createStore} from '../src/core/storage.js';
 
@@ -37,13 +38,22 @@ async function fixture(t,{model=makeModel()}={}){
   cleanup(dir);
  });
  const base='http://127.0.0.1:'+app.server.address().port;
- const req=async(route,method='GET',body)=>{
-  const result=await fetch(base+route,{method,
-   headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
-  const payload=await result.text();
-  return {status:result.status,data:result.headers.get('content-type')?.includes('json')?
-   JSON.parse(payload):payload};
- };
+ const req=(route,method='GET',body)=>new Promise((resolve,reject)=>{
+  const response=httpRequest(base+route,{method,headers:body?{'Content-Type':'application/json'}:undefined},incoming=>{
+   let payload='';
+   incoming.setEncoding('utf8');
+   incoming.on('data',chunk=>{payload+=chunk;});
+   incoming.on('error',reject);
+   incoming.on('end',()=>{
+    try{
+     resolve({status:incoming.statusCode,data:incoming.headers['content-type']?.includes('json')?
+      JSON.parse(payload):payload});
+    }catch(error){reject(error);}
+   });
+  });
+  response.on('error',reject);
+  response.end(body?JSON.stringify(body):undefined);
+ });
  const g=app.store.createGroup('Safe group','Build Nori safely'),s=app.store.createSession(g.id,'Source Session','mock');
  app.store.addMessage(g.id,s.id,'user','Previous message about portable Nori');
  app.store.addMessage(g.id,s.id,'assistant','Prior response, no tools',{status:'complete',model:'mock'});

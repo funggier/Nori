@@ -8,9 +8,13 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.23.0 (Windows MVP)
+## Status — 0.24.0 (Windows x64)
 
 Implemented and exercised on Windows 10:
+
+- **Chat-first Workspace (v0.24.0).** Sending the first message opens a Workspace and Session as needed. Workspace brings together Profile Memory, OngoingUnderstanding, Tasks and Knowledge. [Thai guide](docs/SESSIONGROUP_WORKSPACE_TH.md).
+- **Automatic Tasks and live continuation (v0.24.0).** An authorized action that changes state can start a durable Task from ordinary Chat. An eligible task can move to a new Session once during the same run, using the original request, verified tool receipts and a pinned OngoingUnderstanding revision.
+- **Private Git Knowledge (v0.24.0).** Successful Git status and commit observations include timestamps and receipt references, and stay available to the originating Workspace. [Thai release notes](docs/RELEASE_NOTES_v0.24.0_TH.md).
 
 - **Durable SessionGroup Workspace (v0.23.0)**: A SessionGroup is the permanent project identity. Sessions are disposable Chat windows; Agent Rules, model, Tools, Thinking, Context Window and Auto Rollover settings persist once in the Group's `workspace.json`, Group memory/Tasks/Plugin Allow and a bounded `continuity.json` remain when every Session is deleted. Fresh Sessions reopen these policies and receive a read-only, source-linked Group status. See [Thai Guide](docs/SESSIONGROUP_WORKSPACE_TH.md).
 - **SessionGroup-wide Plugin Allow/Ask (v0.23.0)**: Permissions already persist in each SessionGroup rather than Session; the Plugins UI now consolidates controls per selected Group and exposes them in SessionGroup Details. Allow persists across existing Sessions, newly created Sessions and rollover, with other Groups isolated and per-Plugin Enable/Disable remaining distinct. [Thai Guide](docs/GROUP_PLUGIN_PERMISSIONS_TH.md).

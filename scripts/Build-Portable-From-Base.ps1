@@ -72,6 +72,12 @@ $runtime=Join-Path $stage 'Runtime\node.exe'
 $nodeVersion=& $runtime --version
 if($LASTEXITCODE -ne 0){throw 'Bundled Node cannot execute'}
 if($nodeVersion -notmatch '^v24\.'){throw 'EpiWeave requires a tested Node.js 24 runtime'}
+$licensedNode=(Get-Content -LiteralPath (Join-Path $stage 'third_party\nodejs\VERSION') -Raw).Trim()
+if($nodeVersion -ne $licensedNode){throw 'Bundled Node does not match the Node.js license version manifest'}
+$licenseHash=(Get-FileHash -LiteralPath (Join-Path $stage 'third_party\nodejs\LICENSE') -Algorithm SHA256).Hash
+if($licenseHash -ne (Get-FileHash -LiteralPath (Join-Path $stage 'Runtime\LICENSE-Node.js.txt') -Algorithm SHA256).Hash){
+  throw 'Bundled Node.js license does not match the licensed release copy'
+}
 $requiredRelease=@(
   'Plugins\EpiWeave\Reset-Data.cmd',
   'Plugins\EpiWeave\vendor\mcp.mjs',
@@ -83,6 +89,13 @@ $requiredRelease=@(
   'src\core\safe-rollover.js',
   'src\core\auto-rollover.js',
   'src\core\group-continuity.js',
+  'src\core\automatic-chat-task.js',
+  'src\core\task-continuation.js',
+  'src\core\work-checkpoints.js',
+  'src\core\workspace-knowledge.js',
+  'tests\automatic-chat-task.test.js',
+  'tests\live-automatic-task-knowledge-ui-smoke.js',
+  ('docs\RELEASE_NOTES_v'+$version+'_TH.md'),
   'docs\AUTO_SAFE_ROLLOVER_TH.md',
   'docs\AUTO_ROLLOVER_DEFAULT_TH.md',
   'docs\GROUP_PLUGIN_PERMISSIONS_TH.md',
@@ -119,6 +132,13 @@ try {
     'src/core/safe-rollover.js',
     'src/core/auto-rollover.js',
     'src/core/group-continuity.js',
+    'src/core/automatic-chat-task.js',
+    'src/core/task-continuation.js',
+    'src/core/work-checkpoints.js',
+    'src/core/workspace-knowledge.js',
+    'tests/automatic-chat-task.test.js',
+    'tests/live-automatic-task-knowledge-ui-smoke.js',
+    ('docs/RELEASE_NOTES_v'+$version+'_TH.md'),
     'docs/AUTO_SAFE_ROLLOVER_TH.md',
     'docs/AUTO_ROLLOVER_DEFAULT_TH.md',
     'docs/GROUP_PLUGIN_PERMISSIONS_TH.md',
