@@ -194,7 +194,9 @@ async function showSession() {
     api('/api/groups/'+g+'/sessions/'+s+'/context').then(result=>{
       if(state.groupId!==g||state.sessionId!==s)return;
       const ctx=result.context;
-      $('contextBudget').textContent=ctx.estimatedUtilization===null?'Context':'Context ~'+Math.round(ctx.estimatedUtilization*100)+'%';
+      $('contextBudget').textContent=result.rollover?.recommended?'Context · Rollover?':
+        ctx.estimatedUtilization===null?'Context':'Context ~'+Math.round(ctx.estimatedUtilization*100)+'%';
+      if(result.rollover?.recommended)$('contextBudget').title='ใกล้ขีดจำกัดบริบทโดยประมาณ · เตรียม Safe Rollover ได้ในหน้า Context';
       $('contextBudget').title='Context · ค่าประมาณ UTF-8 ไม่ใช่ Tokenizer · '+(ctx.configuredWindowTokens||'Ollama default');
     }).catch(()=>{});
   }catch(e){toast(e.message);}
@@ -286,7 +288,16 @@ $('contextBudget').onclick=async()=>{
       limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';limit.el.step='1024';
       const row=document.createElement('p');row.className='hint';
       row.textContent=ctx.status==='near_target'?'ใกล้ขนาดเป้าหมายแล้ว แนะนำส่งต่องาน':ctx.status==='over_target'?'ค่าประมาณเกินเป้าหมาย แนะนำส่งต่องานก่อนข้อความถัดไป':'การติดตามนี้ใช้เพื่อประกอบการตัดสินใจ ไม่ได้ตรวจจับ Context เต็มอย่างแม่นยำ';
-      c.append(figures,real,limit.wrapper,row,note);
+      const rollover=btn('Prepare Safe Rollover','secondary',()=>{
+        $('dialog').close();
+        $('handoffSession').click();
+      });
+      rollover.title='ให้โมเดลช่วยทำ Draft พร้อมอ้างอิงข้อความต้นทาง; ไม่มีการสั่ง Tools หรือสร้าง Session จนกว่าจะยืนยัน';
+      const recommend=document.createElement('p');recommend.className='hint';
+      recommend.textContent=r.rollover?.recommended?
+        'แนะนำให้เตรียมส่งต่อบริบท: '+Math.round((r.rollover.fraction||0)*100)+'% ของ Context ที่ร้องขอ (เป็นการประเมิน ไม่ใช่ Tokenizer/ขนาดหน้าต่างที่ยืนยันแล้ว)':
+        'ยังไม่จำเป็นต้องย้าย Session โดยอัตโนมัติ แต่สามารถเตรียมสรุปเพื่อส่งต่อเมื่อคุณต้องการ';
+      c.append(figures,real,limit.wrapper,row,note,recommend,rollover);
     },async()=>{
       const raw=$('contextWindowInput').value.trim(),contextWindow=raw===''?null:Number(raw);
       await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{contextWindow});
@@ -302,6 +313,7 @@ $('handoffSession').onclick=async()=>{
     const source=(await api('/api/groups/'+gid+'/sessions/'+sid)).session;
     const selected=state.taskGroupId===gid?state.taskId:null;
     const task=selected?(await api('/api/groups/'+gid+'/tasks/'+selected)).task:null;
+    let rolloverDraft=null;
     openModal('ส่งต่อไป Session ใหม่',c=>{
       const expl=document.createElement('p');expl.className='hint';
       expl.textContent='สร้าง Session ใหม่ที่ว่าง แต่ส่งต่อสรุปที่ผู้ใช้ตรวจทานและ Task Ledger เดิม (ถ้าเลือก) ไม่คัดลอกประวัติ Chat, Tool Results หรือการอนุมัติคำสั่งเดิม ไม่รัน Tool เอง';
@@ -311,13 +323,42 @@ $('handoffSession').onclick=async()=>{
       const info=document.createElement('p');info.className='hint';
       info.textContent=task?'Task ที่แนบ: '+task.goal+' · '+task.status+' · revision '+task.revision:
         'ยังไม่ได้เลือก Durable Task: ต้องกรอกสรุปเพื่อส่งต่อ ถ้ามี Task ให้เลือกในแผง Tasks ก่อน';
-      c.append(expl,title.wrapper,summary.wrapper,info);
-    },async()=>{
-      const result=await api('/api/groups/'+gid+'/sessions/'+sid+'/handoff','POST',{
-        confirmed:true,expectedSourceUpdatedAt:source.updatedAt,
-        title:$('handoffTitle').value,summary:$('handoffSummary').value,
-        taskId:task?.id||null,expectedTaskRevision:task?.revision??null
+      const draftStatus=document.createElement('div');draftStatus.className='hint';
+      draftStatus.id='rolloverDraftStatus';
+      draftStatus.textContent='ให้ Nori สร้างสรุปด้วย AI พร้อม Message IDs ต้นทาง แล้วตรวจแก้ไขก่อนยืนยันได้';
+      const makeDraft=btn('Generate Rollover Draft (Ollama)','secondary',async()=>{
+        makeDraft.disabled=true;makeDraft.textContent='Generating rollover summary...';
+        try{
+          const draft=(await api('/api/groups/'+gid+'/sessions/'+sid+'/rollover/preview','POST',{
+            model:ui.select.value||source.model,taskId:task?.id||null})).preview;
+          rolloverDraft=draft;
+          summary.el.value=draft.summary;
+          draftStatus.textContent='Draft จาก '+draft.model+' · อ้างอิง '+draft.sourceMessageIds.length+
+            ' ข้อความ · ข้อไม่แน่ใจ '+draft.uncertainties.length+
+            ' รายการ · กรุณาตรวจแก้และยืนยันเอง';
+          const refs=document.createElement('pre');
+          refs.id='rolloverSourceIds';
+          refs.textContent='Source Message IDs:\n'+draft.sourceMessageIds.join('\n')+
+            (draft.uncertainties.length?'\nUncertainties:\n'+draft.uncertainties.join('\n'):'');
+          if(c.querySelector('#rolloverSourceIds'))c.querySelector('#rolloverSourceIds').remove();
+          c.append(refs);
+          toast('Rollover Draft พร้อมแหล่งอ้างอิงแล้ว; ยังไม่ได้สร้าง Session');
+        }catch(e){rolloverDraft=null;toast(e.message);
+          draftStatus.textContent='สร้าง Draft ไม่สำเร็จ: '+e.message+' · ยังไม่เกิดการเปลี่ยน Session';}
+        finally{makeDraft.disabled=false;makeDraft.textContent='Generate Rollover Draft (Ollama)';}
       });
+      c.append(expl,title.wrapper,summary.wrapper,info,makeDraft,draftStatus);
+    },async()=>{
+      const result=rolloverDraft?
+        await api('/api/groups/'+gid+'/sessions/'+sid+'/rollover/commit','POST',{
+          token:rolloverDraft.token,confirmed:true,title:$('handoffTitle').value,
+          summary:$('handoffSummary').value
+        }):
+        await api('/api/groups/'+gid+'/sessions/'+sid+'/handoff','POST',{
+          confirmed:true,expectedSourceUpdatedAt:source.updatedAt,
+          title:$('handoffTitle').value,summary:$('handoffSummary').value,
+          taskId:task?.id||null,expectedTaskRevision:task?.revision??null
+        });
       state.groupId=gid;state.sessionId=result.session.id;state.expanded.add(gid);
       state.taskId=result.taskId||null;state.taskGroupId=result.taskId?gid:null;
       await refreshGroups({selectFirst:false});await showSession();closeSidebar();

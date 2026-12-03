@@ -109,7 +109,7 @@ export function createStore(baseDir) {
     getSession(gid, sid) { return readJson(path.join(sessionPath(gid, sid), 'session.json')); },
     // An explicit, user-approved handoff creates a clean Session. It does NOT
     // duplicate conversation, checkpoint, approvals or prior Tool execution.
-    createHandoffSession(gid,sourceId,{title,summary='',taskId=null,taskRevision=null}={}) {
+    createHandoffSession(gid,sourceId,{title,summary='',taskId=null,taskRevision=null,provenance=null}={}) {
       const source=this.getSession(gid,sourceId);
       if(typeof summary!=='string'||summary.length>4000)throw httpError('Handoff summary must be text (up to 4000 characters)');
       const newSession=this.createSession(gid,title||('ต่อจาก '+source.title),source.model);
@@ -118,7 +118,8 @@ export function createStore(baseDir) {
       newSession.useTools=source.useTools!==false;
       newSession.contextWindow=source.contextWindow||null;
       newSession.handoff={sourceSessionId:sourceId,sourceTitle:source.title,
-        summary:summary.trim(),taskId,taskRevision,createdAt:now(),confirmedBy:'operator'};
+        summary:summary.trim(),taskId,taskRevision,createdAt:now(),confirmedBy:'operator',
+        ...(provenance?{provenance}:{})};
       // Invalidate the source revision so two rapid confirmed requests cannot
       // produce two successor Sessions using the same stale confirmation.
       const sourceFile=path.join(sessionPath(gid,sourceId),'session.json');

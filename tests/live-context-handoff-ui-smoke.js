@@ -28,7 +28,8 @@ try{
  const gid=app.store.listGroups().find(x=>x.name==='Safe Handoff UI').id;
  app.store.createSession(gid,'Original','mock-model');
  await page.reload({waitUntil:'domcontentloaded'});
- const source=app.store.listSessions(gid)[0];
+ const prior=app.store.listSessions(gid);
+ const source=prior[0];
  await page.locator('#contextBudget').click();
  await page.locator('#contextWindowInput').fill('8192');
  await page.locator('#dialogSave').click();
@@ -44,8 +45,8 @@ try{
  await page.locator('#dialogSave').click();
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent.includes('ต่อจาก'),null,{timeout:10000});
  const sessions=app.store.listSessions(gid);
- if(sessions.length!==2)throw Error('Handoff must create a new Session: '+JSON.stringify({sessions:sessions.map(s=>({id:s.id,title:s.title})),toast:await page.locator('#toast').innerText(),crumb:await page.locator('#crumbSession').innerText()}));
- const target=sessions.find(s=>s.id!==source.id);
+ if(sessions.length!==prior.length+1)throw Error('Handoff must create exactly one new Session: '+JSON.stringify({before:prior.length,sessions:sessions.map(s=>({id:s.id,title:s.title})),toast:await page.locator('#toast').innerText(),crumb:await page.locator('#crumbSession').innerText()}));
+ const target=sessions.find(s=>s.handoff?.taskId===t.id&&!prior.some(p=>p.id===s.id));
  if(!target||target.handoff?.taskId!==t.id)throw Error('Linked Task missing');
  if(app.store.messages(gid,target.id).length)throw Error('Prior messages leaked into new Session');
  if(app.durable.get(gid,t.id).actions.length)throw Error('Handoff replayed Tool actions');

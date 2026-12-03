@@ -22,3 +22,21 @@ export function summarizeContext({messages=[],systemPrompt='',windowTokens=null,
     note:'Estimates are not exact, especially with Thai and tool calls. The window is a requested Ollama num_ctx, not a verified active/model maximum. Last Ollama counts refer to the previous completed call.'
   };
 }
+
+// Advisory only: num_ctx is the *requested* Ollama window, not a verified
+// effective context size. Never start a new Session based on this estimate.
+export function rolloverAdvice(context){
+ const window=context?.configuredWindowTokens;
+ if(!Number.isInteger(window)||window<1024)
+  return {recommended:false,reason:'window_unknown',fraction:null,threshold:0.8,
+   note:'Set a context window to enable near-limit rollover recommendations.'};
+ const actual=context.lastOllamaUsage?.promptTokens;
+ const ratio=Number.isInteger(actual)&&actual>=0?actual/window:null;
+ const estimated=typeof context.estimatedUtilization==='number'?context.estimatedUtilization:null;
+ const peak=Math.max(ratio??0,estimated??0);
+ return {recommended:peak>=0.8,reason:ratio!==null&&ratio>=0.8?
+  'last_ollama_prompt_usage':estimated!==null&&estimated>=0.8?
+   'estimated_utf8_history':'below_threshold',
+  fraction:Number(peak.toFixed(3)),threshold:0.8,
+  note:'Advisory only; provider token reporting may be incomplete and the actual model window may differ from requested num_ctx. Rollover never runs without operator confirmation.'};
+}
