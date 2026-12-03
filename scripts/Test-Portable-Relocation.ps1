@@ -21,13 +21,20 @@ try{
   $node=Join-Path $relocated 'Runtime\node.exe'
   if(-not(Test-Path -LiteralPath $node)){throw 'Bundled runtime missing after relocation'}
   foreach($script in @('portable-epiweave-smoke.mjs','portable-knowledge-import-smoke.mjs','portable-context-knowledge-smoke.mjs','portable-profile-memory-smoke.mjs','portable-memory-evidence-smoke.mjs','portable-auto-memory-smoke.mjs','portable-auto-memory-reliability-smoke.mjs','portable-long-context-smoke.mjs','portable-safe-rollover-smoke.mjs','portable-auto-rollover-smoke.mjs','portable-group-permissions-smoke.mjs')){
-    & $node (Join-Path $root ('tests\'+$script)) $relocated
+    & $node (Join-Path $relocated ('tests\'+$script)) $relocated
     if($LASTEXITCODE -ne 0){throw "Portable acceptance test failed: $script (exit $LASTEXITCODE)"}
   }
-  $taskSuites=@('work-checkpoints.test.js','live-task-continuation.test.js','automatic-chat-task.test.js') |
+  $taskSuites=@('work-checkpoints.test.js','live-task-continuation.test.js','automatic-chat-task.test.js','workspace-process-knowledge.test.js','process-knowledge-observer.test.js','workspace-knowledge-query.test.js') |
     ForEach-Object {Join-Path $relocated ('tests\'+$_)}
   & $node --test @taskSuites
   if($LASTEXITCODE -ne 0){throw "Relocated Task and Git Knowledge tests failed (exit $LASTEXITCODE)"}
+  # Real bundled MCP process acceptance: one synthetic Test run, automatic read-only
+  # completion, verified exit code and exactly-once execution after relocation.
+  Push-Location -LiteralPath $relocated
+  try{
+    & $node (Join-Path $relocated 'tests\live-managed-process-evidence-smoke.js')
+    if($LASTEXITCODE -ne 0){throw "Relocated real LocalComputer MCP acceptance failed (exit $LASTEXITCODE)"}
+  }finally{Pop-Location}
   $browser=Join-Path $relocated 'Runtime\Browsers'
   if(Test-Path -LiteralPath $browser){
     Push-Location -LiteralPath $relocated
@@ -38,7 +45,7 @@ try{
   }
   $data=Join-Path $relocated 'Data\Global\EpiWeave\epiweave.sqlite'
   if(-not(Test-Path -LiteralPath $data)){throw 'Relocated Global Knowledge SQLite not created in portable Data'}
-  'PORTABLE_RELOCATION_ALL_IMPORTS_AND_BOUNDED_MEMORY_VERIFIED'
+  'PORTABLE_RELOCATION_ALL_IMPORTS_TASKS_KNOWLEDGE_AND_REAL_MCP_VERIFIED'
 }
 finally{
   $env:TEMP=$previousTemp
