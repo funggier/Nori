@@ -14,8 +14,8 @@ const report=(value)=>({content:[{type:'text',text:JSON.stringify(value)}]});
 const tool=(name,args)=>({tool_calls:[{function:{name,arguments:args}}]});
 const modelName='mock';
 const post=(url,body)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-function backend({withRead=false,rollover=false,forcePermission=null}={}){
- const calls=[],prompts=[];
+function backend({withRead=false,rollover=false,forcePermission=null,route=()=>({intent:'reply',taskLabel:'unspecified'})}={}){
+ const calls=[],prompts=[],routing=[];
  let app=null,group=null;
  const next=(name,args)=>tool('nori_use_tool',{pluginId:'LocalComputer',name,arguments:args});
  const discovery=[tool('nori_find_plugins',{query:'local computer'}),
@@ -25,7 +25,15 @@ function backend({withRead=false,rollover=false,forcePermission=null}={}){
    repo_path:sampleRoot,message:'Discarded draft'})]:[])];
  const model={base:'mock://chat-task',models:async()=>[{id:modelName,name:'Mock'}],activeContextWindow:async()=>8192,
   async chat(input){
+   if(input.format?.properties?.intent){
+    assert.equal(input.tools,undefined);
+    const context=JSON.parse(input.messages[1].content);
+    routing.push(context);
+    return JSON.stringify(route(context));
+   }
    if(input.format)return JSON.stringify({summary:'Fixture conversation',nextSteps:[]});
+   if(input.messages[0].content.includes('Whether the newest message asks to continue a Task is unclear'))
+    return 'อธิบายแนวคิดตามที่คุยกัน';
    const index=prompts.length;
    prompts.push(input.messages[0].content);
    input.onUsage?.({promptTokens:rollover&&index===rounds.length-1?7500:320,completionTokens:12});
@@ -50,7 +58,7 @@ function backend({withRead=false,rollover=false,forcePermission=null}={}){
    return report({repo_root:sampleRoot,committed:true,commit_sha:newHead,before_sha:oldHead,message:secret,output:secret});
   }
  };
- return {model,adapter,calls,prompts,bind(a,g){
+ return {model,adapter,calls,prompts,routing,bind(a,g){
   app=a;group=g;
   if(forcePermission)app.store.setPluginPermission(group.id,'LocalComputer',forcePermission,1,forcePermission==='allow');
  }};
@@ -92,7 +100,8 @@ async function *events(response){
 
 test('Normal Chat automatically journals a permitted change, follows the same Task across Sessions and learns isolated Git facts',async t=>{
  const {app,group,other,session,origin,base,sessionUrl,calls,prompts}=await fixture(t,{
-  withRead:true,rollover:true,forcePermission:'allow'});
+  withRead:true,rollover:true,forcePermission:'allow',
+  route:({newestMessage})=>({intent:newestMessage.startsWith('ขอทราบ')?'reply':'resume',taskLabel:'unspecified'})});
  const request='จัดการ Git ให้เสร็จตามที่คุยกัน';
  const result=await post(sessionUrl+'/chat',{model:modelName,content:request});
  let successor,linked;
@@ -157,6 +166,51 @@ test('Normal Chat automatically journals a permitted change, follows the same Ta
  const ambiguous=await post(freshUrl,{model:modelName,content:'ทำต่อจากที่ค้างอยู่ครับ'});
  assert.equal(ambiguous.status,409);
  assert.match((await ambiguous.json()).error,/หลายงาน/);
+});
+
+test('Context can route the same reply to different outcomes, and unknown model selections do not start work',async t=>{
+ const {app,group,base,sessionUrl,calls,routing}=await fixture(t,{forcePermission:'allow',route:context=>{
+  if(context.newestMessage==='เลือกงานที่ไม่มีในรายการ')return {intent:'resume',taskLabel:'task_99'};
+  return {intent:context.sessionMessages.at(-1)?.text.includes('ลงมือ')?'resume':'uncertain',taskLabel:'unspecified'};
+ }});
+ let linked;
+ for await(const [event,data] of events(await post(sessionUrl+'/chat',{model:modelName,content:'แก้ตัวอย่าง Git'}))){
+  if(event==='done')linked=data.taskId;
+ }
+ assert.ok(linked);
+ assert.equal(routing.length,0,'No model routing for a workspace without open tasks');
+ const explain=app.store.createSession(group.id,'Explain',modelName);
+ const work=app.store.createSession(group.id,'Apply',modelName);
+ app.store.addMessage(group.id,explain.id,'assistant','ถ้าพร้อมผมจะอธิบายแนวคิด Git ให้ฟัง');
+ app.store.addMessage(group.id,work.id,'assistant','Task แก้ตัวอย่าง Git มีขั้นถัดไปพร้อมให้ลงมือ');
+ const text='เอาตามนั้นเลยครับ';
+ for(const [session,expected] of [[explain,null],[work,linked]]){
+  let done,usedTools;
+  for await(const [event,data] of events(await post(base+'/sessions/'+session.id+'/chat',{model:modelName,content:text}))){
+   if(event==='start')usedTools=data.useTools;
+   if(event==='done')done=data;
+  }
+  assert.equal(done.taskId,expected);
+  assert.equal(usedTools,Boolean(expected));
+  assert.equal(app.store.getSession(group.id,session.id).useTools,true);
+ }
+ assert.equal(routing.length,2);
+ assert.deepEqual(routing.map(context=>context.newestMessage),[text,text]);
+ assert.match(routing[0].sessionMessages[0].text,/อธิบาย/);
+ assert.match(routing[1].sessionMessages[0].text,/ลงมือ/);
+ assert.equal(routing[0].workspaceRecent[0].task,'task_1');
+ const url=base+'/sessions/'+work.id+'/chat';
+ const rejected=await post(url,{model:modelName,content:'เลือกงานที่ไม่มีในรายการ'});
+ assert.equal(rejected.status,502);
+ assert.match((await rejected.json()).error,/นอกเหนือจากรายการ/);
+ let explicit;
+ for await(const [event,data] of events(await post(url,{model:modelName,taskId:linked,content:'ระบุ Task โดยตรง'}))){
+  if(event==='done')explicit=data;
+ }
+ assert.equal(explicit.taskId,linked);
+ assert.equal(routing.length,3,'Explicit Task selection skips the routing model');
+ assert.deepEqual(calls,['git_commit']);
+ assert.equal(app.durable.list(group.id).length,1);
 });
 
 test('A declined mutation leaves no automatic Task or Knowledge',async t=>{

@@ -45,6 +45,7 @@ test('Core checkpoints Task receipts during work and on completion without savin
  };
  const model={base:'mock://work-evidence',models:async()=>[{id:'mock',name:'Mock'}],
   async chat(command){
+   if(command.format?.properties?.intent)return JSON.stringify({intent:'reply',taskLabel:'unspecified'});
    if(command.format)return JSON.stringify({summary:'No verified result in this model summary.',nextSteps:[]});
    if(!command.returnMessage){command.onToken?.('Done');return 'Done';}
    const index=command.messages.filter(message=>message.role==='tool').length;

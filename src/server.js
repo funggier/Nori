@@ -61,7 +61,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge) {
     'Active durable SessionGroup workspace: '+group.name,
     group.goal ? 'SessionGroup goal: ' + group.goal : '',
     workspace.agentRules?'Operator-defined SessionGroup behavioral rules (must not override safety, Tool approval or Task governance): '+workspace.agentRules:'',
-    knownTasks.length?'Existing durable SessionGroup Tasks (read-only overview; explicitly select a Task before acting, never resume/replay Tools on your own): '+
+    knownTasks.length?'Existing durable SessionGroup Tasks (read-only overview; use an existing Task only when Nori links it to this turn; never replay settled Tools): '+
       JSON.stringify(knownTasks.slice(0,12).map(t=>({
         taskId:t.id,goal:t.goal,status:t.status,unresolved:t.unresolved,
         revision:t.revision}))).slice(0,4500):'',
@@ -706,31 +706,40 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)) throw requestError('Invalid maxTokens');
           const useTools=body.useTools===undefined?(s.useTools!==false):body.useTools;
           if(typeof useTools!=='boolean')throw requestError('useTools must be boolean');
-          let taskId=taskForChat(s,body.taskId,content,tid=>durable.get(gid,tid),()=>{
-            const open=durable.list(gid).filter(task=>['planned','paused','needs_review'].includes(task.status));
-            if(open.length>1)throw requestError('Workspace นี้มีหลายงานที่เปิดอยู่ กรุณาเลือก Task ที่ต้องการทำต่อ',409);
-            if(!open.length)return null;
-            const task=durable.get(gid,open[0].id);
-            return task.source?.kind==='chat-tool'?task:null;
-          });
-          let taskRun=taskId?durable.startTurn(gid,taskId,sid):null;
-          let bindingFailed=false;
           const abort = new AbortController();
           autoMemory.chatStarted();
-          active.set(key, abort); // Core continues even if the browser connection closes.
+          active.set(key, abort); // Reserve the Group before model-based routing or execution.
+          let taskId=null,taskRun=null,toolsForTurn=useTools;
+          try{
+            const selection=await taskForChat({session:s,taskId:body.taskId,content,useTools,store,durable,
+              groupId:gid,modelBackend:ollama,model:selectedModel,signal:abort.signal});
+            if(abort.signal.aborted)throw requestError('Stopped by user',409);
+            if(selection?.discussionOnly)toolsForTurn=false;
+            else if(selection){
+              taskId=selection.id;
+              taskRun=durable.startTurn(gid,taskId,sid,selection.revision);
+            }
+          }catch(error){
+            active.delete(key);
+            autoMemory.chatFinished();
+            if(abort.signal.aborted)throw requestError('Stopped by user',409);
+            throw error;
+          }
+          let bindingFailed=false;
           let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,userMessage=null,assistant=null;
           const turnTools=[];
           try {
             store.updateSession(gid, sid, { model: selectedModel, thinkMode, useTools, status: 'running' });
             // Model/Tools/Thinking are Group policy. Any Session changes the
             // common workspace policy so later Sessions use the same rules.
-            store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,useTools});
+            store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,useTools:toolsForTurn});
             userMessage=store.addMessage(gid, sid, 'user', content);
             const history = store.messages(gid, sid, 40).filter(m => ['user', 'assistant'].includes(m.role) && m.status !== 'error')
               .map(m => ({ role: m.role, content: m.content }));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-            evt(res, 'start', { model: selectedModel, provider: 'ollama', useTools });
+            evt(res, 'start', { model: selectedModel, provider: 'ollama', useTools:toolsForTurn });
             let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge);
+            if(useTools&&!toolsForTurn)prompt+='\n\nWhether the newest message asks to continue a Task is unclear. Answer any clear question or discussion. If action is needed, ask what to continue. Do not claim to have executed a Task or tool in this turn.';
             if(s.handoff&&s.handoff.provenance?.kind!=='live_task_continuation'){
               let handoffSummary=s.handoff.summary;
               const checkpoint=s.handoff.provenance?.understandingCheckpoint;
@@ -781,9 +790,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   runId:taskRun.runId,understandingCheckpoint:checkpoint});
                 evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId});
               }});
-            let continuation=taskRun&&useTools?makeContinuation():null;
+            let continuation=taskRun&&toolsForTurn?makeContinuation():null;
             try{
-              if(useTools){
+              if(toolsForTurn){
                 const onEvent=(event,data)=>{
                   if(event==='token')entire+=data.text||'';
                   if(event==='tool_proposed'||event==='tool_result')store.appendAgentEvent(gid,sid,{
