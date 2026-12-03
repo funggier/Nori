@@ -148,12 +148,51 @@ function renderSidebar() {
     p.textContent='ยังไม่มี SessionGroup';ui.groups.append(p);
   }
 }
+// Display the persisted Ollama-native prompt count used by Core rollover.
+// Last invocation's input context; never a cumulative total of all messages.
+let contextViewKey='',contextRequestId=0;
+const contextNumber=value=>Number(value).toLocaleString('en-US');
+function renderContextUsage(usage){
+ const control=$('contextUsage'),label=$('contextUsageText'),fill=$('contextUsageFill');
+ control.classList.remove('near','over');
+ if(!usage||!Number.isInteger(usage.promptTokens)||usage.promptTokens<0){
+  label.textContent='Context —';fill.style.width='0%';
+  control.title='ยังไม่มี Prompt Tokens ที่ Ollama รายงานสำหรับโมเดลของ Session นี้';
+ }else{
+  const hasWindow=Number.isInteger(usage.windowTokens)&&usage.windowTokens>=1024;
+  const percent=hasWindow?usage.promptTokens/usage.windowTokens*100:null;
+  label.textContent=hasWindow?
+   'Context '+contextNumber(usage.promptTokens)+' / '+contextNumber(usage.windowTokens)+' · '+percent.toFixed(1)+'%':
+   'Context '+contextNumber(usage.promptTokens)+' tokens';
+  fill.style.width=hasWindow?Math.min(100,Math.max(0,percent))+'%':'0%';
+  if(percent!==null&&percent>=100)control.classList.add('over');
+  else if(percent!==null&&percent>=85)control.classList.add('near');
+  control.title='Prompt ของการเรียก Ollama ล่าสุด: '+contextNumber(usage.promptTokens)+' tokens'+
+   (hasWindow?' / Context '+contextNumber(usage.windowTokens)+' ('+
+     (usage.windowSource==='ollama_active_runtime'?'ขนาดที่ Ollama โหลดจริง':'ขนาดที่ตั้งไว้ใน Session')+')':' · ไม่ทราบขนาด Context')+
+   ' · ไม่ใช่ยอด Token สะสม';
+ }
+ control.setAttribute('aria-label',control.title+' · เปิดรายละเอียด Context');
+}
+async function refreshContextUsage(gid,sid){
+ const seq=++contextRequestId;
+ if(!gid||!sid)return;
+ const result=await api('/api/groups/'+gid+'/sessions/'+sid+'/context');
+ if(seq!==contextRequestId||state.groupId!==gid||state.sessionId!==sid)return;
+ renderContextUsage(result.nativeUsage);
+}
+$('contextUsage').onclick=()=>openContextBudget();
 function updateHeader() {
   const group=state.groups.find(g=>g.id===state.groupId);
   const session=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId);
   $('crumbGroup').textContent=group?.name||'Nori';
   $('crumbSession').textContent=session?.title||'';
   $('topbar').classList.toggle('hasSession',!!session);
+  const key=session?state.groupId+':'+session.id:'';
+  $('contextUsage').classList.toggle('hidden',!key);
+  if(contextViewKey!==key){
+   contextViewKey=key;contextRequestId++;renderContextUsage(null);
+  }
 }
 async function openGroup(gid) {
   if(state.busy){toast('กรุณาหยุดหรือรอข้อความปัจจุบันก่อนเปลี่ยน Session');return;}
@@ -219,7 +258,12 @@ async function showSession() {
     }
     state.viewReady=true;
   }catch(e){if(current())toast(e.message);}
-  finally{if(current())enableControls();}
+  finally{
+   if(current()){
+    enableControls();
+    if(s)refreshContextUsage(g,s).catch(()=>{if(current())renderContextUsage(null);});
+   }
+  }
 }
 async function newSession(groupId) {
   if(state.busy){toast('กรุณารอข้อความปัจจุบันก่อนสร้าง Session');return;}
@@ -301,9 +345,12 @@ async function openContextBudget(){
       figures.textContent='ประวัติที่ส่งล่าสุด '+ctx.historyMessageCount+' ข้อความ · ~'+ctx.estimatedPromptTokens.toLocaleString()+
         ' tokens (ประมาณจาก bytes ไม่ใช่ tokenizer)'+(ctx.configuredWindowTokens?' / เป้าหมาย '+ctx.configuredWindowTokens.toLocaleString():' / ไม่กำหนดขนาด Context ใน Nori');
       const real=document.createElement('p');real.className='hint';
-      real.textContent=ctx.lastOllamaUsage?'Ollama รายงานการเรียกก่อนหน้า: input '+ctx.lastOllamaUsage.promptTokens.toLocaleString()+
-        ' / output '+ctx.lastOllamaUsage.completionTokens.toLocaleString()+' tokens · '+escapeTime(ctx.lastOllamaUsage.at):
-        'ยังไม่มีข้อมูล Prompt Tokens จริงจาก Ollama สำหรับ Session นี้';
+      real.textContent=r.nativeUsage?
+        'Ollama ล่าสุด · Context '+contextNumber(r.nativeUsage.promptTokens)+
+        (r.nativeUsage.windowTokens?' / '+contextNumber(r.nativeUsage.windowTokens)+' ('+r.nativeUsage.percent+'% · '+
+          (r.nativeUsage.windowSource==='ollama_active_runtime'?'หน้าต่างที่โหลดจริง':'หน้าต่างที่ตั้งไว้')+')':' tokens · ขนาดหน้าต่างยังไม่ทราบ')+
+        ' · output '+contextNumber(r.nativeUsage.completionTokens)+' tokens · '+escapeTime(r.nativeUsage.at):
+        'ยังไม่มี Prompt Tokens ที่ Ollama รายงานสำหรับโมเดลของ Session นี้';
       const note=document.createElement('p');note.className='hint';
       note.textContent='Nori ใช้จำนวน Tokens ที่ Ollama รายงานจริง การส่งต่อระหว่างรอบงานต้องผูก Task และมีหลักฐานเรียก Tool ครบ การส่งต่อหลังจบแชทใช้เงื่อนไขปลอดภัยเดิม';
       const limit=input('เป้าหมาย Context (tokens; เว้นว่าง = ใช้ค่า Ollama เดิม)',ctx.configuredWindowTokens??'');
@@ -1462,7 +1509,7 @@ ui.select.onchange=async()=>{
   if(!ui.select.value)return;
   state.preferredModel=ui.select.value;
   if(!state.sessionId)return;
-  try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{model:ui.select.value});}
+  try{const gid=state.groupId,sid=state.sessionId;await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{model:ui.select.value});await refreshContextUsage(gid,sid);}
   catch(e){toast(e.message);}
 };
 $('agentTools').onchange=async()=>{

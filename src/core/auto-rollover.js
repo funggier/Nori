@@ -3,6 +3,21 @@
 // Group policy controls whether it runs. The Core verifies the OU checkpoint before switching.
 const MAX_SOURCE=24;
 const result=(code,eligible=false,extra={})=>({eligible,reason:code,...extra});
+// Shared native Ollama token counts and runtime/configured window resolution.
+// The UI reads these same stored counts that automatic rollover evaluates.
+export function nativeContextUsage(session,activeWindowTokens=null){
+ const usage=session?.lastUsage;
+ if(!Number.isInteger(usage?.promptTokens)||usage.promptTokens<0||
+  usage.source!=='ollama_native'||usage.model!==session?.model)return null;
+ const active=Number.isInteger(activeWindowTokens)&&activeWindowTokens>=1024?activeWindowTokens:null;
+
+ const configured=Number.isInteger(session.contextWindow)&&session.contextWindow>=1024?session.contextWindow:null;
+ const windowTokens=active??configured;
+ return {promptTokens:usage.promptTokens,completionTokens:usage.completionTokens,
+  model:usage.model,at:usage.at,windowTokens:windowTokens??null,
+  windowSource:active?'ollama_active_runtime':configured?'operator_requested':null,
+  percent:windowTokens?Number((usage.promptTokens/windowTokens*100).toFixed(1)):null};
+}
 
 
 export function createAutoRollover({store,durable,safeRollover,modelBackend,saveCheckpoint,
@@ -23,22 +38,22 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,save
   if(!Number.isInteger(session.lastUsage?.promptTokens)||session.lastUsage.promptTokens<0||
     session.lastUsage.source!=='ollama_native'||session.lastUsage.model!==session.model||session.lastUsage.messageId!==latest.id)
     return result('no_matching_native_usage');
-  const actual=Number.isInteger(activeWindowTokens)&&activeWindowTokens>=1024?activeWindowTokens:null;
-  const configured=Number.isInteger(session.contextWindow)&&session.contextWindow>=1024?session.contextWindow:null;
-  const windowTokens=actual??configured;
-  if(!windowTokens)return result('runtime_window_unknown');
-  const fraction=session.lastUsage.promptTokens/windowTokens;
+  const usage=nativeContextUsage(session,activeWindowTokens);
+
+
+  if(!usage?.windowTokens)return result('runtime_window_unknown');
+  const fraction=usage.promptTokens/usage.windowTokens;
   if(fraction<settings.thresholdPercent/100)return result('below_threshold',false,{
-    actualPromptTokens:session.lastUsage.promptTokens,windowTokens,thresholdPercent:settings.thresholdPercent,
-    windowSource:actual?'ollama_active_runtime':'operator_requested'});
+    actualPromptTokens:usage.promptTokens,windowTokens:usage.windowTokens,thresholdPercent:settings.thresholdPercent,
+    windowSource:usage.windowSource});
   if(!canCheckpoint(gid))return result('understanding_unavailable');
   const recent=store.contextWindow(gid,sid,{limit:MAX_SOURCE,roles:'both'}).messages;
   const userCount=recent.filter(m=>m.role==='user').length;
   if(userCount<2)return result('insufficient_user_history',false,{userCount});
   if(recent.some(m=>m.content.length>2200))return result('source_messages_truncated');
   return result('eligible',true,{sourceAssistantId:latest.id,model:settings.model||session.model,
-   actualPromptTokens:session.lastUsage.promptTokens,windowTokens,
-   windowSource:actual?'ollama_active_runtime':'operator_requested',
+   actualPromptTokens:usage.promptTokens,windowTokens:usage.windowTokens,
+   windowSource:usage.windowSource,
    thresholdPercent:settings.thresholdPercent,settingsRevision:settings.revision});
  }
  function status(gid,sid){

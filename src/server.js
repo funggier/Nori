@@ -18,7 +18,7 @@ import { summarizeContext,rolloverAdvice } from './core/context-budget.js';
 import {promptEvidence} from './core/profile-evidence.js';
 import {createAutoMemory} from './core/auto-profile-memory.js';
 import {createSafeRollover} from './core/safe-rollover.js';
-import {createAutoRollover} from './core/auto-rollover.js';
+import {createAutoRollover,nativeContextUsage} from './core/auto-rollover.js';
 import {createGroupContinuityRefiner} from './core/group-continuity.js';
 import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/work-checkpoints.js';
 import {liveTaskContinuation} from './core/task-continuation.js';
@@ -569,7 +569,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               'Operator-provided Session handoff note: ')+session.handoff.summary:'';
           const context=summarizeContext({messages:history,systemPrompt:system+handoff,
             windowTokens:session.contextWindow,lastUsage:session.lastUsage});
-          return json(res,200,{context,rollover:rolloverAdvice(context)});
+          // Use the same recorded native Ollama prompt count and active/configured
+          // context window as automatic rollover; estimates are not displayed.
+          let activeWindow=null;
+          if(session.lastUsage?.source==='ollama_native'&&session.lastUsage.model===session.model&&
+            typeof ollama.activeContextWindow==='function'){
+            try{activeWindow=await ollama.activeContextWindow(session.model)}catch{/* Unknown, not guessed. */}
+          }
+          return json(res,200,{context,rollover:rolloverAdvice(context),
+            nativeUsage:nativeContextUsage(session,activeWindow)});
         }
         // Explicitly opted-in automatic rollover configuration and read-only status.
         match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/auto-rollover$/i);

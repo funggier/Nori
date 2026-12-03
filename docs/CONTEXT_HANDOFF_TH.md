@@ -1,5 +1,16 @@
 # Nori v0.11.0 — Context Budget Monitoring และ Safe Session Handoff
 
+## สถานะ Context ที่แสดงบนหน้าแชท (เพิ่ม 4 ธันวาคม 2026)
+
+เมื่อเปิด Session จะเห็นข้อความ **Context จำนวนที่ใช้ / ขนาด Context · เปอร์เซ็นต์** และแถบเล็กที่มุมขวาของแถบบน กดตรงสถานะเพื่อเปิด Context Budget เดิมได้ทันที
+
+- ใช้ **`session.lastUsage.promptTokens` ที่มาจาก `prompt_eval_count` ของ Ollama จริง** เช่นเดียวกับ Core Automatic Rollover; ไม่มีตัวนับ Token อีกชุด และไม่ใช้การประมาณจากจำนวนข้อความสำหรับตัวเลขที่แสดงบนแถบ
+- ขนาด Context ใช้ `context_length` ของโมเดลที่ Ollama โหลดอยู่จริงเมื่อมีค่า ผ่านตัวอ่านเดียวกับ Automatic Rollover; หากไม่ทราบจึงใช้ค่า `contextWindow` ที่กำหนดไว้ และระบุแหล่งข้อมูลใน Tooltip/Context Budget
+- เป็น **จำนวน Prompt Tokens ของการเรียกโมเดลล่าสุด** ภายใน Session ไม่ใช่ยอดรวม Token ตลอดอายุ Session หรือจำนวน Token ของคำตอบ; เมื่อมี Tool Calling หลายรอบหมายถึงรอบสุดท้ายที่ Ollama รายงาน
+- หากยังไม่เคยมี Token Usage ของโมเดลที่เลือก แสดง **Context —**; หากทราบจำนวนที่ใช้แต่ไม่ทราบขนาดหน้าต่าง แสดงจำนวน Tokens โดยไม่สร้างเปอร์เซ็นต์ขึ้นเอง
+- รีเฟรชเมื่อเลือก Session, หลังตอบแชท, เปลี่ยนโมเดล และเปิดหน้าใหม่; แยกค่าของแต่ละ Session ไม่ดึงค่าจาก Session ก่อนหน้า
+- `GET /api/groups/:groupId/sessions/:sessionId/context` เพิ่ม `nativeUsage` จากสถานะจริงเดิม โดยไม่เปลี่ยน `context` (ค่าประมาณเดิม) และ `rollover` (คำแนะนำเดิม)
+
 ## จุดประสงค์และความถูกต้องของข้อมูล
 
 Nori แสดงตัวเลข 2 ประเภท **แยกจากกันอย่างชัดเจน**:

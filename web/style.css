@@ -9,6 +9,18 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .toolsToggle{display:flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px;color:#c9d8cf;cursor:pointer;padding:4px}.toolsToggle input{accent-color:#acd5bc;cursor:pointer}.agentEvent{align-self:flex-start;font-size:12px;line-height:1.5;color:#b5bdc7;background:#262b32;border:1px solid #41484f;padding:7px 12px;border-radius:9px;max-width:95%;overflow-wrap:anywhere}.agentApproval{align-self:flex-start;width:min(100%,620px);padding:14px;border:1px solid #63786b;border-radius:12px;background:#2b3331;display:flex;flex-direction:column;gap:9px}.agentApproval pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:170px;overflow:auto;font-size:12px}.agentApproval .actions{display:flex;gap:9px;justify-content:flex-end}.agentApproval .hint{font-size:12px;color:#b9c8c0}#thinkMode{max-width:115px} @media(max-width:780px){#sidebar{position:absolute;z-index:10;height:100%;transform:translateX(-100%);transition:transform .2s}#sidebar.visible{transform:translateX(0)}.mobile{display:grid}#topbar{padding:0 12px}.messages{padding:20px 15px}.message.user{max-width:92%}.composerWrap{padding:0 8px 8px}.providerBadge{display:none}select{max-width:190px}.topActions{gap:2px}}
 
 
+/* Compact live Session Context: Ollama-native prompt usage, not a message counter. */
+.contextUsage{display:flex;flex-direction:column;justify-content:center;gap:5px;
+ min-width:145px;max-width:180px;padding:7px 10px;border-radius:8px;
+ color:#b6c0c8;font-size:11px;font-variant-numeric:tabular-nums;text-align:left}
+.contextUsage:hover{background:#2a2f36;color:#e3ebe8}
+#contextUsageText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.contextUsageTrack{height:3px;width:100%;border-radius:4px;background:#383e45;overflow:hidden}
+#contextUsageFill{display:block;width:0;height:100%;border-radius:4px;background:#8fbba6;transition:width .18s ease}
+.contextUsage.near #contextUsageFill{background:#e2bd86}
+.contextUsage.over #contextUsageFill{background:#db9189}
+@media(max-width:780px){.contextUsage{min-width:100px;max-width:120px;padding:6px 5px;font-size:10px}
+ #topbar .topActions{gap:2px}}
 #topbar .breadcrumbs{flex:1}
 #crumbGroup,.groupTitle{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #topbar:not(.hasSession) .slash,#topbar:not(.hasSession) #crumbSession{display:none}
