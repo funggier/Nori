@@ -1,0 +1,33 @@
+param(
+  [string]$PortableZipPath = ''
+)
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+$zip=if($PortableZipPath){(Resolve-Path -LiteralPath $PortableZipPath).Path}else{Join-Path $root 'dist\Nori-Portable-Windows-x64.zip'}
+if(-not(Test-Path -LiteralPath $zip)){throw "Portable ZIP not found: $zip"}
+$destination=Join-Path $root ('dist\Portable Acceptance '+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $destination -Force | Out-Null
+try{
+  Expand-Archive -LiteralPath $zip -DestinationPath $destination -Force
+  $original=Join-Path $destination 'Nori-Portable-Windows-x64'
+  if(-not(Test-Path -LiteralPath $original)){throw 'Archive has no Nori application folder'}
+  $relocated=Join-Path $destination 'Moved Nori With Spaces'
+  Move-Item -LiteralPath $original -Destination $relocated
+  $node=Join-Path $relocated 'Runtime\node.exe'
+  if(-not(Test-Path -LiteralPath $node)){throw 'Bundled runtime missing after relocation'}
+  foreach($script in @('portable-epiweave-smoke.mjs','portable-knowledge-import-smoke.mjs')){
+    & $node (Join-Path $root ('tests\'+$script)) $relocated
+    if($LASTEXITCODE -ne 0){throw "Portable acceptance test failed: $script (exit $LASTEXITCODE)"}
+  }
+  $data=Join-Path $relocated 'Data\Global\EpiWeave\epiweave.sqlite'
+  if(-not(Test-Path -LiteralPath $data)){throw 'Relocated Global Knowledge SQLite not created in portable Data'}
+  'PORTABLE_RELOCATION_AND_REVIEWED_IMPORT_VERIFIED'
+}
+finally{
+  # This directory is created under dist using a fresh GUID for the current test.
+  # It contains only ephemeral synthetic test data; never remove any user installation.
+  if(Test-Path -LiteralPath $destination){
+    try{Remove-Item -LiteralPath $destination -Recurse -Force -ErrorAction Stop}
+    catch{Write-Warning ('Temporary acceptance folder remains for inspection: '+$destination)}
+  }
+}
