@@ -33,6 +33,7 @@ test('Live HTTP Chat memory writes wait for Ask approval and Allow All does not 
    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
    base='http://127.0.0.1:'+server.address().port;
    const group=store.createGroup('Persist decisions');
+   store.setPluginPermission(group.id,'OngoingUnderstanding','ask',0);
    const s=store.createSession(group.id,'Chat','mock');
    const chat=content=>fetch(base+'/api/groups/'+group.id+'/sessions/'+s.id+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content,model:'mock',thinkMode:'off',useTools:true})}).then(async res=>({status:res.status,text:await res.text()}));
    const first=chat('remember first');
@@ -56,14 +57,14 @@ test('Live HTTP Chat memory writes wait for Ask approval and Allow All does not 
    assert.equal((await memory.read(group.id)).revision,1);
    assert.equal((await request('/api/groups/'+group.id+'/sessions/'+s.id+'/chat/approve','POST',{ticketId:pending.ticketId,approved:true})).status,404);
    const allow=await request('/api/groups/'+group.id+'/plugins/OngoingUnderstanding/permission','PUT',
-      {permission:'allow',expectedRevision:0,acknowledgedRisk:true});
+      {permission:'allow',expectedRevision:1,acknowledgedRisk:true});
    assert.equal(allow.status,200);
    const second=await chat('remember second');
    assert.equal(second.status,200);
    assert.doesNotMatch(second.text,/event: approval_required/);
    assert.equal((await memory.read(group.id)).revision,2);
    assert.deepEqual((await memory.read(group.id)).understanding.decisions,['First durable decision','Another durable decision']);
-   const disabled=await request('/api/groups/'+group.id+'/plugins/OngoingUnderstanding/enable','PUT',{enabled:false,expectedRevision:1});
+   const disabled=await request('/api/groups/'+group.id+'/plugins/OngoingUnderstanding/enable','PUT',{enabled:false,expectedRevision:2});
    assert.equal(disabled.status,200);
    const third=await chat('remember third');
    assert.doesNotMatch(third.text,/event: approval_required/);

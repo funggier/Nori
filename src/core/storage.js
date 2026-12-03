@@ -15,6 +15,10 @@ const writeJson = (file, data) => {
   finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
 };
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
+// User-approved defaults: local OngoingUnderstanding and shared EpiWeave
+// knowledge are enabled with Allow All. Explicit per-Group opt-outs always win.
+const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true});
+const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow'});
 const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,thinkMode:'auto',
   contextWindow:null,agentRules:'',autoRollover:{enabled:true,revision:0,thresholdPercent:85,model:''},
   updatedAt:now()});
@@ -124,7 +128,7 @@ export function createStore(baseDir) {
       const g = { id, name, goal: clean(goal, 4000), createdAt: now(), updatedAt: now() };
       writeJson(path.join(dir, 'group.json'), g);
       writeJson(path.join(dir, 'understanding.json'), { revision: 0, summary: '', decisions: [], facts: [], nextSteps: [], updatedAt: now(), source: 'local' });
-      writeJson(path.join(dir, 'plugins.json'), { revision: 0, enabled: {}, permissions: {}, updatedAt: now() });
+      writeJson(path.join(dir, 'plugins.json'), { revision: 0, enabled: {...defaultPluginEnabled}, permissions: {...defaultPluginPermissions}, updatedAt: now() });
       writeJson(path.join(dir, 'workspace.json'), groupPolicyDefaults());
       writeJson(path.join(dir, 'continuity.json'), {revision:0,summary:'',recent:[],updatedAt:now()});
       return g;
@@ -445,7 +449,7 @@ export function createStore(baseDir) {
     verifyGroupMemory(gid){return profiles.group.verify(gid)},
     getPluginAccess(gid) {
       const record=readJson(path.join(groupPath(gid), 'plugins.json'), { revision: 0, enabled: {}, permissions: {}, updatedAt: null });
-      return { ...record, enabled: record.enabled || {}, permissions: record.permissions || {} };
+      return { ...record, enabled: {...defaultPluginEnabled,...(record.enabled||{})}, permissions: {...defaultPluginPermissions,...(record.permissions||{})} };
     },
     setPluginAccess(gid, pluginId, enabled, expectedRevision) {
       if (typeof pluginId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(pluginId)) throw httpError('Invalid plugin ID');

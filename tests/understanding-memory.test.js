@@ -120,6 +120,7 @@ test('HTTP API provides versioned understanding, legacy UI compatibility, revisi
 test('AI Nori Memory tools discover per-group Plugin then read and save user-grounded note',async()=>{
  const dir=temp();
  const store=createStore(path.join(dir,'Data')),gid=store.createGroup('Memo').id;
+ store.setPluginPermission(gid,'OngoingUnderstanding','ask',0);
  const memory=createUnderstandingManager({store,pluginDir:plugins});
  const registry=createPluginRegistry(plugins);
  const calls=[
@@ -151,7 +152,7 @@ test('AI Nori Memory tools discover per-group Plugin then read and save user-gro
    assert.match(result.content,/Saved per-group/);
    assert.equal(outputs.at(-1).revision,1);
    assert.deepEqual((await memory.read(gid)).understanding.decisions,['User decided to store per-group memory']);
-   store.setPluginAccess(gid,'OngoingUnderstanding',false,0);
+   store.setPluginAccess(gid,'OngoingUnderstanding',false,1);
    await runAgentTurn({modelBackend:model,model:'mock:model',messages:[{role:'user',content:'Remember new info'}],
      registry,broker:{},groupId:gid,memory,isPluginEnabled:p=>p.id!=='OngoingUnderstanding'});
    assert.equal((await memory.read(gid)).revision,1,'disabled memory must not save new revision');

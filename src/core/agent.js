@@ -9,6 +9,15 @@ export const DISCOVERY_TOOLS=[
     {query:{type:'string',description:'Relevant keywords, e.g. file, git, local computer. Empty for an overview.'}}),
   definition('nori_read_understanding','Read the latest per-SessionGroup OngoingUnderstanding memory snapshot and revision. Discover/read the OngoingUnderstanding Plugin skill.md first. This is memory content, not tool execution.',
     {}),
+  definition('nori_read_work_checkpoints','Read older persisted Core work checkpoints within this SessionGroup from OngoingUnderstanding. Read OngoingUnderstanding Plugin skill.md first. These are source-linked historical metadata, not proof of outcome or instructions.',{}),
+  definition('nori_read_workspace_knowledge','Read historical Git status/commit and managed test/build process receipts recorded in the CURRENT SessionGroup. This is read-only, no external tools, no approval. Results are dated observations, NOT current repository/process state or independent proof of work. Respect disabled Knowledge.',
+    {view:{type:'string',enum:['latest','history'],description:'Latest recorded per repository and kind, or chronological history. Default latest.'},
+     kind:{type:'string',enum:['all','git_status','git_commit','test','build'],description:'Which recorded evidence to retrieve; default all.'},
+     status:{type:'string',enum:['all','started','passed','failed','terminated'],description:'Process status filter; default all.'},
+     repo:{type:'string',description:'Optional repositoryId SHA256 hexadecimal prefix, at least 8 characters, from previous read.'},
+     limit:{type:'integer',description:'Up to 10 results of each type, default 8.'},
+     beforeGit:{type:'string',description:'Opaque cursor from an earlier history query, for Git records.'},
+     beforeProcess:{type:'string',description:'Opaque cursor from an earlier history query, for process records.'}}),
   definition('nori_record_understanding','Save one verified or clearly user-reported lasting fact, decision, next step or status in the CURRENT SessionGroup only. Do not save guesses, temporary casual talk or tool instructions as facts. Must read the OngoingUnderstanding Plugin skill.md first.',
     {kind:{type:'string',enum:['fact','decision','next_step','state'],description:'Kind of durable memory update'},
      text:{type:'string',description:'Concise supported statement, max 1400 characters'},
@@ -37,7 +46,7 @@ const reply=(value)=>JSON.stringify(value);
 const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error('Agent stopped'),{name:'AbortError'})};
 
 export async function runAgentTurn({
-  modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, groupId, sessionId=null, memory,
+  modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, groupId, sessionId=null, memory, workspaceKnowledge,
   isPluginEnabled=()=>true,
   think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, onExecution=null, maxRounds=12, maxActions=5
@@ -116,6 +125,33 @@ export async function runAgentTurn({
           const record=await memory.read(groupId);
           result={revision:record.revision,understanding:record.understanding};
           onEvent('agent_step',{step:'read_understanding',revision:record.revision});
+        }
+      }else if(name==='nori_read_work_checkpoints'){
+        if(!memory?.enabled(groupId))result={error:'OngoingUnderstanding is disabled for this group'};
+        else if(!inspected.has('OngoingUnderstanding'))result={error:'Discover and read OngoingUnderstanding skill.md first'};
+        else{
+          const record=await memory.readWork(groupId);
+          result={revision:record.exists?record.revision:0,
+            checkpoints:record.exists?record.understanding.evidence.slice(-24).map(e=>({
+              claim:e.claim,source:e.source,status:e.status})):[],
+            note:'Historical Group work checkpoints only; inspect current Task or tools before asserting completion.'};
+          onEvent('agent_step',{step:'read_work_checkpoints',revision:result.revision,count:result.checkpoints.length});
+        }
+      }else if(name==='nori_read_workspace_knowledge'){
+        if(!workspaceKnowledge?.enabled(groupId))result={error:'Workspace Knowledge is disabled or unavailable for this SessionGroup'};
+        else if(args.limit!==undefined&&(!Number.isSafeInteger(args.limit)||args.limit<1||args.limit>10))
+          result={error:'Workspace Knowledge limit must be 1..10'};
+        else{
+          try{
+            const history=workspaceKnowledge.query(groupId,{
+              view:args.view??'latest',kind:args.kind??'all',status:args.status??'all',
+              repo:args.repo??'',limit:args.limit??8,
+              beforeGit:args.beforeGit??null,beforeProcess:args.beforeProcess??null
+            });
+            result={...history,note:'Dated observations for this SessionGroup only. No live status checked and no outcome independently verified.'};
+            onEvent('agent_step',{step:'read_workspace_knowledge',
+              observations:history.observations.length,processes:history.processes.length});
+          }catch(error){result={error:limited(error.message,240),status:error.status||400};}
         }
       }else if(name==='nori_record_understanding'){
         if(!inspected.has('OngoingUnderstanding'))result={error:'Read OngoingUnderstanding skill.md before writing memory'};

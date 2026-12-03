@@ -236,7 +236,10 @@ export function createKnowledgeIngestion({store,memory,broker,ollama}){
         if(!preview||preview.groupId!==groupId||preview.expiresAt<=Date.now())
           throw error('Knowledge preview expired or not found',404);
         const state=access(groupId,preview.sourceType);
-        if(acknowledgedGlobalSharing!==true)throw error('Explicit Global Knowledge sharing acknowledgment is required',403);
+        // Allow All on the Group's EpiWeave Plugin is explicit operator policy
+        // permitting global sharing; Ask mode still requires per-import consent.
+        if(state.permissions?.EpiWeave!=='allow'&&acknowledgedGlobalSharing!==true)
+          throw error('Explicit Global Knowledge sharing acknowledgment is required',403);
         if(!Array.isArray(selected)||selected.length<1||selected.length>preview.claims.length||
           selected.some(i=>!Number.isInteger(i)||i<0||i>=preview.claims.length)||
           new Set(selected).size!==selected.length)throw error('Select unique valid proposal indices',400);

@@ -43,8 +43,10 @@ test('EpiWeave broker uses one global DB across groups, survives deletion, enfor
   assert.equal(list.status,200);
   assert.ok(list.data.tools.some(x=>x.name==='epiweave_record'));
   assert.ok(!list.data.tools.some(x=>x.name.includes('reset')),'Global knowledge Reset must never be an agent tool');
+  store.setPluginAccess(a.id,'EpiWeave',false,0);
   await assert.rejects(()=>b.prepare(a.id,'epiweave_record',example),e=>e.status===403);
-  store.setPluginAccess(a.id,'EpiWeave',true,0);
+  store.setPluginAccess(a.id,'EpiWeave',true,1);
+  store.setPluginPermission(a.id,'EpiWeave','ask',2);
   store.setPluginAccess(other.id,'EpiWeave',true,0);
   let aTicket=await b.prepare(a.id,'epiweave_record',example,{sessionId:s.id});
   assert.equal(aTicket.requiresConfirmation,true);
@@ -90,6 +92,7 @@ test('EpiWeave broker uses one global DB across groups, survives deletion, enfor
 test('EpiWeave stale approval, disabled group and writable provenance are isolated',async t=>{
   const {store,epiweaveBroker:b}=await start(t);
   const a=store.createGroup('Alpha'),other=store.createGroup('Beta');
+  store.setPluginAccess(other.id,'EpiWeave',false,0);
   store.setPluginAccess(a.id,'EpiWeave',true,0);
   const pending=await b.prepare(a.id,'epiweave_record',example);
   store.setPluginPermission(a.id,'EpiWeave','allow',1,true);
@@ -131,20 +134,22 @@ test('Nori agent can discover and invoke EpiWeave through existing tool protocol
 test('EpiWeave HTTP control surface persists Group permission and allows only explicit approved calls',async t=>{
   const {store,req}=await start(t);
   const group=store.createGroup('Operator');
+  store.setPluginAccess(group.id,'EpiWeave',false,0);
   const base='/api/groups/'+group.id+'/plugins/EpiWeave';
   assert.equal((await req(base+'/tools')).status,200,'metadata visible when disabled');
   assert.equal((await req(base+'/prepare','POST',{toolName:'epiweave_search',arguments:{query:'a'}})).status,403);
-  const enabled=await req(base+'/enable','PUT',{enabled:true,expectedRevision:0});
+  const enabled=await req(base+'/enable','PUT',{enabled:true,expectedRevision:1});
   assert.equal(enabled.status,200);
-  assert.equal(enabled.data.access.revision,1);
-  const denyAllow=await req(base+'/permission','PUT',{permission:'allow',expectedRevision:1,acknowledgedRisk:false});
+  assert.equal(enabled.data.access.revision,2);
+  store.setPluginPermission(group.id,'EpiWeave','ask',2);
+  const denyAllow=await req(base+'/permission','PUT',{permission:'allow',expectedRevision:3,acknowledgedRisk:false});
   assert.equal(denyAllow.status,403);
   const ask=await req(base+'/prepare','POST',{toolName:'epiweave_stats',arguments:{}});
   assert.equal(ask.status,200);
   assert.equal(ask.data.approval.requiresConfirmation,true);
   assert.equal((await req(base+'/execute','POST',{ticketId:ask.data.approval.ticketId,confirmed:false})).status,403);
   assert.equal((await req(base+'/execute','POST',{ticketId:ask.data.approval.ticketId,confirmed:true})).status,200);
-  const allow=await req(base+'/permission','PUT',{permission:'allow',expectedRevision:1,acknowledgedRisk:true});
+  const allow=await req(base+'/permission','PUT',{permission:'allow',expectedRevision:3,acknowledgedRisk:true});
   assert.equal(allow.status,200);
   const a=await req(base+'/prepare','POST',{toolName:'epiweave_stats',arguments:{}});
   assert.equal(a.data.approval.requiresConfirmation,false);

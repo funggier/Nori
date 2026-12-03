@@ -61,6 +61,7 @@ async function find(app,gid,query){
 
 test('explicit Session Context preview uses only user messages and does not require OngoingUnderstanding',async t=>{
  const {app,a,b,s,user,req,api}=await fixture(t);
+ app.store.setPluginPermission(a.id,'EpiWeave','ask',app.store.getPluginAccess(a.id).revision);
  app.store.setPluginAccess(a.id,'OngoingUnderstanding',false,app.store.getPluginAccess(a.id).revision);
  const preview=await req(api+'/import-preview','POST',{model:'mock',source:'session_context',sessionId:s.id});
  assert.equal(preview.status,200,JSON.stringify(preview.body));

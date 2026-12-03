@@ -709,10 +709,18 @@ function appendKnowledgeImportControls(container,gid,getAccess){
           container.append(wrapper);
           selected.push(checkbox);
         }
-        const acknowledge=document.createElement('label');
-        const consent=document.createElement('input');consent.type='checkbox';consent.id='epiweaveReviewGlobalConsent';
-        acknowledge.append(consent,document.createTextNode(' ฉันได้ตรวจข้อมูลที่เลือก และยืนยันให้บันทึกลงคลังความรู้กลางซึ่งทุก SessionGroup ที่เปิดใช้สามารถเข้าถึงได้'));
-        container.append(acknowledge);
+        const allowShared=getAccess().permissions?.EpiWeave==='allow';
+        let consent=null;
+        if(allowShared){
+          const note=document.createElement('div');note.className='hint';
+          note.textContent='EpiWeave · Allow All อนุญาตการบันทึกความรู้ลงคลังกลางแล้ว · รายการที่เลือกจะเข้าถึงได้จากทุก SessionGroup ที่เปิด EpiWeave';
+          container.append(note);
+        }else{
+          const acknowledge=document.createElement('label');
+          consent=document.createElement('input');consent.type='checkbox';consent.id='epiweaveReviewGlobalConsent';
+          acknowledge.append(consent,document.createTextNode(' ฉันได้ตรวจข้อมูลที่เลือก และยืนยันให้บันทึกลงคลังความรู้กลางซึ่งทุก SessionGroup ที่เปิดใช้สามารถเข้าถึงได้'));
+          container.append(acknowledge);
+        }
         container.dataset.epiweaveImportToken=proposal.token;
         container._epiweaveSelection=selected;
         container._epiweaveConsent=consent;
@@ -720,9 +728,10 @@ function appendKnowledgeImportControls(container,gid,getAccess){
         const container=$('dialogContent');
         const chosen=container._epiweaveSelection.map((checkbox,i)=>checkbox.checked?i:null).filter(v=>v!==null);
         if(!chosen.length)throw Error('กรุณาเลือกอย่างน้อยหนึ่ง Claim');
-        if(!container._epiweaveConsent.checked)throw Error('ต้องยืนยันการบันทึกความรู้ร่วมกันทุก SessionGroup');
+        if(container._epiweaveConsent&&!container._epiweaveConsent.checked)throw Error('ต้องยืนยันการบันทึกความรู้ร่วมกันทุก SessionGroup');
         const result=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-apply','POST',{
-          token:container.dataset.epiweaveImportToken,selected:chosen,acknowledgedGlobalSharing:true
+          token:container.dataset.epiweaveImportToken,selected:chosen,
+          acknowledgedGlobalSharing:container._epiweaveConsent?.checked===true
         });
         toast('EpiWeave บันทึก '+result.savedCount+' รายการ · ซ้ำ '+result.duplicateCount+' รายการ');
       },'บันทึกความรู้ที่เลือก');

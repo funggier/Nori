@@ -58,8 +58,24 @@ async function find(app,gid,term){
  const ticket=await broker.prepare(gid,'epiweave_search',{query:term});
  return (await broker.execute(gid,ticket.ticketId,true)).result.structuredContent.result;
 }
+test('Shared Knowledge Allow All imports selected, sourced claims without another global-sharing checkbox',async t=>{
+ const {app,a,b,request,base}=await fixture(t);
+ assert.equal(app.store.getPluginAccess(a.id).permissions.EpiWeave,'allow');
+ const preview=(await request(base+'/import-preview','POST',{model:'mock-model'})).data.preview;
+ const response=await request(base+'/import-apply','POST',{
+   token:preview.token,selected:[0],acknowledgedGlobalSharing:false
+ });
+ assert.equal(response.status,200,JSON.stringify(response.data));
+ assert.equal(response.data.savedCount,1);
+ const shared=await find(app,b.id,'AuralWeave');
+ assert.equal(shared.length,1);
+ assert.equal(shared[0].sourceGroup,a.id);
+ assert.equal(shared[0].verification,'reported');
+});
+
 test('OngoingUnderstanding import preview, origin, manual selected-claim approval, no hallucinated verification',async t=>{
  const {app,a,b,request,base}=await fixture(t);
+ app.store.setPluginPermission(a.id,'EpiWeave','ask',app.store.getPluginAccess(a.id).revision);
  assert.deepEqual(await find(app,b.id,'AuralWeave'),[]);
  const response=await request(base+'/import-preview','POST',{model:'mock-model'});
  assert.equal(response.status,200,JSON.stringify(response.data));
