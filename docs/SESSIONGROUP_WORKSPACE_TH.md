@@ -19,7 +19,7 @@
 
 ## การตั้งค่าในหน้าเว็บ
 1. เลือก SessionGroup จาก Sidebar แล้วกด **SessionGroup Details**
-2. ปรับ **Group Agent Rules**, **Group Model**, **Agent Tools**, **Thinking** และ **Context Window**. กดบันทึกเพียงครั้งเดียวและจะมีผลกับ Session เดิมและใหม่ทุกอันในกลุ่ม
+2. ปรับ **Group Agent Rules**, **Group Model**, **Agent Tools**, **Automatic Safe Rollover**, **Thinking** และ **Context Window**. กดบันทึกเพียงครั้งเดียวและจะมีผลกับ Session เดิมและใหม่ทุกอันในกลุ่ม
 3. กด **Plugin Permissions · SessionGroup** เพื่อเข้าหน้า Plugins และกำหนด Ask/Allow ของแต่ละ Plugin. ส่วนนี้เป็นค่า Group อยู่แล้ว; กลุ่มอื่นไม่รับสิทธิ์นั้น
 4. ดู **Group Continuity** เพื่อตรวจสรุป/ข้อความต้นทางที่ Group เก็บไว้ (ข้อมูล AI อาจผิด ต้องตรวจสอบ)
 5. เมื่อลบ Session เก่าจนหมด สามารถสร้าง Session ใหม่ใน Group เดิมได้ทันที ไม่ต้องสร้าง Group ใหม่หรือกำหนดกฎและ Plugin ซ้ำ

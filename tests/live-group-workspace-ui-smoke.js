@@ -38,6 +38,7 @@ try{
  await page.waitForFunction(()=>!!document.getElementById('groupAgentRules'),null,{timeout:7000});
  await page.locator('#groupAgentRules').fill('Check code and evidence before claiming any task is complete.');
  await page.locator('#groupWorkspaceTools').uncheck();
+ await page.locator('#groupWorkspaceAutoRollover').uncheck();
  await page.locator('#groupWorkspaceThink').selectOption('off');
  await page.locator('#groupWorkspaceModel').fill('mock');
  await page.locator('#groupWorkspaceWindow').fill('8192');
@@ -46,6 +47,7 @@ try{
  const policy=app.store.getWorkspace(a.id);
  assert.equal(policy.agentRules,'Check code and evidence before claiming any task is complete.');
  assert.equal(policy.useTools,false);
+ assert.equal(policy.autoRollover.enabled,false,'Group-level Rollover toggle persists');
  assert.equal(policy.thinkMode,'off');
  assert.equal(policy.model,'mock');
  assert.equal(policy.contextWindow,8192);
@@ -65,6 +67,7 @@ try{
  const fresh=app.store.createSession(a.id,'Fresh after all Session deletion');
  assert.equal(fresh.contextWindow,8192);
  assert.equal(fresh.useTools,false);
+ assert.equal(fresh.autoRollover.enabled,false,'New Session inherits Group rollover rule');
  assert.equal(fresh.thinkMode,'off');
  assert.equal(app.store.getPluginAccess(a.id).permissions.LocalComputer,'allow');
  assert.equal(app.store.getGroupContinuity(a.id).recent.length,1);
@@ -78,6 +81,7 @@ try{
  await page.locator('#groupDetails').click();
  assert.match(await page.locator('#groupContinuitySummary').innerText(),/1 ช่วง/);
  assert.equal(await page.locator('#groupAgentRules').inputValue(),policy.agentRules);
+ assert.equal(await page.locator('#groupWorkspaceAutoRollover').isChecked(),false);
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth}));
  assert.ok(mobile.width<=mobile.viewport+1,'mobile overflow');

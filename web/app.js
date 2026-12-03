@@ -416,6 +416,12 @@ $('groupDetails').onclick=async()=>{
       groupRules.el.id='groupAgentRules';groupRules.el.maxLength=4000;
       const modelPolicy=input('Group Model (ว่าง = ใช้โมเดลที่เลือกครั้งแรก)',policy.model||'');
       modelPolicy.el.id='groupWorkspaceModel';modelPolicy.el.maxLength=200;
+      const rolloverPolicy=document.createElement('label');
+      const rolloverCheck=document.createElement('input');rolloverCheck.type='checkbox';
+      rolloverCheck.id='groupWorkspaceAutoRollover';
+      rolloverCheck.checked=policy.autoRollover?.enabled!==false;
+      rolloverPolicy.append(rolloverCheck,document.createTextNode(
+        ' Automatic Safe Rollover · กฎระดับ SessionGroup (OFF = ไม่ส่งต่อเอง)'));
       const toolsPolicy=document.createElement('label');
       const toolsCheck=document.createElement('input');toolsCheck.type='checkbox';
       toolsCheck.id='groupWorkspaceTools';toolsCheck.checked=policy.useTools!==false;
@@ -479,7 +485,7 @@ $('groupDetails').onclick=async()=>{
         $('pluginsBtn').click();
       });
       c.append(heading,name.wrapper,goal.wrapper,summary.wrapper,policyInfo,
-        groupRules.wrapper,modelPolicy.wrapper,toolsPolicy,thinkPolicy,windowPolicy.wrapper,
+        groupRules.wrapper,modelPolicy.wrapper,toolsPolicy,rolloverPolicy,thinkPolicy,windowPolicy.wrapper,
         note,continuity,inspectProgress,groupPluginPermissions,auto,revisions);
     },async()=>{
       const access=(await api('/api/groups/'+gid+'/plugin-access')).access;
@@ -489,7 +495,9 @@ $('groupDetails').onclick=async()=>{
         model:$('groupWorkspaceModel').value.trim(),useTools:$('groupWorkspaceTools').checked,
         thinkMode:$('groupWorkspaceThink').value,
         contextWindow:$('groupWorkspaceWindow').value.trim()?Number($('groupWorkspaceWindow').value):null};
-      const changed=Object.entries(desired).some(([key,value])=>value!==policy[key]);
+      desired.autoRolloverEnabled=$('groupWorkspaceAutoRollover').checked;
+      const changed=Object.entries(desired).some(([key,value])=>
+        key==='autoRolloverEnabled'?value!==policy.autoRollover?.enabled:value!==policy[key]);
       if(off&&summaryChanged)throw new Error('OngoingUnderstanding ปิดอยู่ใน SessionGroup นี้ กรุณาเปิด Plugin ก่อนแก้ไขความจำ');
       if(changed)await api('/api/groups/'+gid+'/workspace','PUT',{
         ...desired,expectedRevision:policy.revision});

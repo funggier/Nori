@@ -28,3 +28,4 @@
 - Group Continuity และ Group Tool Permissions/Durable Task/OngoingUnderstanding ไม่ถูกลบเมื่อผู้ใช้ลบ Session ทั้งหมด; Session ใหม่จะเห็นกฎ, เป้าหมาย, สรุปและ Task overview ที่ยังไม่สั่งงาน
 - ไม่คัดลอก Transcript/Tool Actions ไป Session ใหม่; ข้อมูลจาก AI ยังไม่ยืนยัน; การลบ Session จะลบ Transcript ต้นฉบับ
 - เอกสาร `docs/SESSIONGROUP_WORKSPACE_TH.md` พร้อม Regression/Chromium/Portable แบบลบ Session ทั้งหมดแล้วสร้างใหม่
+- หน้า **SessionGroup Details** สามารถเปิด/ปิด Automatic Safe Rollover ให้มีผลกับทุก Session ในกลุ่มได้ แม้จะลบ Session ทั้งหมดแล้ว; โหมดนี้ยังต้องผ่านเงื่อนไขความปลอดภัยเดิม

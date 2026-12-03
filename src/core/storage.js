@@ -193,7 +193,14 @@ export function createStore(baseDir) {
       const before=policyFor(gid);
       if(expectedRevision!==before.revision)throw httpError('SessionGroup policy revision conflict',409);
       const patch=checkPolicyChanges(changes);
-      if('autoRollover' in changes)throw httpError('Use Group Auto Rollover settings API');
+      if('autoRollover' in changes)throw httpError('Use autoRolloverEnabled for Group policy');
+      if('autoRolloverEnabled' in changes){
+        if(typeof changes.autoRolloverEnabled!=='boolean')
+          throw httpError('Group Auto Rollover enabled must be boolean');
+        patch.autoRollover={...before.autoRollover,
+          enabled:changes.autoRolloverEnabled,
+          revision:before.autoRollover.revision+1};
+      }
       const next={...before,...patch,revision:before.revision+1,updatedAt:now()};
       writeJson(path.join(groupPath(gid),'workspace.json'),next);touchGroup(gid);
       return next;
