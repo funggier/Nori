@@ -34,6 +34,7 @@ try{
  await page.goto('http://127.0.0.1:'+app.server.address().port,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>document.querySelectorAll('.groupTitle').length===2,null,{timeout:12000});
  await page.locator('.groupTitle').filter({hasText:'Permanent A'}).click();
+ await page.locator('#workspaceMenu').click();
  await page.locator('#groupDetails').click();
  await page.waitForFunction(()=>!!document.getElementById('groupAgentRules'),null,{timeout:7000});
  await page.locator('#groupAgentRules').fill('Check code and evidence before claiming any task is complete.');
@@ -78,6 +79,7 @@ try{
  await page.waitForFunction(()=>document.getElementById('crumbSession')?.textContent.includes('Fresh after all Session deletion'),null,{timeout:8000});
  assert.equal(await page.locator('#agentTools').isChecked(),false);
  assert.equal(await page.locator('#thinkMode').inputValue(),'off');
+ await page.locator('#workspaceMenu').click();
  await page.locator('#groupDetails').click();
  assert.match(await page.locator('#groupContinuitySummary').innerText(),/1 ช่วง/);
  assert.equal(await page.locator('#groupAgentRules').inputValue(),policy.agentRules);

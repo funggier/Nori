@@ -1,4 +1,4 @@
-# Nori v0.23 — SessionGroup คือ Workspace จริง, Session เป็นพื้นที่ชั่วคราว
+# ใช้ Chat และ SessionGroup Workspace
 
 ## โครงสร้างและความเป็นเจ้าของข้อมูล
 
@@ -17,12 +17,21 @@
 
 การลบ **Session** ไม่ได้ลบไฟล์ Group เหล่านี้. เมื่อสร้าง Session ใหม่จะอ่าน Workspace Policy และ Group Continuity โดยตรง, เห็นรายการ Durable Tasks ของกลุ่มในบริบทแบบ **read-only** แต่ **ไม่เริ่ม Task ไม่เล่น Tool ซ้ำ และไม่ถือว่า AI สรุปเป็นผลพิสูจน์**.
 
-## การตั้งค่าในหน้าเว็บ
-1. เลือก SessionGroup จาก Sidebar แล้วกด **SessionGroup Details**
-2. ปรับ **Group Agent Rules**, **Group Model**, **Agent Tools**, **Automatic Safe Rollover**, **Thinking** และ **Context Window**. กดบันทึกเพียงครั้งเดียวและจะมีผลกับ Session เดิมและใหม่ทุกอันในกลุ่ม
-3. กด **Plugin Permissions · SessionGroup** เพื่อเข้าหน้า Plugins และกำหนด Ask/Allow ของแต่ละ Plugin. ส่วนนี้เป็นค่า Group อยู่แล้ว; กลุ่มอื่นไม่รับสิทธิ์นั้น
-4. ดู **Group Continuity** เพื่อตรวจสรุป/ข้อความต้นทางที่ Group เก็บไว้ (ข้อมูล AI อาจผิด ต้องตรวจสอบ)
-5. เมื่อลบ Session เก่าจนหมด สามารถสร้าง Session ใหม่ใน Group เดิมได้ทันที ไม่ต้องสร้าง Group ใหม่หรือกำหนดกฎและ Plugin ซ้ำ
+## พิมพ์คุยหรือสั่งงานได้ทันที
+
+ส่งข้อความจากหน้าเริ่มต้นได้เลย เมื่อยังไม่มีกลุ่ม Nori จะสร้างกลุ่มชื่อ **Workspace** ให้ตอนส่งข้อความแรก หากกลุ่มที่เลือกไม่มี Session เหลือ Nori จะเปิด Session ใหม่ในกลุ่มเดิมโดยใช้โมเดล กฎ และการตั้งค่าของกลุ่ม การเปิดหน้าเว็บหรือเลือกกลุ่มจะยังไม่สร้าง Session ใหม่
+
+ประวัติ Session เปิดดูได้จากลูกศรข้างชื่อกลุ่ม หากต้องการแยกโครงการให้ใช้ปุ่ม + ในแถบด้านข้างเพื่อสร้าง SessionGroup และเริ่มคุยในกลุ่มนั้น
+
+## ดูข้อมูลและตั้งค่า Workspace
+
+กด **Workspace** บนหน้า Chat เมื่อต้องการจัดการพื้นที่ทำงาน
+
+- **Group Memory** และ **Global Memory** แสดงข้อมูลตามขอบเขต เปิด **Memory Records & Corrections** เพื่อดูรายการที่เรียนรู้และแหล่งที่มา พร้อมทำเครื่องหมายรายการที่ผิดหรือปฏิเสธการนำไปใช้
+- **OngoingUnderstanding** แสดงสรุปสถานะ การตัดสินใจ ข้อเท็จจริง ขั้นตอนถัดไป และประวัติ Revision ของกลุ่ม
+- **Knowledge** ค้นข้อมูลและหลักฐานจากคลัง EpiWeave ที่ใช้ร่วมกันเมื่อเปิด Plugin ในกลุ่ม ส่วน **วิเคราะห์และอัปเดตคลังความรู้** ใช้เสนอรายการที่จะบันทึกเข้าคลังร่วมและให้ผู้ใช้ตรวจรายการก่อนนำเข้า
+- **ตั้งค่า Workspace** ใช้แก้กฎ กลุ่มโมเดล Agent Tools, Thinking, Context Window และ Automatic Safe Rollover รวมถึงดู Group Continuity
+- **Tasks**, **Plugins และสิทธิ์**, **Context** และตัวเลือกการจัดการ Session เปิดจาก Workspace ได้ตามต้องการ การใช้เครื่องมือยังเป็นไปตามสิทธิ์ของกลุ่ม
 
 ## Group Continuity และความแม่นยำ
 
@@ -41,6 +50,7 @@ Nori บันทึก excerpt ของข้อความผู้ใช้
 
 Nori สามารถอ่านข้อมูล Group เก่าที่ยังไม่มี `workspace.json`: จะสร้าง Workspace Policy ครั้งเดียวจาก Session ที่อัปเดตล่าสุด (หากมี). **SessionGroup ที่ไม่มี Session อยู่แล้วจะใช้ค่าเริ่มต้น** เพราะไม่สามารถกู้ค่าที่เคยเก็บเฉพาะ Session ที่ถูกลบไปก่อนอัปเกรดได้. ไม่มีการสร้าง SessionGroup ที่ผู้ใช้เคยลบขึ้นใหม่
 
+- `POST /api/chat/session` → เปิด Session สำหรับข้อความแรก รับ `model` และ `groupId` ถ้ามีกลุ่มที่เลือก เมื่อไม่มี Group จะเปิด Workspace เริ่มต้น หาก Client ยังแสดงหน้าเปล่าแต่มี Group แล้ว ให้เลือกกลุ่มก่อนส่ง
 - `GET /api/groups/{gid}/workspace` → `{workspace,continuity}`
 - `PUT /api/groups/{gid}/workspace` → กำหนด `expectedRevision` และ `model,useTools,thinkMode,contextWindow,agentRules`
 - การตั้งค่า Model/Thinking/Tools/Context จากหน้า Chat หรือ API Session เดิมจะซิงก์เป็น **ค่า Group** เพื่อรองรับ Client เก่า; การเปลี่ยน Session จึงไม่ทำให้ค่ากลับเป็นของแต่ละหน้าต่างอีก
@@ -49,6 +59,7 @@ Nori สามารถอ่านข้อมูล Group เก่าที�
 
 ## การทดสอบ
 - `node --test tests/group-workspace.test.js tests/group-permissions.test.js`
+- `node tests/live-chat-first-ui-smoke.js`
 - `node tests/live-group-workspace-ui-smoke.js`
 - `node tests/live-group-plugin-permissions-ui-smoke.js`
 - `powershell -ExecutionPolicy Bypass -File scripts/Test-Portable-Relocation.ps1`

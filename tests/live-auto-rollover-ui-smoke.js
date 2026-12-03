@@ -45,7 +45,8 @@ try{
  page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',d=>d.accept());
  await page.goto('http://127.0.0.1:'+app.server.address().port,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>!document.getElementById('contextBudget').disabled,null,{timeout:10000});
+ await page.waitForFunction(()=>!document.getElementById('workspaceMenu').disabled,null,{timeout:10000});
+ await page.locator('#workspaceMenu').click();
  await page.locator('#contextBudget').click();
  await page.waitForFunction(()=>document.getElementById('autoRolloverStatus')?.textContent.includes('ON'),null,{timeout:12000});
  assert.equal(app.store.autoRolloverSettings(group.id,source.id).enabled,true);

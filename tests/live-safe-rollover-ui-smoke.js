@@ -37,7 +37,8 @@ try{
  const page=browser.pages()[0]||await browser.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto(host,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>!document.getElementById('handoffSession').disabled,null,{timeout:12000});
+ await page.waitForFunction(()=>!document.getElementById('workspaceMenu').disabled,null,{timeout:12000});
+ await page.locator('#workspaceMenu').click();
  await page.locator('#handoffSession').click();
  await page.getByRole('button',{name:'Generate Rollover Draft (Ollama)'}).click();
  await page.waitForFunction(()=>document.querySelector('#rolloverSourceIds')?.textContent.includes('Source Message IDs:'),null,{timeout:12000});

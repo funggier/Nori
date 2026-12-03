@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], online:false, busy:false, expanded:new Set(), controller:null, refreshTimer:null, messagePage:null};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], online:false, busy:false, expanded:new Set(), controller:null, refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
 async function api(url, method='GET', body) {
   const response = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : undefined, body: body ? JSON.stringify(body) : undefined});
@@ -35,7 +35,9 @@ function openModal(title, setup, saveAction=null, saveLabel='บันทึก'
     try { $('dialogSave').disabled=true; await saveAction(); d.close(); }
     catch(e) {toast(e.message);} finally {$('dialogSave').disabled=false;}
   };
-  if (!d.open) d.showModal();
+  if (!d.open)d.showModal();
+  if(!d.contains(document.activeElement))$('dialogClose').focus();
+  d.scrollTop=0;
 }
 $('dialogClose').onclick = () => $('dialog').close();
 $('dialogCancel').onclick = () => $('dialog').close();
@@ -44,20 +46,16 @@ $('closeSidebar').onclick = () => $('sidebar').classList.remove('visible');
 function closeSidebar() { $('sidebar').classList.remove('visible'); }
 function escapeTime(value) { return value ? new Date(value).toLocaleString('th-TH', {dateStyle:'short', timeStyle:'short'}) : ''; }
 function enableControls() {
-  const active = !!state.groupId && !!state.sessionId;
-  ui.input.disabled = !active;
-  ui.select.disabled = !active || !state.online || state.busy || !state.models.length;
-  $('thinkMode').disabled = !active || state.busy;
-  $('agentTools').disabled = !active || state.busy;
-  ui.send.disabled = !active || !state.online || state.busy || !ui.select.value || !ui.input.value.trim();
-  $('stopBtn').classList.toggle('hidden', !state.busy);
-  $('renameSession').disabled = !active || state.busy;
-  $('contextBudget').disabled = !active || state.busy;
-  $('handoffSession').disabled = !active || state.busy;
-  $('deleteSession').disabled = !active || state.busy;
-  $('groupDetails').disabled = !state.groupId || state.busy;
-  $('groupMemory').disabled = !state.groupId || state.busy;
-  $('durableTasks').disabled = !state.groupId || state.busy;
+  const ready = state.viewReady;
+  const modelAvailable = state.models.some(model=>model.id===ui.select.value);
+  ui.input.disabled = !ready;
+  ui.select.disabled = !ready || !state.online || state.busy || !state.models.length;
+  $('thinkMode').disabled = !ready || state.busy;
+  $('agentTools').disabled = !ready || state.busy;
+  ui.send.disabled = !ready || !state.online || state.busy || !modelAvailable || !ui.input.value.trim();
+  $('stopBtn').classList.toggle('hidden', !state.busy || !state.sessionId);
+  $('workspaceMenu').disabled = !ready || !state.groupId || state.busy;
+  $('taskInChat').disabled = state.busy;
 }
 function createMessage(role, content='', model='', status='', trace=[], before=null) {
   const root = document.createElement('div'); root.className='message '+role+(status==='interrupted'?' interrupted':'');
@@ -106,10 +104,12 @@ async function refreshGroups({selectFirst=true}={}) {
   const previous = state.groupId;
   if (selectFirst && !previous && state.groups.length) state.groupId=state.groups[0].id;
   if (state.groupId && !state.groups.some(g=>g.id===state.groupId)) {state.groupId=state.groups[0]?.id||null;state.sessionId=null;}
-  if(state.groupId) state.expanded.add(state.groupId);
   const rows = await Promise.all(state.groups.map(g=>api('/api/groups/'+g.id+'/sessions').then(v=>[g.id,v.sessions])));
   state.sessionLists=new Map(rows);
-  if (state.groupId && !state.sessionId) state.sessionId=(state.sessionLists.get(state.groupId)||[])[0]?.id||null;
+  if(state.groupId){
+    const sessions=state.sessionLists.get(state.groupId)||[];
+    if(!sessions.some(session=>session.id===state.sessionId))state.sessionId=sessions[0]?.id||null;
+  }
   renderSidebar();
   updateHeader();
   enableControls();
@@ -120,10 +120,14 @@ function renderSidebar() {
     const section=document.createElement('div');section.className='groupSection';
     const row=document.createElement('div');row.className='groupRow';
     const isExpanded=state.expanded.has(group.id);
-    row.append(btn(isExpanded?'⌄':'›','icon',()=>{ if(state.expanded.has(group.id))state.expanded.delete(group.id);else state.expanded.add(group.id);renderSidebar();},'พับ/ขยายกลุ่ม'));
-    const title=btn('▣  '+group.name,'groupTitle',()=>openGroup(group.id),'เปิด SessionGroup'); title.style.color=state.groupId===group.id?'#f5f7f7':'';
-    row.append(title,btn('＋','icon',()=>newSession(group.id),'เพิ่ม Session'),
-      btn('🗑','icon destructiveIcon',()=>confirmDeleteGroup(group.id),'ลบ SessionGroup ถาวร'));
+    const disclosure=btn(isExpanded?'⌄':'›','icon',()=>{ if(state.expanded.has(group.id))state.expanded.delete(group.id);else state.expanded.add(group.id);renderSidebar();},'ประวัติ Session');
+    disclosure.classList.add('sessionDisclosure');
+    disclosure.setAttribute('aria-label','ประวัติ Session ของ '+group.name);
+    disclosure.setAttribute('aria-expanded',String(isExpanded));
+    row.append(disclosure);
+    const title=btn(group.name,'groupTitle',()=>openGroup(group.id),'เปิด SessionGroup');
+    if(state.groupId===group.id)title.setAttribute('aria-current','true');
+    row.append(title);
     section.append(row);
     if(isExpanded) {
       const sessions=document.createElement('div');sessions.className='groupSessions';
@@ -141,18 +145,19 @@ function renderSidebar() {
   }
   if (!state.groups.length) {
     const p=document.createElement('p');p.style.cssText='color:#9ba5ae;font-size:12px;padding:10px 13px;line-height:1.7';
-    p.textContent='ยังไม่มี SessionGroup — กด + ด้านบนเพื่อเริ่ม';ui.groups.append(p);
+    p.textContent='ยังไม่มี SessionGroup';ui.groups.append(p);
   }
 }
 function updateHeader() {
   const group=state.groups.find(g=>g.id===state.groupId);
   const session=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId);
   $('crumbGroup').textContent=group?.name||'Nori';
-  $('crumbSession').textContent=session?.title||'Workspace';
+  $('crumbSession').textContent=session?.title||'';
+  $('topbar').classList.toggle('hasSession',!!session);
 }
 async function openGroup(gid) {
   if(state.busy){toast('กรุณาหยุดหรือรอข้อความปัจจุบันก่อนเปลี่ยน Session');return;}
-  state.groupId=gid;state.expanded.add(gid);
+  state.groupId=gid;
   state.sessionId=(state.sessionLists.get(gid)||[])[0]?.id||null;
   renderSidebar();updateHeader();await showSession();closeSidebar();
 }
@@ -161,49 +166,57 @@ async function selectSession(gid,sid) {
   state.groupId=gid;state.sessionId=sid;state.expanded.add(gid);
   renderSidebar();updateHeader();await showSession();closeSidebar();
 }
+function setComposerModel(preferred=''){
+  state.preferredModel=preferred;
+  ui.select.querySelector('[data-unavailable]')?.remove();
+  if(!state.models.length)return;
+  if(preferred&&!state.models.some(model=>model.id===preferred)){
+    const option=document.createElement('option');
+    option.value=preferred;option.textContent=preferred+' (unavailable)';
+    option.disabled=true;option.dataset.unavailable='';
+    ui.select.append(option);
+  }
+  ui.select.value=preferred||state.models[0].id;
+}
+function applyComposerPolicy(policy={}){
+  $('thinkMode').value=policy.thinkMode||'auto';
+  $('agentTools').checked=policy.useTools!==false;
+  setComposerModel(policy.model);
+}
 async function showSession() {
+  const g=state.groupId,s=state.sessionId;
+  const current=()=>g===state.groupId&&s===state.sessionId;
+  state.viewReady=false;enableControls();
   state.messagePage=null;showOlderButton();
   ui.messages.replaceChildren();
   ui.empty.style.display='flex';
-  if(state.taskId&&state.taskGroupId!==state.groupId){state.taskId=null;state.taskGroupId=null;}
+  if(state.taskId&&state.taskGroupId!==g){state.taskId=null;state.taskGroupId=null;}
   updateTaskButton();
-  if (!state.sessionId||!state.groupId) {enableControls();return;}
   try {
-    const g=state.groupId,s=state.sessionId;
-    const [details,history]=await Promise.all([api('/api/groups/'+g+'/sessions/'+s),api('/api/groups/'+g+'/sessions/'+s+'/messages?limit=80')]);
-    if(g!==state.groupId||s!==state.sessionId)return;
-    if(!state.taskId&&details.session.handoff?.taskId){
-      state.taskId=details.session.handoff.taskId;state.taskGroupId=g;updateTaskButton();
+    if(!s){
+      const policy=g?(await api('/api/groups/'+g+'/workspace')).workspace:{};
+      if(!current())return;
+      applyComposerPolicy(policy);
+    }else{
+      const base='/api/groups/'+g+'/sessions/'+s;
+      const [details,history,waiting]=await Promise.all([
+        api(base),api(base+'/messages?limit=80'),api(base+'/chat/pending')
+      ]);
+      if(!current())return;
+      if(!state.taskId&&details.session.handoff?.taskId){
+        state.taskId=details.session.handoff.taskId;state.taskGroupId=g;updateTaskButton();
+      }
+      applyComposerPolicy(details.session);
+      for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace);
+      state.messagePage={cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore,loading:false};
+      showOlderButton();
+      if(history.messages.length||waiting.pending){ui.empty.style.display='none';scrollBottom();}
+      if(details.session.status==='running')toast('Session กำลังประมวลผลที่ Core');
+      if(waiting.pending)showApproval(g,s,waiting.pending);
     }
-    $('thinkMode').value=details.session.thinkMode || 'auto';
-    $('agentTools').checked=details.session.useTools!==false;
-    const selected=details.session.model;
-    const found=state.models.some(m=>m.id===selected);
-    if(found)ui.select.value=selected;
-    else if(!selected &&state.models.length)ui.select.value=state.models[0].id;
-    else if(selected) {const option=document.createElement('option');option.value=selected;option.textContent=selected+' (unavailable)';option.disabled=true;ui.select.append(option);ui.select.value=selected;}
-    for(const m of history.messages) createMessage(m.role,m.content,m.model,m.status,m.agentTrace);
-    state.messagePage={cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore,loading:false};
-    showOlderButton();
-    ui.empty.style.display=history.messages.length?'none':'flex';
-    if(history.messages.length)scrollBottom();
-    if(details.session.status==='running') toast('Session นี้กำลังทำงานบน Core — รีเฟรชประวัติเมื่อเสร็จ');
-    // On reload, an automatically continued Session can be opened normally
-    // from the sidebar; never silently redirect while inspecting old history.
-    if(details.session.autoRollover?.enabled)
-      $('contextBudget').title='Auto Safe Rollover เปิดไว้ (เงื่อนไขปลอดภัยเท่านั้น)';
-    const waiting=await api('/api/groups/'+g+'/sessions/'+s+'/chat/pending');
-    if(waiting.pending){ui.empty.style.display='none';showApproval(g,s,waiting.pending);}
-    enableControls();
-    api('/api/groups/'+g+'/sessions/'+s+'/context').then(result=>{
-      if(state.groupId!==g||state.sessionId!==s)return;
-      const ctx=result.context;
-      $('contextBudget').textContent=result.rollover?.recommended?'Context · Rollover?':
-        ctx.estimatedUtilization===null?'Context':'Context ~'+Math.round(ctx.estimatedUtilization*100)+'%';
-      if(result.rollover?.recommended)$('contextBudget').title='ใกล้ขีดจำกัดบริบทโดยประมาณ · เตรียม Safe Rollover ได้ในหน้า Context';
-      $('contextBudget').title='Context · ค่าประมาณ UTF-8 ไม่ใช่ Tokenizer · '+(ctx.configuredWindowTokens||'Ollama default');
-    }).catch(()=>{});
-  }catch(e){toast(e.message);}
+    state.viewReady=true;
+  }catch(e){if(current())toast(e.message);}
+  finally{if(current())enableControls();}
 }
 async function newSession(groupId) {
   if(state.busy){toast('กรุณารอข้อความปัจจุบันก่อนสร้าง Session');return;}
@@ -218,8 +231,9 @@ $('addGroup').onclick=()=>openModal('New SessionGroup',c=>{
   const goal=input('เป้าหมายของกลุ่ม (ไม่บังคับ)','',true);goal.el.id='groupGoal'; c.append(name.wrapper,goal.wrapper);name.el.focus();
 },async()=>{
   const group=(await api('/api/groups','POST',{name:$('groupName').value,goal:$('groupGoal').value})).group;
-  state.groupId=group.id;state.sessionId=null;state.expanded.add(group.id);
-  await refreshGroups({selectFirst:false});await newSession(group.id);
+  state.groupId=group.id;state.sessionId=null;
+  await refreshGroups({selectFirst:false});await showSession();closeSidebar();
+  setTimeout(()=>ui.input.focus(),0);
 });
 function showDeletePrompt({title,description,confirmText,action,buttonLabel}){
   if(state.busy){toast('กรุณาหยุดหรือรอการทำงานปัจจุบันก่อนลบ');return;}
@@ -261,15 +275,15 @@ function confirmDeleteGroup(gid){
     }
   });
 }
-$('deleteSession').onclick=()=>{if(state.groupId&&state.sessionId)confirmDeleteSession(state.groupId,state.sessionId);};
-$('renameSession').onclick=()=> {
-  if(!state.sessionId)return;
-  const session=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId);
+function renameSession() {
+  const gid=state.groupId,sid=state.sessionId;
+  if(!sid)return;
+  const session=(state.sessionLists.get(gid)||[]).find(s=>s.id===sid);
   openModal('Rename Session',c=>{
     const title=input('ชื่อ Session',session?.title||'');title.el.id='renameValue';c.append(title.wrapper);title.el.focus();title.el.select();
-  },async()=>{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{title:$('renameValue').value});await refreshGroups({selectFirst:false});});
-};
-$('contextBudget').onclick=async()=>{
+  },async()=>{await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{title:$('renameValue').value});await refreshGroups({selectFirst:false});});
+}
+async function openContextBudget(){
   if(!state.groupId||!state.sessionId)return;
   const gid=state.groupId,sid=state.sessionId;
   try{
@@ -295,7 +309,7 @@ $('contextBudget').onclick=async()=>{
       row.textContent=ctx.status==='near_target'?'ใกล้ขนาดเป้าหมายแล้ว แนะนำส่งต่องาน':ctx.status==='over_target'?'ค่าประมาณเกินเป้าหมาย แนะนำส่งต่องานก่อนข้อความถัดไป':'การติดตามนี้ใช้เพื่อประกอบการตัดสินใจ ไม่ได้ตรวจจับ Context เต็มอย่างแม่นยำ';
       const rollover=btn('Prepare Safe Rollover','secondary',()=>{
         $('dialog').close();
-        $('handoffSession').click();
+        openHandoff();
       });
       rollover.title='ให้โมเดลช่วยทำ Draft พร้อมอ้างอิงข้อความต้นทาง; ไม่มีการสั่ง Tools หรือสร้าง Session จนกว่าจะยืนยัน';
       const recommend=document.createElement('p');recommend.className='hint';
@@ -335,8 +349,8 @@ $('contextBudget').onclick=async()=>{
       await showSession();
     },'บันทึก Context');
   }catch(e){toast(e.message);}
-};
-$('handoffSession').onclick=async()=>{
+}
+async function openHandoff(){
   if(!state.groupId||!state.sessionId||state.busy)return;
   const gid=state.groupId,sid=state.sessionId;
   try{
@@ -395,23 +409,259 @@ $('handoffSession').onclick=async()=>{
       toast('สร้าง Session ใหม่และส่งต่อบริบทอย่างปลอดภัยแล้ว');
     },'ยืนยันและสร้าง Session');
   }catch(e){toast(e.message);}
-};
-$('groupDetails').onclick=async()=>{
-  if(!state.groupId)return;
-  try {
-    const gid=state.groupId;
-    const [g,u,groupWorkspace]=await Promise.all([
-      api('/api/groups/'+gid),api('/api/groups/'+gid+'/understanding'),
-      api('/api/groups/'+gid+'/workspace')
-    ]);
-    const policy=groupWorkspace.workspace,progress=groupWorkspace.continuity;
-    openModal('SessionGroup Understanding',c=>{
-      const heading=document.createElement('div');heading.className='hint';heading.textContent='OngoingUnderstanding · Revision '+u.understanding.revision+' · ความจำแยกตาม SessionGroup เก็บต่อเนื่องข้าม Session (ไม่ปะปน Global Memory)';
-      const name=input('ชื่อกลุ่ม',g.group.name);name.el.id='editGroupName';
-      const goal=input('เป้าหมาย',g.group.goal,true);goal.el.id='editGroupGoal';
-      const summary=input('Current Understanding',u.understanding.summary,true);
-      const policyInfo=document.createElement('p');policyInfo.className='hint';
-      policyInfo.textContent='SessionGroup = พื้นที่ทำงานถาวร · Session = ประวัติ Chat ชั่วคราว · การตั้งค่าและกฎด้านล่างใช้ร่วมกันทุก Session ของกลุ่มนี้ แม้ลบ Session จนหมด';
+}
+function openGroupWorkspace(){
+  const gid=state.groupId,sid=state.sessionId,group=state.groups.find(item=>item.id===gid);
+  if(!group||state.busy)return;
+  openModal('Workspace · '+group.name,c=>{
+    const sections=[
+      ['ความจำและความรู้',[
+        ['Group Memory','groupMemory',()=>openProfileMemory('group',gid)],
+        ['Global Memory','workspaceGlobalMemory',()=>openProfileMemory('global',null,true)],
+        ['OngoingUnderstanding','groupUnderstanding',()=>openGroupUnderstanding(gid)],
+        ['Knowledge','groupKnowledge',()=>openGroupKnowledge(gid)]
+      ]],
+      ['จัดการ Workspace',[
+        ['ตั้งค่า Workspace','groupDetails',()=>openGroupSettings(gid)],
+        ['Tasks','durableTasks',openTasks],
+        ['Plugins และสิทธิ์','workspacePlugins',()=>$('pluginsBtn').click()]
+      ]]
+    ];
+    if(sid)sections.push(['Session ปัจจุบัน',[
+      ['Context','contextBudget',openContextBudget],
+      ['ส่งต่อ','handoffSession',openHandoff],
+      ['เปลี่ยนชื่อ','renameSession',renameSession],
+      ['ลบ Session','deleteSession',()=>confirmDeleteSession(gid,sid)]
+    ]]);
+    for(const [label,links] of sections){
+      const section=document.createElement('section');
+      section.className='workspaceSection';
+      const heading=document.createElement('h3');heading.textContent=label;
+      const actions=document.createElement('div');actions.className='workspaceActions';
+      for(const [label,id,open] of links){
+        const action=btn(label,'secondary',async()=>{try{await open();}catch(e){toast(e.message);}});
+        action.id=id;actions.append(action);
+      }
+      section.append(heading,actions);c.append(section);
+    }
+  });
+}
+$('workspaceMenu').onclick=openGroupWorkspace;
+function workspaceBack(content){
+  content.append(btn('‹ Workspace','secondary compact dialogBack',openGroupWorkspace));
+}
+async function openGroupKnowledge(gid){
+  const [{access},{plugins}]=await Promise.all([
+    api('/api/groups/'+gid+'/plugin-access'),api('/api/plugins')
+  ]);
+  openModal('Knowledge · EpiWeave',content=>{
+    workspaceBack(content);
+    const hint=document.createElement('p');hint.className='hint';
+    hint.textContent='คลังความรู้ร่วมของทุก SessionGroup';
+    content.append(hint);
+    if(!plugins.some(plugin=>plugin.id==='EpiWeave')){
+      hint.textContent='ยังไม่ได้ติดตั้ง EpiWeave';
+      return;
+    }
+    if(!access.enabled?.EpiWeave){
+      hint.textContent='EpiWeave ปิดอยู่ใน Workspace นี้';
+      content.append(btn('เปิดหน้าตั้งค่า Plugins','secondary',()=>$('pluginsBtn').click()));
+      return;
+    }
+    const query=input('ค้นหาข้อมูลที่บันทึกไว้');query.el.id='knowledgeQuery';query.el.maxLength=200;
+    const results=document.createElement('div');results.className='knowledgeResults';
+    results.id='knowledgeResults';results.setAttribute('aria-live','polite');
+    const search=btn('ค้นหา','secondary',async()=>{
+      const keyword=query.el.value.trim();
+      if(!keyword){query.el.focus();return;}
+      search.disabled=true;results.textContent='กำลังค้นหา…';
+      try{
+        const base='/api/groups/'+gid+'/plugins/EpiWeave';
+        const {approval}=await api(base+'/prepare','POST',{
+          toolName:'epiweave_search',arguments:{query:keyword,limit:15}
+        });
+        if(approval.requiresConfirmation&&!window.confirm('ค้นหาคำนี้ในคลังความรู้ร่วมของ EpiWeave หรือไม่?')){
+          results.textContent='ยกเลิกการค้นหา';
+          return;
+        }
+        const {execution}=await api(base+'/execute','POST',{
+          ticketId:approval.ticketId,confirmed:approval.requiresConfirmation
+        });
+        const claims=execution.result?.structuredContent?.result;
+        if(!execution.success||!Array.isArray(claims))throw new Error('อ่านผลค้นหาจาก EpiWeave ไม่สำเร็จ');
+        results.replaceChildren();
+        if(!claims.length){results.textContent='ไม่พบข้อมูลที่ตรงกับคำค้น';return;}
+        for(const claim of claims){
+          const card=document.createElement('article');card.className='pluginItem';
+          const title=document.createElement('strong');
+          title.textContent=[claim.subject,claim.predicate,claim.object].join(' · ');
+          const provenance=document.createElement('p');provenance.className='hint';
+          provenance.textContent=[claim.verification,claim.recordedAt&&escapeTime(claim.recordedAt),claim.sourceRef]
+            .filter(Boolean).join(' · ');
+          card.append(title,provenance);
+          for(const evidence of claim.evidence||[]){
+            const source=document.createElement('div');source.className='hint';
+            source.textContent=[evidence.ref,evidence.excerpt].filter(Boolean).join(' · ');
+            card.append(source);
+          }
+          results.append(card);
+        }
+      }catch(e){results.textContent=e.message;}
+      finally{search.disabled=false;}
+    });
+    query.el.addEventListener('keydown',event=>{
+      if(event.key==='Enter'&&!event.isComposing){event.preventDefault();search.click();}
+    });
+    content.append(query.wrapper,search,results);
+    const importOptions=document.createElement('details');
+    importOptions.className='knowledgeImport';
+    const label=document.createElement('summary');label.textContent='วิเคราะห์และอัปเดตคลังความรู้';
+    const body=document.createElement('div');body.className='workspaceSection';
+    importOptions.append(label,body);content.append(importOptions);
+    appendKnowledgeImportControls(body,gid,()=>access);
+  });
+}
+function appendKnowledgeImportControls(container,gid,getAccess){
+  const reviewKnowledge=async(sourceMode='understanding')=>{
+    const isContext=sourceMode==='session_context';
+    if(state.groupId!==gid)return toast('เลือก Workspace นี้อีกครั้ง');
+    if(!getAccess().enabled?.EpiWeave)return toast('ต้อง Enable EpiWeave ก่อน');
+    const model=ui.select.value||state.models?.[0]?.id;
+    if(!model)return toast('เลือก Ollama Model ก่อน');
+    const selectedSessionId=isContext?state.sessionId:null;
+    if(isContext&&!selectedSessionId)return toast('กรุณาเลือก Session ที่ต้องการวิเคราะห์');
+    const maxMessages=Number(contextMax.value),offset=Number(contextOffset.value);
+    const messageRoles=contextRoles.value;
+    if(isContext&&(!Number.isInteger(maxMessages)||maxMessages<1||maxMessages>30||
+      !Number.isInteger(offset)||offset<0||offset>100000))
+      return toast('จำนวนข้อความหรือค่าข้ามข้อความไม่ถูกต้อง');
+    const question=isContext?
+      'ให้ Ollama อ่านข้อความใน Session ที่เลือก (ประเภท '+contextRoles.selectedOptions[0].textContent+', '+maxMessages+' ข้อความ, ข้ามล่าสุด '+offset+' ข้อความ จากประวัติ Session ทั้งหมด) เพื่อเสนอ Knowledge Claims หรือไม่? คำตอบ AI อาจผิดหรือมีลิงก์อ้างอิงที่ไม่ได้ตรวจสอบ จะไม่บันทึกจนกว่าจะตรวจและยืนยัน':
+      'ให้ Ollama วิเคราะห์ Evidence / Decisions / Requirements จาก OngoingUnderstanding ของ SessionGroup นี้ เพื่อเสนอ Knowledge Claims หรือไม่? ขั้นนี้ยังไม่บันทึกความรู้';
+    if(!window.confirm(question))return;
+    extract.disabled=true;
+    extractContext.disabled=true;
+    try{
+      const response=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-preview','POST',
+        isContext?{model,source:'session_context',sessionId:selectedSessionId,maxMessages,offset,messageRoles}:{model});
+      const proposal=response.preview;
+      openModal('EpiWeave · ตรวจความรู้ก่อนนำเข้า',container=>{
+        const label=document.createElement('div');label.className='hint';
+        label.textContent=(isContext?
+          'ข้อมูลจาก Session ที่เลือก (ID '+proposal.sourceSessionId+', ประเภท '+proposal.sourceMessageRoles+') · ช่วงที่เลือก '+proposal.sourceMessageCount+'/'+proposal.sourceEligibleCount+' ข้อความ (ข้ามล่าสุด '+proposal.sourceOffset+')':
+          'ข้อมูลจาก OngoingUnderstanding Revision '+proposal.sourceRevision)+
+          ' · ข้อมูลทั้งหมดเป็นเพียงสิ่งที่ได้รับรายงาน ไม่ถือว่าพิสูจน์แล้ว · หากเลือกบันทึก ทุก SessionGroup ที่เปิด EpiWeave จะค้นพบได้';
+        container.append(label);
+        const selected=[];
+        for(const [i,claim] of proposal.claims.entries()){
+          const wrapper=document.createElement('label');wrapper.style.display='block';wrapper.style.margin='12px 0';
+          const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=false;
+          checkbox.dataset.proposalIndex=String(i);
+          const title=document.createElement('strong');
+          title.textContent=' '+claim.subject.name+' / '+claim.predicate+' / '+claim.object;
+          const source=document.createElement('div');source.className='hint';
+          const observedAt=claim.evidence?.[0]?.observedAt;
+          const messageId=['context','agent_synthesis'].includes(claim.source?.kind)?
+            (claim.source.ref.match(/message:([0-9a-f-]{36})/)?.[1]||''):'';
+          source.textContent='ต้นทาง: '+(claim.sourceRole==='assistant'?'คำตอบ AI (ยังไม่ได้พิสูจน์)':'ข้อความผู้ใช้')+': '+(claim.evidence?.[0]?.excerpt||'ไม่ระบุ')+
+            (observedAt?' · เวลาส่งข้อความ: '+escapeTime(observedAt):'')+
+            (messageId?' · Message ID: '+messageId.slice(0,8)+'…':'')+
+            ' · Verification: '+claim.verification;
+          if(messageId)source.title=claim.source.ref;
+          wrapper.append(checkbox,title,source);
+          if(claim.sourceRole==='assistant'){
+            const aiInfo=document.createElement('div');aiInfo.className='hint';
+            aiInfo.textContent='ผู้ให้คำตอบ: '+(claim.sourceProvider||'ไม่ทราบ Provider')+' / '+(claim.sourceModel||'ไม่ทราบ Model')+
+              ' · อ้างอิง URL จากคำตอบ (ยังไม่ได้ตรวจสอบ): '+(claim.citedUrls?.join(', ')||'ไม่มี');
+            wrapper.append(aiInfo);
+            if(claim.sourceTruncated){
+              const truncated=document.createElement('div');truncated.className='hint';
+              truncated.textContent='คำตอบยาวถูกตัดเพื่อการวิเคราะห์ โปรดตรวจต้นฉบับก่อนบันทึก';
+              wrapper.append(truncated);
+            }
+          }
+          if(claim.groundingWarnings?.length){
+            const warning=document.createElement('div');warning.className='hint';
+            warning.style.fontWeight='700';
+            warning.textContent='⚠ คำสำคัญที่ไม่พบตรงในหลักฐานต้นทาง: '+
+              claim.groundingWarnings.join(', ')+
+              ' · อาจเป็นการถอดความหรือการตีความผิด ต้องตรวจสอบเองก่อนเลือกบันทึก';
+            wrapper.append(warning);
+          }
+          if(claim.existingClaims?.length){
+            const prior=document.createElement('pre');
+            prior.textContent='ความรู้ที่พบอยู่แล้ว (ต้องตรวจสอบ ไม่ถือว่าเป็นความขัดแย้งโดยอัตโนมัติ):\n'+
+              claim.existingClaims.map(v=>v.subject+' / '+v.predicate+' / '+v.object+' ['+v.verification+']').join('\n');
+            wrapper.append(prior);
+          }
+          container.append(wrapper);
+          selected.push(checkbox);
+        }
+        const acknowledge=document.createElement('label');
+        const consent=document.createElement('input');consent.type='checkbox';consent.id='epiweaveReviewGlobalConsent';
+        acknowledge.append(consent,document.createTextNode(' ฉันได้ตรวจข้อมูลที่เลือก และยืนยันให้บันทึกลงคลังความรู้กลางซึ่งทุก SessionGroup ที่เปิดใช้สามารถเข้าถึงได้'));
+        container.append(acknowledge);
+        container.dataset.epiweaveImportToken=proposal.token;
+        container._epiweaveSelection=selected;
+        container._epiweaveConsent=consent;
+      },async()=>{
+        const container=$('dialogContent');
+        const chosen=container._epiweaveSelection.map((checkbox,i)=>checkbox.checked?i:null).filter(v=>v!==null);
+        if(!chosen.length)throw Error('กรุณาเลือกอย่างน้อยหนึ่ง Claim');
+        if(!container._epiweaveConsent.checked)throw Error('ต้องยืนยันการบันทึกความรู้ร่วมกันทุก SessionGroup');
+        const result=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-apply','POST',{
+          token:container.dataset.epiweaveImportToken,selected:chosen,acknowledgedGlobalSharing:true
+        });
+        toast('EpiWeave บันทึก '+result.savedCount+' รายการ · ซ้ำ '+result.duplicateCount+' รายการ');
+      },'บันทึกความรู้ที่เลือก');
+    }catch(e){toast(e.message)}
+    finally{extract.disabled=false;extractContext.disabled=!state.sessionId;}
+  };
+  const extract=btn('วิเคราะห์ความรู้จาก OngoingUnderstanding','secondary',()=>reviewKnowledge('understanding'));
+  const extractContext=btn('วิเคราะห์ข้อความจาก Session ปัจจุบัน','secondary',()=>reviewKnowledge('session_context'));
+  const contextControls=document.createElement('div');
+  contextControls.className='hint';
+  const contextRolesLabel=document.createElement('label');
+  contextRolesLabel.textContent='ประเภทข้อความที่ให้นำมาวิเคราะห์';
+  const contextRoles=document.createElement('select');
+  for(const [value,label] of [
+    ['user','เฉพาะข้อความผู้ใช้'],
+    ['assistant','เฉพาะคำตอบ AI'],
+    ['both','ทั้งข้อความผู้ใช้และคำตอบ AI']
+  ]){
+    const option=document.createElement('option');option.value=value;option.textContent=label;contextRoles.append(option);
+  }
+  contextRoles.value='user';
+  contextRolesLabel.append(contextRoles);
+  const contextMaxLabel=document.createElement('label');
+  contextMaxLabel.textContent='Session Context: จำนวนข้อความผู้ใช้ต่อรอบ';
+  const contextMax=document.createElement('select');
+  for(const n of [5,12,20,30]){
+    const option=document.createElement('option');option.value=String(n);option.textContent=String(n);
+    contextMax.append(option);
+  }
+  contextMax.value='12';contextMax.style.maxWidth='none';
+  contextMaxLabel.append(contextMax);
+  const contextOffsetLabel=document.createElement('label');
+  contextOffsetLabel.textContent='ข้ามข้อความประเภทที่เลือก เพื่ออ่านช่วงเก่ากว่า (0–100000)';
+  const contextOffset=document.createElement('input');
+  contextOffset.type='number';contextOffset.min='0';contextOffset.max='100000';contextOffset.step='1';
+  contextOffset.value='0';contextOffset.style.width='100%';contextOffset.style.maxWidth='150px';
+  contextOffsetLabel.append(contextOffset);
+  contextControls.append(contextRolesLabel,contextMaxLabel,contextOffsetLabel);
+  const noteImport=document.createElement('div');noteImport.className='hint';
+  noteImport.textContent='เลือก OngoingUnderstanding หรือ Session Context (ผู้ใช้ / AI / ทั้งสอง) → Ollama สร้าง Preview → ตรวจข้อความต้นฉบับ, Provider/Model, ลิงก์อ้างอิงและข้อมูลเดิม → ติ๊กเฉพาะ Claim ที่อนุมัติ ไม่มีการนำเข้าอัตโนมัติ';
+  container.append(noteImport,extract,contextControls,extractContext);
+  extractContext.disabled=!state.sessionId;
+}
+async function openGroupSettings(gid){
+  const [{group},{workspace:policy,continuity:progress}]=await Promise.all([
+    api('/api/groups/'+gid),api('/api/groups/'+gid+'/workspace')
+  ]);
+  openModal('ตั้งค่า Workspace · '+group.name,c=>{
+      workspaceBack(c);
+      const name=input('ชื่อกลุ่ม',group.name);name.el.id='editGroupName';
+      const goal=input('เป้าหมาย',group.goal,true);goal.el.id='editGroupGoal';
       const groupRules=input('Group Agent Rules · กฎของพื้นที่ทำงาน',policy.agentRules||'',true);
       groupRules.el.id='groupAgentRules';groupRules.el.maxLength=4000;
       const modelPolicy=input('Group Model (ว่าง = ใช้โมเดลที่เลือกครั้งแรก)',policy.model||'');
@@ -447,14 +697,55 @@ $('groupDetails').onclick=async()=>{
           const pre=document.createElement('pre');
           pre.textContent=JSON.stringify(progress,null,2);content.append(warn,pre);
         });
-      });summary.el.id='editSummary';
-      const note=document.createElement('div');note.className='hint';note.textContent='ใช้ฐานข้อมูล OngoingUnderstanding แบบ SQLite แยกกลุ่ม · มี Revision History และ Checksum · ยังคงเก็บไฟล์ understanding.json เดิมไว้โดยไม่ลบ · AI สามารถบันทึกข้อมูลสำคัญผ่าน Plugin ได้เมื่อเปิด Tools';
-      const auto=btn('สรุปจาก Session ปัจจุบันด้วย Ollama','secondary',async()=>{
-        if(!state.sessionId||!ui.select.value){toast('เลือก Session และโมเดลก่อน');return;}
-        auto.disabled=true;auto.textContent='กำลังสรุป...';
-        try {const result=await api('/api/groups/'+gid+'/understanding/refresh','POST',{sessionId:state.sessionId,model:ui.select.value});summary.el.value=result.understanding.summary;toast('บันทึก Understanding ด้วย Ollama แล้ว · โปรดเปิดหน้าต่างใหม่เพื่ออ่านข้อมูลล่าสุด');$('dialog').close();}
-        catch(e){toast(e.message);}finally{auto.disabled=false;auto.textContent='สรุปจาก Session ปัจจุบันด้วย Ollama';}
       });
+      const permissions=btn('Plugin Permissions · SessionGroup','secondary',()=>$('pluginsBtn').click());
+      c.append(name.wrapper,goal.wrapper,groupRules.wrapper,modelPolicy.wrapper,
+        toolsPolicy,rolloverPolicy,thinkPolicy,windowPolicy.wrapper,continuity,inspectProgress,permissions,
+        btn('ลบ SessionGroup','secondary destructiveAction',()=>confirmDeleteGroup(gid)));
+  },async()=>{
+    const desired={agentRules:$('groupAgentRules').value,
+      model:$('groupWorkspaceModel').value.trim(),useTools:$('groupWorkspaceTools').checked,
+      thinkMode:$('groupWorkspaceThink').value,
+      contextWindow:$('groupWorkspaceWindow').value.trim()?Number($('groupWorkspaceWindow').value):null,
+      autoRolloverEnabled:$('groupWorkspaceAutoRollover').checked};
+    const changed=Object.entries(desired).some(([key,value])=>
+      key==='autoRolloverEnabled'?value!==policy.autoRollover?.enabled:value!==policy[key]);
+    if(changed)await api('/api/groups/'+gid+'/workspace','PUT',{...desired,expectedRevision:policy.revision});
+    const name=$('editGroupName').value,goal=$('editGroupGoal').value;
+    if(name!==group.name||goal!==group.goal)await api('/api/groups/'+gid,'PATCH',{name,goal});
+    await refreshGroups({selectFirst:false});await showSession();
+  });
+}
+async function openGroupUnderstanding(gid){
+  const {understanding}=await api('/api/groups/'+gid+'/understanding');
+  const sid=state.sessionId;
+  openModal('OngoingUnderstanding',c=>{
+      workspaceBack(c);
+      const heading=document.createElement('p');heading.className='hint';
+      heading.textContent='Revision '+understanding.revision+
+        (understanding.updatedAt?' · อัปเดต '+escapeTime(understanding.updatedAt):'');
+      const summary=input('สรุปสถานะงาน',understanding.summary,true);summary.el.id='editSummary';
+      c.append(heading,summary.wrapper);
+      for(const [label,items] of [
+        ['การตัดสินใจ',understanding.decisions],['ข้อเท็จจริงที่บันทึก',understanding.facts],['ขั้นตอนถัดไป',understanding.nextSteps]
+      ]){
+        if(!items?.length)continue;
+        const title=document.createElement('strong');title.textContent=label;
+        const list=document.createElement('ul');list.className='workspaceList';
+        for(const item of items){const li=document.createElement('li');li.textContent=item;list.append(li);}
+        c.append(title,list);
+      }
+      const auto=btn('สรุปจาก Session ปัจจุบันด้วย Ollama','secondary',async()=>{
+        const model=ui.select.value;
+        if(!model)return toast('เลือกโมเดล Ollama ก่อน');
+        auto.disabled=true;auto.textContent='กำลังสรุป…';
+        try{
+          await api('/api/groups/'+gid+'/understanding/refresh','POST',{sessionId:sid,model});
+          await openGroupUnderstanding(gid);
+        }catch(e){toast(e.message);}
+        finally{auto.disabled=false;auto.textContent='สรุปจาก Session ปัจจุบันด้วย Ollama';}
+      });
+      if(sid)c.append(auto);
       const revisions=btn('Revision History','secondary',async()=>{
         try{
           const [history,verified]=await Promise.all([
@@ -479,51 +770,39 @@ $('groupDetails').onclick=async()=>{
           });
         }catch(e){toast(e.message);}
       });
-      const groupPluginPermissions=btn('Plugin Permissions · SessionGroup','secondary',()=>{
-        // Permission persistence is scoped to this Group, not to any Session.
-        $('dialog').close();
-        $('pluginsBtn').click();
-      });
-      c.append(heading,name.wrapper,goal.wrapper,summary.wrapper,policyInfo,
-        groupRules.wrapper,modelPolicy.wrapper,toolsPolicy,rolloverPolicy,thinkPolicy,windowPolicy.wrapper,
-        note,continuity,inspectProgress,groupPluginPermissions,auto,revisions);
-    },async()=>{
-      const access=(await api('/api/groups/'+gid+'/plugin-access')).access;
-      const off=access.enabled?.OngoingUnderstanding===false;
-      const summaryChanged=$('editSummary').value!==u.understanding.summary;
-      const desired={agentRules:$('groupAgentRules').value,
-        model:$('groupWorkspaceModel').value.trim(),useTools:$('groupWorkspaceTools').checked,
-        thinkMode:$('groupWorkspaceThink').value,
-        contextWindow:$('groupWorkspaceWindow').value.trim()?Number($('groupWorkspaceWindow').value):null};
-      desired.autoRolloverEnabled=$('groupWorkspaceAutoRollover').checked;
-      const changed=Object.entries(desired).some(([key,value])=>
-        key==='autoRolloverEnabled'?value!==policy.autoRollover?.enabled:value!==policy[key]);
-      if(off&&summaryChanged)throw new Error('OngoingUnderstanding ปิดอยู่ใน SessionGroup นี้ กรุณาเปิด Plugin ก่อนแก้ไขความจำ');
-      if(changed)await api('/api/groups/'+gid+'/workspace','PUT',{
-        ...desired,expectedRevision:policy.revision});
-      await api('/api/groups/'+gid,'PATCH',{name:$('editGroupName').value,goal:$('editGroupGoal').value});
-      if(!off&&summaryChanged)await api('/api/groups/'+gid+'/understanding','PUT',{
-        expectedRevision:u.understanding.revision,summary:$('editSummary').value,
-        decisions:u.understanding.decisions,facts:u.understanding.facts,nextSteps:u.understanding.nextSteps,source:'manual'});
-      await refreshGroups({selectFirst:false});
-    });
-  }catch(e){toast(e.message);}
-};
+      c.append(revisions);
+  },async()=>{
+    const summary=$('editSummary').value;
+    if(summary===understanding.summary)return;
+    const {access}=await api('/api/groups/'+gid+'/plugin-access');
+    if(access.enabled?.OngoingUnderstanding===false)
+      throw new Error('เปิด OngoingUnderstanding สำหรับ Workspace นี้ก่อนบันทึก');
+    await api('/api/groups/'+gid+'/understanding','PUT',{
+      expectedRevision:understanding.revision,summary,
+      decisions:understanding.decisions,facts:understanding.facts,nextSteps:understanding.nextSteps,source:'manual'});
+  });
+}
 async function openProfileEvidence(scope,gid=null){
   const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
   const {memory:m}=await api(url);
   openModal((scope==='global'?'Global':'SessionGroup')+' Memory — Records & Corrections',c=>{
     const hint=document.createElement('p');hint.className='hint';
     hint.textContent='Nori automatically learns from completed user chats. Auto learned items are usable as context immediately; you can mark errors disputed or rejected. Earlier manually pending records remain pending. No review required.';
-    c.append(hint);
+    c.append(btn('‹ กลับไปที่ Memory','secondary compact dialogBack',()=>
+      openProfileMemory(scope,gid,!!state.groupId).catch(e=>toast(e.message))),hint);
     const entries=m.entries||[];
+    if(!entries.length){
+      const empty=document.createElement('p');empty.className='hint';
+      empty.textContent='ยังไม่มีรายการ Memory ที่มีแหล่งที่มา';c.append(empty);
+    }
     for(const e of entries.slice().reverse()){
       const box=document.createElement('div');
       box.style.cssText='border:1px solid #414651;border-radius:8px;padding:10px;margin-bottom:8px;display:grid;gap:7px';
       const info=document.createElement('div');info.className='hint';
       info.textContent=e.kind+' | '+e.status+' | '+escapeTime(e.observedAt)+
         (e.originGroupId?' | copied from Group':'')+(e.sourceType==='nori_user_message'?' | Auto learned':' | Manual')+
-        (e.confidence===null?'':' | confidence '+e.confidence);
+        (e.confidence==null?'':' | confidence '+e.confidence)+
+        (e.reviewedAt?' | reviewed '+escapeTime(e.reviewedAt):'');
       const content=document.createElement('div');content.textContent=e.text;
       const source=document.createElement('div');source.className='hint';source.textContent='Source: '+e.sourceRef+(e.sourceQuote?' | Original: '+e.sourceQuote:'');
       box.append(info,content,source);
@@ -581,7 +860,7 @@ async function openProfileEvidence(scope,gid=null){
     toast('Evidence saved as pending at Revision '+result.memory.revision);
   },'Add as Pending');
 }
-async function openProfileMemory(scope,gid=null){
+async function openProfileMemory(scope,gid=null,fromWorkspace=scope==='group'){
   const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
   const title=scope==='global'?'Global Memory':'SessionGroup Memory';
   const [{memory:m},{settings:auto},queueReport]=await Promise.all([
@@ -589,17 +868,18 @@ async function openProfileMemory(scope,gid=null){
     scope==='group'?api('/api/groups/'+gid+'/memory/auto'):Promise.resolve(null)
   ]);
   openModal(title,c=>{
+    if(fromWorkspace)workspaceBack(c);
     const info=document.createElement('div');info.className='hint';
     info.textContent=(scope==='global'?
       'มุมมองของ Nori ต่อผู้ใช้และสภาพแวดล้อมที่ใช้งานได้ทุก SessionGroup':
       'ความชอบและมุมมองเฉพาะกลุ่ม ไม่เขียนทับ Global Memory')+
-      ' · Revision '+m.revision+
+      ' · Revision '+m.revision+(m.updatedAt?' · อัปเดต '+escapeTime(m.updatedAt):'')+
       ' · ประวัติย้อนหลัง '+m.retention+' รุ่น (ฉบับปัจจุบันเก็บเสมอ)';
     c.append(info);
     const autoStatus=document.createElement('p');autoStatus.className='hint';
     autoStatus.textContent='Automatic Memory: '+(auto.enabled?'ON':'OFF')+
       '. Nori learns from completed user messages without approval. Memory never grants Tool permissions or changes tasks.';
-    c.append(autoStatus);
+    c.append(autoStatus,btn('Memory Records & Corrections','secondary',()=>openProfileEvidence(scope,gid).catch(e=>toast(e.message))));
     if(scope==='group'&&queueReport?.status){
       const report=queueReport.status;
       const counts=document.createElement('p');counts.className='hint';
@@ -618,7 +898,7 @@ async function openProfileMemory(scope,gid=null){
           try{
             const result=await api('/api/groups/'+gid+'/memory/auto/retry','POST',{});
             toast('Requeued '+result.retried+' Memory jobs');
-            await openProfileMemory(scope,gid);
+            await openProfileMemory(scope,gid,fromWorkspace);
           }catch(e){toast(e.message)}
         }));
       }
@@ -626,7 +906,7 @@ async function openProfileMemory(scope,gid=null){
     c.append(btn(auto.enabled?'Pause Automatic Memory':'Enable Automatic Memory','secondary',async()=>{
       try{
         await api('/api/memory/auto','PUT',{expectedRevision:auto.revision,enabled:!auto.enabled});
-        await openProfileMemory(scope,gid);
+        await openProfileMemory(scope,gid,fromWorkspace);
       }catch(e){toast(e.message)}
     }));
     const autoModelLabel=document.createElement('label');
@@ -644,7 +924,7 @@ async function openProfileMemory(scope,gid=null){
       try{
         await api('/api/memory/auto','PUT',{expectedRevision:auto.revision,
           enabled:auto.enabled,model:autoModel.value});
-        await openProfileMemory(scope,gid);
+        await openProfileMemory(scope,gid,fromWorkspace);
       }catch(e){toast(e.message)}
     }));
     for(const [key,label] of [
@@ -692,7 +972,6 @@ async function openProfileMemory(scope,gid=null){
       }catch(e){toast(e.message)}
     });
     c.append(history);
-    c.append(btn('Memory Records & Corrections','secondary',()=>openProfileEvidence(scope,gid).catch(e=>toast(e.message))));
   },async()=>{
     const updated=await api(url,'PUT',{
       expectedRevision:m.revision,
@@ -707,10 +986,6 @@ async function openProfileMemory(scope,gid=null){
   });
 }
 $('globalMemory').onclick=()=>openProfileMemory('global').catch(e=>toast(e.message));
-$('groupMemory').onclick=()=>{
-  if(!state.groupId)return toast('เลือก SessionGroup ก่อน');
-  openProfileMemory('group',state.groupId).catch(e=>toast(e.message));
-};
 async function openLocalComputerTools(gid){
   try {
     const [r,permissionInfo]=await Promise.all([
@@ -988,136 +1263,8 @@ $('pluginsBtn').onclick=async()=>{
                 });
               }catch(e){toast(e.message);}
             });
-            const reviewKnowledge=async(sourceMode='understanding')=>{
-              const isContext=sourceMode==='session_context';
-              if(!gid)return toast('กรุณาเลือก SessionGroup');
-              if(!access.enabled?.EpiWeave)return toast('ต้อง Enable EpiWeave ก่อน');
-              const model=ui.select.value||state.models?.[0]?.id;
-              if(!model)return toast('เลือก Ollama Model ก่อน');
-              const selectedSessionId=isContext?state.sessionId:null;
-              if(isContext&&!selectedSessionId)return toast('กรุณาเลือก Session ที่ต้องการวิเคราะห์');
-              const maxMessages=Number(contextMax.value),offset=Number(contextOffset.value);
-              const messageRoles=contextRoles.value;
-              if(isContext&&(!Number.isInteger(maxMessages)||maxMessages<1||maxMessages>30||
-                !Number.isInteger(offset)||offset<0||offset>100000))
-                return toast('จำนวนข้อความหรือค่าข้ามข้อความไม่ถูกต้อง');
-              const question=isContext?
-                'ให้ Ollama อ่านข้อความใน Session ที่เลือก (ประเภท '+contextRoles.selectedOptions[0].textContent+', '+maxMessages+' ข้อความ, ข้ามล่าสุด '+offset+' ข้อความ จากประวัติ Session ทั้งหมด) เพื่อเสนอ Knowledge Claims หรือไม่? คำตอบ AI อาจผิดหรือมีลิงก์อ้างอิงที่ไม่ได้ตรวจสอบ จะไม่บันทึกจนกว่าจะตรวจและยืนยัน':
-                'ให้ Ollama วิเคราะห์ Evidence / Decisions / Requirements จาก OngoingUnderstanding ของ SessionGroup นี้ เพื่อเสนอ Knowledge Claims หรือไม่? ขั้นนี้ยังไม่บันทึกความรู้';
-              if(!window.confirm(question))return;
-              extract.disabled=true;
-              extractContext.disabled=true;
-              try{
-                const response=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-preview','POST',
-                  isContext?{model,source:'session_context',sessionId:selectedSessionId,maxMessages,offset,messageRoles}:{model});
-                const proposal=response.preview;
-                openModal('EpiWeave · ตรวจความรู้ก่อนนำเข้า',container=>{
-                  const label=document.createElement('div');label.className='hint';
-                  label.textContent=(isContext?
-                    'ข้อมูลจาก Session ที่เลือก (ID '+proposal.sourceSessionId+', ประเภท '+proposal.sourceMessageRoles+') · ช่วงที่เลือก '+proposal.sourceMessageCount+'/'+proposal.sourceEligibleCount+' ข้อความ (ข้ามล่าสุด '+proposal.sourceOffset+')':
-                    'ข้อมูลจาก OngoingUnderstanding Revision '+proposal.sourceRevision)+
-                    ' · ข้อมูลทั้งหมดเป็นเพียงสิ่งที่ได้รับรายงาน ไม่ถือว่าพิสูจน์แล้ว · หากเลือกบันทึก ทุก SessionGroup ที่เปิด EpiWeave จะค้นพบได้';
-                  container.append(label);
-                  const selected=[];
-                  for(const [i,claim] of proposal.claims.entries()){
-                    const wrapper=document.createElement('label');wrapper.style.display='block';wrapper.style.margin='12px 0';
-                    const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=false;
-                    checkbox.dataset.proposalIndex=String(i);
-                    const title=document.createElement('strong');
-                    title.textContent=' '+claim.subject.name+' / '+claim.predicate+' / '+claim.object;
-                    const source=document.createElement('div');source.className='hint';
-                    const observedAt=claim.evidence?.[0]?.observedAt;
-                    const messageId=['context','agent_synthesis'].includes(claim.source?.kind)?
-                      (claim.source.ref.match(/message:([0-9a-f-]{36})/)?.[1]||''):'';
-                    source.textContent='ต้นทาง: '+(claim.sourceRole==='assistant'?'คำตอบ AI (ยังไม่ได้พิสูจน์)':'ข้อความผู้ใช้')+': '+(claim.evidence?.[0]?.excerpt||'ไม่ระบุ')+
-                      (observedAt?' · เวลาส่งข้อความ: '+escapeTime(observedAt):'')+
-                      (messageId?' · Message ID: '+messageId.slice(0,8)+'…':'')+
-                      ' · Verification: '+claim.verification;
-                    if(messageId)source.title=claim.source.ref;
-                    wrapper.append(checkbox,title,source);
-                    if(claim.sourceRole==='assistant'){
-                      const aiInfo=document.createElement('div');aiInfo.className='hint';
-                      aiInfo.textContent='ผู้ให้คำตอบ: '+(claim.sourceProvider||'ไม่ทราบ Provider')+' / '+(claim.sourceModel||'ไม่ทราบ Model')+
-                        ' · อ้างอิง URL จากคำตอบ (ยังไม่ได้ตรวจสอบ): '+(claim.citedUrls?.join(', ')||'ไม่มี');
-                      wrapper.append(aiInfo);
-                      if(claim.sourceTruncated){
-                        const truncated=document.createElement('div');truncated.className='hint';
-                        truncated.textContent='คำตอบยาวถูกตัดเพื่อการวิเคราะห์ โปรดตรวจต้นฉบับก่อนบันทึก';
-                        wrapper.append(truncated);
-                      }
-                    }
-                    if(claim.groundingWarnings?.length){
-                      const warning=document.createElement('div');warning.className='hint';
-                      warning.style.fontWeight='700';
-                      warning.textContent='⚠ คำสำคัญที่ไม่พบตรงในหลักฐานต้นทาง: '+
-                        claim.groundingWarnings.join(', ')+
-                        ' · อาจเป็นการถอดความหรือการตีความผิด ต้องตรวจสอบเองก่อนเลือกบันทึก';
-                      wrapper.append(warning);
-                    }
-                    if(claim.existingClaims?.length){
-                      const prior=document.createElement('pre');
-                      prior.textContent='ความรู้ที่พบอยู่แล้ว (ต้องตรวจสอบ ไม่ถือว่าเป็นความขัดแย้งโดยอัตโนมัติ):\n'+
-                        claim.existingClaims.map(v=>v.subject+' / '+v.predicate+' / '+v.object+' ['+v.verification+']').join('\n');
-                      wrapper.append(prior);
-                    }
-                    container.append(wrapper);
-                    selected.push(checkbox);
-                  }
-                  const acknowledge=document.createElement('label');
-                  const consent=document.createElement('input');consent.type='checkbox';consent.id='epiweaveReviewGlobalConsent';
-                  acknowledge.append(consent,document.createTextNode(' ฉันได้ตรวจข้อมูลที่เลือก และยืนยันให้บันทึกลงคลังความรู้กลางซึ่งทุก SessionGroup ที่เปิดใช้สามารถเข้าถึงได้'));
-                  container.append(acknowledge);
-                  container.dataset.epiweaveImportToken=proposal.token;
-                  container._epiweaveSelection=selected;
-                  container._epiweaveConsent=consent;
-                },async()=>{
-                  const container=$('dialogContent');
-                  const chosen=container._epiweaveSelection.map((checkbox,i)=>checkbox.checked?i:null).filter(v=>v!==null);
-                  if(!chosen.length)throw Error('กรุณาเลือกอย่างน้อยหนึ่ง Claim');
-                  if(!container._epiweaveConsent.checked)throw Error('ต้องยืนยันการบันทึกความรู้ร่วมกันทุก SessionGroup');
-                  const result=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-apply','POST',{
-                    token:container.dataset.epiweaveImportToken,selected:chosen,acknowledgedGlobalSharing:true
-                  });
-                  toast('EpiWeave บันทึก '+result.savedCount+' รายการ · ซ้ำ '+result.duplicateCount+' รายการ');
-                },'บันทึกความรู้ที่เลือก');
-              }catch(e){toast(e.message)}
-              finally{extract.disabled=false;extractContext.disabled=false;}
-            };
-            const extract=btn('วิเคราะห์ความรู้จาก OngoingUnderstanding','secondary',()=>reviewKnowledge('understanding'));
-            const extractContext=btn('วิเคราะห์ข้อความจาก Session ปัจจุบัน','secondary',()=>reviewKnowledge('session_context'));
-            const contextControls=document.createElement('div');
-            contextControls.className='hint';
-            const contextRolesLabel=document.createElement('label');
-            contextRolesLabel.textContent='ประเภทข้อความที่ให้นำมาวิเคราะห์';
-            const contextRoles=document.createElement('select');
-            for(const [value,label] of [
-              ['user','เฉพาะข้อความผู้ใช้'],
-              ['assistant','เฉพาะคำตอบ AI'],
-              ['both','ทั้งข้อความผู้ใช้และคำตอบ AI']
-            ]){
-              const option=document.createElement('option');option.value=value;option.textContent=label;contextRoles.append(option);
-            }
-            contextRoles.value='user';
-            contextRolesLabel.append(contextRoles);
-            const contextMaxLabel=document.createElement('label');
-            contextMaxLabel.textContent='Session Context: จำนวนข้อความผู้ใช้ต่อรอบ';
-            const contextMax=document.createElement('select');
-            for(const n of [5,12,20,30]){
-              const option=document.createElement('option');option.value=String(n);option.textContent=String(n);
-              contextMax.append(option);
-            }
-            contextMax.value='12';contextMax.style.maxWidth='none';
-            contextMaxLabel.append(contextMax);
-            const contextOffsetLabel=document.createElement('label');
-            contextOffsetLabel.textContent='ข้ามข้อความประเภทที่เลือก เพื่ออ่านช่วงเก่ากว่า (0–100000)';
-            const contextOffset=document.createElement('input');
-            contextOffset.type='number';contextOffset.min='0';contextOffset.max='100000';contextOffset.step='1';
-            contextOffset.value='0';contextOffset.style.width='100%';contextOffset.style.maxWidth='150px';
-            contextOffsetLabel.append(contextOffset);
-            contextControls.append(contextRolesLabel,contextMaxLabel,contextOffsetLabel);
-            const noteImport=document.createElement('div');noteImport.className='hint';
-            noteImport.textContent='เลือก OngoingUnderstanding หรือ Session Context (ผู้ใช้ / AI / ทั้งสอง) → Ollama สร้าง Preview → ตรวจข้อความต้นฉบับ, Provider/Model, ลิงก์อ้างอิงและข้อมูลเดิม → ติ๊กเฉพาะ Claim ที่อนุมัติ ไม่มีการนำเข้าอัตโนมัติ';
-            box.append(hint,modeLabel,inspect,noteImport,extract,contextControls,extractContext);
+            box.append(hint,modeLabel,inspect);
+            if(gid)appendKnowledgeImportControls(box,gid,()=>access);
           }
           if(p.id==='OngoingUnderstanding'){
             const permissionLabel=document.createElement('label');permissionLabel.textContent='AI Memory Write Permission';
@@ -1211,16 +1358,15 @@ async function refreshModels(){
     else {const o=document.createElement('option');o.textContent=state.online?'ไม่มีโมเดล · ติดตั้งผ่าน Ollama ก่อน':'Ollama Offline';o.value='';ui.select.append(o);}
     $('connectionDot').className='dot '+(state.online?'online':'offline');
     $('connectionText').textContent=state.online?'Ollama connected · '+state.models.length+' models':'Ollama offline · '+(r.error||'ตรวจสอบ Ollama server');
-    if(state.sessionId){
-      const detail=await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId);
-      if(state.models.some(m=>m.id===detail.session.model))ui.select.value=detail.session.model;
-    }
+    setComposerModel(state.preferredModel);
   }catch(e){state.online=false;state.models=[];ui.select.replaceChildren();$('connectionDot').className='dot offline';$('connectionText').textContent=e.message;}
   enableControls();
 }
 $('refreshModels').onclick=()=>refreshModels();
 ui.select.onchange=async()=>{
-  if (!state.sessionId||!ui.select.value)return;
+  if(!ui.select.value)return;
+  state.preferredModel=ui.select.value;
+  if(!state.sessionId)return;
   try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{model:ui.select.value});}
   catch(e){toast(e.message);}
 };
@@ -1269,8 +1415,9 @@ function showApproval(gid,sid,pending){
 // Durable Tasks are Group-scoped, intentionally NOT automatic background jobs.
 function updateTaskButton(){
   const selected=state.taskId&&state.taskGroupId===state.groupId;
-  $('durableTasks').textContent=selected?'Tasks · '+state.taskId.slice(0,8):'Tasks';
-  $('durableTasks').title=selected?'Task ที่เลือกจะถูกส่งให้ Nori ใน Chat ถัดไป; คลิกเพื่อตรวจสอบ':'เปิดรายการ Task ของ SessionGroup';
+  const button=$('taskInChat');
+  button.classList.toggle('hidden',!selected);
+  button.textContent=selected?'Task · '+state.taskId.slice(0,8):'';
 }
 async function showTaskPlanProposal(gid,tid,revision,button){
   const model=ui.select.value;
@@ -1527,23 +1674,43 @@ async function openTasks(){
     },'สร้าง Task และเลือกใช้');
   }catch(e){toast(e.message)}
 }
-$('durableTasks').onclick=openTasks;
+$('taskInChat').onclick=openTasks;
 
 async function sendMessage(){
-  if(state.busy||!state.groupId||!state.sessionId||!state.online)return;
-  const content=ui.input.value.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
-  if(!content||!model)return;
-  const gid=state.groupId,sid=state.sessionId;
+  if(state.busy||!state.viewReady||!state.online)return;
+  const draft=ui.input.value,content=draft.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
+  if(!content||!state.models.some(choice=>choice.id===model))return;
+  let gid=state.groupId,sid=state.sessionId;
   state.busy=true;enableControls();
+  if(!sid){
+    try{
+      const {group,session}=await api('/api/chat/session','POST',{groupId:gid,model});
+      gid=state.groupId=group.id;sid=state.sessionId=session.id;
+      const sessions=state.sessionLists.get(gid)||[];
+      if(!state.groups.some(item=>item.id===gid))state.groups.push(group);
+      if(!sessions.some(item=>item.id===sid))state.sessionLists.set(gid,[session,...sessions]);
+      renderSidebar();updateHeader();
+    }catch(e){
+      try{await refreshGroups({selectFirst:false});await showSession();}catch{}
+      state.busy=false;enableControls();toast(e.message);
+      ui.input.focus();
+      return;
+    }
+  }
   ui.empty.style.display='none';createMessage('user',content);const bubble=createMessage('assistant','',''+model);
-  ui.input.value=''; enableControls();scrollBottom();
+  if(ui.input.value===draft)ui.input.value='';
+  enableControls();scrollBottom();
   try {
     const taskId=state.taskGroupId===gid?state.taskId:null;
     const response=await fetch('/api/groups/'+gid+'/sessions/'+sid+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content,model,thinkMode,useTools,...(taskId?{taskId}:{})})});
-    if(!response.ok){const error=await response.json();throw new Error(error.error||'Chat failed');}
+    if(!response.ok){
+      const error=await response.json();
+      if(!ui.input.value)ui.input.value=draft;
+      throw new Error(error.error||'Chat failed');
+    }
     if(!response.body)throw new Error('Streaming is unavailable');
     const reader=response.body.getReader(),decoder=new TextDecoder();
-    let buffer='',finished=false,completed=false,lastError='';
+    let buffer='',finished=false,lastError='';
     const handle=(block)=>{
       let type='',data='';
       for(const line of block.split(/\r?\n/)){
@@ -1553,18 +1720,13 @@ async function sendMessage(){
       if(!type)return;
       let item={};try{item=JSON.parse(data);}catch{return;}
       if(type==='token'){bubble.textContent+=item.text||'';scrollBottom();}
-       if(type==='context_estimate'&&['near_target','over_target'].includes(item.status)){
-         showAgentEvent('คำเตือน Context ~'+item.estimatedPromptTokens+' / '+item.configuredWindowTokens+
-           ' tokens (ค่าประมาณ) · พิจารณาใช้ปุ่มส่งต่อ');
-       }
-       if(type==='context_usage')showAgentEvent('Ollama ใช้จริง: input '+item.promptTokens+' / output '+item.completionTokens+' tokens');
       if(type==='agent_step'){showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
       if(type==='tool_proposed'){showAgentEvent('Nori เตรียมใช้: '+item.toolName+' · '+item.permission);}
       if(type==='tool_result'){showAgentEvent((item.success?'สำเร็จ: ':'ไม่สำเร็จ: ')+item.toolName+' · '+item.status);}
       if(type==='approval_required'){showApproval(gid,sid,item);}
       if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();}
       if(type==='error'){lastError=item.error||'Unknown Ollama error';}
-      if(type==='done'){completed=true;finished=true;}
+      if(type==='done')finished=true;
     };
     while(true){
       const result=await reader.read();
@@ -1576,8 +1738,8 @@ async function sendMessage(){
     if(!finished)throw new Error(lastError||'Stream closed before completion');
   }catch(e){toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';}
   finally{
-    state.busy=false;enableControls();try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
-    ui.input.focus();
+    try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
+    state.busy=false;enableControls();ui.input.focus();
     // The Core may still be creating the successor after the completed Chat
     // stream closes. Poll only this opted-in Session, with a hard 100s bound.
     if(state.groupId===gid&&state.sessionId===sid)
@@ -1589,20 +1751,19 @@ async function followAutomaticRollover(gid,sid){
  let info=await api(base);
  if(!info.settings.enabled&&!['pending','running','completed'].includes(info.status.state))return;
  for(let i=0;i<21;i++){
-   if(state.groupId!==gid||state.sessionId!==sid)return;
+   if(state.groupId!==gid||state.sessionId!==sid||state.busy)return;
    if(info.status.state==='completed'&&info.status.successorSessionId){
      const successor=info.status.successorSessionId;
-     state.sessionId=successor;state.expanded.add(gid);
+     state.sessionId=successor;
      await refreshGroups({selectFirst:false});await showSession();
-     toast('Nori ส่งต่อ Session อัตโนมัติแล้ว · สรุป AI ยังไม่ตรวจทาน · ไม่มีการสั่ง Tool ซ้ำ');
      return;
    }
-   if(['failed','skipped','interrupted'].includes(info.status.state)){
+   if(info.status.state==='skipped')return;
+   if(['failed','interrupted'].includes(info.status.state)){
      toast('Automatic Rollover ไม่ได้สร้าง Session ใหม่: '+(info.status.error||info.status.reason||'ตรวจสอบสถานะ Context'));
      return;
    }
    if(!['checking','pending','running'].includes(info.status.state))return;
-   if(i===0&&info.status.state==='running')toast('Nori กำลังสรุปเพื่อส่งต่อ Session อัตโนมัติ...');
    await new Promise(resolve=>setTimeout(resolve,5000));
    info=await api(base);
  }

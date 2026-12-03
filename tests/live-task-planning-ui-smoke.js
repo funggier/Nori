@@ -30,6 +30,7 @@ try{
  await page.locator('#addGroup').click();
  await page.locator('#groupName').fill('AI Planner UI Group');
  await page.locator('#dialogSave').click();
+ await page.locator('#workspaceMenu').click();
  await page.locator('#durableTasks').click();
  await page.locator('#newTaskGoal').fill('Build portable demonstration with a verified first step');
  await page.locator('#newTaskSteps').fill('Confirm scope');
@@ -40,6 +41,7 @@ try{
  const adjusted=app.durable.update(g.id,task.id,{
    expectedRevision:first.revision,steps:[{title:'Confirm scope',status:'verified'}]
  });
+ await page.locator('#workspaceMenu').click();
  await page.locator('#durableTasks').click();
  await page.getByRole('button',{name:/Build portable demonstration/}).click();
  await page.getByRole('button',{name:'ให้ AI เสนอขั้นตอนงาน'}).click();

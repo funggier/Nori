@@ -183,6 +183,24 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             throw requestError('SessionGroup is currently active; update its policy after the current work finishes',409);
           return json(res,200,{workspace:store.updateWorkspace(gid,body)});
         }
+        if (req.method === 'POST' && route === '/api/chat/session') {
+          const {groupId,model} = await payload(req);
+          if (typeof model !== 'string' || !model.trim() || model.length > 200)
+            throw requestError('Choose a model before starting a chat',400);
+          let group;
+          if (groupId != null) {
+            group = store.getGroup(groupId);
+          } else {
+            // A message from the empty home can start a workspace. A stale
+            // browser must never silently send that message into another Group.
+            if (store.listGroups().length)
+              throw requestError('Choose a SessionGroup before sending this message',409);
+            group = store.createGroup('Workspace');
+          }
+          const existing = store.listSessions(group.id)[0];
+          const session = existing || store.createSession(group.id,'New Session',model);
+          return json(res,existing?200:201,{group,session});
+        }
         if (req.method === 'GET' && route === '/api/groups') return json(res, 200, { groups: store.listGroups() });
         if (req.method === 'POST' && route === '/api/groups') {
           const b = await payload(req); return json(res, 201, { group: store.createGroup(b.name, b.goal) });

@@ -28,17 +28,16 @@ try{
  await page.locator('#addGroup').click();
  await page.locator('#groupName').fill('Durable UI Group');
  await page.locator('#dialogSave').click();
- await page.locator('#durableTasks').waitFor({state:'visible'});
+ await page.locator('#workspaceMenu').click();
  await page.locator('#durableTasks').click();
  await page.locator('#newTaskGoal').fill('Review Task UI and continue to another Session');
  await page.locator('#newTaskSteps').fill('Inspect UI\nSave checkpoint\nContinue');
  await page.locator('#dialogSave').click();
- await page.waitForFunction(()=>document.querySelector('#durableTasks')?.textContent?.includes('Tasks ·'));
+ await page.waitForFunction(()=>document.querySelector('#taskInChat:not(.hidden)')?.textContent?.includes('Task ·'));
  const g=app.store.listGroups().find(x=>x.name==='Durable UI Group');
  const task=app.durable.list(g.id)[0];
  if(!task)throw Error('Task not created via real Browser UI');
  if(task.status!=='planned')throw Error('Task creation must not execute Agent');
- const s=app.store.listSessions(g.id)[0];
  await page.locator('#agentTools').uncheck();
  await page.locator('#messageInput').fill('ทดสอบดำเนินงานต่อใน Task นี้');
  await page.locator('#sendBtn').click();
@@ -46,8 +45,11 @@ try{
    return [...document.querySelectorAll('#messages .message.assistant .bubble')]
      .some(el=>el.textContent?.includes('ได้รับ Task'));
  },null,{timeout:20000});
+ await page.waitForFunction(()=>!document.querySelector('#workspaceMenu').disabled);
+ const s=app.store.listSessions(g.id)[0];
  const after=app.durable.get(g.id,task.id);
  if(after.status!=='paused'||!after.lastAnswer)throw Error('Task-bound UI Chat not persisted');
+ await page.locator('#workspaceMenu').click();
  await page.locator('#durableTasks').click();
  await page.getByRole('button',{name:/Review Task UI and continue/}).click();
  await page.getByRole('button',{name:'บันทึก Checkpoint และขั้นตอน'}).waitFor({state:'visible'});

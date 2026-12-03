@@ -30,7 +30,8 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',async dialog=>{if(dialog.type()==='confirm')await dialog.accept();else await dialog.dismiss();});
  await page.goto(host,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>!document.getElementById('groupMemory').disabled,null,{timeout:12000});
+ await page.waitForFunction(()=>!document.getElementById('workspaceMenu').disabled,null,{timeout:12000});
+ await page.locator('#workspaceMenu').click();
  await page.locator('#groupMemory').click();
  await page.getByRole('button',{name:'Memory Records & Corrections'}).click();
  await page.locator('#evidence_kind').selectOption('inferred');
@@ -41,6 +42,7 @@ try{
  await page.waitForFunction(()=>!document.getElementById('dialog').open,null,{timeout:7000});
  assert.equal(app.store.getGroupMemory(group.id).entries[0].status,'pending');
  assert.equal(promptEvidence(app.store.getGroupMemory(group.id)).length,0);
+ await page.locator('#workspaceMenu').click();
  await page.locator('#groupMemory').click();
  await page.getByRole('button',{name:'Memory Records & Corrections'}).click();
  await page.getByRole('button',{name:'Use as context'}).click();

@@ -26,12 +26,14 @@ try{
  await page.locator('#addGroup').click();
  await page.locator('#groupName').fill('Task Evidence UI');
  await page.locator('#dialogSave').click();
+ await page.locator('#workspaceMenu').click();
  await page.locator('#durableTasks').click();
  await page.locator('#newTaskGoal').fill('Verify a portable app with evidence notes');
  await page.locator('#newTaskSteps').fill('Inspect output\nWrite docs');
  await page.locator('#dialogSave').click();
  const g=app.store.listGroups().find(x=>x.name==='Task Evidence UI');
  const t=app.durable.list(g.id)[0];
+ await page.locator('#workspaceMenu').click();
  await page.locator('#durableTasks').click();
  await page.getByRole('button',{name:/Verify a portable app with evidence notes/}).click();
  await page.getByRole('button',{name:'บันทึกสถานะพร้อมหลักฐาน'}).first().click();

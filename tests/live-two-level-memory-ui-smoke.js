@@ -28,7 +28,7 @@ try{
  const page=browser.pages()[0]||await browser.newPage();
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(host,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>!!document.querySelector('#groupMemory')&&!document.querySelector('#groupMemory').disabled,null,{timeout:12000});
+ await page.waitForFunction(()=>!!document.querySelector('#workspaceMenu')&&!document.querySelector('#workspaceMenu').disabled,null,{timeout:12000});
  await page.locator('#globalMemory').click();
  await page.locator('#profile_preferences').fill('Prefers clear Thai explanations');
  await page.locator('#profile_inferences').fill('May appreciate modular architecture (tentative)');
@@ -51,6 +51,7 @@ try{
  assert.doesNotMatch(history,/Revision 1/);
  await page.locator('#dialogClose').click();
 
+ await page.locator('#workspaceMenu').click();
  await page.locator('#groupMemory').click();
  await page.locator('#profile_preferences').fill('Project-specific concise updates');
  await page.locator('#profile_retention').selectOption('0');
@@ -58,6 +59,7 @@ try{
  await page.waitForFunction(()=>!document.querySelector('#dialog').open,null,{timeout:7000});
  assert.equal(app.store.getGroupMemory(group.id).revision,1);
  assert.equal(app.store.groupMemoryHistory(group.id).previousCount,0);
+ await page.locator('#workspaceMenu').click();
  await page.locator('#groupMemory').click();
  await page.waitForFunction(()=>document.querySelector('#dialogContent')?.textContent?.includes('Revision 1'),null,{timeout:8000});
  const contents=await page.locator('#dialogContent').innerText();

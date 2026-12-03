@@ -48,6 +48,7 @@ try{
  }
  assert.equal(Object.keys(app.store.getPluginAccess(a.id).permissions).length,5);
  await page.locator('#dialogClose').click();
+ await page.getByRole('button',{name:'ประวัติ Session ของ Group Alpha'}).click();
  await page.locator('.sessionItem').filter({hasText:'Alpha Session 2'}).click();
  await page.locator('#pluginsBtn').click();
  assert.equal(await page.locator('#groupPermission-LocalComputer').inputValue(),'allow');
@@ -61,6 +62,7 @@ try{
    assert.equal(await page.locator('#groupPermission-'+pluginId).inputValue(),'ask',pluginId+' must not inherit another Group Allow');
  await page.locator('#dialogClose').click();
  await page.locator('.groupTitle').filter({hasText:'Group Alpha'}).click();
+ await page.locator('#workspaceMenu').click();
  await page.locator('#groupDetails').click();
  await page.getByRole('button',{name:'Plugin Permissions · SessionGroup'}).click();
  await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent==='SessionGroup Plugins & Permissions',null,{timeout:8000});

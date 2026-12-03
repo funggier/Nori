@@ -36,7 +36,7 @@ try{
  const page=browser.pages()[0]||await browser.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto(host,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>!document.getElementById('groupMemory').disabled,null,{timeout:12000});
+ await page.waitForFunction(()=>!document.getElementById('workspaceMenu').disabled,null,{timeout:12000});
  await page.locator('#globalMemory').click();
  await page.waitForFunction(()=>document.getElementById('dialogContent').textContent.includes('Automatic Memory: ON'),null,{timeout:8000});
  assert.match(await page.locator('#dialogContent').innerText(),/Automatic Memory: ON/);
@@ -61,6 +61,7 @@ try{
  await page.getByRole('button',{name:'Enable Automatic Memory'}).click();
  await page.waitForFunction(()=>document.getElementById('dialogContent').textContent.includes('Automatic Memory: ON'),null,{timeout:8000});
  await page.locator('#dialogClose').click();
+ await page.locator('#workspaceMenu').click();
  await page.locator('#groupMemory').click();
  await page.waitForFunction(()=>document.getElementById('dialogContent').textContent.includes('Memory queue'),null,{timeout:8000});
  assert.match(await page.locator('#dialogContent').innerText(),/Memory queue/);
