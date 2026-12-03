@@ -453,10 +453,10 @@ $('workspaceMenu').onclick=openGroupWorkspace;
 function workspaceBack(content){
   content.append(btn('‹ Workspace','secondary compact dialogBack',openGroupWorkspace));
 }
-async function openGroupKnowledge(gid){
+async function openGroupKnowledge(gid,view='history',kind='all',repo='',beforeGit=null,beforeProcess=null){
   const [{access},{plugins},privateFacts]=await Promise.all([
     api('/api/groups/'+gid+'/plugin-access'),api('/api/plugins'),
-    api('/api/groups/'+gid+'/knowledge/observations').catch(error=>({error:error.message}))
+    api('/api/groups/'+gid+'/knowledge/observations?'+new URLSearchParams({view,kind,repo,...(beforeGit!==null?{beforeGit}:{}),...(beforeProcess!==null?{beforeProcess}:{})}).toString()).catch(error=>({error:error.message}))
   ]);
   openModal('Knowledge · EpiWeave',content=>{
     workspaceBack(content);
@@ -464,6 +464,22 @@ async function openGroupKnowledge(gid){
     workspace.open=!!(privateFacts.observations?.length||privateFacts.processes?.length);
     const title=document.createElement('summary');title.textContent='หลักฐาน Git / Test / Build ของ Workspace';
     workspace.append(title);
+    const filters=document.createElement('div');filters.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0';
+    const makeChoice=(options,current,change)=>{
+      const select=document.createElement('select');select.className='compact';
+      for(const [value,text] of options){const option=document.createElement('option');option.value=value;option.textContent=text;select.append(option);}
+      select.value=current;select.addEventListener('change',()=>change(select.value));filters.append(select);
+    };
+    makeChoice([['history','ประวัติ'],['latest','ล่าสุดที่บันทึก']],view,value=>openGroupKnowledge(gid,value,kind,repo));
+    makeChoice([['all','ทุกชนิด'],['git_status','Git status'],['git_commit','Git commit'],['test','Test'],['build','Build']],kind,value=>openGroupKnowledge(gid,view,value,repo));
+    const repoInput=document.createElement('input');repoInput.className='compact';repoInput.placeholder='รหัส Repo (8+ หลัก)';repoInput.value=repo;repoInput.maxLength=64;repoInput.style.maxWidth='160px';
+    const searchRepo=()=>openGroupKnowledge(gid,view,kind,repoInput.value.trim());
+    repoInput.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();searchRepo();}});
+    filters.append(repoInput,btn('ค้นหา','secondary compact',searchRepo));workspace.append(filters);
+    if(view==='latest'){
+      const stateNote=document.createElement('p');stateNote.className='hint';
+      stateNote.textContent='ล่าสุดที่เคยบันทึกต่อชนิด/โครงการ ไม่ใช่ผลตรวจสถานะปัจจุบัน';workspace.append(stateNote);
+    }
     const note=document.createElement('p');note.className='hint';
     note.textContent=privateFacts.error||(!privateFacts.enabled?'หยุดบันทึกข้อมูล Git อัตโนมัติ':
       (privateFacts.observations?.length||privateFacts.processes?.length)?'':'ยังไม่มีหลักฐาน Git / Test / Build ใน Workspace นี้');
@@ -496,6 +512,14 @@ async function openGroupKnowledge(gid){
       card.append(title,source);workspace.append(card);
     }
     if(privateFacts.processes?.length&&!(privateFacts.observations?.length)&&privateFacts.enabled)note.textContent='';
+    if(view==='history'&&kind!=='all'&&privateFacts.next){
+      const before=kind.startsWith('git_')?privateFacts.next.git:privateFacts.next.process;
+      if(before!==null&&before!==undefined){
+        workspace.append(btn('ก่อนหน้านี้','secondary compact',()=>
+          openGroupKnowledge(gid,view,kind,repo,kind.startsWith('git_')?before:null,
+            kind.startsWith('git_')?null:before)));
+      }
+    }
     content.append(workspace);
     const hint=document.createElement('p');hint.className='hint';
     hint.textContent='คลังความรู้ร่วมของทุก SessionGroup';

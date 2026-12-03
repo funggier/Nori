@@ -82,6 +82,14 @@ Core ไม่อ่านข้อความ log แล้วแต่งข�
 
 `GET /api/groups/{gid}/knowledge/observations` ตอบกลับ `observations` สำหรับ Git แบบเดิม และ `processes` สำหรับ Test/Build โดยมี `source.startActionId` และ `source.endActionId` เมื่อมีหลักฐานสิ้นสุด
 
+### ค้นหลักฐานย้อนหลังและดูบันทึกล่าสุด
+
+ใน **Workspace → Knowledge** เลือก **ประวัติ** หรือ **ล่าสุดที่บันทึก** พร้อมกรอง `Git status`, `Git commit`, `Test`, `Build` และค้นจากรหัส Repository แบบแฮชอย่างน้อย 8 ตัวอักษรได้ บันทึกจาก Group อื่นจะไม่ปรากฏ และการปิด Plugin สำหรับ Group จะไม่ทำให้ข้อมูลเดิมถูกเผยแพร่ข้าม Group
+
+`GET /api/groups/{gid}/knowledge/observations` รองรับ `view=history|latest`, `kind=all|git_status|git_commit|test|build`, `repo=<8–64 hexadecimal characters>`, `status=all|started|passed|failed|terminated` (สำหรับ Test/Build) และ `limit=1..100`. ค่าปริยายยังเป็น History 30 รายการต่อประเภทเพื่อไม่ทำลาย Client เดิม. History สามารถเลื่อนย้อนหลังด้วย `beforeGit` และ `beforeProcess` จาก `next.git` / `next.process` ที่ API คืนมา (opaque encrypted cursor ใช้ได้เฉพาะ Group และ Core instance เดิม; หาก Core รีสตาร์ตให้เริ่มการค้นใหม่). ไม่เผยแพร่ global row sequence ที่อาจบอกกิจกรรมของ Group อื่น
+
+**ล่าสุดที่บันทึก** หมายถึงรายการที่บันทึกล่าสุดต่อ Repository และชนิด ไม่ใช่สถานะ Git/Process ปัจจุบันที่ Core ตรวจสอบสด หากข้อมูลใหม่ขัดกับข้อมูลเก่าให้รักษาหลักฐานประวัติและเวลาต้นทาง ไม่ยกระดับเป็นข้อเท็จจริงที่ตรวจสอบ ณ ปัจจุบันโดยพลการ
+
 ## Group Continuity และความแม่นยำ
 
 Nori บันทึก excerpt ของข้อความผู้ใช้และคำตอบ **หลัง Chat สำเร็จ** ลง Group อย่างอะตอมมิกและมี Message IDs อ้างอิง จากนั้นสามารถใช้ Ollama ปรับสรุปความคืบหน้าเพิ่มเติมแบบ Tool-free **เมื่อไม่มี Durable Task ค้างในกลุ่ม** โดยการสรุป AI อยู่หลังการสนทนาและไม่เปลี่ยน Task/Tool permissions

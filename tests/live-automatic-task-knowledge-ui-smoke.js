@@ -129,6 +129,14 @@ try{
  await page.getByText('Test · สิ้นสุด · Exit Code 0',{exact:true}).waitFor();
  await page.getByText(committed,{exact:true}).waitFor();
  assert.match(await page.locator('#dialogContent').innerText(),/Git commit ที่เครื่องมือรายงาน/);
+ await page.locator('#dialogContent .knowledgeImport select').first().selectOption('latest');
+ await page.getByText('ล่าสุดที่เคยบันทึกต่อชนิด/โครงการ ไม่ใช่ผลตรวจสถานะปัจจุบัน',{exact:true}).waitFor();
+ await page.locator('#dialogContent .knowledgeImport select').nth(1).selectOption('test');
+ await page.getByText('Test · สิ้นสุด · Exit Code 0',{exact:true}).waitFor();
+ assert.equal(await page.getByText(committed,{exact:true}).count(),0);
+ await page.locator('#dialogContent .knowledgeImport select').nth(1).selectOption('git_commit');
+ await page.getByText(committed,{exact:true}).waitFor();
+ assert.equal(await page.getByText('Test · สิ้นสุด · Exit Code 0',{exact:true}).count(),0);
  assert.deepEqual(errors,[]);
  console.log('AUTO_CHAT_GIT_UI_PASS '+JSON.stringify({realAnswers,model,windowTokens,thresholdSimulated:true,
   automaticTask:true,automaticSession:true,workEvents:2,actualGitCommits:2,privateFactCount:app.workspaceKnowledge.list(group.id).length}));

@@ -51,6 +51,25 @@ function gitObservation(gid,{pluginId,execution,args}){
 export function createWorkspaceKnowledge({store,isInstalled}){
  const filename=path.join(store.baseDir,'Global','workspace-knowledge.sqlite');
  let db=null;
+ const cursorKey=crypto.randomBytes(32);
+ function encodeCursor(gid,type,seq){
+  const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',cursorKey,iv);
+  const bytes=Buffer.concat([cipher.update(JSON.stringify([gid,type,seq])),cipher.final()]);
+  return Buffer.concat([iv,cipher.getAuthTag(),bytes]).toString('base64url');
+ }
+ function decodeCursor(gid,type,token){
+  if(typeof token!=='string'||token.length<35||token.length>200)throw Object.assign(new Error('Invalid Knowledge cursor'),{status:400});
+  try{
+   const data=Buffer.from(token,'base64url');
+   if(data.length<29)throw Error('short cursor');
+   const decipher=crypto.createDecipheriv('aes-256-gcm',cursorKey,data.subarray(0,12));
+   decipher.setAuthTag(data.subarray(12,28));
+   const value=JSON.parse(Buffer.concat([decipher.update(data.subarray(28)),decipher.final()]).toString('utf8'));
+   if(!Array.isArray(value)||value.length!==3||value[0]!==gid||value[1]!==type||
+    !Number.isSafeInteger(value[2])||value[2]<1)throw Error('wrong cursor scope');
+   return value[2];
+  }catch{throw Object.assign(new Error('Invalid Knowledge cursor'),{status:400});}
+ }
  function open(){
   if(db)return db;
   fs.mkdirSync(path.dirname(filename),{recursive:true});
@@ -154,6 +173,54 @@ export function createWorkspaceKnowledge({store,isInstalled}){
    source:{startActionId:row.start_action_id,endActionId:row.end_action_id,
     sessionId:row.session_id,taskId:row.task_id,startedAt:row.started_at,finishedAt:row.finished_at}}));
  }
+ // Read-only, Group-scoped search; latest means latest RECORDED evidence, never live state.
+ function query(gid,{view='history',kind='all',repo='',status='all',limit=30,beforeGit=null,beforeProcess=null}={}){
+  store.getGroup(gid);
+  const invalid=()=>Object.assign(new Error('Invalid Workspace Knowledge filter'),{status:400});
+  if(!['history','latest'].includes(view)||!['all','git_status','git_commit','test','build'].includes(kind)||
+   !['all','started','passed','failed','terminated'].includes(status)||
+   (repo&&!/^[0-9a-f]{8,64}$/i.test(repo))||
+   !Number.isSafeInteger(limit)||limit<1||limit>100||
+   [beforeGit,beforeProcess].some(v=>v!==null&&(typeof v!=='string'||v.length>200))||
+   (view==='latest'&&(beforeGit!==null||beforeProcess!==null)))throw invalid();
+  const options={view,kind,repo:repo.toLowerCase(),status,limit};
+  if(!db&&!fs.existsSync(filename))return {...options,observations:[],processes:[],
+   next:{git:null,process:null}};
+  const conn=open();
+  function get(table,type,before){
+   if(type==='git'&&(!['all','git_status','git_commit'].includes(kind)||status!=='all'))return {rows:[],next:null};
+   if(type==='process'&&!['all','test','build'].includes(kind))return {rows:[],next:null};
+   const conditions=['group_id=?'],params=[gid];
+   if(repo){conditions.push('repository LIKE ?');params.push(repo+'%');}
+   if(kind!=='all'){conditions.push('kind=?');params.push(kind);}
+   if(type==='process'&&status!=='all'){conditions.push('status=?');params.push(status);}
+   if(before!==null){conditions.push('seq<?');params.push(before);}
+   const where=' WHERE '+conditions.join(' AND ');
+   const fields=type==='git'
+    ?'seq,repository,kind,head,previous_head,clean,includes_untracked,action_id,session_id,task_id,observed_at'
+    :'seq,repository,kind,status,exit_code,start_action_id,end_action_id,session_id,task_id,started_at,finished_at';
+   const sql=view==='latest'
+    ?'SELECT '+fields+' FROM (SELECT '+fields+', ROW_NUMBER() OVER(PARTITION BY repository,kind ORDER BY seq DESC) AS rank FROM '+table+where+') WHERE rank=1 ORDER BY seq DESC LIMIT ?'
+    :'SELECT '+fields+' FROM '+table+where+' ORDER BY seq DESC LIMIT ?';
+   const results=conn.prepare(sql).all(...params,limit+1);
+   return {rows:results.slice(0,limit),next:results.length>limit?results[limit-1].seq:null};
+  }
+  const git=get('git_observations','git',beforeGit===null?null:decodeCursor(gid,'git',beforeGit));
+  const process=get('process_observations','process',beforeProcess===null?null:decodeCursor(gid,'process',beforeProcess));
+  return {...options,observations:git.rows.map(row=>({
+   repositoryId:row.repository,kind:row.kind,head:row.head,previousHead:row.previous_head,
+   clean:row.clean===null?null:row.clean===1,
+   includesUntracked:row.includes_untracked===null?null:row.includes_untracked===1,
+   source:{tool:row.kind,actionId:row.action_id,sessionId:row.session_id,
+    taskId:row.task_id,observedAt:row.observed_at}
+  })),processes:process.rows.map(row=>({
+   repositoryId:row.repository,kind:row.kind,status:row.status,exitCode:row.exit_code,
+   source:{startActionId:row.start_action_id,endActionId:row.end_action_id,
+    sessionId:row.session_id,taskId:row.task_id,startedAt:row.started_at,
+    finishedAt:row.finished_at}
+  })),next:{git:git.next===null?null:encodeCursor(gid,'git',git.next),
+   process:process.next===null?null:encodeCursor(gid,'process',process.next)}};
+ }
  function prompt(gid){
   if(!enabled(gid))return '';
   const facts=list(gid,{limit:6});
@@ -164,5 +231,5 @@ export function createWorkspaceKnowledge({store,isInstalled}){
    '. A started process does NOT establish completion. Passed means only exit code 0 from a later completed-process receipt, not independent verification of test counts, artifacts or output assertions. Do not treat stale receipts as current state.');
   return sections.join('\n');
  }
- return {observe,list,listProcesses,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
+ return {observe,list,listProcesses,query,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
 }

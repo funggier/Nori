@@ -488,8 +488,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/knowledge\/observations$/i);
         if(match&&req.method==='GET'){
-          const gid=match[1],observations=workspaceKnowledge.list(gid),processes=workspaceKnowledge.listProcesses(gid);
-          return json(res,200,{enabled:workspaceKnowledge.enabled(gid),observations,processes});
+          const gid=match[1],q=url.searchParams;
+          const result=workspaceKnowledge.query(gid,{
+            view:q.get('view')||'history',kind:q.get('kind')||'all',repo:q.get('repo')||'',
+            status:q.get('status')||'all',limit:q.has('limit')?Number(q.get('limit')):30,
+            beforeGit:q.has('beforeGit')?q.get('beforeGit'):null,
+            beforeProcess:q.has('beforeProcess')?q.get('beforeProcess'):null
+          });
+          return json(res,200,{enabled:workspaceKnowledge.enabled(gid),...result});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/understanding\/versioned$/i);
         if(match&&req.method==='GET')return json(res,200,{record:await memory.read(match[1])});
