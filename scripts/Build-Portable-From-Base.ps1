@@ -3,78 +3,100 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$version=(Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
-if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid package version'}
+$manifest=Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
+$version=[string]$manifest.version
+if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid Nori package version'}
 $base=(Resolve-Path -LiteralPath $BasePortableDirectory).Path
-if(-not(Test-Path (Join-Path $base 'Runtime\node.exe'))){throw 'Verified base portable Runtime/node.exe missing'}
-if(-not(Test-Path (Join-Path $base 'Runtime\LICENSE-Node.js.txt'))){throw 'Node.js License missing'}
-foreach($required in @('Plugins\WebAccess\vendor','Plugins\LocalComputer\vendor','Plugins\CreativeApps\vendor','third_party')){
-  if(-not(Test-Path (Join-Path $base $required))){throw "Verified base runtime missing: $required"}
+$requiredBase=@(
+  'Runtime\node.exe',
+  'Runtime\LICENSE-Node.js.txt',
+  'Plugins\WebAccess\vendor',
+  'Plugins\LocalComputer\vendor',
+  'Plugins\CreativeApps\vendor',
+  'third_party'
+)
+foreach($file in $requiredBase){
+  if(-not(Test-Path -LiteralPath (Join-Path $base $file))){throw "Missing base portable component: $file"}
 }
-$dataDir=Join-Path $base 'Data'
-if(Test-Path $dataDir){
-  $unexpected=@(Get-ChildItem -LiteralPath $dataDir -Recurse -Force -File -ErrorAction Stop |
+$baseData=Join-Path $base 'Data'
+if(Test-Path -LiteralPath $baseData){
+  $unexpected=@(Get-ChildItem -LiteralPath $baseData -Recurse -Force -File |
     Where-Object {$_.Name -ne '.gitkeep'})
-  if($unexpected.Count){throw 'Base package contains user Data; refuse to package it'}
+  if($unexpected.Count -ne 0){throw 'Base portable contains user Data; refusing to package'}
 }
 $dist=Join-Path $root 'dist'
 $stage=Join-Path $dist 'Nori-Portable-Windows-x64'
 $zip=Join-Path $dist 'Nori-Portable-Windows-x64.zip'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Force}
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
-if($LASTEXITCODE -ge 8){throw "Base runtime copy failed with robocopy exit $LASTEXITCODE"}
+if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
 foreach($folder in @('src','web','docs')){
   Copy-Item -LiteralPath (Join-Path $root $folder) -Destination $stage -Recurse -Force
 }
-$pluginDir=Join-Path $stage 'Plugins\EpiWeave'
-if(Test-Path $pluginDir){Remove-Item -LiteralPath $pluginDir -Recurse -Force}
-Copy-Item -LiteralPath (Join-Path $root 'Plugins\EpiWeave') -Destination $pluginDir -Recurse -Force
+$plugin=Join-Path $stage 'Plugins\EpiWeave'
+if(Test-Path -LiteralPath $plugin){Remove-Item -LiteralPath $plugin -Recurse -Force}
+Copy-Item -LiteralPath (Join-Path $root 'Plugins\EpiWeave') -Destination $plugin -Recurse -Force
 foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
 }
-New-Item -ItemType Directory -Path (Join-Path $stage 'Data') -Force | Out-Null
-$builtVersion=(Get-Content -LiteralPath (Join-Path $stage 'package.json') -Raw | ConvertFrom-Json).version
-if($builtVersion -ne $version){throw 'Staged package version mismatch'}
-$nodeVersion=& (Join-Path $stage 'Runtime\node.exe') --version
-if($LASTEXITCODE -ne 0){throw 'Bundled Node runtime cannot execute'}
-if(-not($nodeVersion -match '^v24\.')){throw 'EpiWeave requires Node.js 24+; verified bundled runtime must be upgraded first'}
-foreach($file in @('Plugins\EpiWeave\Reset-Data.cmd','Plugins\EpiWeave\vendor\mcp.mjs','src\core\epiweave-tools.js','docs\EPIWEAVE_TH.md','Runtime\LICENSE-Node.js.txt')){
-  if(-not(Test-Path (Join-Path $stage $file))){throw "Missing release file: $file"}
+$stagedData=Join-Path $stage 'Data'
+New-Item -ItemType Directory -Force -Path $stagedData | Out-Null
+$unsafeData=@(Get-ChildItem -LiteralPath $stagedData -File -Force -Recurse | Where-Object {$_.Name -ne '.gitkeep'})
+if($unsafeData.Count){throw 'Staged package contains user Data'}
+$stagedManifest=Get-Content -LiteralPath (Join-Path $stage 'package.json') -Raw | ConvertFrom-Json
+if($stagedManifest.version -ne $version){throw 'Staged Nori version is inconsistent'}
+$runtime=Join-Path $stage 'Runtime\node.exe'
+$nodeVersion=& $runtime --version
+if($LASTEXITCODE -ne 0){throw 'Bundled Node cannot execute'}
+if($nodeVersion -notmatch '^v24\.'){throw 'EpiWeave requires a tested Node.js 24 runtime'}
+$requiredRelease=@(
+  'Plugins\EpiWeave\Reset-Data.cmd',
+  'Plugins\EpiWeave\vendor\mcp.mjs',
+  'src\core\epiweave-tools.js',
+  'src\core\knowledge-ingestion.js',
+  'docs\KNOWLEDGE_IMPORT_TH.md',
+  'Runtime\LICENSE-Node.js.txt'
+)
+foreach($file in $requiredRelease){
+  if(-not(Test-Path -LiteralPath (Join-Path $stage $file))){throw "Staged release component missing: $file"}
 }
-if(Test-Path $zip){Remove-Item -LiteralPath $zip -Force}
+if(Test-Path -LiteralPath $zip){Remove-Item -LiteralPath $zip -Force}
 Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Optimal
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive=[IO.Compression.ZipFile]::OpenRead($zip)
-try{
+try {
   $entries=@($archive.Entries | ForEach-Object {$_.FullName.Replace([char]92,'/')})
-  foreach($file in @('Plugins/EpiWeave/Reset-Data.cmd','src/core/epiweave-tools.js','Runtime/node.exe')){
-    if(-not(@($entries | Where-Object {$_ -eq ('Nori-Portable-Windows-x64/'+$file)}).Count)){throw "Archive missing $file"}
+  foreach($name in @(
+    'Runtime/node.exe',
+    'Plugins/EpiWeave/Reset-Data.cmd',
+    'src/core/epiweave-tools.js',
+    'src/core/knowledge-ingestion.js',
+    'docs/KNOWLEDGE_IMPORT_TH.md'
+  )){
+    if(-not($entries -contains ('Nori-Portable-Windows-x64/'+$name))){throw "Archive missing: $name"}
   }
-  if(@($entries | Where-Object {$_ -match '^Nori-Portable-Windows-x64/Data/.+[^/]
+  $prefix='Nori-Portable-Windows-x64/Data/'
+  $foundPrivate=@($entries|Where-Object {
+    $_.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and
+    -not $_.EndsWith('/') -and
+    -not $_.EndsWith('/.gitkeep')
+  })
+  if($foundPrivate.Count){throw 'Archive contains nonempty persistent user Data'}
+  $secrets=@($entries|Where-Object {
+    $_ -eq 'Nori-Portable-Windows-x64/Config/Local.cmd' -or
+    $_ -eq 'Nori-Portable-Windows-x64/.env' -or
+    $_ -eq 'Nori-Portable-Windows-x64/credentials.json'
+  })
+  if($secrets.Count){throw 'Archive contains local credentials or config'}
 }
 finally{$archive.Dispose()}
 [pscustomobject]@{
-  release=$version;archive=$zip;sha256=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash;
-  bytes=(Get-Item $zip).Length;bundledNode=$nodeVersion;source=$root
-} | ConvertTo-Json -Compress -and $_ -notmatch '/\.gitkeep
-}
-finally{$archive.Dispose()}
-[pscustomobject]@{
-  release=$version;archive=$zip;sha256=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash;
-  bytes=(Get-Item $zip).Length;bundledNode=$nodeVersion;source=$root
-} | ConvertTo-Json -Compress}).Count){throw 'Archive contains nonempty persistent user Data'}
-  if(@($entries | Where-Object {$_ -match '^Nori-Portable-Windows-x64/(Config/Local\.cmd|\.env)
-}
-finally{$archive.Dispose()}
-[pscustomobject]@{
-  release=$version;archive=$zip;sha256=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash;
-  bytes=(Get-Item $zip).Length;bundledNode=$nodeVersion;source=$root
-} | ConvertTo-Json -Compress}).Count){throw 'Archive contains local credentials/configuration'}
-}
-finally{$archive.Dispose()}
-[pscustomobject]@{
-  release=$version;archive=$zip;sha256=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash;
-  bytes=(Get-Item $zip).Length;bundledNode=$nodeVersion;source=$root
+ release=$version
+ archive=$zip
+ sha256=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+ bytes=(Get-Item $zip).Length
+ bundledNode=$nodeVersion
+ source=$root
 } | ConvertTo-Json -Compress
