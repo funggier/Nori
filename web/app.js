@@ -596,23 +596,24 @@ $('pluginsBtn').onclick=async()=>{
               const selectedSessionId=isContext?state.sessionId:null;
               if(isContext&&!selectedSessionId)return toast('กรุณาเลือก Session ที่ต้องการวิเคราะห์');
               const maxMessages=Number(contextMax.value),offset=Number(contextOffset.value);
+              const messageRoles=contextRoles.value;
               if(isContext&&(!Number.isInteger(maxMessages)||maxMessages<1||maxMessages>30||
                 !Number.isInteger(offset)||offset<0||offset>500))
                 return toast('จำนวนข้อความหรือค่าข้ามข้อความไม่ถูกต้อง');
               const question=isContext?
-                'ให้ Ollama อ่านข้อความที่ผู้ใช้ส่งใน Session ที่เลือก ('+maxMessages+' ข้อความ, ข้ามล่าสุด '+offset+' ข้อความ ภายใน 500 ข้อความ Chat ล่าสุด) เพื่อเสนอ Knowledge Claims หรือไม่? ไม่รวมคำตอบ AI และจะไม่บันทึกจนกว่าจะตรวจและยืนยัน':
+                'ให้ Ollama อ่านข้อความใน Session ที่เลือก (ประเภท '+contextRoles.selectedOptions[0].textContent+', '+maxMessages+' ข้อความ, ข้ามล่าสุด '+offset+' ข้อความ ภายใน 500 ข้อความ Chat ล่าสุด) เพื่อเสนอ Knowledge Claims หรือไม่? คำตอบ AI อาจผิดหรือมีลิงก์อ้างอิงที่ไม่ได้ตรวจสอบ จะไม่บันทึกจนกว่าจะตรวจและยืนยัน':
                 'ให้ Ollama วิเคราะห์ Evidence / Decisions / Requirements จาก OngoingUnderstanding ของ SessionGroup นี้ เพื่อเสนอ Knowledge Claims หรือไม่? ขั้นนี้ยังไม่บันทึกความรู้';
               if(!window.confirm(question))return;
               extract.disabled=true;
               extractContext.disabled=true;
               try{
                 const response=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-preview','POST',
-                  isContext?{model,source:'session_context',sessionId:selectedSessionId,maxMessages,offset}:{model});
+                  isContext?{model,source:'session_context',sessionId:selectedSessionId,maxMessages,offset,messageRoles}:{model});
                 const proposal=response.preview;
                 openModal('EpiWeave · ตรวจความรู้ก่อนนำเข้า',container=>{
                   const label=document.createElement('div');label.className='hint';
                   label.textContent=(isContext?
-                    'ข้อมูลจากข้อความผู้ใช้ใน Session ที่เลือก (ID '+proposal.sourceSessionId+') · ช่วงที่เลือก '+proposal.sourceMessageCount+'/'+proposal.sourceEligibleCount+' ข้อความ (ข้ามล่าสุด '+proposal.sourceOffset+')':
+                    'ข้อมูลจาก Session ที่เลือก (ID '+proposal.sourceSessionId+', ประเภท '+proposal.sourceMessageRoles+') · ช่วงที่เลือก '+proposal.sourceMessageCount+'/'+proposal.sourceEligibleCount+' ข้อความ (ข้ามล่าสุด '+proposal.sourceOffset+')':
                     'ข้อมูลจาก OngoingUnderstanding Revision '+proposal.sourceRevision)+
                     ' · ข้อมูลทั้งหมดเป็นเพียงสิ่งที่ได้รับรายงาน ไม่ถือว่าพิสูจน์แล้ว · หากเลือกบันทึก ทุก SessionGroup ที่เปิด EpiWeave จะค้นพบได้';
                   container.append(label);
@@ -625,14 +626,25 @@ $('pluginsBtn').onclick=async()=>{
                     title.textContent=' '+claim.subject.name+' / '+claim.predicate+' / '+claim.object;
                     const source=document.createElement('div');source.className='hint';
                     const observedAt=claim.evidence?.[0]?.observedAt;
-                    const messageId=claim.source?.kind==='context'?
+                    const messageId=['context','agent_synthesis'].includes(claim.source?.kind)?
                       (claim.source.ref.match(/message:([0-9a-f-]{36})/)?.[1]||''):'';
-                    source.textContent='ต้นทาง: '+(claim.evidence?.[0]?.excerpt||'ไม่ระบุ')+
+                    source.textContent='ต้นทาง: '+(claim.sourceRole==='assistant'?'คำตอบ AI (ยังไม่ได้พิสูจน์)':'ข้อความผู้ใช้')+': '+(claim.evidence?.[0]?.excerpt||'ไม่ระบุ')+
                       (observedAt?' · เวลาส่งข้อความ: '+escapeTime(observedAt):'')+
                       (messageId?' · Message ID: '+messageId.slice(0,8)+'…':'')+
                       ' · Verification: '+claim.verification;
                     if(messageId)source.title=claim.source.ref;
                     wrapper.append(checkbox,title,source);
+                    if(claim.sourceRole==='assistant'){
+                      const aiInfo=document.createElement('div');aiInfo.className='hint';
+                      aiInfo.textContent='ผู้ให้คำตอบ: '+(claim.sourceProvider||'ไม่ทราบ Provider')+' / '+(claim.sourceModel||'ไม่ทราบ Model')+
+                        ' · อ้างอิง URL จากคำตอบ (ยังไม่ได้ตรวจสอบ): '+(claim.citedUrls?.join(', ')||'ไม่มี');
+                      wrapper.append(aiInfo);
+                      if(claim.sourceTruncated){
+                        const truncated=document.createElement('div');truncated.className='hint';
+                        truncated.textContent='คำตอบยาวถูกตัดเพื่อการวิเคราะห์ โปรดตรวจต้นฉบับก่อนบันทึก';
+                        wrapper.append(truncated);
+                      }
+                    }
                     if(claim.groundingWarnings?.length){
                       const warning=document.createElement('div');warning.className='hint';
                       warning.style.fontWeight='700';
@@ -674,6 +686,18 @@ $('pluginsBtn').onclick=async()=>{
             const extractContext=btn('วิเคราะห์ข้อความจาก Session ปัจจุบัน','secondary',()=>reviewKnowledge('session_context'));
             const contextControls=document.createElement('div');
             contextControls.className='hint';
+            const contextRolesLabel=document.createElement('label');
+            contextRolesLabel.textContent='ประเภทข้อความที่ให้นำมาวิเคราะห์';
+            const contextRoles=document.createElement('select');
+            for(const [value,label] of [
+              ['user','เฉพาะข้อความผู้ใช้'],
+              ['assistant','เฉพาะคำตอบ AI'],
+              ['both','ทั้งข้อความผู้ใช้และคำตอบ AI']
+            ]){
+              const option=document.createElement('option');option.value=value;option.textContent=label;contextRoles.append(option);
+            }
+            contextRoles.value='user';
+            contextRolesLabel.append(contextRoles);
             const contextMaxLabel=document.createElement('label');
             contextMaxLabel.textContent='Session Context: จำนวนข้อความผู้ใช้ต่อรอบ';
             const contextMax=document.createElement('select');
@@ -689,9 +713,9 @@ $('pluginsBtn').onclick=async()=>{
             contextOffset.type='number';contextOffset.min='0';contextOffset.max='500';contextOffset.step='1';
             contextOffset.value='0';contextOffset.style.width='100%';contextOffset.style.maxWidth='150px';
             contextOffsetLabel.append(contextOffset);
-            contextControls.append(contextMaxLabel,contextOffsetLabel);
+            contextControls.append(contextRolesLabel,contextMaxLabel,contextOffsetLabel);
             const noteImport=document.createElement('div');noteImport.className='hint';
-            noteImport.textContent='เลือกอ่าน OngoingUnderstanding หรือเฉพาะข้อความผู้ใช้ใน Session ที่เปิดอยู่ → Ollama สร้าง Preview → ตรวจต้นทางและข้อมูลเดิม → ติ๊กเฉพาะ Claim ที่อนุมัติ ไม่มีการนำเข้าอัตโนมัติ';
+            noteImport.textContent='เลือก OngoingUnderstanding หรือ Session Context (ผู้ใช้ / AI / ทั้งสอง) → Ollama สร้าง Preview → ตรวจข้อความต้นฉบับ, Provider/Model, ลิงก์อ้างอิงและข้อมูลเดิม → ติ๊กเฉพาะ Claim ที่อนุมัติ ไม่มีการนำเข้าอัตโนมัติ';
             box.append(hint,modeLabel,inspect,noteImport,extract,contextControls,extractContext);
           }
           if(p.id==='OngoingUnderstanding'){

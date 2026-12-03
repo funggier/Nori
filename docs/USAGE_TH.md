@@ -129,3 +129,6 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 
 ## v0.14.0 — Session Context Knowledge Import
 ผู้ใช้สามารถเลือกวิเคราะห์เฉพาะข้อความที่ผู้ใช้ส่งใน Session ปัจจุบันของ Nori ได้โดยไม่ต้องมี OngoingUnderstanding Snapshot. จำกัดช่วงต่อรอบแบบปรับได้ 5/12/20/30 ข้อความและ Offset ภายใน 500 Chat Messages ล่าสุด พร้อมตรวจ Source, เวลา, ความรู้เดิมและยืนยัน Global Sharing ก่อนบันทึก ไม่ใช่การอ่าน ChatGPT Context หรือพิสูจน์ข้อเท็จจริงแบบอัตโนมัติ ดู docs/SESSION_CONTEXT_KNOWLEDGE_TH.md
+
+## v0.15.0 AI Answers → Knowledge (Reviewed)
+เลือก Plugins → EpiWeave → วิเคราะห์ข้อความจาก Session ปัจจุบัน แล้วเลือกว่าอ่าน **เฉพาะข้อความผู้ใช้ / เฉพาะคำตอบ AI / ทั้งคู่**. ระบบแสดงคำตอบต้นทาง Model/Provider, เวลาข้อความ, Message ID และ URL ที่ AI อ้าง แต่ไม่ถือว่าลิงก์/คำตอบได้รับการพิสูจน์. ตรวจและเลือก Claims แล้วให้ความยินยอมแชร์เข้า Global Knowledge จึงเขียนได้. **EpiWeave เป็นคลังอ้างอิง ไม่ใช่ตัวบอกงานถัดไป — OngoingUnderstanding ยังคงดูแลสถานะงานปัจจุบัน**. ดู docs/AI_ANSWER_KNOWLEDGE_TH.md

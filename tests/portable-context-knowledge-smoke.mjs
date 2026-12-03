@@ -30,7 +30,7 @@ try{
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));serving=true;
  const host='http://127.0.0.1:'+app.server.address().port;
  const health=await fetchJson(host+'/api/health');
- assert.equal(health.body.version,'0.14.0');
+ assert.equal(health.body.version,'0.15.0');
  const a=app.store.createGroup('Portable Context A');
  const b=app.store.createGroup('Portable Context B');
  const s=app.store.createSession(a.id,'Portable Context Source','mock');
@@ -65,6 +65,31 @@ try{
  assert.equal(found[0].sourceKind,'context');
  assert.equal(found[0].verification,'reported');
  assert.equal(found[0].evidence[0].observedAt,msg.createdAt);
+ // A research answer by Nori is a knowledge PROPOSAL, not a verified fact or task instruction.
+ const aiGroup=app.store.createGroup('Portable AI Source');
+ const aiSession=app.store.createSession(aiGroup.id,'Synthetic AI answer','mock');
+ const aiMessage=app.store.addMessage(aiGroup.id,aiSession.id,'assistant',
+  'Synthetic Nori conclusion: ContextOriginNori includes KnowledgeReview. Cited https://example.org/unverified',
+  {status:'complete',provider:'ollama',model:'test-synthetic-model'});
+ app.store.setPluginAccess(aiGroup.id,'EpiWeave',true,0);
+ const aiBase=host+'/api/groups/'+aiGroup.id+'/plugins/EpiWeave';
+ const aiPreview=await fetchJson(aiBase+'/import-preview','POST',{
+   model:'mock',source:'session_context',sessionId:aiSession.id,maxMessages:1,offset:0,messageRoles:'assistant'
+ });
+ assert.equal(aiPreview.status,200,JSON.stringify(aiPreview.body));
+ assert.equal(aiPreview.body.preview.claims[0].source.kind,'agent_synthesis');
+ assert.equal(aiPreview.body.preview.claims[0].verification,'reported');
+ assert.equal(aiPreview.body.preview.claims[0].sourceModel,'test-synthetic-model');
+ assert.match(aiPreview.body.preview.claims[0].source.ref,new RegExp(aiMessage.id));
+ const aiWrite=await fetchJson(aiBase+'/import-apply','POST',{
+   token:aiPreview.body.preview.token,selected:[0],acknowledgedGlobalSharing:true
+ });
+ assert.equal(aiWrite.status,200,JSON.stringify(aiWrite.body));
+ assert.equal(aiWrite.body.savedCount,1);
+ const aiTicket=await app.epiweaveBroker.prepare(b.id,'epiweave_search',{query:'ContextOriginNori'});
+ const aiKnowledge=(await app.epiweaveBroker.execute(b.id,aiTicket.ticketId,true)).result.structuredContent.result;
+ assert.ok(aiKnowledge.some(c=>c.sourceKind==='agent_synthesis'&&c.sourceSession===aiSession.id&&c.verification==='reported'));
+
  console.log('PACKAGED_SESSION_CONTEXT_IMPORT_PASS '+JSON.stringify({
   version:health.body.version,relocated:install,
   realMcp:true,selectedImport:true,sourceSessionRetained:true,

@@ -1,7 +1,7 @@
 # Nori v0.14.0 — สกัดความรู้จาก Session Context อย่างมีการตรวจทาน
 
 ## วัตถุประสงค์
-Nori สามารถเสนอความสัมพันธ์แบบ Atomic Knowledge Claims จากข้อความที่ **ผู้ใช้ส่งใน Session ของ Nori ที่เลือกอยู่** ได้ โดยไม่จำเป็นต้องรอให้ OngoingUnderstanding สรุปก่อน และยังคงให้มนุษย์ตรวจทานก่อนบันทึกลง EpiWeave Global Knowledge Store
+Nori สามารถเสนอความสัมพันธ์แบบ Atomic Knowledge Claims จากข้อความที่ **ผู้ใช้ส่งหรือคำตอบ AI ที่เสร็จสมบูรณ์ใน Session ของ Nori ที่เลือกอยู่** ได้ (ส่วนคำอธิบายการเลือกเฉพาะผู้ใช้ด้านล่างเป็นพฤติกรรมเดิมของ v0.14.0; ดูส่วนเพิ่มเติม v0.15.0 ท้ายเอกสาร) โดยไม่จำเป็นต้องรอให้ OngoingUnderstanding สรุปก่อน และยังคงให้มนุษย์ตรวจทานก่อนบันทึกลง EpiWeave Global Knowledge Store
 
 **ไม่ใช่** การอ่าน ChatGPT Context หรือ OngoingUnderstanding ของ ChatGPT ที่เชื่อมกับบัญชีผู้ใช้โดยตรง รุ่นนี้เข้าถึงเฉพาะข้อความใน Nori Session เท่านั้น
 
@@ -54,3 +54,6 @@ Body: {"token":"<single-use token>","selected":[0],"acknowledgedGlobalSharing":t
 อ่านเป็นช่วงต่อรอบจาก 500 Chat Messages ล่าสุด ไม่ได้สแกน Session ขนาดมหาศาลทั้งฉบับโดยอัตโนมัติ และยังไม่มี Semantic Fact Check, Auto contradiction/supersedes หรือ Evidence Reliability Scoring. พารามิเตอร์ขนาด Batch มีไว้จำกัดบริบทที่ส่งเข้าโมเดลและให้ผู้ใช้เลือกช่วง ไม่ได้ลดขีดความสามารถของระบบตามฮาร์ดแวร์ปัจจุบัน.
 
 ดู docs/KNOWLEDGE_IMPORT_TH.md สำหรับโหมด OngoingUnderstanding และ docs/EPIWEAVE_TH.md สำหรับคลัง Global
+
+## เพิ่มเติมใน v0.15.0 — แหล่งข้อมูลจากคำตอบ AI
+เดิม v0.14.0 อ่านเฉพาะข้อความผู้ใช้ รุ่น v0.15.0 เพิ่มตัวเลือกอ่านเฉพาะคำตอบ AI ที่เสร็จสมบูรณ์หรืออ่านทั้งสองฝ่ายแบบตั้งใจเลือก; ไม่มีการเก็บคำตอบ AI ลงคลังโดยอัตโนมัติ. คำตอบ AI ไม่ได้ถือเป็นหลักฐานพิสูจน์ความจริง ระบบเก็บ Provider/Model ที่มีอยู่และลิงก์ที่ปรากฏโดยแสดงว่า **ยังไม่ตรวจสอบ** และไม่ใช้ Tool Outputs เป็นหลักฐานตรง. อ่านคู่มือ docs/AI_ANSWER_KNOWLEDGE_TH.md

@@ -94,3 +94,10 @@
 - [x] Integration tests, real Chromium UI and Ollama isolated preview tests; portable relocation acceptance remains Release gate.
 - [ ] Expand scalable/streaming retrieval across long full-session histories and evidence quality/conflict review without unapproved global import.
 - [ ] Controlled upgrade of live Nori v0.13.0 to v0.14.0 after release, preserving Data/Config.
+
+## M8 — Assistant Answer as Reviewed Knowledge Source (v0.15.0)
+- [x] Explicit Context source selector: user statements / complete AI assistant answers / both, with independent bounded extraction and strict provenance.
+- [x] AI answers remain sourceKind=agent_synthesis, forced reported/null; source Message ID, timestamp, original Provider/Model and AI-cited URL metadata (unverified).
+- [x] EpiWeave/OU separation: EpiWeave stores reusable evidence-linked knowledge; OngoingUnderstanding retains active work/next steps; Agent follows current goal, not instructions embedded in knowledge.
+- [ ] Evidence corroboration with actual authorized WebAccess/tool artifacts and human acceptance before promoting confidence.
+- [ ] Long history indexed retrieval, contradiction/temporal revision review.

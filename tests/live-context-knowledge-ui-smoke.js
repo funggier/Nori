@@ -47,7 +47,7 @@ try{
  await page.getByRole('button',{name:'วิเคราะห์ข้อความจาก Session ปัจจุบัน'}).click();
  await page.locator('[data-proposal-index="0"]').waitFor({timeout:12000});
  const content=await page.locator('#dialogContent').innerText();
- if(!content.includes('ข้อมูลจากข้อความผู้ใช้ใน Session ที่เลือก'))throw Error('Context source not displayed');
+ if(!content.includes('ข้อมูลจาก Session ที่เลือก'))throw Error('Context source not displayed');
  if(!content.includes(message.content))throw Error('Cited message not shown for operator review');
  if(!content.includes('เวลาส่งข้อความ:')||!content.includes(message.id.slice(0,8)))throw Error('Message timestamp/ID missing from reviewed preview');
  if(!content.includes('Verification: reported'))throw Error('Model-supplied verified incorrectly trusted');

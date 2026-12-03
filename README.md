@@ -8,9 +8,12 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.14.0 (Windows MVP)
+## Status — 0.15.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
+
+- **AI Answer Knowledge Proposals (v0.15.0)**: choose user messages, AI answers, or both for reviewed Context ingestion. Assistant-generated information stays unverified, with Model/Provider, originating message/time and unverified citation URLs. EpiWeave is a reference library, not an active-task authority; OngoingUnderstanding retains current task/next-step memory. See docs/AI_ANSWER_KNOWLEDGE_TH.md.
+
 
 - **Session Context Knowledge Import (v0.14.0)**: opt-in review of user-written messages from the selected Nori Session, with adjustable bounded history window, message ID/timestamp provenance, preview verification and user-approved global EpiWeave writes. No assistant/tool content used as primary source. See [Thai Guide](docs/SESSION_CONTEXT_KNOWLEDGE_TH.md).
 
