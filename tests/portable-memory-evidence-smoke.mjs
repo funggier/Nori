@@ -31,7 +31,7 @@ try{
  assert.equal(app.store.verifyGlobalMemory().valid,true);
  assert.equal(fs.existsSync(path.join(dest,'Data','Global','memory.json')),true);
  console.log('PACKAGED_MEMORY_EVIDENCE_REVIEW_AND_GLOBAL_RETENTION_PASS '+JSON.stringify({
-  version:'0.17.0',sourceGroupDeleted:true,globalReviewed:true,otherGroupIsolated:true,
+  version:JSON.parse(fs.readFileSync(path.join(dest,'package.json'),'utf8')).version,sourceGroupDeleted:true,globalReviewed:true,otherGroupIsolated:true,
   portableRoot:dest}));
 }finally{
  for(const key of ['epiweaveBroker','memory','tools','creativeTools','webTools'])await app[key].close();
