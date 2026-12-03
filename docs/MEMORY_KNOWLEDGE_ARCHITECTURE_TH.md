@@ -57,3 +57,12 @@ Memory อาจถือเพียง **มุมมองใช้งาน�
 - Inferred (tentative): ผู้ใช้อาจให้ความสำคัญกับการขยายความสามารถภายหลังมากกว่าการแก้เฉพาะหน้า
 
 ไม่ควรสร้างข้อมูลความเชื่อ ศาสนา สุขภาพ การเมือง หรืออัตลักษณ์อ่อนไหวจากการคาดเดา และต้องรองรับผู้ใช้แก้ไข/ยกเลิกข้อมูลที่ผิดได้. Memory เป็นมุมมองที่มีโอกาสผิด ไม่ใช่คำตัดสินเกี่ยวกับผู้ใช้.
+
+## v0.16.0 — Memory สองระดับพร้อม Retention แยกจาก OU
+- Memory ประกอบด้วย **Global Memory** (มุมมองต่อผู้ใช้และสิ่งแวดล้อมร่วมทุก Group) และ **SessionGroup Memory** (มุมมองเฉพาะบริบทของแต่ละ Group)
+- ประวัติ Revision ของ Memory แต่ละระดับตั้งค่าเก็บ **รุ่นก่อนหน้า 0–50 รุ่น** โดยค่าเริ่มต้น 5 + Current. เมื่อเกินจำนวนลบ Revision เก่าออกจริง Current เก็บเสมอ
+- **OngoingUnderstanding ไม่ใช้ Retention นี้** และ Revision History ของ OU ไม่ถูกตัดตามจำนวนที่ Memory กำหนด เพราะ OU เก็บความต่อเนื่องของงานปัจจุบัน ขณะที่ Memory เก็บแบบจำลองความเข้าใจต่อผู้ใช้/บริบท
+- EpiWeave เป็นคลังองค์ความรู้ร่วมทุก Group ไม่ได้รับผลจาก History Retention ของ Memory
+- Legacy Global Memory ยังใช้ Data/Global/memory.json เดิม ส่วน SessionGroup Memory ใหม่อยู่ใน profile-memory.json แยกจาก OU SQLite
+
+รายละเอียดและข้อควรระวัง: docs/TWO_LEVEL_MEMORY_TH.md

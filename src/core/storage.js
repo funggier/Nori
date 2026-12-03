@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {createProfileMemory} from './profile-memory.js';
 
 const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i.test(id);
 const now = () => new Date().toISOString();
@@ -28,6 +29,7 @@ export function createStore(baseDir) {
     if (!fs.existsSync(path.join(p, 'group.json'))) throw httpError('SessionGroup not found', 404);
     return p;
   };
+  const profiles=createProfileMemory({baseDir:data,groupPath});
   const sessionPath = (gid, sid) => {
     if (!validId(sid)) throw httpError('Invalid session ID');
     const p = path.join(groupPath(gid), 'Sessions', sid);
@@ -187,13 +189,18 @@ export function createStore(baseDir) {
       const f = path.join(sessionPath(gid, sid), 'checkpoint.json');
       writeJson(f, { ...value, updatedAt: now() });
     },
-    getGlobal() { return readJson(globalPath); },
-    updateGlobal(payload) {
-      const previous = readJson(globalPath);
-      if (payload.expectedRevision !== previous.revision) throw httpError('Global memory revision conflict', 409);
-      const data = { revision: previous.revision + 1, preferences: clean(payload.preferences, 20000), notes: clean(payload.notes, 20000), updatedAt: now() };
-      writeJson(globalPath, data); return data;
-    },
+    // Global Memory (legacy path preserved) and independent per-Group Memory
+    // share bounded, checksum-protected revision history.
+    getGlobal(){return profiles.global.read()},
+    updateGlobal(payload){return profiles.global.update(payload)},
+    globalMemoryHistory(){return profiles.global.history()},
+    globalMemoryRevision(revision){return profiles.global.revision(revision)},
+    verifyGlobalMemory(){return profiles.global.verify()},
+    getGroupMemory(gid){return profiles.group.read(gid)},
+    updateGroupMemory(gid,payload){return profiles.group.update(gid,payload)},
+    groupMemoryHistory(gid){return profiles.group.history(gid)},
+    groupMemoryRevision(gid,revision){return profiles.group.revision(gid,revision)},
+    verifyGroupMemory(gid){return profiles.group.verify(gid)},
     getPluginAccess(gid) {
       const record=readJson(path.join(groupPath(gid), 'plugins.json'), { revision: 0, enabled: {}, permissions: {}, updatedAt: null });
       return { ...record, enabled: record.enabled || {}, permissions: record.permissions || {} };

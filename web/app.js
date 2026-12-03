@@ -56,6 +56,7 @@ function enableControls() {
   $('handoffSession').disabled = !active || state.busy;
   $('deleteSession').disabled = !active || state.busy;
   $('groupDetails').disabled = !state.groupId || state.busy;
+  $('groupMemory').disabled = !state.groupId || state.busy;
   $('durableTasks').disabled = !state.groupId || state.busy;
 }
 function createMessage(role, content='', model='', status='', trace=[]) {
@@ -348,15 +349,80 @@ $('groupDetails').onclick=async()=>{
     });
   }catch(e){toast(e.message);}
 };
-$('globalMemory').onclick=async()=>{
-  try{
-    const r=await api('/api/memory/global');const m=r.memory;
-    openModal('Global Memory',c=>{
-      const hint=document.createElement('div');hint.className='hint';hint.textContent='ข้อมูลความชอบและสไตล์ผู้ใช้ที่ทุก SessionGroup สามารถอ้างอิงได้ เก็บในเครื่องนี้เท่านั้น (revision '+m.revision+')';
-      const prefs=input('ความชอบ / สไตล์',m.preferences,true);prefs.el.id='globalPrefs';
-      const notes=input('Global Notes',m.notes,true);notes.el.id='globalNotes';c.append(hint,prefs.wrapper,notes.wrapper);
-    },async()=>await api('/api/memory/global','PUT',{expectedRevision:m.revision,preferences:$('globalPrefs').value,notes:$('globalNotes').value}));
-  }catch(e){toast(e.message);}
+async function openProfileMemory(scope,gid=null){
+  const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
+  const title=scope==='global'?'Global Memory':'SessionGroup Memory';
+  const {memory:m}=await api(url);
+  openModal(title,c=>{
+    const info=document.createElement('div');info.className='hint';
+    info.textContent=(scope==='global'?
+      'มุมมองของ Nori ต่อผู้ใช้และสภาพแวดล้อมที่ใช้งานได้ทุก SessionGroup':
+      'ความชอบและมุมมองเฉพาะกลุ่ม ไม่เขียนทับ Global Memory')+
+      ' · Revision '+m.revision+
+      ' · ประวัติย้อนหลัง '+m.retention+' รุ่น (ฉบับปัจจุบันเก็บเสมอ)';
+    c.append(info);
+    for(const [key,label] of [
+      ['preferences','ความชอบ / รูปแบบการสนทนา'],
+      ['notes','บริบท / สิ่งแวดล้อม / หมายเหตุ'],
+      ['observations','สิ่งที่สังเกต (อาจไม่ถูกต้อง)'],
+      ['inferences','ข้ออนุมานของ AI (สมมติฐาน ไม่ใช่ข้อเท็จจริง)']
+    ]){
+      const field=input(label,m[key]||'',true);field.el.id='profile_'+key;
+      field.el.rows=2;field.el.maxLength=20000;c.append(field.wrapper);
+    }
+    const keep=document.createElement('label');
+    keep.textContent='เก็บ Revision ก่อนหน้า (0–50) · เกินจำนวนแล้วลบรุ่นเก่าที่สุดอัตโนมัติ';
+    const select=document.createElement('select');
+    select.id='profile_retention';select.style.maxWidth='100%';
+    for(const n of [0,1,2,3,5,10,20,30,50]){
+      const option=document.createElement('option');option.value=String(n);option.textContent=String(n)+' รุ่นก่อนหน้า';
+      select.append(option);
+    }
+    select.value=String(m.retention??5);
+    keep.append(select);c.append(keep);
+    const history=btn('ดูประวัติ Revision','secondary',async()=>{
+      try{
+        const report=(await api(url+'/revisions')).history;
+        openModal(title+' · Revision History',container=>{
+          const status=document.createElement('div');status.className='hint';
+          status.textContent='เก็บฉบับปัจจุบันเสมอ + ย้อนหลัง '+report.retention+' รุ่น · มี '+report.previousCount+
+            ' รุ่นก่อนหน้า · Integrity: '+(report.verification.valid?'ผ่าน':'ผิดพลาด')+
+            ' · เป็นประวัติของ Memory เท่านั้น ไม่จำกัดหรือทำลาย OngoingUnderstanding';
+          container.append(status);
+          for(const entry of report.revisions){
+            const label='Revision '+entry.revision+(entry.revision===report.currentRevision?' (ปัจจุบัน)':'')+
+              ' · '+escapeTime(entry.updatedAt);
+            const view=btn(label,'secondary',async()=>{
+              try{
+                const selected=(await api(url+'/revisions/'+entry.revision)).memory;
+                openModal(title+' · Revision '+entry.revision,c=>{
+                  const p=document.createElement('pre');p.textContent=JSON.stringify(selected,null,2);c.append(p);
+                });
+              }catch(e){toast(e.message)}
+            });
+            container.append(view);
+          }
+        });
+      }catch(e){toast(e.message)}
+    });
+    c.append(history);
+  },async()=>{
+    const updated=await api(url,'PUT',{
+      expectedRevision:m.revision,
+      preferences:$('profile_preferences').value,
+      notes:$('profile_notes').value,
+      observations:$('profile_observations').value,
+      inferences:$('profile_inferences').value,
+      retention:Number($('profile_retention').value)
+    });
+    toast('บันทึก '+title+' Revision '+updated.memory.revision+
+      ' · เก็บย้อนหลัง '+updated.memory.retention+' รุ่น');
+  });
+}
+$('globalMemory').onclick=()=>openProfileMemory('global').catch(e=>toast(e.message));
+$('groupMemory').onclick=()=>{
+  if(!state.groupId)return toast('เลือก SessionGroup ก่อน');
+  openProfileMemory('group',state.groupId).catch(e=>toast(e.message));
 };
 async function openLocalComputerTools(gid){
   try {

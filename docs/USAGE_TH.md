@@ -132,3 +132,6 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 
 ## v0.15.0 AI Answers → Knowledge (Reviewed)
 เลือก Plugins → EpiWeave → วิเคราะห์ข้อความจาก Session ปัจจุบัน แล้วเลือกว่าอ่าน **เฉพาะข้อความผู้ใช้ / เฉพาะคำตอบ AI / ทั้งคู่**. ระบบแสดงคำตอบต้นทาง Model/Provider, เวลาข้อความ, Message ID และ URL ที่ AI อ้าง แต่ไม่ถือว่าลิงก์/คำตอบได้รับการพิสูจน์. ตรวจและเลือก Claims แล้วให้ความยินยอมแชร์เข้า Global Knowledge จึงเขียนได้. **EpiWeave เป็นคลังอ้างอิง ไม่ใช่ตัวบอกงานถัดไป — OngoingUnderstanding ยังคงดูแลสถานะงานปัจจุบัน**. ดู docs/AI_ANSWER_KNOWLEDGE_TH.md
+
+## v0.16.0 Global / SessionGroup Memory
+หน้าเว็บ: Global Memory อยู่ในเมนูด้านซ้าย และ Group Memory อยู่บนแถบด้านบนเมื่อเลือก SessionGroup. สามารถกำหนดข้อความ Preferences/Notes/Observations/Inferences และเก็บประวัติย้อนหลังกี่ Revision ตั้งแต่ 0–50 (ค่าเริ่มต้น 5 รุ่นก่อนหน้า + Current). หากบันทึกเกินจำนวนที่ตั้ง Revision Memory เก่าสุดจะถูกลบออกจริง; ประวัติของ OngoingUnderstanding ไม่ถูกตัดตามกติกานี้ ดู docs/TWO_LEVEL_MEMORY_TH.md

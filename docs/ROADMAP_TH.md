@@ -101,3 +101,11 @@
 - [x] EpiWeave/OU separation: EpiWeave stores reusable evidence-linked knowledge; OngoingUnderstanding retains active work/next steps; Agent follows current goal, not instructions embedded in knowledge.
 - [ ] Evidence corroboration with actual authorized WebAccess/tool artifacts and human acceptance before promoting confidence.
 - [ ] Long history indexed retrieval, contradiction/temporal revision review.
+
+## M9 — Two-Level Profile Memory with Bounded Revision History (v0.16.0)
+- [x] Global Memory และ SessionGroup Memory แยกจาก OngoingUnderstanding
+- [x] Global/Group Memory retention ตั้งได้ 0–50 รุ่นก่อนหน้า (ค่าเริ่มต้น 5) พร้อมลบรุ่นเก่าสุดที่เกินจำนวนและรักษา Current เสมอ
+- [x] Legacy Global Memory data compatibility; per-revision checksums และ optimistic revision conflict detection
+- [x] UI Global/Group Memory, Read-only revisions และ Chromium acceptance
+- [x] Test original OngoingUnderstanding SQLite history remains intact (not pruned) after repeated Memory changes
+- [ ] Add optional per-entry provenance/confidence, operator-reviewed memory inference and export/import (future work, separate permission)

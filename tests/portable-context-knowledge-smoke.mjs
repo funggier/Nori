@@ -30,7 +30,7 @@ try{
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));serving=true;
  const host='http://127.0.0.1:'+app.server.address().port;
  const health=await fetchJson(host+'/api/health');
- assert.equal(health.body.version,'0.15.0');
+ assert.equal(health.body.version,'0.16.0');
  const a=app.store.createGroup('Portable Context A');
  const b=app.store.createGroup('Portable Context B');
  const s=app.store.createSession(a.id,'Portable Context Source','mock');

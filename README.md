@@ -8,9 +8,12 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.15.0 (Windows MVP)
+## Status — 0.16.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
+
+- **Two-Level Memory (v0.16.0)**: Global and SessionGroup profiles with independent bounded revision history (five previous snapshots by default plus the current; oldest pruned). OngoingUnderstanding's separate historical revision chain is NOT subject to Memory retention. See [Thai Guide](docs/TWO_LEVEL_MEMORY_TH.md).
+
 
 - **AI Answer Knowledge Proposals (v0.15.0)**: choose user messages, AI answers, or both for reviewed Context ingestion. Assistant-generated information stays unverified, with Model/Provider, originating message/time and unverified citation URLs. EpiWeave is a reference library, not an active-task authority; OngoingUnderstanding retains current task/next-step memory. See docs/AI_ANSWER_KNOWLEDGE_TH.md.
 

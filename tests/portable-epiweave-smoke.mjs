@@ -19,7 +19,7 @@ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
 const endpoint='http://127.0.0.1:'+app.server.address().port;
 try{
   const health=await (await fetch(endpoint+'/api/health')).json();
-  assert.equal(health.version,'0.15.0');
+  assert.equal(health.version,'0.16.0');
   const asset=await (await fetch(endpoint+'/app.js')).text();
   assert.match(asset,/EpiWeave Knowledge Tool Permission/);
   const a=app.store.createGroup('Portable Source'),b=app.store.createGroup('Portable Destination');
