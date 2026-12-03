@@ -188,6 +188,10 @@ async function showSession() {
     ui.empty.style.display=history.messages.length?'none':'flex';
     if(history.messages.length)scrollBottom();
     if(details.session.status==='running') toast('Session นี้กำลังทำงานบน Core — รีเฟรชประวัติเมื่อเสร็จ');
+    // On reload, an automatically continued Session can be opened normally
+    // from the sidebar; never silently redirect while inspecting old history.
+    if(details.session.autoRollover?.enabled)
+      $('contextBudget').title='Auto Safe Rollover เปิดไว้ (เงื่อนไขปลอดภัยเท่านั้น)';
     const waiting=await api('/api/groups/'+g+'/sessions/'+s+'/chat/pending');
     if(waiting.pending){ui.empty.style.display='none';showApproval(g,s,waiting.pending);}
     enableControls();
@@ -269,9 +273,10 @@ $('contextBudget').onclick=async()=>{
   if(!state.groupId||!state.sessionId)return;
   const gid=state.groupId,sid=state.sessionId;
   try{
-    const [r,details]=await Promise.all([
+    const [r,details,auto]=await Promise.all([
       api('/api/groups/'+gid+'/sessions/'+sid+'/context'),
-      api('/api/groups/'+gid+'/sessions/'+sid)
+      api('/api/groups/'+gid+'/sessions/'+sid),
+      api('/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover')
     ]);
     const ctx=r.context;
     openModal('Context Budget · '+details.session.title,c=>{
@@ -283,7 +288,7 @@ $('contextBudget').onclick=async()=>{
         ' / output '+ctx.lastOllamaUsage.completionTokens.toLocaleString()+' tokens · '+escapeTime(ctx.lastOllamaUsage.at):
         'ยังไม่มีข้อมูล Prompt Tokens จริงจาก Ollama สำหรับ Session นี้';
       const note=document.createElement('p');note.className='hint';
-      note.textContent='ค่าเป้าหมายนี้จะส่งเป็น num_ctx ใน Ollama สำหรับ Chat ครั้งถัดไป ไม่ใช่การยืนยันขนาดสูงสุดของโมเดล การนับจาก bytes อาจคลาดเคลื่อนมาก โดยเฉพาะภาษาไทยและ Tool Calls ระบบไม่ตัดข้อความหรือสลับ Session อัตโนมัติ';
+      note.textContent='ค่าเป้าหมายนี้จะส่งเป็น num_ctx ใน Ollama สำหรับ Chat ครั้งถัดไป ไม่ใช่การยืนยันขนาดสูงสุดของโมเดล การนับจาก bytes อาจคลาดเคลื่อนมาก โดยเฉพาะภาษาไทยและ Tool Calls ระบบจะไม่สลับ Session อัตโนมัติ เว้นแต่ผู้ใช้เปิด Auto Safe Rollover เองและผ่านเงื่อนไขทั้งหมด';
       const limit=input('เป้าหมาย Context (tokens; เว้นว่าง = ใช้ค่า Ollama เดิม)',ctx.configuredWindowTokens??'');
       limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';limit.el.step='1024';
       const row=document.createElement('p');row.className='hint';
@@ -297,7 +302,32 @@ $('contextBudget').onclick=async()=>{
       recommend.textContent=r.rollover?.recommended?
         'แนะนำให้เตรียมส่งต่อบริบท: '+Math.round((r.rollover.fraction||0)*100)+'% ของ Context ที่ร้องขอ (เป็นการประเมิน ไม่ใช่ Tokenizer/ขนาดหน้าต่างที่ยืนยันแล้ว)':
         'ยังไม่จำเป็นต้องย้าย Session โดยอัตโนมัติ แต่สามารถเตรียมสรุปเพื่อส่งต่อเมื่อคุณต้องการ';
-      c.append(figures,real,limit.wrapper,row,note,recommend,rollover);
+      const autoLabel=document.createElement('p');autoLabel.className='hint';
+      autoLabel.id='autoRolloverStatus';
+      const labelAuto=()=>{
+        autoLabel.textContent='Automatic Safe Rollover: '+(auto.settings.enabled?'ON':'OFF')+
+          ' · เฉพาะ Tools OFF / ไม่มี Durable Tasks / ใช้ Prompt Tokens จริงจาก Ollama ≥ 85% ของ Context Window'+
+          (auto.settings.enabled?' · ใช้ต่อเนื่องใน Session ใหม่':'');
+      };
+      labelAuto();
+      const toggleAuto=btn(auto.settings.enabled?'Disable Automatic Rollover':'Enable Automatic Rollover','secondary',async()=>{
+        const enabled=!auto.settings.enabled;
+        if(enabled&&!window.confirm('เปิด Automatic Safe Rollover สำหรับ Session นี้และ Session ที่ส่งต่อในอนาคตหรือไม่? เมื่อ Ollama รายงาน Prompt Tokens ≥ 85% ของขนาด Context ที่ตั้งไว้ Nori จะสร้าง Summary ด้วย AI และเปิด Session ใหม่โดยไม่รอการตรวจสรุปทีละครั้ง (เฉพาะเมื่อ Tools ปิดและไม่มี Durable Task). Summary อาจคลาดเคลื่อนและจะถูกระบุว่า AI ยังไม่ตรวจทาน'))return;
+        toggleAuto.disabled=true;
+        try{
+          const updated=await api('/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover','PUT',{
+            enabled,expectedRevision:auto.settings.revision,
+            model:ui.select.value||details.session.model||'',
+            acknowledgedUnattended:enabled
+          });
+          auto.settings=updated.settings;
+          toggleAuto.textContent=auto.settings.enabled?'Disable Automatic Rollover':'Enable Automatic Rollover';
+          labelAuto();
+          toast(auto.settings.enabled?'เปิด Auto Rollover แบบมีเงื่อนไขแล้ว':'ปิด Auto Rollover แล้ว');
+        }catch(e){toast(e.message)}
+        finally{toggleAuto.disabled=false}
+      });
+      c.append(figures,real,limit.wrapper,row,note,recommend,rollover,autoLabel,toggleAuto);
     },async()=>{
       const raw=$('contextWindowInput').value.trim(),contextWindow=raw===''?null:Number(raw);
       await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{contextWindow});
@@ -1442,6 +1472,33 @@ async function sendMessage(){
   finally{
     state.busy=false;enableControls();try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
     ui.input.focus();
+    // The Core may still be creating the successor after the completed Chat
+    // stream closes. Poll only this opted-in Session, with a hard 100s bound.
+    if(state.groupId===gid&&state.sessionId===sid)
+      followAutomaticRollover(gid,sid).catch(e=>toast(e.message));
   }
+}
+async function followAutomaticRollover(gid,sid){
+ const base='/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover';
+ let info=await api(base);
+ if(!info.settings.enabled&&!['pending','running','completed'].includes(info.status.state))return;
+ for(let i=0;i<21;i++){
+   if(state.groupId!==gid||state.sessionId!==sid)return;
+   if(info.status.state==='completed'&&info.status.successorSessionId){
+     const successor=info.status.successorSessionId;
+     state.sessionId=successor;state.expanded.add(gid);
+     await refreshGroups({selectFirst:false});await showSession();
+     toast('Auto Rollover สร้าง Session ใหม่แล้ว โดยไม่เรียก Tool ซ้ำ · สรุปโดย AI ยังไม่ได้ตรวจทาน');
+     return;
+   }
+   if(['failed','skipped','interrupted'].includes(info.status.state)){
+     toast('Automatic Rollover ไม่ได้สร้าง Session ใหม่: '+(info.status.error||info.status.reason||'ตรวจสอบสถานะ Context'));
+     return;
+   }
+   if(!['pending','running'].includes(info.status.state))return;
+   if(i===0)toast('Nori กำลังเตรียม Auto Rollover หลังคำตอบเสร็จ...');
+   await new Promise(resolve=>setTimeout(resolve,5000));
+   info=await api(base);
+ }
 }
 (async()=>{try{await refreshGroups();await refreshModels();await showSession();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();

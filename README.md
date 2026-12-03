@@ -8,10 +8,11 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.21.0 (Windows MVP)
+## Status — 0.22.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
 
+- **Opt-in Automatic Safe Rollover (v0.22.0)**: Default OFF. With an operator's explicit per-Session opt-in, Tools OFF, no Durable Tasks or prior Agent Tool activity, a configured Context Window and an actual Ollama prompt-token count >=85% of requested window after a successful turn, Core generates a Tool-free, source-bound summary and creates an empty successor Session. No Tool/Task/Approval replay, opt-in can be revoked, auto state visible in Context, successor inherits opt-in. See [Thai Guide](docs/AUTO_SAFE_ROLLOVER_TH.md).
 - **Safe Context Rollover (v0.21.0)**: Ollama-generated Session handoff draft with exact source Message IDs, uncertainties, 10-minute single-use version-bound Preview; automatic near-context recommendation, explicit operator-confirmed creation of a blank successor Session, safe Durable Task revision/status checks, no replay of Tools/approvals or automatic EpiWeave promotion. Legacy manual Handoff remains supported. See [Thai Guide](docs/SAFE_CONTEXT_ROLLOVER_TH.md).
 - **Long Session Context (v0.20.0)**: bounded reverse JSONL scanner (no complete transcript load), 80-message Chat pages with stable UUID cursors and Load Earlier UI, historical Context Knowledge import beyond previous 500-message cap (0–100000 offset), source ID/role/temporal provenance and safe preview invalidation. Reviewed EpiWeave writes stay operator-approved. See [Thai Guide](docs/LONG_SESSION_CONTEXT_TH.md).
 - **Automatic Memory Reliability (v0.19.0)**: no per-item review, durable 120-slot work queue plus 1000 deferred source IDs, complete message provenance beyond the last 500 turns, restart-safe wake after Chat preempts extraction, user rejection precedence, scoped Global/Group classification safeguards, privacy-pattern filters and Group queue/error/retry UI. See [Thai Guide](docs/AUTOMATIC_MEMORY_TH.md).

@@ -103,6 +103,7 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
    prune();
    const token=crypto.randomUUID(),expiresAt=Date.now()+ttlMs;
    previews.set(token,{gid,sid,summary:parsed.summary.trim(),sourceMessageIds:parsed.sourceIds,
+    uncertainties:parsed.uncertainties,
     sourceFingerprint:source.fingerprint,sourceUpdatedAt:session.updatedAt,groupGoal,
     taskId:task?.id||null,taskRevision:task?.revision??null,model:model.trim(),expiresAt});
    return {token,summary:parsed.summary.trim(),sourceMessageIds:parsed.sourceIds,
@@ -138,8 +139,39 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
   return {session:successor,taskId:draft.taskId,
    notice:'Empty successor Session created. No Chat, Tool calls, approvals or Task actions were replayed.'};
  }
+ // Background commit is callable only from the opt-in Core controller, not an HTTP route.
+ // It verifies persisted consent again AFTER model generation and marks provenance
+ // distinctly from an operator-reviewed draft.
+ function commitAutomatically(gid,sid,{token,expectedRevision,sourceAssistantId}={}){
+  const session=ensureIdle(gid,sid),settings=store.autoRolloverSettings(gid,sid);
+  if(settings.enabled!==true||settings.revision!==expectedRevision)
+   throw failure('Auto Rollover opt-in changed during generation',409);
+  if(session.useTools!==false||session.handoff?.taskId||store.sessionHasAgentActivity(gid,sid))
+   throw failure('Auto Rollover is blocked by Tool or Task history',409);
+  const latest=store.messages(gid,sid,1).at(-1);
+  if(latest?.id!==sourceAssistantId||latest.role!=='assistant'||latest.status!=='complete')
+   throw failure('Auto Rollover source message changed',409);
+  prune();
+  const draft=previews.get(token);
+  if(!draft||draft.gid!==gid||draft.sid!==sid||draft.taskId)
+   throw failure('Auto Rollover preview is unavailable or linked to a Task',409);
+  if(session.updatedAt!==draft.sourceUpdatedAt||
+   sourceWindow(store,gid,sid).fingerprint!==draft.sourceFingerprint||
+   (store.getGroup(gid).goal||'')!==draft.groupGoal)
+   throw failure('Source Session changed before automatic rollover',409);
+  previews.delete(token);
+  const successor=store.createHandoffSession(gid,sid,{
+   title:'ต่อจาก '+session.title,summary:draft.summary,automatic:true,
+   provenance:{kind:'model_generated_opt_in_auto',model:draft.model,
+    sourceSessionId:sid,sourceMessageIds:draft.sourceMessageIds,
+    sourceFingerprint:draft.sourceFingerprint,
+    uncertainties:draft.uncertainties,createdAt:new Date().toISOString(),
+    note:'Generated automatically under prior per-Session opt-in; unreviewed and unverified.'}
+  });
+  return {session:successor,taskId:null};
+ }
  const clearGroup=gid=>{for(const [token,p]of previews)if(p.gid===gid)previews.delete(token)};
- return {prepare,commit,clearGroup,isBusy:gid=>working.has(gid)};
+ return {prepare,commit,commitAutomatically,clearGroup,isBusy:gid=>working.has(gid)};
 }
 function sourcesForPrompt(sources){
  return sources.map(x=>({id:x.messageId,role:x.role,createdAt:x.createdAt,
