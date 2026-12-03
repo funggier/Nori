@@ -58,6 +58,8 @@ $requiredRelease=@(
   'src\core\knowledge-ingestion.js',
   'src\core\profile-memory.js',
   'src\core\auto-profile-memory.js',
+  'src\core\message-pages.js',
+  'docs\LONG_SESSION_CONTEXT_TH.md',
   'docs\AUTOMATIC_MEMORY_TH.md',
   'docs\TWO_LEVEL_MEMORY_TH.md',
   'docs\KNOWLEDGE_IMPORT_TH.md',
@@ -84,6 +86,8 @@ try {
     'src/core/knowledge-ingestion.js',
     'src/core/profile-memory.js',
     'src/core/auto-profile-memory.js',
+    'src/core/message-pages.js',
+    'docs/LONG_SESSION_CONTEXT_TH.md',
     'docs/AUTOMATIC_MEMORY_TH.md',
     'docs/TWO_LEVEL_MEMORY_TH.md',
     'docs/KNOWLEDGE_IMPORT_TH.md'

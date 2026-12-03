@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], online:false, busy:false, expanded:new Set(), controller:null, refreshTimer:null};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], online:false, busy:false, expanded:new Set(), controller:null, refreshTimer:null, messagePage:null};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
 async function api(url, method='GET', body) {
   const response = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : undefined, body: body ? JSON.stringify(body) : undefined});
@@ -59,7 +59,7 @@ function enableControls() {
   $('groupMemory').disabled = !state.groupId || state.busy;
   $('durableTasks').disabled = !state.groupId || state.busy;
 }
-function createMessage(role, content='', model='', status='', trace=[]) {
+function createMessage(role, content='', model='', status='', trace=[], before=null) {
   const root = document.createElement('div'); root.className='message '+role+(status==='interrupted'?' interrupted':'');
   const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=content;
   const meta=document.createElement('div');meta.className='msgMeta'; meta.textContent=(role==='assistant'?('Nori'+(model?' · '+model:'')):'You')+(status==='interrupted'?' · Interrupted':'');
@@ -69,9 +69,37 @@ function createMessage(role, content='', model='', status='', trace=[]) {
     actions.textContent='Tools: '+trace.map(t=>t.toolName+' ('+t.status+')').join(' · ');
     root.append(actions);
   }
-  ui.messages.append(root);return bubble;
+  if(before)ui.messages.insertBefore(root,before);else ui.messages.append(root);
+  return bubble;
 }
 function scrollBottom() {$('chatArea').scrollTop=$('chatArea').scrollHeight;}
+const loadOlder=btn('Load earlier messages','secondary',()=>loadEarlierMessages());
+loadOlder.id='loadOlderMessages';
+loadOlder.style.cssText='display:none;margin:9px auto 5px;min-height:30px;max-width:220px;font-size:12px';
+$('chatArea').insertBefore(loadOlder,ui.messages);
+function showOlderButton(){
+ loadOlder.style.display=state.messagePage?.hasMore?'block':'none';
+ loadOlder.disabled=!!state.messagePage?.loading;
+ loadOlder.textContent=state.messagePage?.loading?'Loading history...':'Load earlier messages';
+}
+async function loadEarlierMessages(){
+ const page=state.messagePage,g=state.groupId,s=state.sessionId;
+ if(!page?.hasMore||page.loading||!page.cursor)return;
+ page.loading=true;showOlderButton();
+ const area=$('chatArea'),previousHeight=area.scrollHeight,previousTop=area.scrollTop;
+ try{
+  const batch=await api('/api/groups/'+g+'/sessions/'+s+'/messages?limit=80&before='+encodeURIComponent(page.cursor));
+  if(state.groupId!==g||state.sessionId!==s||state.messagePage!==page)return;
+  const anchor=ui.messages.firstElementChild;
+  for(const item of batch.messages)
+   createMessage(item.role,item.content,item.model,item.status,item.agentTrace,anchor);
+  page.cursor=batch.paging.nextCursor;
+  page.hasMore=batch.paging.hasMore;
+  // Hold the same visible line in place when older messages are prepended.
+  area.scrollTop=previousTop+(area.scrollHeight-previousHeight);
+ }catch(e){if(state.messagePage===page)toast(e.message);}
+ finally{if(state.messagePage===page){page.loading=false;showOlderButton();}}
+}
 async function refreshGroups({selectFirst=true}={}) {
   const results = await api('/api/groups');
   state.groups = results.groups;
@@ -134,6 +162,7 @@ async function selectSession(gid,sid) {
   renderSidebar();updateHeader();await showSession();closeSidebar();
 }
 async function showSession() {
+  state.messagePage=null;showOlderButton();
   ui.messages.replaceChildren();
   ui.empty.style.display='flex';
   if(state.taskId&&state.taskGroupId!==state.groupId){state.taskId=null;state.taskGroupId=null;}
@@ -141,7 +170,7 @@ async function showSession() {
   if (!state.sessionId||!state.groupId) {enableControls();return;}
   try {
     const g=state.groupId,s=state.sessionId;
-    const [details,history]=await Promise.all([api('/api/groups/'+g+'/sessions/'+s),api('/api/groups/'+g+'/sessions/'+s+'/messages')]);
+    const [details,history]=await Promise.all([api('/api/groups/'+g+'/sessions/'+s),api('/api/groups/'+g+'/sessions/'+s+'/messages?limit=80')]);
     if(g!==state.groupId||s!==state.sessionId)return;
     if(!state.taskId&&details.session.handoff?.taskId){
       state.taskId=details.session.handoff.taskId;state.taskGroupId=g;updateTaskButton();
@@ -154,6 +183,8 @@ async function showSession() {
     else if(!selected &&state.models.length)ui.select.value=state.models[0].id;
     else if(selected) {const option=document.createElement('option');option.value=selected;option.textContent=selected+' (unavailable)';option.disabled=true;ui.select.append(option);ui.select.value=selected;}
     for(const m of history.messages) createMessage(m.role,m.content,m.model,m.status,m.agentTrace);
+    state.messagePage={cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore,loading:false};
+    showOlderButton();
     ui.empty.style.display=history.messages.length?'none':'flex';
     if(history.messages.length)scrollBottom();
     if(details.session.status==='running') toast('Session นี้กำลังทำงานบน Core — รีเฟรชประวัติเมื่อเสร็จ');
@@ -791,10 +822,10 @@ $('pluginsBtn').onclick=async()=>{
               const maxMessages=Number(contextMax.value),offset=Number(contextOffset.value);
               const messageRoles=contextRoles.value;
               if(isContext&&(!Number.isInteger(maxMessages)||maxMessages<1||maxMessages>30||
-                !Number.isInteger(offset)||offset<0||offset>500))
+                !Number.isInteger(offset)||offset<0||offset>100000))
                 return toast('จำนวนข้อความหรือค่าข้ามข้อความไม่ถูกต้อง');
               const question=isContext?
-                'ให้ Ollama อ่านข้อความใน Session ที่เลือก (ประเภท '+contextRoles.selectedOptions[0].textContent+', '+maxMessages+' ข้อความ, ข้ามล่าสุด '+offset+' ข้อความ ภายใน 500 ข้อความ Chat ล่าสุด) เพื่อเสนอ Knowledge Claims หรือไม่? คำตอบ AI อาจผิดหรือมีลิงก์อ้างอิงที่ไม่ได้ตรวจสอบ จะไม่บันทึกจนกว่าจะตรวจและยืนยัน':
+                'ให้ Ollama อ่านข้อความใน Session ที่เลือก (ประเภท '+contextRoles.selectedOptions[0].textContent+', '+maxMessages+' ข้อความ, ข้ามล่าสุด '+offset+' ข้อความ จากประวัติ Session ทั้งหมด) เพื่อเสนอ Knowledge Claims หรือไม่? คำตอบ AI อาจผิดหรือมีลิงก์อ้างอิงที่ไม่ได้ตรวจสอบ จะไม่บันทึกจนกว่าจะตรวจและยืนยัน':
                 'ให้ Ollama วิเคราะห์ Evidence / Decisions / Requirements จาก OngoingUnderstanding ของ SessionGroup นี้ เพื่อเสนอ Knowledge Claims หรือไม่? ขั้นนี้ยังไม่บันทึกความรู้';
               if(!window.confirm(question))return;
               extract.disabled=true;
@@ -901,9 +932,9 @@ $('pluginsBtn').onclick=async()=>{
             contextMax.value='12';contextMax.style.maxWidth='none';
             contextMaxLabel.append(contextMax);
             const contextOffsetLabel=document.createElement('label');
-            contextOffsetLabel.textContent='ข้ามข้อความผู้ใช้ล่าสุด เพื่ออ่านช่วงเก่ากว่า (0–500)';
+            contextOffsetLabel.textContent='ข้ามข้อความประเภทที่เลือก เพื่ออ่านช่วงเก่ากว่า (0–100000)';
             const contextOffset=document.createElement('input');
-            contextOffset.type='number';contextOffset.min='0';contextOffset.max='500';contextOffset.step='1';
+            contextOffset.type='number';contextOffset.min='0';contextOffset.max='100000';contextOffset.step='1';
             contextOffset.value='0';contextOffset.style.width='100%';contextOffset.style.maxWidth='150px';
             contextOffsetLabel.append(contextOffset);
             contextControls.append(contextRolesLabel,contextMaxLabel,contextOffsetLabel);

@@ -10,7 +10,7 @@ Nori สามารถเสนอความสัมพันธ์แบบ
 2. เข้า Plugins → Enable EpiWeave ของ Group นี้; สำหรับโหมด Session Context ไม่ต้อง Enable OngoingUnderstanding
 3. เลือก Ollama Model ใน Chat และเปิด Plugins → EpiWeave
 4. ตั้ง **จำนวนข้อความผู้ใช้ต่อรอบ** เป็น 5 / 12 (ค่าเริ่มต้น) / 20 / 30
-5. ช่อง **ข้ามข้อความผู้ใช้ล่าสุด** ใช้เลือกช่วงก่อนหน้านั้น เช่น 0=ข้อความใหม่ล่าสุด, 12=ข้าม 12 ข้อความผู้ใช้ล่าสุด เพื่ออ่านช่วงเก่ากว่า ภายใน **500 Chat Messages ล่าสุดของ Session** (ทั้ง user/assistant ก่อนกรอง) และ Offset 0–500
+5. ช่อง **ข้ามข้อความผู้ใช้ล่าสุด** ใช้เลือกช่วงก่อนหน้านั้น เช่น 0=ข้อความใหม่ล่าสุด, 12=ข้าม 12 ข้อความผู้ใช้ล่าสุด เพื่ออ่านช่วงเก่ากว่า จากประวัติ Session ทั้งหมด (กรองตามประเภทที่เลือก) และ Offset 0–100000
 6. กด **วิเคราะห์ข้อความจาก Session ปัจจุบัน** แล้วอนุญาตให้ส่งข้อความช่วงที่เลือกไปยัง Ollama ที่กำหนดค่าไว้
 7. อ่าน Preview พร้อม Subject/Predicate/Object, ต้นทางจาก User, คำเตือนคำที่ไม่พบในข้อความ และรายการความรู้เดิมที่เกี่ยวข้อง
 8. ติ๊กเลือกเฉพาะ Claims ที่ต้องการ และติ๊กยืนยันว่า EpiWeave เป็นฐานความรู้ **Global ร่วมกันทุก SessionGroup** ก่อนกดบันทึก
@@ -51,7 +51,7 @@ Body: {"token":"<single-use token>","selected":[0],"acknowledgedGlobalSharing":t
 - scripts/Test-Portable-Relocation.ps1 สำหรับทดสอบ ZIP ที่แตกและย้ายพาธ โดยใช้ Node.js ที่บรรจุใน ZIP
 
 ## ข้อจำกัด
-อ่านเป็นช่วงต่อรอบจาก 500 Chat Messages ล่าสุด ไม่ได้สแกน Session ขนาดมหาศาลทั้งฉบับโดยอัตโนมัติ และยังไม่มี Semantic Fact Check, Auto contradiction/supersedes หรือ Evidence Reliability Scoring. พารามิเตอร์ขนาด Batch มีไว้จำกัดบริบทที่ส่งเข้าโมเดลและให้ผู้ใช้เลือกช่วง ไม่ได้ลดขีดความสามารถของระบบตามฮาร์ดแวร์ปัจจุบัน.
+อ่านหน้าต่างข้อความที่เลือกจากประวัติ Session ทั้งหมด โดยสแกนไฟล์ย้อนจากท้ายเป็นช่วงและใช้หน่วยความจำจำกัด (แต่เวลาสแกนแปรตามขนาด Session) และยังไม่มี Semantic Fact Check, Auto contradiction/supersedes หรือ Evidence Reliability Scoring. พารามิเตอร์ขนาด Batch มีไว้จำกัดบริบทที่ส่งเข้าโมเดลและให้ผู้ใช้เลือกช่วง ไม่ได้ลดขีดความสามารถของระบบตามฮาร์ดแวร์ปัจจุบัน.
 
 ดู docs/KNOWLEDGE_IMPORT_TH.md สำหรับโหมด OngoingUnderstanding และ docs/EPIWEAVE_TH.md สำหรับคลัง Global
 

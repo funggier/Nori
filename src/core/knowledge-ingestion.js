@@ -31,8 +31,8 @@ function contextSnapshot(store,groupId,sessionId,{maxMessages=12,offset=0,messag
   if(!['user','assistant','both'].includes(messageRoles))
     throw error('messageRoles must be user, assistant or both',400);
   if(!Number.isInteger(maxMessages)||maxMessages<1||maxMessages>30||
-    !Number.isInteger(offset)||offset<0||offset>500)
-    throw error('Choose 1–30 user messages and an offset of 0–500',400);
+    !Number.isInteger(offset)||offset<0||offset>100000)
+    throw error('Choose 1–30 messages and a historical offset of 0–100000',400);
   if(typeof sessionId!=='string'||!/^[0-9a-f-]{36}$/i.test(sessionId))
     throw error('Choose a valid Session before extracting Chat Context');
   const session=store.getSession(groupId,sessionId);
@@ -41,21 +41,16 @@ function contextSnapshot(store,groupId,sessionId,{maxMessages=12,offset=0,messag
   // Read-only snapshot from trusted local Nori messages, never from client-supplied text.
   // Assistant answers are an opt-in, unverified source distinct from user reports.
   // Tool/system content is never silently promoted to evidence or trusted instructions.
-  const messages=store.messages(groupId,sessionId,500);
-  const fingerprint=digest(JSON.stringify(messages.map(m=>({
-    id:m.id,role:m.role,content:m.content,status:m.status,createdAt:m.createdAt,
-    provider:m.provider,model:m.model
-  }))));
-  const eligible=messages.filter(m=>
-    ((messageRoles==='both'&&['user','assistant'].includes(m.role))||
-      m.role===messageRoles)&&
-    typeof m.content==='string'&&m.content.trim()&&
-    (m.role==='assistant'?m.status==='complete':
-      !['error','interrupted','pending'].includes(m.status))&&
-    typeof m.id==='string'&&typeof m.createdAt==='string'
-  );
-  const end=Math.max(0,eligible.length-offset);
-  const entries=eligible.slice(Math.max(0,end-maxMessages),end).map(m=>({
+  const window=store.contextWindow(groupId,sessionId,{limit:maxMessages,offset,roles:messageRoles});
+  const eligible=window.messages;
+  // Selected content, the eligible count and latest message detect stale
+  // previews. This never materializes the entire conversation in memory.
+  const fingerprint=digest(JSON.stringify({
+    latestId:window.latestId,eligibleCount:window.eligibleCount,
+    selected:eligible.map(m=>({id:m.id,role:m.role,content:m.content,status:m.status,
+      createdAt:m.createdAt,provider:m.provider,model:m.model}))
+  }));
+  const entries=eligible.map(m=>({
     type:m.role==='assistant'?'assistant_message':'context_message',
     text:m.content.trim().slice(0,1600),
     truncated:m.content.trim().length>1600,
@@ -69,7 +64,7 @@ function contextSnapshot(store,groupId,sessionId,{maxMessages=12,offset=0,messag
         .map(url=>url.replace(/[.,;!?)}]+$/g,'')).filter(url=>url.length<=350))].slice(0,5)
     }:{})
   }));
-  return {entries,fingerprint,sessionId,eligibleCount:eligible.length,maxMessages,offset,messageRoles};
+  return {entries,fingerprint,sessionId,eligibleCount:window.eligibleCount,maxMessages,offset,messageRoles};
 }
 
 function claimsFromModel(raw,entries,groupId,revision,hash,{sessionId=null,sourceType='understanding'}={}){

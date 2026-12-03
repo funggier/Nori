@@ -182,3 +182,23 @@ test('Context window rejects invalid offset and oversized extraction batch',asyn
   assert.equal(res.status,400,JSON.stringify(opts));
  }
 });
+
+test('Long Session Context can review provenance older than 500 user messages',async t=>{
+ const {app,a,b,s,user,req,api}=await fixture(t);
+ for(let i=0;i<710;i++)
+  app.store.addMessage(a.id,s.id,'user','Recent context filler '+i,{status:'complete'});
+ const preview=await req(api+'/import-preview','POST',{
+  model:'mock',source:'session_context',sessionId:s.id,maxMessages:1,offset:710
+ });
+ assert.equal(preview.status,200,JSON.stringify(preview.body));
+ const data=preview.body.preview;
+ assert.equal(data.sourceEligibleCount,711);
+ assert.equal(data.sourceOffset,710);
+ assert.match(data.claims[0].source.ref,new RegExp(user.id));
+ assert.equal(data.claims[0].evidence[0].excerpt,user.content);
+ const imported=await req(api+'/import-apply','POST',{
+  token:data.token,selected:[0],acknowledgedGlobalSharing:true
+ });
+ assert.equal(imported.status,200,JSON.stringify(imported.body));
+ assert.equal((await find(app,b.id,'AuralWeave')).length,1);
+});

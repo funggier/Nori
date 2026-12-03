@@ -8,10 +8,11 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.19.0 (Windows MVP)
+## Status — 0.20.0 (Windows MVP)
 
 Implemented and exercised on Windows 10:
 
+- **Long Session Context (v0.20.0)**: bounded reverse JSONL scanner (no complete transcript load), 80-message Chat pages with stable UUID cursors and Load Earlier UI, historical Context Knowledge import beyond previous 500-message cap (0–100000 offset), source ID/role/temporal provenance and safe preview invalidation. Reviewed EpiWeave writes stay operator-approved. See [Thai Guide](docs/LONG_SESSION_CONTEXT_TH.md).
 - **Automatic Memory Reliability (v0.19.0)**: no per-item review, durable 120-slot work queue plus 1000 deferred source IDs, complete message provenance beyond the last 500 turns, restart-safe wake after Chat preempts extraction, user rejection precedence, scoped Global/Group classification safeguards, privacy-pattern filters and Group queue/error/retry UI. See [Thai Guide](docs/AUTOMATIC_MEMORY_TH.md).
 - **Automatic Profile Memory (v0.18.0)**: by default Nori learns stable preferences from completed Nori user turns after sending the response, independently updating Global and SessionGroup profiles without per-item review or approval. Core binds real message evidence; hypotheses remain tentative, duplicates are reduced, corrections can be disputed, and queue survives restarts. Enable/Pause and select extraction Ollama model in Memory settings. See [Thai Guide](docs/AUTOMATIC_MEMORY_TH.md).
 - **Memory Evidence (v0.17.0)**: retained source-linked entry format, revision integrity and manual correction tools; automatic entries bypass the previous review requirement. See [Thai Guide](docs/MEMORY_EVIDENCE_REVIEW_TH.md).

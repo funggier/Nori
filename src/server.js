@@ -121,7 +121,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (origin && new URL(origin).host !== host) throw requestError('Cross-origin API mutations are not allowed',403);
           if (req.headers['sec-fetch-site']==='cross-site') throw requestError('Cross-site requests are not allowed',403);
         }
-        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.19.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
+        if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: '0.20.0', processId: process.pid, instanceRoot: projectDir, api: true, ollama: ollama.base || 'backend-adapter' });
         if (req.method === 'GET' && route === '/api/models') {
           try { return json(res, 200, { provider: 'ollama', online: true, models: await ollama.models() }); }
           catch (e) { return json(res, 200, { provider: 'ollama', online: false, models: [], error: e.message }); }
@@ -462,7 +462,16 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return json(res,201,{session,taskId,notice:'Fresh Session created. History, approvals and Tool results were not copied or re-executed.'});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/messages$/i);
-        if (match && req.method === 'GET') return json(res, 200, { messages: store.messages(match[1], match[2]) });
+        if(match&&req.method==='GET'){
+          // Without query params the original 200-message API remains compatible.
+          if(!url.searchParams.has('limit')&&!url.searchParams.has('before'))
+            return json(res,200,{messages:store.messages(match[1],match[2])});
+          const limitRaw=url.searchParams.get('limit')??'80',before=url.searchParams.get('before');
+          if(!/^[0-9]{1,3}$/.test(limitRaw))throw requestError('Message page limit must be 1-100');
+          if(before!==null&&!before)throw requestError('Invalid message cursor');
+          return json(res,200,store.messagePage(match[1],match[2],
+            {limit:Number(limitRaw),before}));
+        }
 
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/chat\/pending$/i);
         if (match && req.method==='GET'){
