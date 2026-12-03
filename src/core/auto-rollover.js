@@ -1,80 +1,101 @@
-// Explicitly opted-in, post-chat-only Safe Rollover. Never starts on process startup.
-// Fails closed on uncertain Tools, any Durable Task, absent native prompt tokens,
-// missing configured context or a changed Session. No Tool API is exposed.
-const MAX_USER_SOURCE=24;
-const reason=(code,eligible=false,extra={})=>({eligible,reason:code,...extra});
+// Automatic-by-default, post-Chat, conservative Context rollover.
+// No tool calls, task continuation, historical action replay, or startup retries.
+// The operator can always opt out per Session; guard rails cannot be disabled.
+const MAX_SOURCE=24;
+const result=(code,eligible=false,extra={})=>({eligible,reason:code,...extra});
+const CHECK_WAIT_MS=0;
 
-export function createAutoRollover({store,durable,safeRollover,isBusy=()=>false}){
- const busyGroups=new Set(),tasks=new Set();
- function eligibility(gid,sid,assistantId=null){
-  const s=store.getSession(gid,sid),setting=store.autoRolloverSettings(gid,sid);
-  if(!setting.enabled)return reason('disabled');
-  if(s.status!=='idle'||isBusy(gid))return reason('group_busy');
-  if(s.useTools!==false||s.handoff?.taskId)return reason('tools_or_linked_task');
-  if(!Number.isInteger(s.contextWindow)||s.contextWindow<1024)return reason('window_unconfigured');
-  if(durable.list(gid).length>0)return reason('group_has_durable_tasks');
-  if(store.sessionHasAgentActivity(gid,sid))return reason('prior_tool_activity');
-  const checkpoint=store.getCheckpoint(gid,sid),latest=store.messages(gid,sid,1).at(-1);
+export function createAutoRollover({store,durable,safeRollover,modelBackend,isBusy=()=>false}){
+ const busyGroups=new Set(),jobs=new Set();
+ function eligibility(gid,sid,assistantId=null,activeWindowTokens=null){
+  const session=store.getSession(gid,sid),settings=store.autoRolloverSettings(gid,sid);
+  if(!settings.enabled)return result('disabled_by_user');
+  if(session.status!=='idle'||isBusy(gid))return result('group_busy');
+  if(session.handoff?.taskId)return result('linked_task');
+  if(durable.list(gid).length>0)return result('group_has_durable_tasks');
+  if(store.sessionHasAgentActivity(gid,sid))return result('prior_tool_activity');
+  const latest=store.messages(gid,sid,1).at(-1),check=store.getCheckpoint(gid,sid);
   if(!latest||latest.role!=='assistant'||latest.status!=='complete'||
-    checkpoint?.status!=='complete'||checkpoint?.messageId!==latest.id)
-   return reason('no_completed_turn');
-  if(assistantId&&latest.id!==assistantId)return reason('source_changed');
-  if(!Number.isInteger(s.lastUsage?.promptTokens)||s.lastUsage.promptTokens<0||
-    s.lastUsage.source!=='ollama_native'||s.lastUsage.model!==s.model)
-   return reason('no_matching_native_usage');
-  if(s.lastUsage.promptTokens/s.contextWindow<setting.thresholdPercent/100)
-   return reason('below_threshold',false,{actualPromptTokens:s.lastUsage.promptTokens,
-     windowTokens:s.contextWindow,thresholdPercent:setting.thresholdPercent});
-  const recent=store.contextWindow(gid,sid,{limit:MAX_USER_SOURCE,roles:'both'}).messages;
+   check?.status!=='complete'||check?.messageId!==latest.id)
+   return result('no_completed_turn');
+  if(assistantId&&latest.id!==assistantId)return result('source_changed');
+  if(!Number.isInteger(session.lastUsage?.promptTokens)||session.lastUsage.promptTokens<0||
+    session.lastUsage.source!=='ollama_native'||session.lastUsage.model!==session.model)
+    return result('no_matching_native_usage');
+  const actual=Number.isInteger(activeWindowTokens)&&activeWindowTokens>=1024?activeWindowTokens:null;
+  const configured=Number.isInteger(session.contextWindow)&&session.contextWindow>=1024?session.contextWindow:null;
+  const windowTokens=actual??configured;
+  if(!windowTokens)return result('runtime_window_unknown');
+  const fraction=session.lastUsage.promptTokens/windowTokens;
+  if(fraction<settings.thresholdPercent/100)return result('below_threshold',false,{
+    actualPromptTokens:session.lastUsage.promptTokens,windowTokens,thresholdPercent:settings.thresholdPercent,
+    windowSource:actual?'ollama_active_runtime':'operator_requested'});
+  const recent=store.contextWindow(gid,sid,{limit:MAX_SOURCE,roles:'both'}).messages;
   const userCount=recent.filter(m=>m.role==='user').length;
-  if(userCount<2)return reason('insufficient_user_history',false,{userCount});
-  if(recent.some(m=>m.content.length>2200))return reason('source_messages_truncated');
-  return reason('eligible',true,{sourceAssistantId:latest.id,model:setting.model||s.model,
-   actualPromptTokens:s.lastUsage.promptTokens,windowTokens:s.contextWindow,
-   thresholdPercent:setting.thresholdPercent,settingsRevision:setting.revision});
+  if(userCount<2)return result('insufficient_user_history',false,{userCount});
+  if(recent.some(m=>m.content.length>2200))return result('source_messages_truncated');
+  return result('eligible',true,{sourceAssistantId:latest.id,model:settings.model||session.model,
+   actualPromptTokens:session.lastUsage.promptTokens,windowTokens,
+   windowSource:actual?'ollama_active_runtime':'operator_requested',
+   thresholdPercent:settings.thresholdPercent,settingsRevision:settings.revision});
  }
  function status(gid,sid){
   const settings=store.autoRolloverSettings(gid,sid);
   const record=store.getAutoRolloverStatus(gid,sid);
-  const source=record.state==='idle'||record.state==='skipped'?
-   eligibility(gid,sid):null;
-  return {settings,status:record,eligibility:source};
+  return {settings,status:record,eligibility:['idle','skipped'].includes(record.state)?
+   eligibility(gid,sid):null};
  }
- function afterChat({gid,sid,assistantId,usedTools=false,taskId=null}={}){
-  // A chat with a Task or enabled Tools cannot initiate an unattended handoff.
-  if(taskId||usedTools||busyGroups.has(gid))return false;
-  let checked;
-  try{checked=eligibility(gid,sid,assistantId)}catch{return false}
-  if(!checked.eligible)return false;
-  const previous=store.getAutoRolloverStatus(gid,sid);
-  if(previous.sourceAssistantId===assistantId)return false;
-  const stamp={state:'pending',sourceAssistantId:assistantId,
-   settingsRevision:checked.settingsRevision,reason:'native_prompt_near_limit'};
-  store.writeAutoRolloverStatus(gid,sid,stamp);
+ function afterChat({gid,sid,assistantId,taskId=null}={}){
+  if(taskId||busyGroups.has(gid))return false;
+  let preliminary;
+  try{
+   const session=store.getSession(gid,sid);
+   if(!store.autoRolloverSettings(gid,sid).enabled||session.status!=='idle'||
+    isBusy(gid)||durable.list(gid).length>0||store.sessionHasAgentActivity(gid,sid))
+    return false;
+   const latest=store.messages(gid,sid,1).at(-1);
+   if(latest?.id!==assistantId||latest.role!=='assistant'||latest.status!=='complete')return false;
+   if(session.lastUsage?.source!=='ollama_native'||session.lastUsage.model!==session.model)return false;
+   const prior=store.getAutoRolloverStatus(gid,sid);
+   if(prior.sourceAssistantId===assistantId)return false;
+   preliminary={model:session.model,revision:store.autoRolloverSettings(gid,sid).revision};
+   store.writeAutoRolloverStatus(gid,sid,{state:'checking',sourceAssistantId:assistantId,
+     settingsRevision:preliminary.revision,reason:'resolve_active_ollama_context'});
+  }catch{return false}
   busyGroups.add(gid);
-  const run=new Promise(resolve=>setImmediate(resolve)).then(async()=>{
-   const current=eligibility(gid,sid,assistantId);
-   if(!current.eligible||current.settingsRevision!==checked.settingsRevision)
-    throw Object.assign(new Error('Auto Rollover changed or is no longer eligible'),{code:'stale'});
+  const job=new Promise(resolve=>setImmediate(resolve)).then(async()=>{
+   let active=null;
+   if(typeof modelBackend.activeContextWindow==='function')
+    active=await modelBackend.activeContextWindow(preliminary.model);
+   let check=eligibility(gid,sid,assistantId,active);
+   if(!check.eligible||check.settingsRevision!==preliminary.revision){
+    store.writeAutoRolloverStatus(gid,sid,{state:'idle',sourceAssistantId:assistantId,
+     settingsRevision:preliminary.revision,reason:check.reason});
+    return;
+   }
+   const stamp={sourceAssistantId:assistantId,settingsRevision:preliminary.revision,
+    actualPromptTokens:check.actualPromptTokens,windowTokens:check.windowTokens,
+    windowSource:check.windowSource,reason:'native_prompt_near_runtime_window'};
    store.writeAutoRolloverStatus(gid,sid,{...stamp,state:'running'});
-   const preview=await safeRollover.prepare(gid,sid,{model:checked.model,taskId:null});
-   // No other Task, Tools, opt-in or session state may change during generation.
-   const after=eligibility(gid,sid,assistantId);
-   if(!after.eligible||after.settingsRevision!==checked.settingsRevision)
-    throw Object.assign(new Error('Auto Rollover safety conditions changed while summarizing'),{code:'stale'});
-   const result=safeRollover.commitAutomatically(gid,sid,{
-    token:preview.token,expectedRevision:checked.settingsRevision,sourceAssistantId:assistantId});
+   const preview=await safeRollover.prepare(gid,sid,{model:check.model,taskId:null});
+   check=eligibility(gid,sid,assistantId,active);
+   if(!check.eligible||check.settingsRevision!==preliminary.revision)
+    throw Object.assign(new Error('Conditions changed while AI was summarizing'),{status:409});
+   const outcome=safeRollover.commitAutomatically(gid,sid,{
+    token:preview.token,expectedRevision:preliminary.revision,sourceAssistantId:assistantId});
    store.writeAutoRolloverStatus(gid,sid,{...stamp,state:'completed',
-    successorSessionId:result.session.id,reason:'opt_in_auto_handoff_complete'});
-  }).catch(err=>{
-   try{store.writeAutoRolloverStatus(gid,sid,{...stamp,
-     state:(err.code==='stale'||err.status===409)?'skipped':'failed',
-     error:String(err.message||err).slice(0,500),reason:'automatic_handoff_not_completed'});}
-   catch{/* A group may have been explicitly removed; never recreate it. */}
-  }).finally(()=>{busyGroups.delete(gid);tasks.delete(run)});
-  tasks.add(run);
+    successorSessionId:outcome.session.id,reason:'automatic_guarded_handoff_complete'});
+  }).catch(error=>{
+   try{store.writeAutoRolloverStatus(gid,sid,{
+    state:error?.status===409?'skipped':'failed',
+    sourceAssistantId:assistantId,settingsRevision:preliminary.revision,
+    reason:'automatic_handoff_not_completed',
+    error:String(error.message||error).slice(0,500)})}
+   catch{/* Intentionally deleted Group must not be recreated. */}
+  }).finally(()=>{busyGroups.delete(gid);jobs.delete(job)});
+  jobs.add(job);
   return true;
  }
  return {eligibility,status,afterChat,isBusy:gid=>busyGroups.has(gid),
-  close:async()=>Promise.allSettled([...tasks])};
+  close:()=>Promise.allSettled([...jobs])};
 }

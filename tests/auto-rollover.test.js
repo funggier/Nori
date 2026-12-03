@@ -59,25 +59,23 @@ async function waitFor(req,url,states=['completed','failed','skipped']){
  throw new Error('Auto Rollover did not reach '+states.join(','));
 }
 
-test('Automatic Safe Rollover is disabled by default, requires opt-in and configured Tool-free context',async t=>{
+test('Automatic Safe Rollover defaults ON, allows persistent opt-out and re-enable without extra approval',async t=>{
  const {app,req,g,s,pre}=await fixture(t);
- const config=await req(pre+'/auto-rollover');
- assert.equal(config.data.settings.enabled,false);
- assert.equal(config.data.status.state,'idle');
- assert.equal((await req(pre+'/auto-rollover','PUT',{enabled:true,expectedRevision:0})).status,403);
- assert.equal((await req(pre+'/auto-rollover','PUT',{enabled:true,expectedRevision:0,acknowledgedUnattended:true})).status,409);
- app.store.updateSession(g.id,s.id,{useTools:false,contextWindow:1024});
- const enabled=await req(pre+'/auto-rollover','PUT',{enabled:true,expectedRevision:0,model:'mock',acknowledgedUnattended:true});
- assert.equal(enabled.status,200);
- assert.equal(enabled.data.settings.thresholdPercent,85);
- assert.equal(enabled.data.settings.revision,1);
- assert.equal((await req(pre+'/auto-rollover','PUT',{enabled:true,expectedRevision:0,acknowledgedUnattended:true})).status,409);
- const disabled=await req(pre+'/auto-rollover','PUT',{enabled:false,expectedRevision:1});
+ const first=await req(pre+'/auto-rollover');
+ assert.equal(first.data.settings.enabled,true);
+ assert.equal(first.data.settings.revision,0);
+ assert.equal(first.data.status.state,'idle');
+ const disabled=await req(pre+'/auto-rollover','PUT',{enabled:false,expectedRevision:0});
  assert.equal(disabled.status,200);
  assert.equal(disabled.data.settings.enabled,false);
+ assert.equal((await req(pre+'/auto-rollover','PUT',{enabled:false,expectedRevision:0})).status,409);
+ const restarted=createStore(app.store.baseDir);
+ assert.equal(restarted.autoRolloverSettings(g.id,s.id).enabled,false);
+ const again=await req(pre+'/auto-rollover','PUT',{enabled:true,expectedRevision:1});
+ assert.equal(again.status,200);
+ assert.equal(again.data.settings.enabled,true);
  assert.equal(app.store.listSessions(g.id).length,1);
 });
-
 test('Opted-in Task-free, Tools-OFF Nori creates one empty successor after actual Ollama tokens >=85%; no tool replay',async t=>{
  const {app,req,g,s,pre}=await fixture(t);
  app.store.updateSession(g.id,s.id,{contextWindow:1024,useTools:false});
@@ -92,12 +90,13 @@ test('Opted-in Task-free, Tools-OFF Nori creates one empty successor after actua
  const successor=app.store.getSession(g.id,sid);
  assert.equal(app.store.listSessions(g.id).length,2);
  assert.equal(successor.handoff.sourceSessionId,s.id);
- assert.equal(successor.handoff.provenance.kind,'model_generated_opt_in_auto');
- assert.equal(successor.handoff.confirmedBy,'operator_prior_opt_in');
+ assert.equal(successor.handoff.provenance.kind,'model_generated_guarded_auto');
+ assert.equal(successor.handoff.confirmedBy,'automatic_safety_policy');
  assert.equal(successor.useTools,false);
  assert.equal(successor.contextWindow,1024);
  assert.equal(successor.autoRollover.enabled,true,'prior opt-in continues on eligible successor');
- assert.equal(app.store.getSession(g.id,s.id).autoRollover.enabled,false);
+ assert.equal(app.store.getSession(g.id,s.id).autoRollover.enabled,true,
+  'Automatic setting now belongs to the durable Group, not the retired Session');
  assert.equal(app.store.messages(g.id,sid).length,0);
  assert.equal(app.durable.list(g.id).length,0);
  assert.ok(successor.handoff.provenance.sourceMessageIds.length>0);
@@ -118,20 +117,21 @@ test('Below-threshold, missing real Ollama usage and interrupted Chat never caus
  assert.equal(app.store.listSessions(g.id).length,1);
 });
 
-test('Durable Tasks and earlier Tool activity prevent enabling unattended mode, even if not actively executing',async t=>{
+test('Durable Task, old Agent Tool event or Agent trace blocks auto without blocking ordinary Chat/Settings',async t=>{
  const {app,req,g,s,pre}=await fixture(t);
  app.store.updateSession(g.id,s.id,{contextWindow:1024,useTools:false});
- app.durable.create(g.id,{goal:'User-governed goal',steps:['Inspect Tool effects']});
- const denied=await req(pre+'/auto-rollover','PUT',{
-  enabled:true,expectedRevision:0,acknowledgedUnattended:true});
- assert.equal(denied.status,409);
+ app.durable.create(g.id,{goal:'Human-governed task',steps:['Review effects']});
+ assert.equal(app.autoRollover.eligibility(g.id,s.id).reason,'group_has_durable_tasks');
+ const enabled=await req(pre+'/auto-rollover','PUT',{enabled:true,expectedRevision:0});
+ assert.equal(enabled.status,200);
  const source=app.store.createSession(g.id,'Other Session','mock');
  app.store.updateSession(g.id,source.id,{contextWindow:1024,useTools:false});
  app.store.appendAgentEvent(g.id,source.id,{event:'tool_proposed',toolName:'write_file'});
  const url='/api/groups/'+g.id+'/sessions/'+source.id+'/auto-rollover';
- assert.equal((await req(url,'PUT',{enabled:true,expectedRevision:0,acknowledgedUnattended:true})).status,409);
+ assert.equal((await req(url)).data.settings.enabled,true);
+ assert.equal(app.store.sessionHasAgentActivity(g.id,source.id),true);
+ assert.equal(app.autoRollover.eligibility(g.id,source.id).reason,'group_has_durable_tasks');
 });
-
 test('Disabling after model starts invalidates in-flight preview, no new Session and no background retry',async t=>{
  let release;
  const gate=new Promise(resolve=>release=resolve);
@@ -174,4 +174,58 @@ test('A stale worker from a previous PID reports interrupted but never resumes o
  const state=restarted.getAutoRolloverStatus(g.id,s.id);
  assert.equal(state.state,'interrupted');
  assert.equal(restarted.listSessions(g.id).length,1);
+});
+test('v0.22 default-OFF revision zero migrates to automatic, explicitly disabled sessions remain disabled',async()=>{
+ const dir=tmp();
+ try{
+  const store=createStore(path.join(dir,'Data')),g=store.createGroup('Legacy');
+  const s=store.createSession(g.id,'Old Session','mock');
+  const file=path.join(dir,'Data','SessionGroups',g.id,'Sessions',s.id,'session.json');
+  const raw=JSON.parse(fs.readFileSync(file,'utf8'));
+  const workspaceFile=path.join(dir,'Data','SessionGroups',g.id,'workspace.json');
+  raw.autoRollover={enabled:false,revision:0,thresholdPercent:85,model:''};
+  fs.writeFileSync(file,JSON.stringify(raw));
+  fs.rmSync(workspaceFile);
+  assert.equal(store.autoRolloverSettings(g.id,s.id).enabled,true);
+  raw.autoRollover={enabled:false,revision:2,thresholdPercent:85,model:''};
+  fs.writeFileSync(file,JSON.stringify(raw));
+  fs.rmSync(workspaceFile);
+  assert.equal(store.autoRolloverSettings(g.id,s.id).enabled,false);
+ }finally{cleanup(dir)}
+});
+
+test('No explicit num_ctx: active Ollama runtime window triggers autonomous Session only when native usage crosses threshold',async t=>{
+ const model=makeModel({usage:925});
+ model.activeContextWindow=async()=>1024;
+ const {app,req,g,s,pre}=await fixture(t,{model});
+ // Do not force a context size or turn off the Agent Tools setting.
+ assert.equal(app.store.getSession(g.id,s.id).contextWindow,null);
+ assert.equal(app.store.getSession(g.id,s.id).useTools,true);
+ app.store.addMessage(g.id,s.id,'user','Please continue safely after this message');
+ app.store.recordContextUsage(g.id,s.id,{promptTokens:925,completionTokens:12,model:'mock'});
+ const assistant=app.store.addMessage(g.id,s.id,'assistant','This completed answer had no Tool calls',
+  {status:'complete',model:'mock',agentTrace:[]});
+ app.store.setCheckpoint(g.id,s.id,{status:'complete',messageId:assistant.id,model:'mock'});
+ assert.equal(app.autoRollover.afterChat({gid:g.id,sid:s.id,assistantId:assistant.id,usedTools:true}),true);
+ const done=await waitFor(req,pre+'/auto-rollover');
+ assert.equal(done.status.state,'completed');
+ const newSession=app.store.getSession(g.id,done.status.successorSessionId);
+ assert.equal(newSession.contextWindow,null);
+ assert.equal(newSession.useTools,true);
+ assert.equal(newSession.handoff.provenance.kind,'model_generated_guarded_auto');
+ assert.equal(app.store.messages(g.id,newSession.id).length,0);
+});
+
+test('Without a verifiable active Ollama window or configured context, automatic policy refuses to guess',async t=>{
+ const model=makeModel({usage:4000});model.activeContextWindow=async()=>null;
+ const {app,req,g,s,pre}=await fixture(t,{model});
+ const assistant=app.store.addMessage(g.id,s.id,'assistant','Another complete assistant response',
+  {status:'complete',model:'mock'});
+ app.store.recordContextUsage(g.id,s.id,{promptTokens:4000,completionTokens:1,model:'mock'});
+ app.store.setCheckpoint(g.id,s.id,{status:'complete',messageId:assistant.id});
+ assert.equal(app.autoRollover.afterChat({gid:g.id,sid:s.id,assistantId:assistant.id}),true);
+ const result=await waitFor(req,pre+'/auto-rollover',['idle']);
+ assert.equal(result.status.state,'idle');
+ assert.equal(result.status.reason,'runtime_window_unknown');
+ assert.equal(app.store.listSessions(g.id).length,1);
 });

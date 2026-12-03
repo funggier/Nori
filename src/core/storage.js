@@ -15,7 +15,13 @@ const writeJson = (file, data) => {
   finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
 };
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
-const rolloverSettings = s => ({enabled:s.autoRollover?.enabled===true,
+const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,thinkMode:'auto',
+  contextWindow:null,agentRules:'',autoRollover:{enabled:true,revision:0,thresholdPercent:85,model:''},
+  updatedAt:now()});
+const ensurePolicy = p => ({...groupPolicyDefaults(),...p,
+  autoRollover:{...groupPolicyDefaults().autoRollover,...p?.autoRollover}});
+const rolloverSettings = s => ({enabled:!Number.isInteger(s.autoRollover?.revision)||s.autoRollover.revision===0
+  ? true:s.autoRollover?.enabled===true,
   revision:Number.isInteger(s.autoRollover?.revision)?s.autoRollover.revision:0,
   thresholdPercent:85,model:typeof s.autoRollover?.model==='string'?s.autoRollover.model:''});
 
@@ -39,6 +45,51 @@ export function createStore(baseDir) {
     const p = path.join(groupPath(gid), 'Sessions', sid);
     if (!fs.existsSync(path.join(p, 'session.json'))) throw httpError('Session not found', 404);
     return p;
+  };
+  const policyFor=gid=>{
+    const root=groupPath(gid),file=path.join(root,'workspace.json');
+    if(fs.existsSync(file))return ensurePolicy(readJson(file));
+    // Non-destructive migration: capture the latest legacy Session settings
+    // before old Sessions can be deleted. New Group policy is then durable.
+    const directory=path.join(root,'Sessions');
+    const sessions=fs.existsSync(directory)?
+      fs.readdirSync(directory,{withFileTypes:true}).filter(e=>e.isDirectory())
+        .map(e=>readJson(path.join(directory,e.name,'session.json'))).filter(Boolean)
+        .sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))):[];
+    const latest=sessions[0];
+    const policy=ensurePolicy(latest?{
+      model:clean(latest.model||'',200),useTools:latest.useTools!==false,
+      thinkMode:['auto','on','off'].includes(latest.thinkMode)?latest.thinkMode:'auto',
+      contextWindow:latest.contextWindow||null,
+      autoRollover:{...rolloverSettings(latest)}}:{});
+    writeJson(file,policy);
+    return policy;
+  };
+  const policyFields=['model','thinkMode','useTools','contextWindow','agentRules'];
+  const checkPolicyChanges=changes=>{
+    const patch={};
+    for(const key of policyFields){
+      if(!(key in changes))continue;
+      const value=changes[key];
+      if(key==='model'){
+        if(typeof value!=='string'||value.length>200)throw httpError('Invalid Group model');
+        patch.model=value.trim();
+      }else if(key==='thinkMode'){
+        if(!['auto','on','off'].includes(value))throw httpError('Invalid Group thinking mode');
+        patch.thinkMode=value;
+      }else if(key==='useTools'){
+        if(typeof value!=='boolean')throw httpError('Group useTools must be boolean');
+        patch.useTools=value;
+      }else if(key==='contextWindow'){
+        if(value!==null&&(!Number.isInteger(value)||value<1024||value>262144))
+          throw httpError('Group contextWindow must be null or 1024-262144');
+        patch.contextWindow=value;
+      }else if(key==='agentRules'){
+        if(typeof value!=='string'||value.length>4000)throw httpError('Group rules must be 0-4000 characters');
+        patch.agentRules=value.trim();
+      }
+    }
+    return patch;
   };
   const touchGroup = gid => {
     const f = path.join(groupPath(gid), 'group.json');
@@ -74,6 +125,8 @@ export function createStore(baseDir) {
       writeJson(path.join(dir, 'group.json'), g);
       writeJson(path.join(dir, 'understanding.json'), { revision: 0, summary: '', decisions: [], facts: [], nextSteps: [], updatedAt: now(), source: 'local' });
       writeJson(path.join(dir, 'plugins.json'), { revision: 0, enabled: {}, permissions: {}, updatedAt: now() });
+      writeJson(path.join(dir, 'workspace.json'), groupPolicyDefaults());
+      writeJson(path.join(dir, 'continuity.json'), {revision:0,summary:'',recent:[],updatedAt:now()});
       return g;
     },
     getGroup(id) { return readJson(path.join(groupPath(id), 'group.json')); },
@@ -94,46 +147,111 @@ export function createStore(baseDir) {
       if ('goal' in data) g.goal = clean(data.goal, 4000);
       g.updatedAt = now(); writeJson(file, g); return g;
     },
+    getGroupContinuity(gid){
+      return readJson(path.join(groupPath(gid),'continuity.json'),{
+        revision:0,summary:'',nextSteps:[],recent:[],updatedAt:null});
+    },
+    recordGroupTurn(gid,{sessionId,userMessage,assistantMessage,toolActivity=false,taskId=null}={}){
+      const session=this.getSession(gid,sessionId);
+      if(!userMessage||userMessage.role!=='user'||!assistantMessage||
+        assistantMessage.role!=='assistant'||assistantMessage.status!=='complete')
+        throw httpError('Cannot checkpoint incomplete Group Chat');
+      const old=this.getGroupContinuity(gid);
+      if(old.recent.some(t=>t.assistantId===assistantMessage.id))return old;
+      // Preserve user-reported goals and AI answers as *unverified history*.
+      // This file is outside Sessions and survives deletion of EVERY Session.
+      const entry={sessionId:session.id,sessionTitle:session.title,userId:userMessage.id,
+        assistantId:assistantMessage.id,userExcerpt:clean(userMessage.content,1600),
+        assistantExcerpt:clean(assistantMessage.content,1500),
+        toolActivity:!!toolActivity,taskId:taskId||null,
+        at:assistantMessage.createdAt,verified:false};
+      const next={...old,revision:old.revision+1,recent:[...(old.recent||[]),entry].slice(-12),
+        updatedAt:now()};
+      writeJson(path.join(groupPath(gid),'continuity.json'),next);
+      touchGroup(gid);
+      return next;
+    },
+    updateGroupContinuity(gid,{expectedRevision,summary,nextSteps,model}={}){
+      const old=this.getGroupContinuity(gid);
+      if(expectedRevision!==old.revision)throw httpError('Group continuity revision conflict',409);
+      if(typeof summary!=='string'||summary.length>6000||
+        !Array.isArray(nextSteps)||nextSteps.length>12||
+        nextSteps.some(x=>typeof x!=='string'||x.length>300))
+        throw httpError('Invalid Group continuity summary');
+      const next={...old,revision:old.revision+1,summary:summary.trim(),
+        nextSteps:nextSteps.map(x=>x.trim()).filter(Boolean),
+        summaryProvenance:{kind:'ai_generated_unverified',model:clean(model,200),
+          sourceMessageIds:(old.recent||[]).slice(-12).map(x=>x.assistantId)},
+        updatedAt:now()};
+      writeJson(path.join(groupPath(gid),'continuity.json'),next);touchGroup(gid);
+      return next;
+    },
+    getWorkspace(gid){return policyFor(gid);},
+    updateWorkspace(gid,{expectedRevision,...changes}={}){
+      const before=policyFor(gid);
+      if(expectedRevision!==before.revision)throw httpError('SessionGroup policy revision conflict',409);
+      const patch=checkPolicyChanges(changes);
+      if('autoRollover' in changes)throw httpError('Use Group Auto Rollover settings API');
+      const next={...before,...patch,revision:before.revision+1,updatedAt:now()};
+      writeJson(path.join(groupPath(gid),'workspace.json'),next);touchGroup(gid);
+      return next;
+    },
+    // Core may synchronize UI controls in any Session, but they are Group rules.
+    applyWorkspace(gid,changes={}){
+      const patch=checkPolicyChanges(changes),keys=Object.keys(patch);
+      const before=policyFor(gid);
+      if(!keys.length||keys.every(k=>before[k]===patch[k]))return before;
+      const next={...before,...patch,revision:before.revision+1,updatedAt:now()};
+      writeJson(path.join(groupPath(gid),'workspace.json'),next);touchGroup(gid);
+      return next;
+    },
     listSessions(gid) {
-      const dir = path.join(groupPath(gid), 'Sessions');
+      const dir = path.join(groupPath(gid), 'Sessions'),policy=policyFor(gid);
       return fs.readdirSync(dir, { withFileTypes: true }).filter(x => x.isDirectory())
         .map(x => readJson(path.join(dir, x.name, 'session.json'))).filter(Boolean)
+        .map(s=>({...s,model:policy.model||s.model,
+          useTools:policy.useTools,thinkMode:policy.thinkMode,
+          contextWindow:policy.contextWindow,autoRollover:policy.autoRollover}))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
     createSession(gid, title = 'New Session', model = '') {
+      const policy=policyFor(gid);
       const id = crypto.randomUUID(), dir = path.join(groupPath(gid), 'Sessions', id);
       fs.mkdirSync(dir, { recursive: true });
-      const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider: 'ollama', model: clean(model, 200), thinkMode: 'auto', useTools: true, contextWindow: null, lastUsage: null, autoRollover:{enabled:false,revision:0,thresholdPercent:85,model:''}, createdAt: now(), updatedAt: now(), status: 'idle' };
+      const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider: 'ollama', model: policy.model||clean(model,200), thinkMode: policy.thinkMode, useTools: policy.useTools,
+        contextWindow:policy.contextWindow,lastUsage:null,autoRollover:policy.autoRollover, createdAt: now(), updatedAt: now(), status: 'idle' };
       writeJson(path.join(dir, 'session.json'), s);
       fs.writeFileSync(path.join(dir, 'messages.jsonl'), '');
       writeJson(path.join(dir, 'checkpoint.json'), { status: 'idle', updatedAt: now() });
       touchGroup(gid); return s;
     },
-    getSession(gid, sid) { return readJson(path.join(sessionPath(gid, sid), 'session.json')); },
+    getSession(gid, sid) {
+      const s=readJson(path.join(sessionPath(gid,sid),'session.json')),p=policyFor(gid);
+      return {...s,model:p.model||s.model,useTools:p.useTools,thinkMode:p.thinkMode,
+        contextWindow:p.contextWindow,autoRollover:p.autoRollover};
+    },
     // An explicit, user-approved handoff creates a clean Session. It does NOT
     // duplicate conversation, checkpoint, approvals or prior Tool execution.
     createHandoffSession(gid,sourceId,{title,summary='',taskId=null,taskRevision=null,provenance=null,automatic=false}={}) {
       const source=this.getSession(gid,sourceId);
       if(typeof summary!=='string'||summary.length>4000)throw httpError('Handoff summary must be text (up to 4000 characters)');
-      if(automatic&&(source.autoRollover?.enabled!==true||source.useTools!==false||taskId))
+      if(automatic&&(!rolloverSettings(source).enabled||taskId))
         throw httpError('Automatic rollover is not authorized or is linked to a Task',409);
       const newSession=this.createSession(gid,title||('ต่อจาก '+source.title),source.model);
       const file=path.join(sessionPath(gid,newSession.id),'session.json');
       newSession.thinkMode=source.thinkMode||'auto';
       newSession.useTools=source.useTools!==false;
       newSession.contextWindow=source.contextWindow||null;
-      if(automatic)newSession.autoRollover={...rolloverSettings(source),revision:0};
+      if(automatic)newSession.autoRollover=policyFor(gid).autoRollover;
       newSession.handoff={sourceSessionId:sourceId,sourceTitle:source.title,
-        summary:summary.trim(),taskId,taskRevision,createdAt:now(),confirmedBy:automatic?'operator_prior_opt_in':'operator',
+        summary:summary.trim(),taskId,taskRevision,createdAt:now(),confirmedBy:automatic?'automatic_safety_policy':'operator',
         ...(provenance?{provenance}:{})};
       // Invalidate the source revision so two rapid confirmed requests cannot
       // produce two successor Sessions using the same stale confirmation.
       const sourceFile=path.join(sessionPath(gid,sourceId),'session.json');
       source.lastHandoffAt=now();
-      if(automatic){
-        const previous=rolloverSettings(source);
-        source.autoRollover={...previous,enabled:false,revision:previous.revision+1};
-      }
+      // Group policy is unaffected by rollover; only this old Session's
+      // one-time source handoff marker prevents duplicate processing.
       source.updatedAt=new Date(Math.max(Date.now(),Date.parse(source.updatedAt)+1)).toISOString();
       writeJson(sourceFile,source);
       newSession.updatedAt=new Date(Math.max(Date.now(),Date.parse(source.updatedAt)+1)).toISOString();
@@ -152,6 +270,7 @@ export function createStore(baseDir) {
     },
     deleteSession(gid,sid) {
       const directory=sessionPath(gid,sid);
+      policyFor(gid); // Migrate legacy Group policy before deleting the last Session.
       const session=readJson(path.join(directory,'session.json'));
       fs.rmSync(directory,{recursive:true,force:false,maxRetries:2,retryDelay:100});
       touchGroup(gid);
@@ -166,47 +285,43 @@ export function createStore(baseDir) {
         if(value!==null && (!Number.isInteger(value)||value<1024||value>262144))
           throw httpError('contextWindow must be null or 1024–262144 tokens');
         s.contextWindow=value;
-        if(value===null&&s.autoRollover?.enabled){
-          const previous=rolloverSettings(s);
-          s.autoRollover={...previous,enabled:false,revision:previous.revision+1};
-        }
+
       }
       if ('useTools' in changes) {
         if (typeof changes.useTools !== 'boolean') throw httpError('useTools must be boolean');
         s.useTools = changes.useTools;
-        if(changes.useTools===true&&s.autoRollover?.enabled){
-          const previous=rolloverSettings(s);
-          s.autoRollover={...previous,enabled:false,revision:previous.revision+1};
-        }
+
       }
       if ('thinkMode' in changes) {
         if (!['auto', 'on', 'off'].includes(changes.thinkMode)) throw httpError('Invalid thinking mode');
         s.thinkMode = changes.thinkMode;
       }
+      this.applyWorkspace(gid,changes);
       if ('title' in changes) s.title = clean(changes.title, 160) || s.title;
       if ('status' in changes) s.status = clean(changes.status, 32);
-      s.updatedAt = now(); writeJson(f, s); touchGroup(gid); return s;
+      s.updatedAt = now();writeJson(f,s);touchGroup(gid);return this.getSession(gid,sid);
     },
-    autoRolloverSettings(gid,sid){return rolloverSettings(this.getSession(gid,sid));},
+    autoRolloverSettings(gid,sid){
+      this.getSession(gid,sid);
+      return rolloverSettings(policyFor(gid));
+    },
     setAutoRolloverSettings(gid,sid,{expectedRevision,enabled,model,acknowledgedUnattended}={}){
       if(typeof enabled!=='boolean')throw httpError('enabled must be boolean');
       if(model!==undefined&&(typeof model!=='string'||model.length>200))
         throw httpError('Invalid rollover model');
-      const file=path.join(sessionPath(gid,sid),'session.json'),s=readJson(file);
-      const previous=rolloverSettings(s);
-      if(expectedRevision!==previous.revision)throw httpError('Auto Rollover settings revision conflict',409);
+      const s=this.getSession(gid,sid),policy=policyFor(gid);
+      const previous=rolloverSettings(policy);
+      if(expectedRevision!==previous.revision)throw httpError('Group Auto Rollover settings revision conflict',409);
       if(s.status!=='idle')throw httpError('Finish the current Chat before changing Auto Rollover',409);
       if(enabled){
-        if(acknowledgedUnattended!==true)throw httpError('Explicit opt-in acknowledgment required',403);
-        if(s.useTools!==false||!Number.isInteger(s.contextWindow)||s.contextWindow<1024)
-          throw httpError('Auto Rollover requires Tools OFF and a configured Context Window',409);
-        if(s.handoff?.taskId||this.sessionHasAgentActivity(gid,sid))
-          throw httpError('Auto Rollover cannot be enabled for a Session with Tasks or Tool history',409);
+        // The user may re-enable this policy even if this Session currently
+        // cannot roll over. Runtime eligibility enforces Task/Tool safety.
+        // v0.23 defaults to automatic, so a new approval modal is unnecessary.
       }
-      s.autoRollover={enabled,revision:previous.revision+1,thresholdPercent:85,
-        model:model===undefined?previous.model:model.trim()};
-      s.updatedAt=now();writeJson(file,s);touchGroup(gid);
-      return rolloverSettings(s);
+      const next={...policy,autoRollover:{enabled,revision:previous.revision+1,thresholdPercent:85,
+        model:model===undefined?previous.model:model.trim()},revision:policy.revision+1,updatedAt:now()};
+      writeJson(path.join(groupPath(gid),'workspace.json'),next);touchGroup(gid);
+      return rolloverSettings(next);
     },
     sessionHasAgentActivity(gid,sid){
       const dir=sessionPath(gid,sid),journal=path.join(dir,'agent-events.jsonl');
@@ -222,16 +337,16 @@ export function createStore(baseDir) {
       const session=this.getSession(gid,sid);
       const successor=this.listSessions(gid).find(x=>
         x.handoff?.sourceSessionId===sid&&
-        x.handoff?.provenance?.kind==='model_generated_opt_in_auto');
+        ['model_generated_opt_in_auto','model_generated_guarded_auto'].includes(x.handoff?.provenance?.kind));
       const record=readJson(path.join(sessionPath(gid,sid),'auto-rollover-status.json'),
         {state:'idle',updatedAt:null});
       if(successor)return {...record,state:'completed',successorSessionId:successor.id};
-      if(['pending','running'].includes(record.state)&&record.processId!==process.pid)
+      if(['checking','pending','running'].includes(record.state)&&record.processId!==process.pid)
         return {...record,state:'interrupted',error:'Previous Nori process ended; no automatic retry'};
       return record;
     },
     writeAutoRolloverStatus(gid,sid,status){
-      if(!['pending','running','completed','skipped','failed','interrupted'].includes(status?.state))
+      if(!['idle','checking','pending','running','completed','skipped','failed','interrupted'].includes(status?.state))
         throw httpError('Invalid Auto Rollover status');
       const record={...status,processId:process.pid,updatedAt:now()};
       writeJson(path.join(sessionPath(gid,sid),'auto-rollover-status.json'),record);

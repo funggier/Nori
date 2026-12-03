@@ -25,14 +25,33 @@ if(Test-Path -LiteralPath $baseData){
   if($unexpected.Count -ne 0){throw 'Base portable contains user Data; refusing to package'}
 }
 $dist=Join-Path $root 'dist'
-$stage=Join-Path $dist 'Nori-Portable-Windows-x64'
+# Build in a unique staging root; do not delete Chromium runtimes in other
+# staging folders, which may legitimately be in use by another process.
+$buildRoot=Join-Path $dist ('Build-'+$version+'-'+[guid]::NewGuid().ToString('N'))
+$stage=Join-Path $buildRoot 'Nori-Portable-Windows-x64'
 $zip=Join-Path $dist 'Nori-Portable-Windows-x64.zip'
-New-Item -ItemType Directory -Force -Path $dist | Out-Null
-if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Force}
-New-Item -ItemType Directory -Path $stage -Force | Out-Null
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
-foreach($folder in @('src','web','docs','scripts')){
+# Windows robocopy can return successfully while browser resource subdirectories
+# are still missing in some nested Chromium trees. Retry only that subtree,
+# then explicitly verify expected Chromium assets before ZIP creation.
+$browserSource=Join-Path $base 'Runtime\Browsers'
+$browserTarget=Join-Path $stage 'Runtime\Browsers'
+if(Test-Path -LiteralPath $browserSource){
+  & robocopy.exe $browserSource $browserTarget /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
+  if($LASTEXITCODE -ge 8){throw "Robocopy browser resources failed: $LASTEXITCODE"}
+  foreach($relative in @(
+    'chromium-1255\chrome-win64\hyphen-data',
+    'chromium-1255\chrome-win64\chrome.exe'
+  )){
+    $from=Join-Path $browserSource $relative
+    if((Test-Path -LiteralPath $from)-and -not(Test-Path -LiteralPath (Join-Path $browserTarget $relative))){
+      throw "Browser runtime resource missing after second pass: $relative"
+    }
+  }
+}
+foreach($folder in @('src','web','docs','scripts','tests')){
   Copy-Item -LiteralPath (Join-Path $root $folder) -Destination $stage -Recurse -Force
 }
 $plugin=Join-Path $stage 'Plugins\EpiWeave'
@@ -61,7 +80,11 @@ $requiredRelease=@(
   'src\core\message-pages.js',
   'src\core\safe-rollover.js',
   'src\core\auto-rollover.js',
+  'src\core\group-continuity.js',
   'docs\AUTO_SAFE_ROLLOVER_TH.md',
+  'docs\AUTO_ROLLOVER_DEFAULT_TH.md',
+  'docs\GROUP_PLUGIN_PERMISSIONS_TH.md',
+  'docs\SESSIONGROUP_WORKSPACE_TH.md',
   'docs\SAFE_CONTEXT_ROLLOVER_TH.md',
   'docs\LONG_SESSION_CONTEXT_TH.md',
   'docs\AUTOMATIC_MEMORY_TH.md',
@@ -93,7 +116,11 @@ try {
     'src/core/message-pages.js',
     'src/core/safe-rollover.js',
     'src/core/auto-rollover.js',
+    'src/core/group-continuity.js',
     'docs/AUTO_SAFE_ROLLOVER_TH.md',
+    'docs/AUTO_ROLLOVER_DEFAULT_TH.md',
+    'docs/GROUP_PLUGIN_PERMISSIONS_TH.md',
+    'docs/SESSIONGROUP_WORKSPACE_TH.md',
     'docs/SAFE_CONTEXT_ROLLOVER_TH.md',
     'docs/LONG_SESSION_CONTEXT_TH.md',
     'docs/AUTOMATIC_MEMORY_TH.md',
@@ -124,4 +151,5 @@ finally{$archive.Dispose()}
  bytes=(Get-Item $zip).Length
  bundledNode=$nodeVersion
  source=$root
+ stage=$stage
 } | ConvertTo-Json -Compress

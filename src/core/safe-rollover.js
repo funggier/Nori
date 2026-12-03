@@ -146,7 +146,7 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
   const session=ensureIdle(gid,sid),settings=store.autoRolloverSettings(gid,sid);
   if(settings.enabled!==true||settings.revision!==expectedRevision)
    throw failure('Auto Rollover opt-in changed during generation',409);
-  if(session.useTools!==false||session.handoff?.taskId||store.sessionHasAgentActivity(gid,sid))
+  if(session.handoff?.taskId||store.sessionHasAgentActivity(gid,sid))
    throw failure('Auto Rollover is blocked by Tool or Task history',409);
   const latest=store.messages(gid,sid,1).at(-1);
   if(latest?.id!==sourceAssistantId||latest.role!=='assistant'||latest.status!=='complete')
@@ -162,11 +162,11 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
   previews.delete(token);
   const successor=store.createHandoffSession(gid,sid,{
    title:'ต่อจาก '+session.title,summary:draft.summary,automatic:true,
-   provenance:{kind:'model_generated_opt_in_auto',model:draft.model,
+   provenance:{kind:'model_generated_guarded_auto',model:draft.model,
     sourceSessionId:sid,sourceMessageIds:draft.sourceMessageIds,
     sourceFingerprint:draft.sourceFingerprint,
     uncertainties:draft.uncertainties,createdAt:new Date().toISOString(),
-    note:'Generated automatically under prior per-Session opt-in; unreviewed and unverified.'}
+    note:'Generated automatically under fail-closed Session safety checks; unreviewed and unverified.'}
   });
   return {session:successor,taskId:null};
  }

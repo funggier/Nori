@@ -8,6 +8,7 @@ const root=path.resolve(process.argv[2]||'.');
 assert.equal(path.resolve(process.execPath),path.resolve(path.join(root,'Runtime','node.exe')));
 const {createApp}=await import(pathToFileURL(path.join(root,'src/server.js')).href);
 const model={base:'mock://portable-automatic',models:async()=>[{id:'mock',name:'Mock'}],
+ activeContextWindow:async()=>1024,
  async chat(o){
   if(o.format==='json'){
    const data=JSON.parse(o.messages[1].content);
@@ -22,7 +23,7 @@ const app=createApp({dataDir:path.join(root,'Data'),pluginDir:path.join(root,'Pl
 const g=app.store.createGroup('Portable synthetic opt-in rollover');
 try{
  const s=app.store.createSession(g.id,'Before move','mock');
- app.store.updateSession(g.id,s.id,{contextWindow:1024,useTools:false});
+ app.store.updateSession(g.id,s.id,{useTools:false});
  app.store.addMessage(g.id,s.id,'user','Keep project goals across Sessions');
  app.store.addMessage(g.id,s.id,'assistant','No Tool actions were taken',{status:'complete'});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
@@ -35,10 +36,8 @@ try{
   const body=await r.text();
   return {status:r.status,body:r.headers.get('content-type')?.includes('json')?JSON.parse(body):body};
  };
- assert.equal((await request(prefix+'/auto-rollover')).body.settings.enabled,false);
- const enabled=await request(prefix+'/auto-rollover','PUT',{enabled:true,expectedRevision:0,
-  acknowledgedUnattended:true});
- assert.equal(enabled.status,200);
+ assert.equal((await request(prefix+'/auto-rollover')).body.settings.enabled,true);
+ // Default-auto requires no user toggle or context-configuration changes.
  const stream=await request(prefix+'/chat','POST',{model:'mock',content:'Continue without any Tools',
   useTools:false});
  assert.equal(stream.status,200);
@@ -51,14 +50,14 @@ try{
  assert.equal(final?.status.state,'completed',JSON.stringify(final));
  const next=app.store.getSession(g.id,final.status.successorSessionId);
  assert.equal(next.autoRollover.enabled,true);
- assert.equal(next.handoff.provenance.kind,'model_generated_opt_in_auto');
+ assert.equal(next.handoff.provenance.kind,'model_generated_guarded_auto');
  assert.equal(app.store.messages(g.id,next.id).length,0);
  assert.equal(app.store.getSession(g.id,s.id).autoRollover.enabled,false);
  assert.equal(app.durable.list(g.id).length,0);
  assert.equal((await request(prefix+'/auto-rollover')).body.status.successorSessionId,next.id);
  console.log('PORTABLE_OPT_IN_AUTO_ROLLOVER_PASS '+JSON.stringify({
   version:JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version,
-  relocated:root,explicitOptIn:true,thresholdNative:true,
+  relocated:root,automaticDefault:true,thresholdNative:true,contextDetectedWithoutManualConfig:true,
   successorEmpty:true,autoModeInherited:true,toolsReplayed:0,packagedNode:process.version
  }));
 }finally{

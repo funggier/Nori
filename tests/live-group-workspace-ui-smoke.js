@@ -1,0 +1,95 @@
+// Chromium integration: SessionGroup owns policies and progress even after all
+// Session chat windows are removed and a fresh one is created.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+import {createApp} from '../src/server.js';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+process.env.PLAYWRIGHT_BROWSERS_PATH=path.join(root,'Runtime','Browsers');
+const require=createRequire(path.join(root,'Plugins','WebAccess','vendor','package.json'));
+const {chromium}=require('playwright-core');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-group-workspace-ui-'));
+const backend={base:'mock://workspace-ui',models:async()=>[{id:'mock',name:'Mock'}],
+ chat:async(args)=>{
+  if(args.format==='json')return JSON.stringify({summary:'Continue the Group project safely with its recorded goal.',nextSteps:['Review claims']});
+  args.onToken?.('A normal response');return 'A normal response';
+ }};
+const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(root,'Plugins'),
+ webDir:path.join(root,'web'),modelBackend:backend,enableAutomaticMemory:false});
+let browser;
+try{
+ const a=app.store.createGroup('Permanent A','Build Group agent');
+ const s1=app.store.createSession(a.id,'Temporary 1','mock');
+ const s2=app.store.createSession(a.id,'Temporary 2','mock');
+ const b=app.store.createGroup('Isolated B','Another project');
+ app.store.createSession(b.id,'B Temp','mock');
+ await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+ browser=await chromium.launchPersistentContext(path.join(dir,'Browser'),{
+  headless:true,args:['--no-first-run','--disable-extensions']});
+ const page=browser.pages()[0]||await browser.newPage(),errors=[];
+ page.on('pageerror',err=>errors.push(err.message));
+ await page.goto('http://127.0.0.1:'+app.server.address().port,{waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>document.querySelectorAll('.groupTitle').length===2,null,{timeout:12000});
+ await page.locator('.groupTitle').filter({hasText:'Permanent A'}).click();
+ await page.locator('#groupDetails').click();
+ await page.waitForFunction(()=>!!document.getElementById('groupAgentRules'),null,{timeout:7000});
+ await page.locator('#groupAgentRules').fill('Check code and evidence before claiming any task is complete.');
+ await page.locator('#groupWorkspaceTools').uncheck();
+ await page.locator('#groupWorkspaceThink').selectOption('off');
+ await page.locator('#groupWorkspaceModel').fill('mock');
+ await page.locator('#groupWorkspaceWindow').fill('8192');
+ await page.locator('#dialogSave').click();
+ await page.waitForFunction(()=>!document.querySelector('#dialog').open,null,{timeout:8000});
+ const policy=app.store.getWorkspace(a.id);
+ assert.equal(policy.agentRules,'Check code and evidence before claiming any task is complete.');
+ assert.equal(policy.useTools,false);
+ assert.equal(policy.thinkMode,'off');
+ assert.equal(policy.model,'mock');
+ assert.equal(policy.contextWindow,8192);
+ for(const session of [s1,s2]){
+  assert.equal(app.store.getSession(a.id,session.id).useTools,false);
+  assert.equal(app.store.getSession(a.id,session.id).thinkMode,'off');
+ }
+ assert.equal(app.store.getWorkspace(b.id).agentRules,'');
+ app.store.setPluginAccess(a.id,'LocalComputer',true,0);
+ app.store.setPluginPermission(a.id,'LocalComputer','allow',1,true);
+ const message=app.store.addMessage(a.id,s1.id,'user','Keep working on Nori after deleting all Chats');
+ const answer=app.store.addMessage(a.id,s1.id,'assistant','The Group goal is still active',{status:'complete'});
+ app.store.recordGroupTurn(a.id,{sessionId:s1.id,userMessage:message,assistantMessage:answer});
+ app.store.deleteSession(a.id,s1.id);
+ app.store.deleteSession(a.id,s2.id);
+ assert.equal(app.store.listSessions(a.id).length,0);
+ const fresh=app.store.createSession(a.id,'Fresh after all Session deletion');
+ assert.equal(fresh.contextWindow,8192);
+ assert.equal(fresh.useTools,false);
+ assert.equal(fresh.thinkMode,'off');
+ assert.equal(app.store.getPluginAccess(a.id).permissions.LocalComputer,'allow');
+ assert.equal(app.store.getGroupContinuity(a.id).recent.length,1);
+ // Open a new temporary Session with the existing Group settings.
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>document.querySelectorAll('.groupTitle').length===2,null,{timeout:12000});
+ await page.locator('.groupTitle').filter({hasText:'Permanent A'}).click();
+ await page.waitForFunction(()=>document.getElementById('crumbSession')?.textContent.includes('Fresh after all Session deletion'),null,{timeout:8000});
+ assert.equal(await page.locator('#agentTools').isChecked(),false);
+ assert.equal(await page.locator('#thinkMode').inputValue(),'off');
+ await page.locator('#groupDetails').click();
+ assert.match(await page.locator('#groupContinuitySummary').innerText(),/1 ช่วง/);
+ assert.equal(await page.locator('#groupAgentRules').inputValue(),policy.agentRules);
+ await page.setViewportSize({width:390,height:800});
+ const mobile=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth}));
+ assert.ok(mobile.width<=mobile.viewport+1,'mobile overflow');
+ assert.deepEqual(errors,[]);
+ console.log('GROUP_WORKSPACE_UI_PASS '+JSON.stringify({groupPolicyInBothSessions:true,
+  allOldSessionsDeleted:true,freshSessionInherited:true,pluginAllowRetained:true,
+  continuityRetained:true,isolation:true,mobile:true}));
+}finally{
+ if(browser)await browser.close().catch(()=>{});
+ if(app.server.listening)await new Promise(done=>app.server.close(done));
+ await app.groupContinuity.close();await app.autoRollover.close();
+ for(const key of ['autoMemory','epiweaveBroker','memory','tools','creativeTools','webTools'])
+  await app[key]?.close?.();
+ fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100});
+}

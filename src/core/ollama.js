@@ -24,6 +24,18 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
       const out = await res.json();
       return (out.models || []).map(m => ({ id: m.name, name: m.name, size: m.size ?? null, details: m.details || {} }));
     },
+    // Runtime-resolved window of the *currently loaded* model. Unlike a model
+    // card's advertised max context, /api/ps reports the actual allocation.
+    async activeContextWindow(model) {
+      if(typeof model!=='string'||!model)return null;
+      try{
+        const res=await request('/api/ps',null,6000);
+        const payload=await res.json();
+        const match=(payload.models||[]).find(m=>m.name===model||m.model===model);
+        const length=match?.context_length;
+        return Number.isInteger(length)&&length>=1024&&length<=1048576?length:null;
+      }catch{return null;}
+    },
     async chat({ model, messages, onToken, onUsage, signal, stream = true, think, numPredict, numCtx, tools, returnMessage = false, format }) {
       if (!model) throw limitError('Select an Ollama model', 400);
       const controller = new AbortController();

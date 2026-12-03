@@ -237,7 +237,7 @@ function confirmDeleteSession(gid,sid){
   const session=(state.sessionLists.get(gid)||[]).find(s=>s.id===sid);
   if(!session)return toast('ไม่พบ Session ที่ต้องการลบ');
   showDeletePrompt({title:'ลบ Session',confirmText:session.title,buttonLabel:'ลบ Session ถาวร',
-    description:'การลบนี้จะลบเฉพาะ Session นี้ รวมข้อความ ประวัติ และ Checkpoint โดยไม่ลบ OngoingUnderstanding ของ SessionGroup หรือ Global Memory และไม่สามารถย้อนกลับจากหน้าเว็บได้',
+    description:'การลบ Session จะลบ Transcript, Tool Event Journal และ Checkpoint ของ Session นี้อย่างถาวร แต่ Workspace Policy, Plugin Permissions, Durable Tasks, OngoingUnderstanding และ Group Continuity ที่บันทึกไว้ใน SessionGroup จะยังอยู่ ข้อความบางส่วนที่บันทึกเป็น Group Continuity อาจยังคงอยู่แม้ลบ Session แล้ว จึงไม่ใช่การลบข้อความทุกสำเนา',
     action:async title=>{
       await api('/api/groups/'+gid+'/sessions/'+sid,'DELETE',{confirmTitle:title,permanent:true});
       if(state.groupId===gid&&state.sessionId===sid)state.sessionId=null;
@@ -288,7 +288,7 @@ $('contextBudget').onclick=async()=>{
         ' / output '+ctx.lastOllamaUsage.completionTokens.toLocaleString()+' tokens · '+escapeTime(ctx.lastOllamaUsage.at):
         'ยังไม่มีข้อมูล Prompt Tokens จริงจาก Ollama สำหรับ Session นี้';
       const note=document.createElement('p');note.className='hint';
-      note.textContent='ค่าเป้าหมายนี้จะส่งเป็น num_ctx ใน Ollama สำหรับ Chat ครั้งถัดไป ไม่ใช่การยืนยันขนาดสูงสุดของโมเดล การนับจาก bytes อาจคลาดเคลื่อนมาก โดยเฉพาะภาษาไทยและ Tool Calls ระบบจะไม่สลับ Session อัตโนมัติ เว้นแต่ผู้ใช้เปิด Auto Safe Rollover เองและผ่านเงื่อนไขทั้งหมด';
+      note.textContent='Nori ใช้ Context Window ที่ Ollama โหลดจริงเมื่อเรียกดูได้ (หากกำหนดค่าจะส่งเป็น num_ctx); จำนวน Tokens ประมาณจาก bytes ไม่ใช้สั่งย้ายอัตโนมัติ ระบบส่งต่อได้เองหลัง Chat สำเร็จเฉพาะเมื่อไม่มี Task/ผล Tool ที่เสี่ยง หากข้อมูลไม่พอจะไม่ย้าย';
       const limit=input('เป้าหมาย Context (tokens; เว้นว่าง = ใช้ค่า Ollama เดิม)',ctx.configuredWindowTokens??'');
       limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';limit.el.step='1024';
       const row=document.createElement('p');row.className='hint';
@@ -305,14 +305,14 @@ $('contextBudget').onclick=async()=>{
       const autoLabel=document.createElement('p');autoLabel.className='hint';
       autoLabel.id='autoRolloverStatus';
       const labelAuto=()=>{
-        autoLabel.textContent='Automatic Safe Rollover: '+(auto.settings.enabled?'ON':'OFF')+
-          ' · เฉพาะ Tools OFF / ไม่มี Durable Tasks / ใช้ Prompt Tokens จริงจาก Ollama ≥ 85% ของ Context Window'+
-          (auto.settings.enabled?' · ใช้ต่อเนื่องใน Session ใหม่':'');
+        autoLabel.textContent='Automatic Safe Rollover: '+(auto.settings.enabled?'ON (default)':'OFF · คุณปิดไว้')+
+          ' · เมื่อ Ollama รายงาน Prompt Tokens ≥ 85% ของ Context จริงที่โหลดอยู่' +
+          ' · ไม่มี Durable Task หรือประวัติการใช้ Tool และไม่มีงานค้าง' +
+          (auto.settings.enabled?' · ส่งต่อเองเมื่อปลอดภัย':'');
       };
       labelAuto();
       const toggleAuto=btn(auto.settings.enabled?'Disable Automatic Rollover':'Enable Automatic Rollover','secondary',async()=>{
         const enabled=!auto.settings.enabled;
-        if(enabled&&!window.confirm('เปิด Automatic Safe Rollover สำหรับ Session นี้และ Session ที่ส่งต่อในอนาคตหรือไม่? เมื่อ Ollama รายงาน Prompt Tokens ≥ 85% ของขนาด Context ที่ตั้งไว้ Nori จะสร้าง Summary ด้วย AI และเปิด Session ใหม่โดยไม่รอการตรวจสรุปทีละครั้ง (เฉพาะเมื่อ Tools ปิดและไม่มี Durable Task). Summary อาจคลาดเคลื่อนและจะถูกระบุว่า AI ยังไม่ตรวจทาน'))return;
         toggleAuto.disabled=true;
         try{
           const updated=await api('/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover','PUT',{
@@ -400,12 +400,48 @@ $('groupDetails').onclick=async()=>{
   if(!state.groupId)return;
   try {
     const gid=state.groupId;
-    const [g,u]=await Promise.all([api('/api/groups/'+gid),api('/api/groups/'+gid+'/understanding')]);
+    const [g,u,groupWorkspace]=await Promise.all([
+      api('/api/groups/'+gid),api('/api/groups/'+gid+'/understanding'),
+      api('/api/groups/'+gid+'/workspace')
+    ]);
+    const policy=groupWorkspace.workspace,progress=groupWorkspace.continuity;
     openModal('SessionGroup Understanding',c=>{
       const heading=document.createElement('div');heading.className='hint';heading.textContent='OngoingUnderstanding · Revision '+u.understanding.revision+' · ความจำแยกตาม SessionGroup เก็บต่อเนื่องข้าม Session (ไม่ปะปน Global Memory)';
       const name=input('ชื่อกลุ่ม',g.group.name);name.el.id='editGroupName';
       const goal=input('เป้าหมาย',g.group.goal,true);goal.el.id='editGroupGoal';
-      const summary=input('Current Understanding',u.understanding.summary,true);summary.el.id='editSummary';
+      const summary=input('Current Understanding',u.understanding.summary,true);
+      const policyInfo=document.createElement('p');policyInfo.className='hint';
+      policyInfo.textContent='SessionGroup = พื้นที่ทำงานถาวร · Session = ประวัติ Chat ชั่วคราว · การตั้งค่าและกฎด้านล่างใช้ร่วมกันทุก Session ของกลุ่มนี้ แม้ลบ Session จนหมด';
+      const groupRules=input('Group Agent Rules · กฎของพื้นที่ทำงาน',policy.agentRules||'',true);
+      groupRules.el.id='groupAgentRules';groupRules.el.maxLength=4000;
+      const modelPolicy=input('Group Model (ว่าง = ใช้โมเดลที่เลือกครั้งแรก)',policy.model||'');
+      modelPolicy.el.id='groupWorkspaceModel';modelPolicy.el.maxLength=200;
+      const toolsPolicy=document.createElement('label');
+      const toolsCheck=document.createElement('input');toolsCheck.type='checkbox';
+      toolsCheck.id='groupWorkspaceTools';toolsCheck.checked=policy.useTools!==false;
+      toolsPolicy.append(toolsCheck,document.createTextNode(' Agent Tools · ใช้ร่วมกันทุก Session ในกลุ่ม'));
+      const thinkPolicy=document.createElement('label');thinkPolicy.textContent='Thinking · ค่าเดียวทั้ง SessionGroup';
+      const thinkSelect=document.createElement('select');thinkSelect.id='groupWorkspaceThink';
+      for(const option of ['auto','on','off']){
+        const entry=document.createElement('option');entry.value=option;entry.textContent=option;
+        thinkSelect.append(entry);
+      }
+      thinkSelect.value=policy.thinkMode||'auto';thinkPolicy.append(thinkSelect);
+      const windowPolicy=input('Context Window (เว้นว่างเพื่อใช้ Ollama Runtime)',policy.contextWindow===null?'':String(policy.contextWindow));
+      windowPolicy.el.id='groupWorkspaceWindow';windowPolicy.el.inputMode='numeric';
+      const continuity=document.createElement('p');continuity.className='hint';
+      continuity.id='groupContinuitySummary';
+      continuity.textContent='Group Continuity · Revision '+progress.revision+
+        ' · มีหลักฐาน Chat ที่สำเร็จเก็บไว้ '+(progress.recent||[]).length+
+        ' ช่วง · ข้อมูลนี้ไม่ใช่หลักฐานว่า Tool ดำเนินการสำเร็จ';
+      const inspectProgress=btn('ดู Group Continuity','secondary',()=>{
+        openModal('SessionGroup Continuity · persists after deleting Sessions',content=>{
+          const warn=document.createElement('p');warn.className='hint';
+          warn.textContent='สรุป AI เป็นข้อมูลที่ยังไม่ตรวจพิสูจน์; Tool Actions และ Task status ต้องตรวจแยกจากแหล่งจริง';
+          const pre=document.createElement('pre');
+          pre.textContent=JSON.stringify(progress,null,2);content.append(warn,pre);
+        });
+      });summary.el.id='editSummary';
       const note=document.createElement('div');note.className='hint';note.textContent='ใช้ฐานข้อมูล OngoingUnderstanding แบบ SQLite แยกกลุ่ม · มี Revision History และ Checksum · ยังคงเก็บไฟล์ understanding.json เดิมไว้โดยไม่ลบ · AI สามารถบันทึกข้อมูลสำคัญผ่าน Plugin ได้เมื่อเปิด Tools';
       const auto=btn('สรุปจาก Session ปัจจุบันด้วย Ollama','secondary',async()=>{
         if(!state.sessionId||!ui.select.value){toast('เลือก Session และโมเดลก่อน');return;}
@@ -437,12 +473,26 @@ $('groupDetails').onclick=async()=>{
           });
         }catch(e){toast(e.message);}
       });
-      c.append(heading,name.wrapper,goal.wrapper,summary.wrapper,note,auto,revisions);
+      const groupPluginPermissions=btn('Plugin Permissions · SessionGroup','secondary',()=>{
+        // Permission persistence is scoped to this Group, not to any Session.
+        $('dialog').close();
+        $('pluginsBtn').click();
+      });
+      c.append(heading,name.wrapper,goal.wrapper,summary.wrapper,policyInfo,
+        groupRules.wrapper,modelPolicy.wrapper,toolsPolicy,thinkPolicy,windowPolicy.wrapper,
+        note,continuity,inspectProgress,groupPluginPermissions,auto,revisions);
     },async()=>{
       const access=(await api('/api/groups/'+gid+'/plugin-access')).access;
       const off=access.enabled?.OngoingUnderstanding===false;
       const summaryChanged=$('editSummary').value!==u.understanding.summary;
+      const desired={agentRules:$('groupAgentRules').value,
+        model:$('groupWorkspaceModel').value.trim(),useTools:$('groupWorkspaceTools').checked,
+        thinkMode:$('groupWorkspaceThink').value,
+        contextWindow:$('groupWorkspaceWindow').value.trim()?Number($('groupWorkspaceWindow').value):null};
+      const changed=Object.entries(desired).some(([key,value])=>value!==policy[key]);
       if(off&&summaryChanged)throw new Error('OngoingUnderstanding ปิดอยู่ใน SessionGroup นี้ กรุณาเปิด Plugin ก่อนแก้ไขความจำ');
+      if(changed)await api('/api/groups/'+gid+'/workspace','PUT',{
+        ...desired,expectedRevision:policy.revision});
       await api('/api/groups/'+gid,'PATCH',{name:$('editGroupName').value,goal:$('editGroupGoal').value});
       if(!off&&summaryChanged)await api('/api/groups/'+gid+'/understanding','PUT',{
         expectedRevision:u.understanding.revision,summary:$('editSummary').value,
@@ -727,10 +777,58 @@ $('pluginsBtn').onclick=async()=>{
     const gid=state.groupId;
     const plugins=result.plugins||[];
     let access=groupAccess?.access;
-    openModal('Plugins',c=>{
+    const activeGroup=state.groups.find(g=>g.id===gid);
+    openModal('SessionGroup Plugins & Permissions',c=>{
       const note=document.createElement('div');note.className='hint';
-      note.textContent='Unified Plugin System · อ่าน skill.md และ Metadata ได้แม้ Plugin ปิดอยู่ · การเรียก Tool ใช้ Permission ที่เลือกต่อ SessionGroup';
+      note.textContent='ขอบเขตสิทธิ์: '+(gid?(activeGroup?.name||gid):'กรุณาเลือก SessionGroup')+
+        ' · การตั้งค่า Allow / Ask ใช้ร่วมกันทุก Session ทั้งปัจจุบันและที่จะสร้างในกลุ่มนี้ รวม Session ที่เกิดจาก Rollover · SessionGroup อื่นไม่รับสิทธิ์นี้';
       c.append(note);
+      if(gid&&access){
+        const section=document.createElement('div');
+        section.id='groupPluginPermissionPanel';section.className='pluginItem';
+        const heading=document.createElement('strong');
+        heading.textContent='SessionGroup · Tool Permission';
+        section.append(heading);
+        const explanation=document.createElement('p');explanation.className='hint';
+        explanation.textContent='ตั้งค่าเพียงครั้งเดียวต่อ Plugin ใน SessionGroup นี้ · Allow = ไม่ถามทุกครั้งในขอบสิทธิ์ของ Plugin; Ask = ขออนุญาตก่อนการใช้ Tool ที่กำหนด · ยังต้องเปิด Plugin เพื่อเรียก Tool ได้';
+        section.append(explanation);
+        for(const pluginId of ['LocalComputer','OngoingUnderstanding','CreativeApps','WebAccess','EpiWeave']){
+          if(!plugins.some(p=>p.id===pluginId))continue;
+          const label=document.createElement('label');
+          label.textContent=pluginId+' · '+(access.enabled?.[pluginId]===true?'Enabled':'Default/Disabled');
+          const select=document.createElement('select');
+          select.id='groupPermission-'+pluginId;
+          select.dataset.groupPermission=pluginId;
+          select.style.width='100%';select.style.maxWidth='none';
+          for(const [mode,text] of [['ask','Ask Before Use'],['allow','Allow for this SessionGroup']]){
+            const option=document.createElement('option');option.value=mode;option.textContent=text;select.append(option);
+          }
+          select.value=access.permissions?.[pluginId]||'ask';
+          select.onchange=async()=>{
+            const selected=select.value,previous=access.permissions?.[pluginId]||'ask';
+            if(selected===previous)return;
+            if(selected==='allow'&&!window.confirm(
+              'Allow '+pluginId+' ใน SessionGroup '+(activeGroup?.name||gid)+
+              ' ใช้ร่วมกันทุก Session รวม Session ที่สร้างใหม่ โดยไม่ถามก่อนเรียก Tool ทุกครั้งในขอบสิทธิ์นี้?')){
+              select.value=previous;return;
+            }
+            select.disabled=true;
+            try{
+              access=(await api('/api/groups/'+gid+'/plugins/'+pluginId+'/permission','PUT',{
+                permission:selected,expectedRevision:access.revision,
+                acknowledgedRisk:selected==='allow'
+              })).access;
+              toast('บันทึก '+pluginId+' '+selected.toUpperCase()+' สำหรับทุก Session ใน SessionGroup');
+              // Refresh the Plugin cards too so they never display stale permissions.
+              await $('pluginsBtn').click();
+            }catch(e){
+              select.value=previous;toast(e.message);
+            }finally{select.disabled=false}
+          };
+          label.append(select);section.append(label);
+        }
+        c.append(section);
+      }
       if(!plugins.length){const none=document.createElement('div');none.textContent='ยังไม่มี Plugin';c.append(none);}
       for(const p of plugins){
         const box=document.createElement('div');box.className='pluginItem';
@@ -1488,15 +1586,15 @@ async function followAutomaticRollover(gid,sid){
      const successor=info.status.successorSessionId;
      state.sessionId=successor;state.expanded.add(gid);
      await refreshGroups({selectFirst:false});await showSession();
-     toast('Auto Rollover สร้าง Session ใหม่แล้ว โดยไม่เรียก Tool ซ้ำ · สรุปโดย AI ยังไม่ได้ตรวจทาน');
+     toast('Nori ส่งต่อ Session อัตโนมัติแล้ว · สรุป AI ยังไม่ตรวจทาน · ไม่มีการสั่ง Tool ซ้ำ');
      return;
    }
    if(['failed','skipped','interrupted'].includes(info.status.state)){
      toast('Automatic Rollover ไม่ได้สร้าง Session ใหม่: '+(info.status.error||info.status.reason||'ตรวจสอบสถานะ Context'));
      return;
    }
-   if(!['pending','running'].includes(info.status.state))return;
-   if(i===0)toast('Nori กำลังเตรียม Auto Rollover หลังคำตอบเสร็จ...');
+   if(!['checking','pending','running'].includes(info.status.state))return;
+   if(i===0&&info.status.state==='running')toast('Nori กำลังสรุปเพื่อส่งต่อ Session อัตโนมัติ...');
    await new Promise(resolve=>setTimeout(resolve,5000));
    info=await api(base);
  }

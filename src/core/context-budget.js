@@ -38,5 +38,5 @@ export function rolloverAdvice(context){
   'last_ollama_prompt_usage':estimated!==null&&estimated>=0.8?
    'estimated_utf8_history':'below_threshold',
   fraction:Number(peak.toFixed(3)),threshold:0.8,
-  note:'Advisory only; provider token reporting may be incomplete and the actual model window may differ from requested num_ctx. Rollover never runs without operator confirmation.'};
+  note:'Advisory only; provider token reporting may be incomplete and the actual model window may differ from requested num_ctx. Manual Rollover requires confirmation. Automatic Rollover uses the default safety policy and will only run after a completed turn when evidence is sufficient; UTF-8 estimates never trigger it.'};
 }
