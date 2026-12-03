@@ -56,6 +56,8 @@ $requiredRelease=@(
   'Plugins\EpiWeave\vendor\mcp.mjs',
   'src\core\epiweave-tools.js',
   'src\core\knowledge-ingestion.js',
+  'src\core\profile-memory.js',
+  'docs\TWO_LEVEL_MEMORY_TH.md',
   'docs\KNOWLEDGE_IMPORT_TH.md',
   'Runtime\LICENSE-Node.js.txt'
 )
@@ -63,8 +65,13 @@ foreach($file in $requiredRelease){
   if(-not(Test-Path -LiteralPath (Join-Path $stage $file))){throw "Staged release component missing: $file"}
 }
 if(Test-Path -LiteralPath $zip){Remove-Item -LiteralPath $zip -Force}
-Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Optimal
+# Use the .NET ZIP writer instead of Compress-Archive's enumeration helper
+# (unstable with large node_modules dependency trees on Windows).
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory(
+  $stage,$zip,[IO.Compression.CompressionLevel]::Optimal,$true
+)
 $archive=[IO.Compression.ZipFile]::OpenRead($zip)
 try {
   $entries=@($archive.Entries | ForEach-Object {$_.FullName.Replace([char]92,'/')})
@@ -73,6 +80,8 @@ try {
     'Plugins/EpiWeave/Reset-Data.cmd',
     'src/core/epiweave-tools.js',
     'src/core/knowledge-ingestion.js',
+    'src/core/profile-memory.js',
+    'docs/TWO_LEVEL_MEMORY_TH.md',
     'docs/KNOWLEDGE_IMPORT_TH.md'
   )){
     if(-not($entries -contains ('Nori-Portable-Windows-x64/'+$name))){throw "Archive missing: $name"}
