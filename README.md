@@ -8,7 +8,9 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.24.0 (Windows x64)
+## Status — 0.25.3 (Windows x64)
+
+- **v0.25.3**: Chat Context usage (native Ollama tokens), on-demand Group-scoped historical Git/Test/Build and OngoingUnderstanding work-checkpoint retrieval, and operator-authorized default Enabled + Allow All for OngoingUnderstanding and shared EpiWeave Knowledge, respecting per-Group Ask/Disabled overrides. [Thai release notes](docs/RELEASE_NOTES_v0.25.3_TH.md).
 
 Implemented and exercised on Windows 10:
 
