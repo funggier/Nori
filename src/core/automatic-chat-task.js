@@ -1,6 +1,6 @@
 import {isReadOnlyAction} from './durable-tasks.js';
 
-const exactContinuation=/^(?:(?:โอเค(?:ครับ|ค่ะ)?|ok(?:ay)?)[, ]+)?(?:ทำต่อ(?:เลย|ได้เลย)?(?:ครับ|ค่ะ|นะครับ)?|ต่อเลย(?:ครับ|ค่ะ|นะครับ)?|ดำเนินงานต่อ(?:ได้เลย|เลย)?(?:ครับ|ค่ะ|นะครับ)?|(?:please )?(?:continue|resume)(?: (?:this|the|that) (?:work|task)| working)?(?: please)?)$/iu;
+const exactContinuation=/^(?:(?:โอเค(?:ครับ|ค่ะ)?|ok(?:ay)?)[, ]+)?(?:ทำต่อ(?:เลย|ได้เลย|จากที่ค้าง(?:อยู่|ไว้)?)?(?:ครับ|ค่ะ|นะครับ)?|ต่อเลย(?:ครับ|ค่ะ|นะครับ)?|ดำเนินงานต่อ(?:ได้เลย|เลย)?(?:ครับ|ค่ะ|นะครับ)?|(?:please )?(?:continue|resume)(?: (?:this|the|that) (?:work|task)| working)?(?: please)?)$/iu;
 const maybeSecret=/(?:https?:\/\/[^/\s]+@|\b(?:sk-[\w-]{12,}|gh[oprsu]_[a-z0-9]{12,}|AKIA[A-Z0-9]{16}|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b|\b(?:password|secret|credential|bearer|api[_ -]?key|token)\b|\b\d[\d -]{10,24}\d\b|รหัสผ่าน|โทเคน)/iu;
 const effectPlugins=new Set(['LocalComputer','CreativeApps','WebAccess']);
 

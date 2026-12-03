@@ -147,14 +147,14 @@ test('Normal Chat automatically journals a permitted change, follows the same Ta
  const fresh=app.store.createSession(group.id,'Fresh Session',modelName);
  const freshUrl=base+'/sessions/'+fresh.id+'/chat';
  let afterDeletion=null;
- for await(const [event,data] of events(await post(freshUrl,{model:modelName,content:'ทำต่อครับ'}))){
+ for await(const [event,data] of events(await post(freshUrl,{model:modelName,content:'ทำต่อจากที่ค้าง'}))){
   if(event==='done')afterDeletion=data;
  }
  assert.equal(afterDeletion.taskId,linked);
  assert.equal(app.durable.list(group.id).length,1);
 
  app.durable.create(group.id,{goal:'Another open workstream'});
- const ambiguous=await post(freshUrl,{model:modelName,content:'ทำต่อครับ'});
+ const ambiguous=await post(freshUrl,{model:modelName,content:'ทำต่อจากที่ค้างอยู่ครับ'});
  assert.equal(ambiguous.status,409);
  assert.match((await ambiguous.json()).error,/หลายงาน/);
 });
