@@ -6,6 +6,7 @@ const activeLength=value=>Number.isInteger(value)&&value>=1024?value:null;
 const clarification='ตรวจบันทึกงานก่อนสั่งทำต่อ';
 
 function reconciledRun(task,{sid,runId,trace}){
+ trace=trace.filter(result=>!result.readOnly||result.journaled!==false);
  if(task.status!=='running'||task.runId!==runId||task.runningSessionId!==sid||
    task.actions.some(action=>['awaiting_approval','dispatching','uncertain'].includes(action.status)||
     (action.status==='succeeded'&&!isReadOnlyAction(action.risk)&&!action.canonicalArgsSha256)))return null;
@@ -89,6 +90,7 @@ export function liveTaskContinuation({store,durable,memory,modelBackend,gid,sid,
   try{
    successor=store.createHandoffSession(gid,sid,{automatic:true,taskId,taskRevision:task.revision,
     provenance:{kind:'live_task_continuation',runId,sourceMessageIds:[userMessage.id],
+     automaticTask:task.source?.kind==='chat-tool',
      understandingCheckpoint:checkpoint,actualPromptTokens:usage.promptTokens,windowTokens}});
    durable.transferTurn(gid,taskId,{runId,sourceSessionId:sid,successorSessionId:successor.id,
     expectedRevision:task.revision,understandingCheckpoint:checkpoint});

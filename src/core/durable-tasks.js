@@ -114,7 +114,7 @@ export function createDurableTasks({store}){
  }
  return{
    takeStartupCheckpoints(){return checkpointTasks.splice(0)},
-   create(gid,{goal,sessionId=null,steps=[],summary=''}={}){
+   create(gid,{goal,sessionId=null,steps=[],summary=''}={},source=null){
      const g=rootDir(gid);
      if(typeof goal!=='string'||!goal.trim()||goal.length>8000)throw fail('Task goal is required (1–8000 characters)');
      if(sessionId)store.getSession(gid,sessionId);
@@ -122,7 +122,8 @@ export function createDurableTasks({store}){
      const record={schema:1,id,groupId:gid,goal:goal.trim(),summary:truncate(summary,12000),
        steps:safeSteps(steps),status:'planned',revision:0,actions:[],
        createdAt:created,updatedAt:created,originSessionId:sessionId,
-       runningSessionId:null,runId:null,pauseReason:null,checkpoint:null,lastAnswer:null};
+       runningSessionId:null,runId:null,pauseReason:null,checkpoint:null,lastAnswer:null,
+       ...(source?{source}: {})};
      atomicWrite(path.join(g,id,'task.json'),record);
      return shallow(record);
    },

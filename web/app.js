@@ -205,7 +205,7 @@ async function showSession() {
       const continuation=details.session.handoff?.provenance?.kind==='live_task_continuation'&&!history.paging?.hasMore?
         await api(base+'/continuation-source').catch(()=>null):null;
       if(!current())return;
-      if(!state.taskId&&details.session.handoff?.taskId){
+      if(!state.taskId&&details.session.handoff?.taskId&&details.session.handoff.provenance?.automaticTask!==true){
         state.taskId=details.session.handoff.taskId;state.taskGroupId=g;updateTaskButton();
       }
       applyComposerPolicy(details.session);
@@ -454,11 +454,34 @@ function workspaceBack(content){
   content.append(btn('‹ Workspace','secondary compact dialogBack',openGroupWorkspace));
 }
 async function openGroupKnowledge(gid){
-  const [{access},{plugins}]=await Promise.all([
-    api('/api/groups/'+gid+'/plugin-access'),api('/api/plugins')
+  const [{access},{plugins},privateFacts]=await Promise.all([
+    api('/api/groups/'+gid+'/plugin-access'),api('/api/plugins'),
+    api('/api/groups/'+gid+'/knowledge/observations').catch(error=>({error:error.message}))
   ]);
   openModal('Knowledge · EpiWeave',content=>{
     workspaceBack(content);
+    const workspace=document.createElement('details');workspace.className='knowledgeImport';
+    workspace.open=!!privateFacts.observations?.length;
+    const title=document.createElement('summary');title.textContent='หลักฐาน Git ของ Workspace';
+    workspace.append(title);
+    const note=document.createElement('p');note.className='hint';
+    note.textContent=privateFacts.error||(!privateFacts.enabled?'หยุดบันทึกข้อมูล Git อัตโนมัติ':
+      privateFacts.observations.length?'':'ยังไม่มีหลักฐาน Git ใน Workspace นี้');
+    if(note.textContent)workspace.append(note);
+    for(const item of privateFacts.observations||[]){
+      const card=document.createElement('article');card.className='pluginItem knowledgeResults';
+      const label=document.createElement('strong');
+      label.textContent=item.kind==='git_commit'?'Git commit ที่เครื่องมือรายงาน':
+        (item.clean?'Git status · ไม่มีรายการเปลี่ยนแปลงตามเงื่อนไขที่ตรวจ':'Git status · พบรายการเปลี่ยนแปลง');
+      const head=document.createElement('code');head.textContent=item.head;
+      const source=document.createElement('p');source.className='hint';
+      source.textContent=[escapeTime(item.source.observedAt),'Repo '+item.repositoryId.slice(0,8),
+        'Tool receipt '+item.source.actionId,
+        item.includesUntracked===false?'ตรวจเฉพาะไฟล์ที่ Git ติดตาม':null,
+        item.previousHead?'HEAD ก่อนหน้า '+item.previousHead:null].filter(Boolean).join(' · ');
+      card.append(label,head,source);workspace.append(card);
+    }
+    content.append(workspace);
     const hint=document.createElement('p');hint.className='hint';
     hint.textContent='คลังความรู้ร่วมของทุก SessionGroup';
     content.append(hint);

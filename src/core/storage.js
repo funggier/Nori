@@ -285,6 +285,12 @@ export function createStore(baseDir) {
       touchGroup(gid);
       return {deleted:true,groupId:gid,sessionId:sid,sessionTitle:session.title};
     },
+    bindAutomaticTask(gid,sid,taskId){
+      if(!validId(taskId))throw httpError('Invalid Task ID');
+      const file=path.join(sessionPath(gid,sid),'session.json'),session=readJson(file);
+      session.automaticTaskId=taskId;session.updatedAt=now();
+      writeJson(file,session);
+    },
     updateSession(gid, sid, changes) {
       const f = path.join(sessionPath(gid, sid), 'session.json');
       const s = readJson(f);
@@ -343,7 +349,8 @@ export function createStore(baseDir) {
       const dir=sessionPath(gid,sid),journal=path.join(dir,'agent-events.jsonl'),transcript=path.join(dir,'messages.jsonl');
       const successfulReceipts=new Set(actions.filter(action=>action.status==='succeeded')
         .map(action=>action.externalActionId).filter(validId));
-      const covered=event=>!['success','unchanged'].includes(event.status)||successfulReceipts.has(event.actionId);
+      const covered=event=>!['success','unchanged'].includes(event.status)||
+        successfulReceipts.has(event.actionId)||(event.readOnly===true&&event.journaled!==true);
       const maxBytes=2*1024*1024;
       try{
         if(fs.existsSync(journal)){
@@ -351,6 +358,7 @@ export function createStore(baseDir) {
           for(const line of fs.readFileSync(journal,'utf8').split(/\r?\n/)){
             if(!line)continue;
             const event=JSON.parse(line);
+            if(!event.taskId&&(event.event==='tool_proposed'||event.readOnly===true))continue;
             if(event.taskId!==taskId||!covered(event))return false;
           }
         }
@@ -409,7 +417,7 @@ export function createStore(baseDir) {
       const safe={createdAt:now(),event:String(entry.event||'unknown').slice(0,80),
         toolName:String(entry.toolName||'').slice(0,150),
         status:String(entry.status||'').slice(0,80),actionId:String(entry.actionId||'').slice(0,100),
-        ...(validId(entry.taskId)?{taskId:entry.taskId}:{})};
+        ...(validId(entry.taskId)?{taskId:entry.taskId}:{}),...(entry.readOnly?{readOnly:true}:{})};
       fs.appendFileSync(path.join(dir,'agent-events.jsonl'),JSON.stringify(safe)+'\n','utf8');
     },
     setCheckpoint(gid, sid, value) {

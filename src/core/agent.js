@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {isReadOnlyAction} from './durable-tasks.js';
 
 const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
@@ -39,7 +40,7 @@ export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, groupId, sessionId=null, memory,
   isPluginEnabled=()=>true,
   think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
-  beforeToolRound=null, maxRounds=12, maxActions=5
+  beforeToolRound=null, onExecution=null, maxRounds=12, maxActions=5
 }){
   const discovered=new Set(), inspected=new Set(), visibleTools=new Map();
   const transcript=[...messages];
@@ -211,13 +212,15 @@ export async function runAgentTurn({
         else if(!visibleTools.has(pluginId+':'+args.name))result={error:'Discover the requested tool with nori_find_tools before calling it'};
         else{
           actionCount++;
-          let journalAction=null,dispatched=false,approval=null;
+          let journalAction=null,dispatched=false,approval=null,readOnly=false;
           try{
             approval=await selected.prepare(groupId,args.name,args.arguments,{sessionId});
             // Write-ahead journal BEFORE approval or any external action.
             // If journaling fails, fail closed: never dispatch a Tool.
-            if(toolJournal)journalAction=await toolJournal.beforeAction({pluginId,toolName:args.name,args:args.arguments,risk:approval.risk});
-            onEvent('tool_proposed',{plugin:approval.plugin,toolName:approval.toolName,risk:approval.risk,
+            const action={pluginId,toolName:args.name,args:args.arguments,risk:approval.risk};
+            readOnly=isReadOnlyAction(approval.risk);
+            if(toolJournal)journalAction=await toolJournal.beforeAction(action);
+            onEvent('tool_proposed',{plugin:approval.plugin,toolName:approval.toolName,risk:approval.risk,readOnly,
               permission:approval.permission,requiresConfirmation:approval.requiresConfirmation,
               ticketId:approval.ticketId,arguments:approval.arguments,expiresAt:approval.expiresAt});
             const allowed=approval.requiresConfirmation?await requestApproval(approval,signal):true;
@@ -226,9 +229,11 @@ export async function runAgentTurn({
               selected.discard(groupId,approval.ticketId);
               if(journalAction)await toolJournal.actionState(journalAction.id,'denied');
               result={error:'Tool execution declined or expired. Do not retry without a new user request.'};
-              onEvent('tool_result',{toolName:approval.toolName,success:false,status:'denied'});
-              trace.push({toolName:approval.toolName,status:'denied'});
+              onEvent('tool_result',{toolName:approval.toolName,success:false,status:'denied',readOnly});
+              trace.push({toolName:approval.toolName,status:'denied',readOnly,journaled:!!journalAction});
             }else{
+              if(!journalAction&&toolJournal?.onAuthorized)
+                journalAction=await toolJournal.onAuthorized(action);
               if(journalAction)await toolJournal.actionState(journalAction.id,'dispatching');
               dispatched=true;
               const execution=await selected.execute(groupId,approval.ticketId,approval.requiresConfirmation);
@@ -238,9 +243,11 @@ export async function runAgentTurn({
                  note:execution.success?'Broker reported success':'Broker reported tool error; partial effects may require review'});
               result={status:execution.success?'success':'tool_error',actionId:execution.actionId,
                 pluginId,toolName:execution.toolName,output:limited(JSON.stringify(execution.result),10000)};
+              if(execution.success&&onExecution)await onExecution({pluginId,execution,args:args.arguments});
               onEvent('tool_result',{toolName:approval.toolName,success:execution.success,
-                status:result.status,actionId:execution.actionId});
-              trace.push({pluginId,toolName:approval.toolName,status:result.status,actionId:execution.actionId});
+                status:result.status,actionId:execution.actionId,readOnly});
+              trace.push({pluginId,toolName:approval.toolName,status:result.status,actionId:execution.actionId,
+                readOnly,journaled:!!journalAction});
             }
           }catch(error){
             // A prepared but never dispatched ticket must be invalidated; no
@@ -255,8 +262,8 @@ export async function runAgentTurn({
             if(signal?.aborted)throw error;
             const status=dispatched?'uncertain':'blocked';
             result={error:limited(error.message,350),status};
-            onEvent('tool_result',{toolName:limited(args.name,100),success:false,status});
-            trace.push({pluginId,toolName:limited(args.name,100),status});
+            onEvent('tool_result',{toolName:limited(args.name,100),success:false,status,readOnly});
+            trace.push({pluginId,toolName:limited(args.name,100),status,readOnly,journaled:!!journalAction});
           }
         }
       }else result={error:'Unknown Nori tool; use available discovery tools only'};

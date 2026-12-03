@@ -1,0 +1,250 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import {createApp} from '../src/server.js';
+
+const oldHead='a'.repeat(40),newHead='b'.repeat(40);
+const sampleRoot=path.resolve(os.tmpdir(),'private-repo-fixture');
+const secret='PRIVATE_BROKER_RESULT_FIXTURE';
+const report=(value)=>({content:[{type:'text',text:JSON.stringify(value)}]});
+const tool=(name,args)=>({tool_calls:[{function:{name,arguments:args}}]});
+const modelName='mock';
+const post=(url,body)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+function backend({withRead=false,rollover=false,forcePermission=null}={}){
+ const calls=[],prompts=[];
+ let app=null,group=null;
+ const next=(name,args)=>tool('nori_use_tool',{pluginId:'LocalComputer',name,arguments:args});
+ const discovery=[tool('nori_find_plugins',{query:'local computer'}),
+  tool('nori_read_skill',{pluginId:'LocalComputer'}),tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_'})];
+ const rounds=[...discovery,...(withRead?[next('git_status',{repo_path:sampleRoot,include_untracked:false})]:[]),
+  next('git_commit',{repo_path:sampleRoot,message:'Fixture message'}),...(rollover?[next('git_commit',{
+   repo_path:sampleRoot,message:'Discarded draft'})]:[])];
+ const model={base:'mock://chat-task',models:async()=>[{id:modelName,name:'Mock'}],activeContextWindow:async()=>8192,
+  async chat(input){
+   if(input.format)return JSON.stringify({summary:'Fixture conversation',nextSteps:[]});
+   const index=prompts.length;
+   prompts.push(input.messages[0].content);
+   input.onUsage?.({promptTokens:rollover&&index===rounds.length-1?7500:320,completionTokens:12});
+   return rounds[index]||{content:'Done.',tool_calls:[]};
+  }};
+ const adapter={
+  async listLocalComputerTools(){
+   return [['git_status','read-only'],['git_commit','git-mutation']].map(([name,safety])=>({name,description:name,
+    inputSchema:{type:'object'},metadata:{family:'git',safety}}));
+  },
+  async invokeLocalComputer(name,args){
+   calls.push(name);
+   const tasks=app.durable.list(group.id);
+   if(name==='git_status'){
+    assert.equal(tasks.length,0);
+    return report({repo_root:sampleRoot,head:oldHead,clean:true,entries:[secret]});
+   }
+   assert.equal(tasks.length,1,'The broker runs only after the automatic ledger exists');
+   const current=app.durable.get(group.id,tasks[0].id);
+   assert.equal(current.actions.at(-1).status,'dispatching');
+   assert.notEqual(args.message,'Discarded draft');
+   return report({repo_root:sampleRoot,committed:true,commit_sha:newHead,before_sha:oldHead,message:secret,output:secret});
+  }
+ };
+ return {model,adapter,calls,prompts,bind(a,g){
+  app=a;group=g;
+  if(forcePermission)app.store.setPluginPermission(group.id,'LocalComputer',forcePermission,1,forcePermission==='allow');
+ }};
+}
+async function fixture(t,options={}){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-auto-task-'));
+ const b=backend(options);
+ const app=createApp({dataDir:dir,modelBackend:b.model,toolAdapter:b.adapter,enableAutomaticMemory:false});
+ const group=app.store.createGroup('A'),other=app.store.createGroup('B'),session=app.store.createSession(group.id,'Source',modelName);
+ app.store.setPluginAccess(group.id,'LocalComputer',true,0);b.bind(app,group);
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+app.server.address().port,base=origin+'/api/groups/'+group.id,sessionUrl=base+'/sessions/'+session.id;
+ t.after(async()=>{
+  const sessions=app.store.listGroups().some(item=>item.id===group.id)?app.store.listSessions(group.id):[];
+  for(const item of sessions){
+   if(['running','pending_approval'].includes(item.status))
+    await post(base+'/sessions/'+item.id+'/chat/stop',{}).catch(()=>{});
+  }
+  if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
+  await app.autoRollover.close();await app.groupContinuity.close();await app.memory.close();
+  fs.rmSync(dir,{recursive:true,force:true,maxRetries:8,retryDelay:120});
+ });
+ return {app,group,other,session,origin,base,sessionUrl,dir,...b};
+}
+async function *events(response){
+ assert.equal(response.status,200);
+ let buffer='';
+ const decoder=new TextDecoder();
+ for await(const chunk of response.body){
+  buffer+=decoder.decode(chunk,{stream:true});
+  let pos;
+  while((pos=buffer.indexOf('\n\n'))!==-1){
+   const event=buffer.slice(0,pos);buffer=buffer.slice(pos+2);
+   const name=event.match(/^event: (.*)$/m)?.[1],data=event.match(/^data: (.*)$/m)?.[1];
+   if(name&&data)yield [name,JSON.parse(data)];
+  }
+ }
+}
+
+test('Normal Chat automatically journals a permitted change, follows the same Task across Sessions and learns isolated Git facts',async t=>{
+ const {app,group,other,session,origin,base,sessionUrl,calls,prompts}=await fixture(t,{
+  withRead:true,rollover:true,forcePermission:'allow'});
+ const request='จัดการ Git ให้เสร็จตามที่คุยกัน';
+ const result=await post(sessionUrl+'/chat',{model:modelName,content:request});
+ let successor,linked;
+ for await(const [event,data] of events(result)){
+  assert.notEqual(event,'error',data.error);
+  assert.notEqual(event,'approval_required');
+  if(event==='session_continued')successor=data.sessionId;
+  if(event==='done')linked=data.taskId;
+ }
+ assert.ok(successor&&linked);
+ const task=app.durable.get(group.id,linked);
+ assert.equal(task.source.kind,'chat-tool');
+ assert.equal(task.goal,request);
+ assert.equal(task.source.messageId,app.store.messages(group.id,session.id)[0].id);
+ assert.equal(app.store.getSession(group.id,session.id).automaticTaskId,linked);
+ assert.equal(app.store.getSession(group.id,successor).handoff.provenance.automaticTask,true);
+ assert.deepEqual(calls,['git_status','git_commit']);
+ assert.equal(task.actions.length,1);
+ const saved=(await fetch(base+'/knowledge/observations').then(result=>result.json())).observations;
+ assert.deepEqual(saved.map(item=>item.kind),['git_commit','git_status']);
+ assert.equal(saved[0].head,newHead);
+ assert.equal(saved[0].previousHead,oldHead);
+ assert.equal(saved[0].source.taskId,linked);
+ assert.equal(saved[0].source.actionId,task.actions[0].externalActionId);
+ assert.equal(saved[1].includesUntracked,false);
+ assert.equal(saved[1].clean,true);
+ assert.ok(!JSON.stringify(saved).includes(secret));
+ assert.ok(!JSON.stringify(saved).includes(sampleRoot));
+ assert.equal((await fetch(origin+'/api/groups/'+other.id+'/knowledge/observations').then(result=>result.json())).observations.length,0);
+ assert.equal((await app.memory.read(group.id)).exists,false);
+
+ const next=base+'/sessions/'+successor;
+ let plainDone=null;
+ for await(const [event,data] of events(await post(next+'/chat',{model:modelName,content:'ขอทราบว่าตอนนี้จำอะไรได้บ้าง'}))){
+  if(event==='done')plainDone=data;
+ }
+ assert.equal(plainDone.taskId,null);
+ assert.equal(app.durable.list(group.id).length,1);
+ assert.match(prompts.at(-1),/Recent private Workspace Git observations/);
+ assert.match(prompts.at(-1),new RegExp(newHead));
+ const oldRun=task.checkpoint.runId;
+ let resumed=null;
+ for await(const [event,data] of events(await post(next+'/chat',{model:modelName,content:'โอเค ทำต่อครับ'}))){
+  if(event==='done')resumed=data;
+ }
+ assert.equal(resumed.taskId,linked);
+ assert.notEqual(app.durable.get(group.id,linked).checkpoint.runId,oldRun);
+ assert.equal(app.durable.list(group.id).length,1);
+
+ app.store.deleteSession(group.id,session.id);
+ app.store.deleteSession(group.id,successor);
+ const fresh=app.store.createSession(group.id,'Fresh Session',modelName);
+ const freshUrl=base+'/sessions/'+fresh.id+'/chat';
+ let afterDeletion=null;
+ for await(const [event,data] of events(await post(freshUrl,{model:modelName,content:'ทำต่อครับ'}))){
+  if(event==='done')afterDeletion=data;
+ }
+ assert.equal(afterDeletion.taskId,linked);
+ assert.equal(app.durable.list(group.id).length,1);
+
+ app.durable.create(group.id,{goal:'Another open workstream'});
+ const ambiguous=await post(freshUrl,{model:modelName,content:'ทำต่อครับ'});
+ assert.equal(ambiguous.status,409);
+ assert.match((await ambiguous.json()).error,/หลายงาน/);
+});
+
+test('A declined mutation leaves no automatic Task or Knowledge',async t=>{
+ const {app,group,sessionUrl,calls}=await fixture(t);
+ let asked=false;
+ for await(const [event,data] of events(await post(sessionUrl+'/chat',{
+  model:modelName,content:'Make the change if approved'}))){
+  if(event==='approval_required'){
+   asked=true;
+   assert.equal(app.durable.list(group.id).length,0);
+   assert.equal((await post(sessionUrl+'/chat/approve',{ticketId:data.ticketId,approved:false})).status,200);
+  }
+  if(event==='done')assert.equal(data.taskId,null);
+ }
+ assert.equal(asked,true);
+ assert.deepEqual(calls,[]);
+ assert.deepEqual(app.durable.list(group.id),[]);
+ assert.deepEqual(app.workspaceKnowledge.list(group.id),[]);
+});
+
+test('Private Git observations are bounded to validated broker evidence, deduplicated and retained independently of Groups',async t=>{
+ const {app,group,other,session,base,dir}=await fixture(t);
+ const observe=(head,clean,extra={})=>app.workspaceKnowledge.observe(group.id,{
+  sessionId:session.id,pluginId:'LocalComputer',args:extra.args,
+  execution:{success:extra.success!==false,actionId:crypto.randomUUID(),toolName:'git_status',
+   result:report({repo_root:sampleRoot,head,clean,neverSave:secret})}
+ });
+ assert.equal(observe('not-a-sha',true),false);
+ assert.equal(observe(oldHead,true,{success:false}),false);
+ assert.equal(observe(oldHead,true),true);
+ assert.equal(observe(oldHead,true),false);
+ assert.equal(observe(oldHead,true,{args:{include_untracked:false}}),true);
+ assert.equal(observe(oldHead,false,{args:{include_untracked:false}}),true);
+ assert.equal(app.workspaceKnowledge.list(group.id).length,3);
+ assert.deepEqual(app.workspaceKnowledge.list(other.id),[]);
+ const grant=app.store.getPluginAccess(group.id);
+ app.store.setPluginAccess(group.id,'EpiWeave',false,grant.revision);
+ assert.equal(observe(newHead,true),false);
+ assert.equal(app.workspaceKnowledge.prompt(group.id),'');
+ assert.equal((await fetch(base+'/knowledge/observations').then(result=>result.json())).enabled,false);
+ app.store.deleteSession(group.id,session.id);
+ assert.equal(app.workspaceKnowledge.list(group.id).length,3);
+ const deleted=await fetch(base,{method:'DELETE',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({permanent:true,confirmName:group.name})});
+ assert.equal(deleted.status,200);
+ assert.equal((await fetch(base+'/knowledge/observations')).status,404);
+ const file=path.join(dir,'Global','workspace-knowledge.sqlite');
+ const snapshot=new DatabaseSync(file,{readOnly:true});
+ try{
+  assert.equal(snapshot.prepare('SELECT count(*) AS n FROM git_observations WHERE group_id=?').get(group.id).n,3);
+ }finally{snapshot.close();}
+});
+
+test('Ask mode journals an approved mutation before dispatch and a failed bind blocks its Tool',async t=>{
+ const {app,group,sessionUrl,calls}=await fixture(t);
+ app.store.bindAutomaticTask=()=>{throw Error('Synthetic binding failure');};
+ let approvals=0;
+ for await(const [event,data] of events(await post(sessionUrl+'/chat',{model:modelName,content:'Change synthetic fixture'}))){
+  if(event==='approval_required'){
+   approvals++;
+   assert.equal(app.durable.list(group.id).length,0);
+   assert.equal((await post(sessionUrl+'/chat/approve',{ticketId:data.ticketId,approved:true})).status,200);
+  }
+ }
+ assert.equal(approvals,1);
+ assert.deepEqual(calls,[]);
+ assert.equal(app.durable.list(group.id).length,1);
+ const record=app.durable.get(group.id,app.durable.list(group.id)[0].id);
+ assert.equal(record.status,'paused');
+ assert.deepEqual(record.actions,[]);
+ assert.deepEqual(app.workspaceKnowledge.list(group.id),[]);
+});
+
+test('An approved Ask creates one Task and avoids copying a credential-shaped Chat goal',async t=>{
+ const {app,group,sessionUrl,calls}=await fixture(t);
+ const credential='sk-fixture-do-not-copy-1234';
+ let done=null;
+ for await(const [event,data] of events(await post(sessionUrl+'/chat',{
+  model:modelName,content:'API key '+credential+' and make the approved change'}))){
+  if(event==='approval_required'){
+   assert.equal(app.durable.list(group.id).length,0);
+   assert.equal((await post(sessionUrl+'/chat/approve',{ticketId:data.ticketId,approved:true})).status,200);
+  }
+  if(event==='done')done=data;
+ }
+ assert.deepEqual(calls,['git_commit']);
+ const task=app.durable.get(group.id,done.taskId);
+ assert.equal(task.goal,'Work requested in Chat');
+ assert.equal(task.actions[0].status,'succeeded');
+ assert.ok(!JSON.stringify(task).includes(credential));
+});
