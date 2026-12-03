@@ -32,7 +32,7 @@ if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Forc
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
-foreach($folder in @('src','web','docs')){
+foreach($folder in @('src','web','docs','scripts')){
   Copy-Item -LiteralPath (Join-Path $root $folder) -Destination $stage -Recurse -Force
 }
 $plugin=Join-Path $stage 'Plugins\EpiWeave'

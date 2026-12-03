@@ -8,14 +8,15 @@ if(-not(Test-Path -LiteralPath $zip)){throw "Portable ZIP not found: $zip"}
 $destination=Join-Path $root ('dist\Portable Acceptance '+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 try{
-  Expand-Archive -LiteralPath $zip -DestinationPath $destination -Force
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [IO.Compression.ZipFile]::ExtractToDirectory($zip,$destination)
   $original=Join-Path $destination 'Nori-Portable-Windows-x64'
   if(-not(Test-Path -LiteralPath $original)){throw 'Archive has no Nori application folder'}
   $relocated=Join-Path $destination 'Moved Nori With Spaces'
   Move-Item -LiteralPath $original -Destination $relocated
   $node=Join-Path $relocated 'Runtime\node.exe'
   if(-not(Test-Path -LiteralPath $node)){throw 'Bundled runtime missing after relocation'}
-  foreach($script in @('portable-epiweave-smoke.mjs','portable-knowledge-import-smoke.mjs','portable-context-knowledge-smoke.mjs','portable-profile-memory-smoke.mjs')){
+  foreach($script in @('portable-epiweave-smoke.mjs','portable-knowledge-import-smoke.mjs','portable-context-knowledge-smoke.mjs','portable-profile-memory-smoke.mjs','portable-memory-evidence-smoke.mjs')){
     & $node (Join-Path $root ('tests\'+$script)) $relocated
     if($LASTEXITCODE -ne 0){throw "Portable acceptance test failed: $script (exit $LASTEXITCODE)"}
   }

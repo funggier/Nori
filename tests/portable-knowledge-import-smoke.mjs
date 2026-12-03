@@ -26,7 +26,7 @@ async function request(route,method='GET',body){
 }
 try{
  const health=await request('/api/health');
- assert.equal(health.data.version,'0.16.0');
+ assert.equal(health.data.version,JSON.parse(fs.readFileSync(path.join(installed,'package.json'),'utf8')).version);
  const a=app.store.createGroup('Packaged Knowledge A');
  const b=app.store.createGroup('Packaged Knowledge B');
  app.store.setPluginAccess(a.id,'EpiWeave',true,0);
