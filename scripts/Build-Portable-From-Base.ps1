@@ -29,8 +29,10 @@ $dist=Join-Path $root 'dist'
 # staging folders, which may legitimately be in use by another process.
 $buildRoot=Join-Path $dist ('Build-'+$version+'-'+[guid]::NewGuid().ToString('N'))
 $stage=Join-Path $buildRoot 'Nori-Portable-Windows-x64'
-$zip=Join-Path $dist 'Nori-Portable-Windows-x64.zip'
+$releaseDir=Join-Path $dist ('Release-'+$version+'-'+[guid]::NewGuid().ToString('N'))
+$zip=Join-Path $releaseDir 'Nori-Portable-Windows-x64.zip'
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
+New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
 # Windows robocopy can return successfully while browser resource subdirectories
@@ -95,7 +97,7 @@ $requiredRelease=@(
 foreach($file in $requiredRelease){
   if(-not(Test-Path -LiteralPath (Join-Path $stage $file))){throw "Staged release component missing: $file"}
 }
-if(Test-Path -LiteralPath $zip){Remove-Item -LiteralPath $zip -Force}
+if(Test-Path -LiteralPath $zip){throw 'Refusing to overwrite an existing portable Release ZIP'}
 # Use the .NET ZIP writer instead of Compress-Archive's enumeration helper
 # (unstable with large node_modules dependency trees on Windows).
 Add-Type -AssemblyName System.IO.Compression

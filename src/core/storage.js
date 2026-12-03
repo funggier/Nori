@@ -171,7 +171,7 @@ export function createStore(baseDir) {
       touchGroup(gid);
       return next;
     },
-    updateGroupContinuity(gid,{expectedRevision,summary,nextSteps,model}={}){
+    updateGroupContinuity(gid,{expectedRevision,summary,nextSteps,model,sourceMessageIds}={}){
       const old=this.getGroupContinuity(gid);
       if(expectedRevision!==old.revision)throw httpError('Group continuity revision conflict',409);
       if(typeof summary!=='string'||summary.length>6000||
@@ -181,7 +181,9 @@ export function createStore(baseDir) {
       const next={...old,revision:old.revision+1,summary:summary.trim(),
         nextSteps:nextSteps.map(x=>x.trim()).filter(Boolean),
         summaryProvenance:{kind:'ai_generated_unverified',model:clean(model,200),
-          sourceMessageIds:(old.recent||[]).slice(-12).map(x=>x.assistantId)},
+          sourceMessageIds:Array.isArray(sourceMessageIds)&&sourceMessageIds.length<=24&&
+            sourceMessageIds.every(validId)?[...sourceMessageIds]:
+            (old.recent||[]).slice(-12).map(x=>x.assistantId)},
         updatedAt:now()};
       writeJson(path.join(groupPath(gid),'continuity.json'),next);touchGroup(gid);
       return next;

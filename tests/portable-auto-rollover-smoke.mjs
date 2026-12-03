@@ -52,7 +52,7 @@ try{
  assert.equal(next.autoRollover.enabled,true);
  assert.equal(next.handoff.provenance.kind,'model_generated_guarded_auto');
  assert.equal(app.store.messages(g.id,next.id).length,0);
- assert.equal(app.store.getSession(g.id,s.id).autoRollover.enabled,false);
+ assert.equal(app.store.getSession(g.id,s.id).autoRollover.enabled,true,'Auto Rollover now belongs to the SessionGroup');
  assert.equal(app.durable.list(g.id).length,0);
  assert.equal((await request(prefix+'/auto-rollover')).body.status.successorSessionId,next.id);
  console.log('PORTABLE_OPT_IN_AUTO_ROLLOVER_PASS '+JSON.stringify({

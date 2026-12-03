@@ -111,7 +111,21 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     isBusy:gid=>summaryBusy.has(gid)||deletingGroups.has(gid)||
       safeRollover.isBusy(gid)||[...active.keys()].some(k=>k.startsWith(gid+':'))||
       [...planningBusy].some(k=>k.startsWith(gid+':'))||
-      [...pendingApprovals.keys()].some(k=>k.startsWith(gid+':'))});
+      [...pendingApprovals.keys()].some(k=>k.startsWith(gid+':')),
+    onSettled:({gid,model,state,summary,sourceMessageIds})=>{
+      if(deletingGroups.has(gid))return;
+      if(state==='completed'&&summary){
+        const progress=store.getGroupContinuity(gid);
+        // Reuse the already-created source-bound rollover summary, avoiding
+        // a second concurrent Ollama summarization on the same model.
+        store.updateGroupContinuity(gid,{
+          expectedRevision:progress.revision,summary,
+          nextSteps:progress.nextSteps||[],model,sourceMessageIds
+        });
+      }else if(!durable.list(gid).length){
+        groupContinuity.schedule(gid,model);
+      }
+    }});
   function waitForApproval(gid,sid,approval,signal){
     const key=gid+':'+sid;
     return new Promise((resolve,reject)=>{
@@ -714,11 +728,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(turnOutcome==='success'&&completedAssistantId){
               // Durable Tasks already persist verified task checkpoints at Group scope.
               // Avoid a second LLM operation that can mistake Task answers for proof.
-              if(!taskId&&!durable.list(gid).length)
-                try{groupContinuity.schedule(gid,selectedModel)}catch(e){console.error('[Nori] Group Continuity:',e.message)}
-              try{autoRollover.afterChat({gid,sid,assistantId:completedAssistantId,
-                taskId});}
+              let automaticStarted=false;
+              try{automaticStarted=autoRollover.afterChat({gid,sid,assistantId:completedAssistantId,taskId});}
               catch(e){console.error('[Nori] Automatic Rollover:',e.message)}
+              if(!automaticStarted&&!taskId&&!durable.list(gid).length)
+                try{groupContinuity.schedule(gid,selectedModel)}catch(e){console.error('[Nori] Group Continuity:',e.message)}
             }
             if(!res.writableEnded)res.end();
           }

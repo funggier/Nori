@@ -3,9 +3,9 @@
 // The operator can always opt out per Session; guard rails cannot be disabled.
 const MAX_SOURCE=24;
 const result=(code,eligible=false,extra={})=>({eligible,reason:code,...extra});
-const CHECK_WAIT_MS=0;
 
-export function createAutoRollover({store,durable,safeRollover,modelBackend,isBusy=()=>false}){
+
+export function createAutoRollover({store,durable,safeRollover,modelBackend,isBusy=()=>false,onSettled=()=>{}}){
  const busyGroups=new Set(),jobs=new Set();
  function eligibility(gid,sid,assistantId=null,activeWindowTokens=null){
   const session=store.getSession(gid,sid),settings=store.autoRolloverSettings(gid,sid);
@@ -63,6 +63,7 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,isBu
      settingsRevision:preliminary.revision,reason:'resolve_active_ollama_context'});
   }catch{return false}
   busyGroups.add(gid);
+  let settled={state:'failed'};
   const job=new Promise(resolve=>setImmediate(resolve)).then(async()=>{
    let active=null;
    if(typeof modelBackend.activeContextWindow==='function')
@@ -71,6 +72,7 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,isBu
    if(!check.eligible||check.settingsRevision!==preliminary.revision){
     store.writeAutoRolloverStatus(gid,sid,{state:'idle',sourceAssistantId:assistantId,
      settingsRevision:preliminary.revision,reason:check.reason});
+    settled={state:'idle',reason:check.reason};
     return;
    }
    const stamp={sourceAssistantId:assistantId,settingsRevision:preliminary.revision,
@@ -85,14 +87,22 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,isBu
     token:preview.token,expectedRevision:preliminary.revision,sourceAssistantId:assistantId});
    store.writeAutoRolloverStatus(gid,sid,{...stamp,state:'completed',
     successorSessionId:outcome.session.id,reason:'automatic_guarded_handoff_complete'});
+   settled={state:'completed',summary:outcome.session.handoff.summary,
+    sourceMessageIds:outcome.session.handoff.provenance?.sourceMessageIds||[],
+    successorSessionId:outcome.session.id};
   }).catch(error=>{
+   settled={state:error?.status===409?'skipped':'failed'};
    try{store.writeAutoRolloverStatus(gid,sid,{
-    state:error?.status===409?'skipped':'failed',
+    state:settled.state,
     sourceAssistantId:assistantId,settingsRevision:preliminary.revision,
     reason:'automatic_handoff_not_completed',
     error:String(error.message||error).slice(0,500)})}
    catch{/* Intentionally deleted Group must not be recreated. */}
-  }).finally(()=>{busyGroups.delete(gid);jobs.delete(job)});
+  }).finally(()=>{
+   busyGroups.delete(gid);jobs.delete(job);
+   try{onSettled({gid,sid,model:preliminary.model,...settled})}
+   catch{/* Group may have been removed; final callback is best-effort only. */}
+  });
   jobs.add(job);
   return true;
  }
