@@ -39,7 +39,9 @@ async function fixture(t,{model=makeModel()}={}){
  });
  const base='http://127.0.0.1:'+app.server.address().port;
  const req=(route,method='GET',body)=>new Promise((resolve,reject)=>{
-  const response=httpRequest(base+route,{method,headers:body?{'Content-Type':'application/json'}:undefined},incoming=>{
+  const json=body?JSON.stringify(body):null;
+  const headers=json?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(json)}:undefined;
+  const response=httpRequest(base+route,{method,headers},incoming=>{
    let payload='';
    incoming.setEncoding('utf8');
    incoming.on('data',chunk=>{payload+=chunk;});
@@ -52,7 +54,7 @@ async function fixture(t,{model=makeModel()}={}){
    });
   });
   response.on('error',reject);
-  response.end(body?JSON.stringify(body):undefined);
+  response.end(json??undefined);
  });
  const g=app.store.createGroup('Safe group','Build Nori safely'),s=app.store.createSession(g.id,'Source Session','mock');
  app.store.addMessage(g.id,s.id,'user','Previous message about portable Nori');
@@ -153,13 +155,14 @@ test('Disabling after model starts invalidates in-flight preview, no new Session
  app.store.updateSession(g.id,s.id,{contextWindow:1024,useTools:false});
  await req(pre+'/auto-rollover','PUT',{enabled:true,expectedRevision:0,acknowledgedUnattended:true});
  await req(pre+'/chat','POST',{content:'Continue after this response',model:'mock',useTools:false});
- let active=await waitFor(req,pre+'/auto-rollover',['running']);
- assert.equal(active.status.state,'running');
- assert.equal((await req(pre+'/chat','POST',{content:'Do not race',model:'mock',useTools:false})).status,409);
- assert.equal((await req('/api/groups/'+g.id,'DELETE',{permanent:true,confirmName:g.name})).status,409);
- const disabled=await req(pre+'/auto-rollover','PUT',{enabled:false,expectedRevision:1});
- assert.equal(disabled.status,200);
- release();
+ try{
+  const active=await waitFor(req,pre+'/auto-rollover',['running']);
+  assert.equal(active.status.state,'running');
+  assert.equal((await req(pre+'/chat','POST',{content:'Do not race',model:'mock',useTools:false})).status,409);
+  assert.equal((await req('/api/groups/'+g.id,'DELETE',{permanent:true,confirmName:g.name})).status,409);
+  const disabled=await req(pre+'/auto-rollover','PUT',{enabled:false,expectedRevision:1});
+  assert.equal(disabled.status,200);
+ }finally{release();}
  const stopped=await waitFor(req,pre+'/auto-rollover',['skipped','failed']);
  assert.equal(stopped.status.state,'skipped');
  assert.equal(app.store.listSessions(g.id).length,1);
