@@ -30,7 +30,7 @@ $dist=Join-Path $root 'dist'
 $buildRoot=Join-Path $dist ('Build-'+$version+'-'+[guid]::NewGuid().ToString('N'))
 $stage=Join-Path $buildRoot 'Nori-Portable-Windows-x64'
 $releaseDir=Join-Path $dist ('Release-'+$version+'-'+[guid]::NewGuid().ToString('N'))
-$zip=Join-Path $releaseDir 'Nori-Portable-Windows-x64.zip'
+$zip=Join-Path $releaseDir ('Nori-v'+$version+'-Portable-Windows-x64.zip')
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null

@@ -117,7 +117,7 @@ Run on the build machine:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Build-Portable.ps1
 ```
 
-Generated folder/ZIP: `dist/Nori-Portable-Windows-x64/` and `dist/Nori-Portable-Windows-x64.zip`.
+Generated folder/ZIP: `dist/Nori-Portable-Windows-x64/` and `dist/Nori-v<version>-Portable-Windows-x64.zip`, with the version from `package.json`.
 
 The ZIP includes Windows Node.js runtime, source, Plugin dependencies, LICENSE, NOTICE and third-party license texts. It omits `Data/`, user credentials, LConnect local secrets and Nori machine-specific `Config/Local.cmd`. Extract the ZIP to another drive/folder, keep its internal folder structure, then use Start/Status/Stop commands. The only external requirement for Ollama chat is a running Ollama service at the configured endpoint. Versioned OngoingUnderstanding memory is included locally as a Plugin using Node.js 24+ built-in SQLite; the separate user's OngoingUnderstanding MCP service is not required or synchronized.
 

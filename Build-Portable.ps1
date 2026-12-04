@@ -18,7 +18,10 @@ $nodeMajor = [int]((& $NodeExe -p 'process.versions.node').Split('.')[0])
 if ($nodeMajor -lt 24) { throw 'Nori OngoingUnderstanding uses node:sqlite. Portable Runtime must be Node.js 24+.' }
 $buildRoot = [System.IO.Path]::GetFullPath($OutputDir)
 $stage = Join-Path $buildRoot 'Nori-Portable-Windows-x64'
-$zip = Join-Path $buildRoot 'Nori-Portable-Windows-x64.zip'
+$manifest = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
+$version = [string]$manifest.version
+if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') { throw 'Invalid Nori package version' }
+$zip = Join-Path $buildRoot ('Nori-v'+$version+'-Portable-Windows-x64.zip')
 if ($stage.StartsWith(($root.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) -eq $false) {
   throw 'OutputDir must be under the Nori project directory for safe packaging.'
 }

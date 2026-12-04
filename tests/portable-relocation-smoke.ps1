@@ -1,4 +1,10 @@
-param([string]$Archive=(Join-Path $PSScriptRoot '..\dist\Nori-Portable-Windows-x64.zip'))
+param([string]$Archive='')
+if(-not $Archive){
+  $projectRoot=Split-Path -Parent $PSScriptRoot
+  $version=(Get-Content -LiteralPath (Join-Path $projectRoot 'package.json') -Raw | ConvertFrom-Json).version
+  $Archive=Join-Path $projectRoot ('dist\Nori-v'+$version+'-Portable-Windows-x64.zip')
+  if(-not(Test-Path -LiteralPath $Archive)){$Archive=Join-Path $projectRoot 'dist\Nori-Portable-Windows-x64.zip'}
+}
 $ErrorActionPreference='Stop'
 $location=Join-Path $env:TEMP ('nori-relocation-check-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $location | Out-Null

@@ -8,7 +8,7 @@
 
 ## ดาวน์โหลดและอัปเดต
 
-- `Nori-Portable-Windows-x64.zip` มาพร้อม Node.js, Chromium และคู่มือใน `docs/`
+- `Nori-v0.25.6-Portable-Windows-x64.zip` มาพร้อม Node.js, Chromium และคู่มือใน `docs/`
 - `Nori-v0.25.6-Documentation-TH.zip` มีคู่มือภาษาไทยและเอกสาร Plugin
 - แตก ZIP แล้วเปิด `Start-Nori.cmd` โดยให้ Ollama ทำงานแยกจาก Nori เมื่ออัปเดต ให้สำรองและเก็บ `Data/` และ `Config/` ของเดิมไว้
 

@@ -3,7 +3,13 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$zip=if($PortableZipPath){(Resolve-Path -LiteralPath $PortableZipPath).Path}else{Join-Path $root 'dist\Nori-Portable-Windows-x64.zip'}
+if($PortableZipPath){
+  $zip=(Resolve-Path -LiteralPath $PortableZipPath).Path
+}else{
+  $version=(Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+  $zip=Join-Path $root ('dist\Nori-v'+$version+'-Portable-Windows-x64.zip')
+  if(-not(Test-Path -LiteralPath $zip)){$zip=Join-Path $root 'dist\Nori-Portable-Windows-x64.zip'}
+}
 if(-not(Test-Path -LiteralPath $zip)){throw "Portable ZIP not found: $zip"}
 $destination=Join-Path $root ('dist\Portable Acceptance '+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
