@@ -78,6 +78,7 @@ try{
  await page.locator('#newTaskGoal').fill('Do two distinct fixture operations');
  await page.locator('#newTaskSteps').fill('First\nSecond');
  await page.locator('#dialogSave').click();
+ await page.locator('#dialog').waitFor({state:'hidden'});
  await page.locator('#messageInput').fill(request);
  await page.locator('#messageInput').press('Enter');
  const approval=page.getByRole('button',{name:'อนุญาตครั้งนี้',exact:true});
