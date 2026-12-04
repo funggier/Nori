@@ -59,7 +59,8 @@ foreach($folder in @('src','web','docs','scripts','tests')){
 $plugin=Join-Path $stage 'Plugins\EpiWeave'
 if(Test-Path -LiteralPath $plugin){Remove-Item -LiteralPath $plugin -Recurse -Force}
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\EpiWeave') -Destination $plugin -Recurse -Force
-foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json')){
+New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Config') | Out-Null
+foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Config\Local.example.cmd','Config\README.md')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
 }
 $stagedData=Join-Path $stage 'Data'
@@ -130,6 +131,8 @@ try {
   $entries=@($archive.Entries | ForEach-Object {$_.FullName.Replace([char]92,'/')})
   foreach($name in @(
     'Runtime/node.exe',
+    'Config/Local.example.cmd',
+    'Config/README.md',
     'Plugins/EpiWeave/Reset-Data.cmd',
     'src/core/epiweave-tools.js',
     'src/core/knowledge-ingestion.js',

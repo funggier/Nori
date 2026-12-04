@@ -8,7 +8,9 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.25.8 (Windows x64)
+## Status — 0.25.9 (Windows x64)
+
+- **v0.25.9** Preserves chat messages when routing is blocked, supports read-only web continuation during pending review, and lets users dismiss an unverified Tool review. [Thai release notes](docs/RELEASE_NOTES_v0.25.9_TH.md).
 
 - **v0.25.8** Durable Chat Tickets preserve the current request across round limits, browser reload and Session handoff. The composer uses one Send/Stop control. [Thai release notes](docs/RELEASE_NOTES_v0.25.8_TH.md).
 
