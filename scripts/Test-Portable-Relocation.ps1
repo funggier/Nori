@@ -47,6 +47,8 @@ try{
     try{
       & $node (Join-Path $relocated 'tests\live-automatic-task-knowledge-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium/Git smoke failed (exit $LASTEXITCODE)"}
+      & $node (Join-Path $relocated 'tests\live-group-plugin-permissions-ui-smoke.js')
+      if($LASTEXITCODE -ne 0){throw "Relocated Chromium Plugin Mode smoke failed (exit $LASTEXITCODE)"}
     }finally{Pop-Location}
   }
   $data=Join-Path $relocated 'Data\Global\EpiWeave\epiweave.sqlite'

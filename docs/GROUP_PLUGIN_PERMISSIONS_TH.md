@@ -1,4 +1,4 @@
-# Nori — Plugin Permission ระดับ SessionGroup (v0.23)
+# Nori — สิทธิ์ Plugin ระดับ SessionGroup (v0.25.7)
 
 ## หลักการสำคัญ
 
@@ -18,11 +18,19 @@ Nori จัดเก็บการตั้งค่าไว้ในไฟล
 
 1. เลือก SessionGroup ที่ต้องการจากแถบซ้าย
 2. เปิด **SessionGroup Details → Plugin Permissions · SessionGroup** หรือกด **Plugins**
-3. ด้านบนจะมีส่วน **SessionGroup · Tool Permission** แสดงชื่อกลุ่มที่กำลังตั้งค่า พร้อมรายการ LocalComputer, OngoingUnderstanding, CreativeApps, WebAccess, EpiWeave (เฉพาะ Plugin ที่ติดตั้งจริง)
-4. สำหรับแต่ละ Plugin เลือก **Ask Before Use** หรือ **Allow for this SessionGroup**. การเลือก Allow ครั้งแรกมีหน้าต่างยืนยันความเสี่ยง
-5. เมื่อเปลี่ยนเป็น Allow แล้ว ทุก Session ในกลุ่มเดียวกันใช้สิทธิ์ทันที แม้ภายหลังสร้าง Session ใหม่ ไม่ต้องคลิกอนุญาตซ้ำใน Session ใหม่
+3. ส่วน **SessionGroup · สถานะและสิทธิ์ Plugin** จะแสดง Plugin ที่ติดตั้งและชื่อกลุ่มที่กำลังแก้ไข
+4. สำหรับ **WebAccess** และ **LocalComputer** เลือกโหมดจากรายการเดียว
 
-**Allow ≠ Enable.** ถ้า Plugin ยัง Disabled จะไม่มีสิทธิ์เรียก Tool แม้ตั้ง Allow ไว้; ต้อง Enable Plugin ตามเดิม. การอ่านข้อมูล Skill/Metadata ไม่ใช่สิทธิ์ให้เรียก Tool
+   | โหมด | ผลที่บันทึกใน Workspace |
+   |---|---|
+   | **ปิดใช้งาน** | ปิด Plugin และระงับการเรียกเครื่องมือของ Plugin |
+   | **เปิดใช้งาน · Ask Before Use** | เปิด Plugin และขออนุญาตสำหรับเครื่องมือที่ต้องยืนยัน |
+   | **เปิดใช้งาน · Allow All** | เปิด Plugin และใช้สิทธิ์ Allow All หลังยืนยันในหน้าต่างยืนยัน |
+
+5. สำหรับ Plugin อื่น ให้เลือกสิทธิ์และเปิดใช้งานจากตัวควบคุมของ Plugin นั้น
+6. ค่าที่บันทึกใช้ทันทีในทุก Session ของ Workspace เดียวกัน และแสดงอีกครั้งเมื่อโหลดหน้าใหม่
+
+เมื่ออัปเดตจากรุ่นก่อน Plugin ที่ปิดอยู่จะแสดง **ปิดใช้งาน** แม้เคยมีค่า Allow ที่บันทึกไว้ เลือกโหมดเปิดใช้งานจาก UI เมื่อต้องการใช้เครื่องมือของ Plugin
 
 ## ความปลอดภัย
 
@@ -37,6 +45,6 @@ Nori จัดเก็บการตั้งค่าไว้ในไฟล
 
 `node --test tests/group-permissions.test.js` ยืนยัน LocalComputer Allow ข้าม Session เดิมสองอันและ Session ใหม่จาก Handoff รวมถึงแยกกลุ่ม, สิทธิ์หลังเปิด Store ใหม่ และการป้องกัน Ticket/Revision เก่า
 
-`node tests/live-group-plugin-permissions-ui-smoke.js` ใช้ Chromium จริงตั้ง Allow ให้ทั้งห้า Plugin ใน Group A, เปลี่ยน Session, ตรวจ Group B ยังคง Ask ทั้งห้า, ใช้ทางเข้าจาก Group Details และตรวจ Mobile UI
+`node tests/live-group-plugin-permissions-ui-smoke.js` ใช้ Chromium จริงเปลี่ยนทั้งสามโหมดของ WebAccess และ LocalComputer ตรวจค่าที่ Core ใช้ โหลดหน้าใหม่ สลับ Session และ Workspace รวมถึงกรณียกเลิกการยืนยันและการแก้ไขพร้อมกัน
 
 ยังคงใช้ HTTPS/Browser/network sandbox policy และ Plugin-specific safeguards ที่กำหนดไว้แยกจากโหมด Allow
