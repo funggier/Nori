@@ -99,23 +99,29 @@ try{
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(url,{waitUntil:'domcontentloaded'});
  await page.locator('#messageInput').fill(request);
+ const chatResponse=page.waitForResponse(response=>response.url().endsWith('/'+source.id+'/chat')&&
+  response.request().method()==='POST');
  await page.locator('#messageInput').press('Enter');
- await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent.includes('ต่อจาก'),null,{timeout:18000});
+ const chat=(await (await chatResponse).text());
+ assert.match(chat,/event: context_compacted/);
+ assert.match(chat,/event: done/);
  await page.waitForFunction(()=>!document.querySelector('#workspaceMenu').disabled,null,{timeout:46000});
  const sessions=app.store.listSessions(group.id);
- const moved=sessions.find(item=>item.id!==source.id);
- const answer=app.store.messages(group.id,moved.id).at(-1);
+ const answer=app.store.messages(group.id,source.id).at(-1);
  assert.equal(answer.status,'complete');
  assert.match(answer.content,/[\u0e00-\u0e7f]/);
  assert.equal(realAnswers,native?1:0);
- assert.equal(sessions.length,2);
- assert.equal(moved.handoff.provenance.automaticTask,true);
+ assert.equal(sessions.length,1);
+ const ticket=app.chatTickets.get(group.id,answer.chatTicketId);
+ assert.equal(ticket.sessionId,source.id);
+ assert.equal(ticket.checkpoint.reason,'context_pressure');
+ assert.equal(ticket.taskId,app.durable.list(group.id)[0].id);
  assert.deepEqual(calls,['git_status','git_commit']);
  assert.equal(git('rev-list','--count','HEAD'),'2');
  // Synthetic managed-process Tool receipts complement the actual Git fixture in the Knowledge UI smoke.
  const processSession='proc-54321-333',startedAt=new Date().toISOString();
  const processEvidence=(name,data,args)=>app.workspaceKnowledge.observe(group.id,{
-  sessionId:moved.id,taskId:app.durable.list(group.id)[0].id,pluginId:'LocalComputer',args,
+  sessionId:source.id,taskId:app.durable.list(group.id)[0].id,pluginId:'LocalComputer',args,
   execution:{success:true,toolName:name,actionId:crypto.randomUUID(),
    result:{content:[{type:'text',text:JSON.stringify(data)}]}}});
  assert.equal(processEvidence('run_tests',{started:true,operation:'test',project_path:repo,
@@ -139,7 +145,7 @@ try{
  assert.equal(await page.getByText('Test · สิ้นสุด · Exit Code 0',{exact:true}).count(),0);
  assert.deepEqual(errors,[]);
  console.log('AUTO_CHAT_GIT_UI_PASS '+JSON.stringify({realAnswers,model,windowTokens,thresholdSimulated:true,
-  automaticTask:true,automaticSession:true,workEvents:2,actualGitCommits:2,privateFactCount:app.workspaceKnowledge.list(group.id).length}));
+  automaticTask:true,compactedSameSession:true,workEvents:2,actualGitCommits:2,privateFactCount:app.workspaceKnowledge.list(group.id).length}));
 }finally{
  if(browser)await browser.close().catch(()=>{});
  if(app.server.listening&&group){
