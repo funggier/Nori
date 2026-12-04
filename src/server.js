@@ -319,6 +319,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const body=await payload(req);
           return json(res,200,{access:store.setPluginPermission(match[1],match[2],body.permission,body.expectedRevision,body.acknowledgedRisk)});
         }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer|WebAccess)\/mode$/i);
+        if (match && req.method === 'PUT') {
+          if(!plugins.discover().some(p=>p.id===match[2])) throw requestError('Plugin not installed',404);
+          const body=await payload(req);
+          return json(res,200,{access:store.setPluginMode(match[1],match[2],body.mode,body.expectedRevision,body.acknowledgedRisk)});
+        }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/WebAccess\/providers$/i);
         if(match&&req.method==='GET'){
           store.getGroup(match[1]);

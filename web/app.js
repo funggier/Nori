@@ -1207,8 +1207,10 @@ async function openLocalComputerTools(gid){
 }
 $('pluginsBtn').onclick=async()=>{
   try {
-    const [result,groupAccess]=await Promise.all([api('/api/plugins'),state.groupId?api('/api/groups/'+state.groupId+'/plugin-access'):Promise.resolve(null)]);
     const gid=state.groupId;
+    const accessUrl='/api/groups/'+gid+'/plugin-access';
+    const [result,groupAccess]=await Promise.all([api('/api/plugins'),gid?api(accessUrl):Promise.resolve(null)]);
+    if(state.groupId!==gid)return;
     const plugins=result.plugins||[];
     let access=groupAccess?.access;
     const activeGroup=state.groups.find(g=>g.id===gid);
@@ -1221,21 +1223,63 @@ $('pluginsBtn').onclick=async()=>{
         const section=document.createElement('div');
         section.id='groupPluginPermissionPanel';section.className='pluginItem';
         const heading=document.createElement('strong');
-        heading.textContent='SessionGroup · Tool Permission';
+        heading.textContent='SessionGroup · สถานะและสิทธิ์ Plugin';
         section.append(heading);
         const explanation=document.createElement('p');explanation.className='hint';
-        explanation.textContent='ตั้งค่าเพียงครั้งเดียวต่อ Plugin ใน SessionGroup นี้ · Allow = ไม่ถามทุกครั้งในขอบสิทธิ์ของ Plugin; Ask = ขออนุญาตก่อนการใช้ Tool ที่กำหนด · ยังต้องเปิด Plugin เพื่อเรียก Tool ได้';
+        explanation.textContent='เลือกโหมดของ LocalComputer และ WebAccess เพื่อบันทึกสถานะเปิดใช้งานพร้อมสิทธิ์ใน SessionGroup นี้ · Ask Before Use ขออนุญาตสำหรับเครื่องมือที่ต้องยืนยัน · Allow All ใช้เครื่องมือในขอบสิทธิ์ของ Plugin ได้โดยไม่ถามซ้ำ';
         section.append(explanation);
+        const pluginModeLabels={off:'ปิดใช้งาน',ask:'เปิดใช้งาน · Ask Before Use',allow:'เปิดใช้งาน · Allow All'};
+        const managedControls=new Map();
+        const activeMode=id=>access.enabled?.[id]===true?(access.permissions?.[id]||'ask'):'off';
         for(const pluginId of ['LocalComputer','OngoingUnderstanding','CreativeApps','WebAccess','EpiWeave']){
           if(!plugins.some(p=>p.id===pluginId))continue;
+          const managed=pluginId==='LocalComputer'||pluginId==='WebAccess';
           const label=document.createElement('label');
-          label.textContent=pluginId+' · '+(access.enabled?.[pluginId]===true?'Enabled':'Default/Disabled');
+          label.textContent=managed?pluginId:pluginId+' · '+(access.enabled?.[pluginId]===true?'Enabled':'Default/Disabled');
           const select=document.createElement('select');
           select.id='groupPermission-'+pluginId;
           select.dataset.groupPermission=pluginId;
           select.style.width='100%';select.style.maxWidth='none';
-          for(const [mode,text] of [['ask','Ask Before Use'],['allow','Allow for this SessionGroup']]){
+          const options=managed?pluginModeLabels:{ask:'Ask Before Use',allow:'Allow for this SessionGroup'};
+          for(const [mode,text] of Object.entries(options)){
             const option=document.createElement('option');option.value=mode;option.textContent=text;select.append(option);
+          }
+          label.append(select);section.append(label);
+          if(managed){
+            select.value=activeMode(pluginId);
+            managedControls.set(pluginId,select);
+            select.onchange=async()=>{
+              const mode=select.value,previous=activeMode(pluginId);
+              if(mode===previous)return;
+              const acknowledge=mode==='allow';
+              const exposure=pluginId==='LocalComputer'
+                ? 'เครื่องมืออาจเข้าถึงข้อมูลและเปลี่ยนระบบ Windows ได้จริง'
+                : 'คำค้นหาอาจถูกส่งให้ผู้ให้บริการค้นหา และเว็บไซต์ปลายทางจะเห็นคำขอ';
+              const allowDetail=pluginId==='LocalComputer'
+                ? 'รวม Shell, Process และ Git'
+                : 'รวมการคลิก กรอกฟอร์ม และดาวน์โหลดผ่าน Browser';
+              if((acknowledge||(previous==='off'&&mode==='ask'))&&!window.confirm(
+                pluginId+' · '+pluginModeLabels[mode]+' ใน SessionGroup '+(activeGroup?.name||gid)+'? '+exposure+
+                (acknowledge?' · เครื่องมือจะทำงานโดยไม่ถามทุกคำสั่ง '+allowDetail:'')
+              )){
+                select.value=previous;return;
+              }
+              const controls=Array.from(section.querySelectorAll('select'));
+              for(const control of controls)control.disabled=true;
+              try{
+                access=(await api('/api/groups/'+gid+'/plugins/'+pluginId+'/mode','PUT',{
+                  mode,expectedRevision:access.revision,acknowledgedRisk:acknowledge
+                })).access;
+                toast('บันทึก '+pluginId+' · '+pluginModeLabels[activeMode(pluginId)]+' แล้ว');
+              }catch(e){
+                try{access=(await api(accessUrl)).access;}catch{}
+                toast(e.message);
+              }finally{
+                for(const [id,control] of managedControls)control.value=activeMode(id);
+                for(const control of controls)control.disabled=false;
+              }
+            };
+            continue;
           }
           select.value=access.permissions?.[pluginId]||'ask';
           select.onchange=async()=>{
@@ -1259,7 +1303,6 @@ $('pluginsBtn').onclick=async()=>{
               select.value=previous;toast(e.message);
             }finally{select.disabled=false}
           };
-          label.append(select);section.append(label);
         }
         c.append(section);
       }
@@ -1292,13 +1335,12 @@ $('pluginsBtn').onclick=async()=>{
             });
           });box.append(refs);
         }
-        if(p.id!=='LocalComputer'){
+        if(p.id!=='LocalComputer'&&p.id!=='WebAccess'){
           const status=document.createElement('small');
           const toggle=btn('','secondary',async()=>{
             if(!gid)return toast('เลือก SessionGroup ก่อน');
             const enabled=access.enabled?.[p.id] ?? (p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
             if(!enabled&&p.id==='CreativeApps'&&!window.confirm('เปิด Creative Apps ให้ SessionGroup นี้ใช้งานโปรแกรมสร้างงานจริง (Blender/Unity/Godot/Roblox/MonoGame/CLIP STUDIO) ได้หรือไม่? เมื่อเปิดแล้ว การใช้เครื่องมือยังต้องผ่าน Permission ที่กำหนด'))return;
-            if(!enabled&&p.id==='WebAccess'&&!window.confirm('เปิด Web Access ให้ Nori ค้นหา/อ่านเว็บไซต์สาธารณะผ่านอินเทอร์เน็ตใน SessionGroup นี้หรือไม่? คำค้นหาอาจถูกส่งให้ผู้ให้บริการ Search และเว็บไซต์ปลายทางจะเห็นคำขอที่ส่งไป'))return;
             if(!enabled&&p.id==='EpiWeave'&&!window.confirm('EpiWeave ใช้คลังความรู้ส่วนกลางหนึ่งชุดร่วมกันทุก SessionGroup การเปิดใช้จะทำให้กลุ่มนี้สามารถค้นข้อมูลที่บันทึกจากกลุ่มอื่นได้ และการลบ Session/SessionGroup จะไม่ลบความรู้ที่เก็บไว้ เปิดใช้งานหรือไม่?'))return;
             try{
               access=(await api('/api/groups/'+gid+'/plugins/'+encodeURIComponent(p.id)+'/enable','PUT',{enabled:!enabled,expectedRevision:access.revision})).access;
@@ -1311,39 +1353,6 @@ $('pluginsBtn').onclick=async()=>{
             toggle.textContent=enabled?'Disable for this Group':'Enable for this Group';toggle.disabled=!gid;
           };
           box.append(status,toggle);refreshStatus();
-          if(p.id==='WebAccess'){
-            const hint=document.createElement('div');hint.className='hint';
-            hint.textContent='Web Search / Reader / Browser / Downloads · อ่านเว็บสาธารณะได้หลังเปิด Plugin · การคลิก/กรอก/ดาวน์โหลดใช้สิทธิ์ Ask/Allow · ไม่เปิดเว็บภายในเครื่อง';
-            const label=document.createElement('label');label.textContent='Browser / Download Permission';
-            const mode=document.createElement('select');mode.style.width='100%';mode.style.maxWidth='none';
-            for(const [value,title] of [['ask','Ask Before Use · ถามก่อน Browser และ Download'],['allow','Allow All · อนุญาต Browser/Download โดยไม่ถามซ้ำ']]){
-              const option=document.createElement('option');option.value=value;option.textContent=title;mode.append(option);
-            }
-            mode.value=access.permissions?.WebAccess||'ask';mode.disabled=!gid;
-            mode.onchange=async()=>{
-              if(!gid)return;
-              const old=access.permissions?.WebAccess||'ask';
-              if(mode.value==='allow'&&!window.confirm('Allow All จะให้ Nori เปิด Browser คลิก กรอกฟอร์ม และดาวน์โหลดไฟล์จากเว็บไซต์ตาม Tool Call โดยไม่ถามยืนยันรายคำสั่ง คุณยอมรับความเสี่ยงนี้หรือไม่?')){mode.value=old;return;}
-              try{
-                access=(await api('/api/groups/'+gid+'/plugins/WebAccess/permission','PUT',
-                  {permission:mode.value,expectedRevision:access.revision,acknowledgedRisk:mode.value==='allow'})).access;
-                toast('บันทึก Web Access Permission แล้ว');
-              }catch(e){mode.value=old;toast(e.message);}
-            };
-            label.append(mode);
-            const providerInfo=document.createElement('div');providerInfo.className='hint';
-            providerInfo.textContent='กำลังตรวจ Search Providers...';
-            if(gid)api('/api/groups/'+gid+'/plugins/WebAccess/providers').then(r=>{
-              providerInfo.textContent='Search: '+r.providers.map(x=>x.name+' ('+(x.configured?'Ready':'Not configured')+')').join(' · ')+' · Wikipedia ค้นเฉพาะสารานุกรม ไม่ใช่เว็บทั้งหมด';
-            }).catch(e=>providerInfo.textContent='Search Provider status: '+e.message);
-            const infoButton=btn('ดูเครื่องมือ Web Access ทั้งหมด','secondary',async()=>{
-              if(!gid)return;
-              try{const r=await api('/api/groups/'+gid+'/plugins/WebAccess/tools');
-                openModal('Web Access · Tools',c=>{const pre=document.createElement('pre');pre.textContent=JSON.stringify(r.tools.map(t=>({name:t.name,description:t.description,inputSchema:t.inputSchema})),null,2);c.append(pre);});
-              }catch(e){toast(e.message);}
-            });
-            box.append(hint,label,providerInfo,infoButton);
-          }
           if(p.id==='CreativeApps'){
             const label=document.createElement('label');label.textContent='Creative Apps Tool Permission';
             const select=document.createElement('select');select.style.maxWidth='none';select.style.width='100%';
@@ -1454,44 +1463,27 @@ $('pluginsBtn').onclick=async()=>{
             box.append(permissionLabel,inspect);
           }
         }
-        if(p.id==='LocalComputer'){
-          const status=document.createElement('span');
-          const toggle=btn('','secondary',async()=>{
-            if(!gid)return toast('เลือก SessionGroup ก่อน');
-            const next=!access.enabled.LocalComputer;
-            if(next&&!window.confirm('เปิด Local Computer ให้ SessionGroup นี้? เครื่องมืออาจเข้าถึงข้อมูลและเปลี่ยนระบบ Windows ได้จริง โดยยังไม่มี OS sandbox'))return;
-            try{
-              access=(await api('/api/groups/'+gid+'/plugins/LocalComputer/enable','PUT',{enabled:next,expectedRevision:access.revision})).access;
-              updateAccess();
+        if(p.id==='WebAccess'){
+          const hint=document.createElement('div');hint.className='hint';
+          hint.textContent='Web Search / Reader / Browser / Downloads · อ่านเว็บสาธารณะได้หลังเปิด Plugin · การคลิก/กรอก/ดาวน์โหลดใช้สิทธิ์ Ask/Allow · ไม่เปิดเว็บภายในเครื่อง';
+          const providerInfo=document.createElement('div');providerInfo.className='hint';
+          providerInfo.textContent='กำลังตรวจ Search Providers...';
+          if(gid)api('/api/groups/'+gid+'/plugins/WebAccess/providers').then(r=>{
+            providerInfo.textContent='Search: '+r.providers.map(x=>x.name+' ('+(x.configured?'Ready':'Not configured')+')').join(' · ')+' · Wikipedia ค้นเฉพาะสารานุกรม ไม่ใช่เว็บทั้งหมด';
+          }).catch(e=>providerInfo.textContent='Search Provider status: '+e.message);
+          const infoButton=btn('ดูเครื่องมือ Web Access ทั้งหมด','secondary',async()=>{
+            if(!gid)return;
+            try{const r=await api('/api/groups/'+gid+'/plugins/WebAccess/tools');
+              openModal('Web Access · Tools',c=>{const pre=document.createElement('pre');pre.textContent=JSON.stringify(r.tools.map(t=>({name:t.name,description:t.description,inputSchema:t.inputSchema})),null,2);c.append(pre);});
             }catch(e){toast(e.message);}
           });
-          const modeLabel=document.createElement('label');modeLabel.textContent='Tool Permission ใน SessionGroup นี้';
-          const modeSelect=document.createElement('select');modeSelect.style.maxWidth='none';modeSelect.style.width='100%';
-          for(const [value,label] of [['ask','Ask Before Use · ถามก่อนทุกครั้ง'],['allow','Allow All · อนุญาตให้เรียกโดยไม่ถามซ้ำ']]){
-            const option=document.createElement('option');option.value=value;option.textContent=label;modeSelect.append(option);
-          }
-          modeSelect.onchange=async()=>{
-            if(!gid)return;
-            const mode=modeSelect.value;
-            if(mode==='allow'&&!window.confirm('Allow All สำหรับ Local Computer ใน SessionGroup นี้? คำสั่งทั้งหมดรวมถึง Shell/Process/Git จะไม่ต้องขออนุมัติทีละครั้ง และสามารถเปลี่ยนแปลง Windows ได้จริง ยืนยันการยอมรับความเสี่ยงหรือไม่?')){
-              modeSelect.value=access.permissions?.LocalComputer||'ask';return;
-            }
-            try{
-              access=(await api('/api/groups/'+gid+'/plugins/LocalComputer/permission','PUT',{permission:mode,expectedRevision:access.revision,acknowledgedRisk:mode==='allow'})).access;
-              updateAccess();toast('บันทึก Tool Permission แล้ว');
-            }catch(e){modeSelect.value=access.permissions?.LocalComputer||'ask';toast(e.message);}
-          };
-          modeLabel.append(modeSelect);
+          infoButton.disabled=!gid;
+          box.append(hint,providerInfo,infoButton);
+        }
+        if(p.id==='LocalComputer'){
           const open=btn('ดู Metadata / เครื่องมือ','secondary',()=>{if(gid)openLocalComputerTools(gid);});
-          const updateAccess=()=>{const on=!!access?.enabled?.LocalComputer;
-            status.textContent='Plugin: '+(gid?(on?'Enabled':'Disabled'):'Select a Group')+' · Metadata: Available';
-            toggle.textContent=on?'ปิดใช้งานในกลุ่มนี้':'เปิดใช้งานในกลุ่มนี้';
-            toggle.disabled=!gid;
-            modeSelect.disabled=!gid;
-            modeSelect.value=access?.permissions?.LocalComputer||'ask';
-            open.disabled=!gid;
-          };
-          box.append(status,toggle,modeLabel,open);updateAccess();
+          open.disabled=!gid;
+          box.append(open);
         }
         c.append(box);
       }

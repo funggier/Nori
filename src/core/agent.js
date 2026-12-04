@@ -103,7 +103,7 @@ export async function runAgentTurn({
         const matches=registry.discover(query);
         const plugins=(matches.length?matches:registry.discover('')).slice(0,12);
         plugins.forEach(p=>discovered.add(p.id));
-        result={plugins:plugins.map(p=>({id:p.id,name:p.name,description:p.description,capabilities:p.capabilities,enabled:!!isPluginEnabled(p)})),note:'Metadata is readable even when a Plugin is disabled. Skill-only Plugins provide guidance, never tool execution rights.'};
+        result={plugins:plugins.map(p=>({id:p.id,name:p.name,description:p.description,capabilities:p.capabilities,enabled:!!isPluginEnabled(p)})),note:'The enabled field shows Plugin activation in this SessionGroup. Ask/Allow permission applies only after activation. If a required Plugin is disabled, direct the user to Plugins → SessionGroup Plugins & Permissions. Metadata remains readable in the UI. Skill-only Plugins provide guidance, never tool execution rights.'};
         onEvent('agent_step',{step:'discover_plugins',count:plugins.length});
       }else if(name==='nori_read_skill'){
         const id=String(args.pluginId||'');
@@ -111,7 +111,10 @@ export async function runAgentTurn({
         else{
           const plugin=registry.readSkill(id);
           if(!plugin)result={error:'Plugin not found'};
-          else if(!isPluginEnabled(plugin))result={error:'This Plugin is disabled in the current SessionGroup; the user can still inspect its metadata manually.'};
+          else if(!isPluginEnabled(plugin))result={error:
+            id==='WebAccess'||id==='LocalComputer'
+              ? id+' is disabled in the current SessionGroup. In Plugins → SessionGroup Plugins & Permissions, select an enabled mode for '+id+'.'
+              : id+' is disabled in the current SessionGroup. Enable it in Plugins for this Workspace.'};
           else{
             inspected.add(id);
             result={pluginId:id,content:limited(plugin.content,14000),references:plugin.references||[],capabilities:plugin.capabilities};

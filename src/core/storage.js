@@ -470,6 +470,23 @@ export function createStore(baseDir) {
       const next = { ...current, revision: current.revision + 1, permissions: { ...current.permissions, [pluginId]: permission }, updatedAt: now() };
       writeJson(file, next); touchGroup(gid); return next;
     },
+    setPluginMode(gid, pluginId, mode, expectedRevision, acknowledgedRisk = false) {
+      if (!['LocalComputer', 'WebAccess'].includes(pluginId)) throw httpError('Unknown Plugin mode scope', 404);
+      if (!['off', 'ask', 'allow'].includes(mode)) throw httpError('Mode must be off, ask or allow');
+      if (mode === 'allow' && acknowledgedRisk !== true) throw httpError('Allow All requires risk acknowledgement', 403);
+      const file = path.join(groupPath(gid), 'plugins.json');
+      const current = this.getPluginAccess(gid);
+      if (current.revision !== expectedRevision) throw httpError('Plugin access revision conflict', 409);
+      const enabled = mode !== 'off';
+      const next = {
+        ...current,
+        revision: current.revision + 1,
+        enabled: { ...current.enabled, [pluginId]: enabled },
+        permissions: enabled ? { ...current.permissions, [pluginId]: mode } : current.permissions,
+        updatedAt: now()
+      };
+      writeJson(file, next); touchGroup(gid); return next;
+    },
     getUnderstanding(gid) { return readJson(path.join(groupPath(gid), 'understanding.json')); },
     updateUnderstanding(gid, payload) {
       const f = path.join(groupPath(gid), 'understanding.json');
