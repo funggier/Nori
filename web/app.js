@@ -1931,6 +1931,7 @@ async function sendMessage(){
       let item={};try{item=JSON.parse(data);}catch{return;}
       if(type==='start')state.chatAttemptId=item.attemptId;
       if(type==='round_continued')showAgentEvent('ทำต่อจากจุดที่บันทึกไว้');
+      if(type==='web_review')showAgentEvent('ทำต่อด้วยการอ่านเว็บ ผลเครื่องมือเดิมยังรอตรวจสอบ');
       if(type==='context_compacted')showAgentEvent('จัดบริบทใหม่ใน Session เดิม');
       if(type==='session_continued'){
         sid=state.sessionId=item.sessionId;
@@ -1947,7 +1948,10 @@ async function sendMessage(){
       if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();}
       if(type==='work_checkpoint_error')toast('บันทึกงานลง OngoingUnderstanding ไม่สำเร็จ');
       if(type==='error'){lastError=item.error||'Unknown Ollama error';}
-      if(type==='done'||type==='paused'){finished=true;forgetChat();}
+      if(type==='done'||type==='paused'){
+        if(item.assistant?.content)bubble.textContent=item.assistant.content;
+        finished=true;forgetChat();
+      }
     };
     while(true){
       const result=await reader.read();

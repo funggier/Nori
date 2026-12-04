@@ -21,10 +21,10 @@ async function stop(app){
  if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
  await app.autoRollover.close();await app.groupContinuity.close();await app.memory.close();
 }
-async function fixture(t,{chat,adapter}){
+async function fixture(t,{chat,adapter,webFetchImpl,webBrowserAdapter}){
  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-chat-tickets-'));
  const modelBackend={base:'mock://chat-ticket',models:async()=>[{id:model}],chat};
- const make=()=>createApp({dataDir,modelBackend,toolAdapter:adapter,enableAutomaticMemory:false});
+ const make=()=>createApp({dataDir,modelBackend,toolAdapter:adapter,webFetchImpl,webBrowserAdapter,enableAutomaticMemory:false});
  const app=make(),group=app.store.createGroup('Ticket Workspace');
  const session=app.store.createSession(group.id,'Initial Chat',model);
  app.store.setAutoRolloverSettings(group.id,session.id,{enabled:false,expectedRevision:0});
@@ -202,4 +202,57 @@ test('An admitted resume stays in history with its review notice when Task routi
  assert.equal(duplicate.ticket.id,ticket.id);
  assert.equal(modelCalls,1);
  assert.equal(f.app.durable.get(f.group.id,task.id).actions.length,1);
+});
+
+test('A WebAccess review can read public evidence while leaving the uncertain click untouched',async t=>{
+ const reads=[],browserCalls=[],newest='ทำต่อครับ';
+ const proposals=[
+  draft('nori_find_plugins',{query:'web access'}),
+  draft('nori_read_skill',{pluginId:'WebAccess'}),
+  draft('nori_find_tools',{pluginId:'WebAccess',query:''}),
+  draft('nori_use_tool',{pluginId:'WebAccess',name:'web_browser_click',arguments:{selector:'.fixture'}}),
+  draft('nori_use_tool',{pluginId:'WebAccess',name:'web_browser_close',arguments:{}}),
+  draft('nori_use_tool',{pluginId:'WebAccess',name:'web_read',arguments:{url:'https://example.com/fixture'}})
+ ];
+ let step=0;
+ const f=await fixture(t,{
+  chat:async input=>{
+   if(input.format)return JSON.stringify({intent:'resume',taskLabel:'task_1'});
+   return proposals[step++]||{content:'พบข้อมูลจากแหล่งที่อ่าน',tool_calls:[]};
+  },
+  webFetchImpl:async url=>{
+   reads.push(url);
+   return {url,redirects:[],contentType:'text/plain',body:Buffer.from('A public fixture about the Task')};
+  },
+  webBrowserAdapter:{
+   click(){browserCalls.push('click');throw Error('Unexpected click');},
+   close(){browserCalls.push('close');throw Error('Unexpected close');},
+   closeAll(){}
+  }
+ });
+ const {app,group,session}=f;
+ app.store.setPluginAccess(group.id,'WebAccess',true,0);
+ app.store.setPluginPermission(group.id,'WebAccess','allow',1,true);
+ const task=app.durable.create(group.id,{goal:'Read a public page',sessionId:session.id});
+ app.store.bindAutomaticTask(group.id,session.id,task.id);
+ const {runId}=app.durable.startTurn(group.id,task.id,session.id);
+ const action=app.durable.beforeAction(group.id,task.id,runId,
+  {pluginId:'WebAccess',toolName:'web_browser_click',args:{selector:'.fixture'},risk:'website-interaction'});
+ app.durable.actionState(group.id,task.id,runId,action.id,'dispatching');
+ app.durable.actionState(group.id,task.id,runId,action.id,'uncertain');
+ const before=app.durable.finishTurn(group.id,task.id,runId,{result:'interrupted'});
+ const requestId=crypto.randomUUID();
+ const response=await post(f.groupUrl+'/sessions/'+session.id+'/chat',{requestId,content:newest,model,useTools:true});
+ assert.equal(response.status,200);
+ const events=streamEvents(await response.text());
+ assert.ok(events.some(([name])=>name==='web_review'));
+ assert.ok(events.some(([name])=>name==='done'));
+ const {ticket}=await get(f.groupUrl+'/chat/requests/'+requestId);
+ assert.equal(ticket.mode,'web_review');
+ assert.match(ticket.assistant.content,/รอบนี้ตรวจข้อมูลแบบอ่านอย่างเดียว/u);
+ assert.equal(ticket.status,'completed');
+ assert.equal(ticket.taskId,task.id);
+ assert.deepEqual(reads,['https://example.com/fixture']);
+ assert.deepEqual(browserCalls,[]);
+ assert.deepEqual(app.durable.get(group.id,task.id),before);
 });

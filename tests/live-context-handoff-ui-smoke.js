@@ -111,6 +111,7 @@ try{
  await page.getByRole('button',{name:'หยุดการตอบ',exact:true}).waitFor({timeout:15000});
  reloadAnswer.resolve('Answer restored from the same Ticket');
  await page.getByText('Answer restored from the same Ticket',{exact:true}).waitFor({timeout:15000});
+ await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  if(reloadCalls!==1)throw Error('Reload reissued the model call');
 
  const taskRun=app.durable.startTurn(gid,t.id,target.id);
@@ -121,7 +122,12 @@ try{
  app.durable.finishTurn(gid,t.id,taskRun.runId,{result:'interrupted'});
  const reviewText='พักงานไว้ กรุณาเปิด Task เพื่อตรวจผลเครื่องมือก่อนทำงานต่อ';
  await page.locator('#messageInput').fill('ทำต่อครับ');
+ const blockedResponse=page.waitForResponse(r=>r.url().endsWith('/'+target.id+'/chat')&&r.request().method()==='POST');
  await send.click();
+ const rejected=await blockedResponse;
+ const blocked=await rejected.json();
+ if(rejected.status()!==409||blocked.ticket?.status!=='needs_review')
+   throw Error('Blocked resume had unexpected HTTP '+rejected.status()+' '+(blocked.ticket?.status||blocked.error));
  await page.getByText(reviewText,{exact:true}).waitFor({timeout:15000});
  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  if(await page.locator('#messageInput').inputValue())throw Error('Recorded request was restored as an unsent draft');
