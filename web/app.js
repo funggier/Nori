@@ -1754,7 +1754,8 @@ async function showTaskDetail(gid,id){
       container.append(title);
       for(const action of task.actions.slice(-25)){
         const row=document.createElement('div');row.className='agentEvent';
-        row.textContent=(action.pluginId||'')+' / '+action.toolName+' — '+action.status+' · '+action.id.slice(0,8);
+        const status=action.status==='dismissed'?'เลิกรอตรวจ · ผลยังไม่ยืนยัน':action.status;
+        row.textContent=(action.pluginId||'')+' / '+action.toolName+' — '+status+' · '+action.id.slice(0,8);
         container.append(row);
         if(action.status==='uncertain'){
           const reconcile=btn('ตรวจสอบผลและยืนยัน','secondary',()=>showTaskReconcile(gid,id,action.id));
@@ -1790,9 +1791,24 @@ async function showTaskReconcile(gid,tid,actionId){
     for(const [id,name]of [['verified_succeeded','ตรวจแล้ว: สำเร็จ'],['verified_failed','ตรวจแล้ว: ไม่สำเร็จหรือเกิดผลบางส่วน'],['not_executed','ยืนยันว่าไม่ถูกดำเนินการ']]){
       const option=document.createElement('option');option.value=id;option.textContent=name;outcome.append(option);
     }
-    const note=input('หลักฐาน/เหตุผลที่ตรวจสอบแล้ว (อย่างน้อย 10 ตัวอักษร)','',true);
+    const note=input('หลักฐานหรือเหตุผล (อย่างน้อย 10 ตัวอักษรเมื่อยืนยันผล)','',true);
     note.el.id='taskReconcileNote';note.el.maxLength=2000;
-    c.append(label,outcome,note.wrapper);
+    const dismiss=btn('ลบรายการที่ต้องตรวจ','secondary',async()=>{
+      const save=$('dialogSave');
+      if(save.disabled)return;
+      dismiss.disabled=true;save.disabled=true;
+      try{
+        await api('/api/groups/'+gid+'/tasks/'+tid+'/reconcile','POST',{
+          expectedRevision:task.revision,actionId,outcome:'dismissed',note:note.el.value.trim()
+        });
+        if(gid===state.groupId&&$('dialog').open&&c.contains(dismiss)){
+          await showTaskDetail(gid,tid);
+        }
+        toast('นำรายการออกจากสถานะรอตรวจแล้ว');
+      }catch(e){toast(e.message);}
+      finally{dismiss.disabled=false;save.disabled=false;}
+    },'เอาออกจากรายการรอตรวจ และเก็บประวัติไว้');
+    c.append(label,outcome,note.wrapper,dismiss);
   },async()=>{
     const outcome=$('taskReconcileOutcome').value,note=$('taskReconcileNote').value.trim();
     await api('/api/groups/'+gid+'/tasks/'+tid+'/reconcile','POST',{expectedRevision:task.revision,actionId,outcome,note});

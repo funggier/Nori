@@ -60,6 +60,32 @@ try{
  await page.waitForFunction(()=>document.querySelector('#toast')?.textContent?.includes('บันทึก Checkpoint แล้ว'),null,{timeout:10000});
  const updated=app.durable.get(g.id,task.id);
  if(!updated.summary.includes('Checkpoint saved'))throw Error('Checkpoint was not saved by UI: '+JSON.stringify({summary:updated.summary,revision:updated.revision}));
+ await page.locator('#dialogClose').click();
+ const {runId}=app.durable.startTurn(g.id,task.id,s.id);
+ const action=app.durable.beforeAction(g.id,task.id,runId,{
+   pluginId:'WebAccess',toolName:'web_browser_click',args:{selector:'.fixture'},risk:'website-interaction'
+ });
+ app.durable.actionState(g.id,task.id,runId,action.id,'dispatching');
+ app.durable.actionState(g.id,task.id,runId,action.id,'uncertain');
+ app.durable.finishTurn(g.id,task.id,runId,{result:'error'});
+ await page.locator('#workspaceMenu').click();
+ await page.locator('#durableTasks').click();
+ await page.getByRole('button',{name:/Review Task UI and continue/}).click();
+ await page.getByRole('button',{name:'ตรวจสอบผลและยืนยัน',exact:true}).click();
+ await page.getByRole('button',{name:'ลบรายการที่ต้องตรวจ',exact:true}).click();
+ await page.getByText('นำรายการออกจากสถานะรอตรวจแล้ว',{exact:true}).waitFor();
+ await detail.getByText(/web_browser_click.*เลิกรอตรวจ · ผลยังไม่ยืนยัน/).waitFor();
+ if(await detail.getByRole('button',{name:'ตรวจสอบผลและยืนยัน',exact:true}).count())
+   throw Error('Dismissed action still has a review button');
+ const dismissed=app.durable.get(g.id,task.id);
+ if(dismissed.status!=='paused'||dismissed.actions[0].id!==action.id||
+   dismissed.actions[0].reconciliation?.outcome!=='dismissed')
+   throw Error('Dismissal did not persist the action history and clear review');
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.locator('#workspaceMenu').click();
+ await page.locator('#durableTasks').click();
+ await page.getByRole('button',{name:/Review Task UI and continue.*paused/}).click();
+ await detail.getByText(/web_browser_click.*เลิกรอตรวจ · ผลยังไม่ยืนยัน/).waitFor();
  if(errors.length)throw Error('Browser UI script errors: '+errors.join('; '));
  console.log('DURABLE_UI_LIVE '+JSON.stringify({
    success:true,group:g.name,taskId:task.id,steps:task.actionCount,

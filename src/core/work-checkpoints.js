@@ -2,7 +2,7 @@
 // operator notes stay in their original Group stores.
 const validId=value=>typeof value==='string'&&/^[0-9a-f-]{36}$/i.test(value);
 const name=value=>typeof value==='string'&&/^[\w.-]{1,100}$/.test(value)?value:'unidentified';
-const actionStates=new Set(['awaiting_approval','dispatching','succeeded','denied','blocked','uncertain']);
+const actionStates=new Set(['awaiting_approval','dispatching','succeeded','denied','blocked','uncertain','dismissed']);
 const toolStates={success:'succeeded',unchanged:'succeeded',denied:'denied',blocked:'blocked',
  tool_error:'uncertain',uncertain:'uncertain'};
 const outcomes=new Set(['success','error','interrupted','round_limit']);
@@ -10,7 +10,7 @@ const taskStates=new Set(['planned','running','paused','needs_review','completed
 const stepStates=['pending','in_progress','blocked'];
 
 function actionEvidence(actions){
- const counts={succeeded:0,denied:0,blocked:0,uncertain:0};
+ const counts={succeeded:0,denied:0,blocked:0,uncertain:0,dismissed:0};
  for(const action of actions){
   const state=actionStates.has(action.status)?action.status:'uncertain';
   const bucket=state==='dispatching'||state==='awaiting_approval'?'uncertain':state;
@@ -20,7 +20,7 @@ function actionEvidence(actions){
  const recent=actions.slice(-4).map(action=>{
   const status=actionStates.has(action.status)?action.status:'uncertain';
   const broker=validId(action.externalActionId)?' (broker receipt '+action.externalActionId+')':'';
-  const review=action.reconciliation?' (operator reconciled)':'';
+  const review=status==='dismissed'?' (outcome unverified)':action.reconciliation?' (operator reconciled)':'';
   return name(action.toolName)+'='+status+broker+review;
  });
  return totals+(recent.length?' Recent: '+recent.join(', ')+'.':'');

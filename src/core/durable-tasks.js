@@ -9,6 +9,9 @@ const text=(s,max=4000)=>String(s??'').trim().slice(0,max);
 const STATUSES=new Set(['planned','running','paused','needs_review','completed','cancelled']);
 export const isReadOnlyAction=risk=>['read-only','read','read_only','knowledge-read'].includes(risk);
 const ACTIONS=new Set(['awaiting_approval','dispatching','succeeded','denied','blocked','uncertain']);
+const reconciliationStatuses={
+ verified_succeeded:'succeeded',verified_failed:'blocked',not_executed:'blocked',dismissed:'dismissed'
+};
 const shallow=x=>JSON.parse(JSON.stringify(x));
 const hashArgs=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // Persist only a digest of a file target, never the raw path or file data.
@@ -291,10 +294,15 @@ export function createDurableTasks({store}){
         throw fail('This file was already written successfully before automatic Session continuation. Do not replay the write; continue remaining steps or request an explicit edit.',409);
      const safeRisk=truncate(risk,60);
      const readOnly=isReadOnlyAction(safeRisk);
-     if(!readOnly&&task.actions.some(a=>a.pluginId===pluginId&&a.toolName===toolName&&
-       a.status==='succeeded'&&
-       (a.canonicalArgsSha256===canonicalDigest||a.argsSha256===digest||a.argsSha256===canonicalDigest)))
-       throw fail('This side-effect Tool call already succeeded in this Task. Automatic duplicate execution is blocked. Verify the prior action before making a new deliberate request.',409);
+     if(!readOnly){
+       const prior=task.actions.find(a=>a.pluginId===pluginId&&a.toolName===toolName&&
+         ['succeeded','dismissed'].includes(a.status)&&
+         (a.canonicalArgsSha256===canonicalDigest||a.argsSha256===digest||a.argsSha256===canonicalDigest));
+       if(prior?.status==='succeeded')
+         throw fail('This side-effect Tool call already succeeded in this Task. Automatic duplicate execution is blocked. Verify the prior action before making a new deliberate request.',409);
+       if(prior?.status==='dismissed')
+         throw fail('The user dismissed review of this Tool call and its outcome is unknown. Do not repeat it in this Task.',409);
+     }
      const action={id:crypto.randomUUID(),runId,pluginId:truncate(pluginId,96),toolName:truncate(toolName,160),
        risk:safeRisk,argsSha256:digest,canonicalArgsSha256:canonicalDigest,
         ...(fileTargetSha256?{fileTargetSha256}:{}),status:'awaiting_approval',createdAt:iso(),updatedAt:iso(),note:null,externalActionId:null};
@@ -344,23 +352,27 @@ export function createDurableTasks({store}){
    },
    reconcile(gid,tid,{expectedRevision,actionId,outcome,note}={}){
      const task=load(gid,tid);expect(task,expectedRevision);
-     if(task.status==='running')throw fail('Cannot reconcile while Task is running',409);
-     if(!['verified_succeeded','verified_failed','not_executed'].includes(outcome))
+     if(task.status==='running'||task.runId)throw fail('Cannot reconcile while Task is running',409);
+     if(!Object.hasOwn(reconciliationStatuses,outcome))
        throw fail('Invalid action reconciliation outcome');
-     if(typeof note!=='string'||note.trim().length<10||note.length>2000)
+     const dismissed=outcome==='dismissed';
+     if(dismissed){
+       if(note!==undefined&&(typeof note!=='string'||note.length>2000))
+         throw fail('Dismissal note must be at most 2000 characters');
+     }else if(typeof note!=='string'||note.trim().length<10||note.length>2000){
        throw fail('Reconciliation requires a meaningful operator note (10–2000 characters)');
+     }
      const action=task.actions.find(x=>x.id===actionId);
      if(!action||action.status!=='uncertain')throw fail('Only an uncertain action may be reconciled',409);
-     action.status=outcome==='verified_succeeded'?'succeeded':outcome==='not_executed'?'blocked':'uncertain';
-     // verified_failed remains uncertain in execution sense: a partial
-     // side effect may have happened. Explicitly record reviewed evidence
-     // separately and permit continuation without replay.
-     if(outcome==='verified_failed')action.status='blocked';
-     action.reconciliation={outcome,note:note.trim(),at:iso()};
-     action.updatedAt=iso();
+     const at=iso();
+     action.status=reconciliationStatuses[outcome];
+     action.reconciliation={outcome,note:note?.trim()||null,at};
+     action.updatedAt=at;
      if(!unsettled(task)){
        task.status='paused';
-       task.pauseReason='All uncertain outcomes reconciled; explicit user resume required';
+       task.pauseReason=dismissed?'Tool review dismissed by user; explicit user resume required':
+         'All uncertain outcomes reconciled; explicit user resume required';
+       task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:at};
      }
      return save(gid,task);
    }

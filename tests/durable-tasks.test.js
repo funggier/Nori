@@ -91,6 +91,45 @@ test('Crash after external tool dispatch is uncertain and blocks new turns until
    recovered.finishTurn(c.a.id,t.id,next.runId,{result:'success'});
  }finally{c.cleanup()}
 });
+test('Dismissal clears only the selected review and retains the unknown outcome without replay',()=>{
+ const c=setup();
+ try{
+   const task=c.tasks.create(c.a.id,{goal:'Review effects without repeating them'});
+   const {runId}=c.tasks.startTurn(c.a.id,task.id,c.s1.id);
+   const call={pluginId:'WebAccess',toolName:'web_browser_click',args:{selector:'.original'},risk:'website-interaction'};
+   const first=c.tasks.beforeAction(c.a.id,task.id,runId,call);
+   const second=c.tasks.beforeAction(c.a.id,task.id,runId,{...call,args:{selector:'.another'}});
+   c.tasks.actionState(c.a.id,task.id,runId,first.id,'dispatching');
+   c.tasks.actionState(c.a.id,task.id,runId,second.id,'dispatching');
+   const inFlight=c.tasks.actionState(c.a.id,task.id,runId,first.id,'uncertain');
+   const dismiss=actionId=>({actionId,outcome:'dismissed'});
+
+   assert.throws(()=>c.tasks.reconcile(c.a.id,task.id,{...dismiss(first.id),expectedRevision:inFlight.revision}),
+     e=>e.status===409);
+   const recovered=createDurableTasks({store:createStore(c.store.baseDir)});
+   const before=recovered.get(c.a.id,task.id);
+   const partial=recovered.reconcile(c.a.id,task.id,{...dismiss(first.id),expectedRevision:before.revision});
+   assert.equal(partial.status,'needs_review');
+   assert.equal(recovered.list(c.a.id)[0].unresolved,1);
+   assert.deepEqual(partial.actions.map(action=>action.status),['dismissed','uncertain']);
+   assert.equal(partial.actions[0].id,first.id);
+   assert.equal(partial.actions[0].reconciliation.outcome,'dismissed');
+   assert.equal(partial.actions[0].reconciliation.note,null);
+   assert.throws(()=>recovered.reconcile(c.a.id,task.id,{...dismiss(second.id),expectedRevision:before.revision}),
+     e=>e.status===409);
+   const final=recovered.reconcile(c.a.id,task.id,{...dismiss(second.id),expectedRevision:partial.revision});
+   assert.equal(final.status,'paused');
+   assert.equal(final.checkpoint.status,'paused');
+   assert.equal(recovered.list(c.a.id)[0].unresolved,0);
+
+   const restarted=createDurableTasks({store:createStore(c.store.baseDir)});
+   assert.equal(restarted.get(c.a.id,task.id).actions[0].status,'dismissed');
+   const next=restarted.startTurn(c.a.id,task.id,c.s2.id);
+   assert.throws(()=>restarted.beforeAction(c.a.id,task.id,next.runId,call),/user dismissed review/);
+   assert.equal(restarted.get(c.a.id,task.id).actions.length,2);
+   restarted.finishTurn(c.a.id,task.id,next.runId,{result:'success'});
+ }finally{c.cleanup()}
+});
 test('Crash while awaiting approval never reuses old approval or invokes the tool',()=>{
  const c=setup();
  try{
