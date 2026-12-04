@@ -1,11 +1,11 @@
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], online:false, busy:false, chatStopUrl:null, stopPending:false, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
 async function api(url, method='GET', body) {
   const response = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : undefined, body: body ? JSON.stringify(body) : undefined});
   let data = {};
   try { data = await response.json(); } catch { throw new Error('Invalid server response (' + response.status + ')'); }
-  if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
+  if (!response.ok) throw Object.assign(new Error(data.error || 'HTTP ' + response.status),{status:response.status});
   return data;
 }
 function toast(message) {
@@ -1533,7 +1533,7 @@ async function stopChat(){
   if(!state.chatStopUrl||state.stopPending)return;
   state.stopPending=true;enableControls();
   try{
-    const {stopped}=await api(state.chatStopUrl,'POST',{});
+    const {stopped}=await api(state.chatStopUrl,'POST',{attemptId:state.chatAttemptId});
     if(stopped)state.chatStopUrl=null;
     else if(state.chatStopUrl)toast('Core ไม่พบการตอบที่กำลังทำงาน');
   }catch(e){toast(e.message);}
@@ -1828,6 +1828,48 @@ async function openTasks(){
 }
 $('taskInChat').onclick=openTasks;
 
+const runningChatKey='nori.runningChat';
+function rememberChat(gid,requestId){
+  try{sessionStorage.setItem(runningChatKey,JSON.stringify({gid,requestId}));}catch{}
+}
+function forgetChat(){
+  try{sessionStorage.removeItem(runningChatKey);}catch{}
+}
+function chatRequestUrl(gid,requestId){return '/api/groups/'+gid+'/chat/requests/'+requestId;}
+async function waitForChatTicket(url,ticket){
+  while(!ticket||['running','stopping'].includes(ticket.status)){
+    if(ticket)await new Promise(resolve=>setTimeout(resolve,1100));
+    ticket=(await api(url)).ticket;
+    state.chatAttemptId=ticket.attemptId;
+    state.chatStopUrl=ticket.status==='running'?url+'/stop':null;
+    enableControls();
+  }
+  forgetChat();
+  return ticket;
+}
+async function restoreChat(){
+  let saved;
+  try{saved=JSON.parse(sessionStorage.getItem(runningChatKey));}catch{}
+  if(!saved||!state.groups.some(group=>group.id===saved.gid)||typeof saved.requestId!=='string')return;
+  const url=chatRequestUrl(saved.gid,saved.requestId);
+  state.busy=true;enableControls();
+  try{
+    const {ticket}=await api(url);
+    state.groupId=saved.gid;state.sessionId=ticket.sessionId;
+    state.chatAttemptId=ticket.attemptId;
+    state.chatStopUrl=ticket.status==='running'?url+'/stop':null;
+    renderSidebar();updateHeader();await showSession();
+    const final=await waitForChatTicket(url,ticket);
+    state.sessionId=final.sessionId;
+    await refreshGroups({selectFirst:false});await showSession();
+    if(final.status==='interrupted')toast('รอบเดิมหยุดลง กรุณาตรวจสถานะงานก่อนทำต่อ');
+  }catch(e){
+    if(e.status===404)forgetChat();
+    else toast(e.message);
+  }finally{
+    state.busy=false;state.chatStopUrl=null;state.chatAttemptId=null;enableControls();
+  }
+}
 async function sendMessage(){
   if(state.busy||state.stopPending||!state.viewReady||!state.online)return;
   const draft=ui.input.value,content=draft.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
@@ -1851,17 +1893,25 @@ async function sendMessage(){
   }
   ui.empty.style.display='none';createMessage('user',content);const bubble=createMessage('assistant','',''+model);
   if(ui.input.value===draft)ui.input.value='';
-  const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat';
-  // Core keeps the original Session route as a Stop alias during a live rollover.
-  state.chatStopUrl=chatUrl+'/stop';
+  const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat',requestId=crypto.randomUUID();
+  const ticketUrl=chatRequestUrl(gid,requestId);
+  rememberChat(gid,requestId);
+  state.chatAttemptId=null;
+  state.chatStopUrl=ticketUrl+'/stop';
   enableControls();scrollBottom();
   try {
     const taskId=state.taskGroupId===gid?state.taskId:null;
-    const response=await fetch(chatUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content,model,thinkMode,useTools,...(taskId?{taskId}:{})})});
+    const response=await fetch(chatUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId,content,model,thinkMode,useTools,...(taskId?{taskId}:{})})});
     if(!response.ok){
       const error=await response.json();
       if(!ui.input.value)ui.input.value=draft;
+      if(response.status<500)forgetChat();
       throw new Error(error.error||'Chat failed');
+    }
+    if(response.headers.get('Content-Type')?.includes('application/json')){
+      const final=await waitForChatTicket(ticketUrl,(await response.json()).ticket);
+      sid=state.sessionId=final.sessionId;
+      return;
     }
     if(!response.body)throw new Error('Streaming is unavailable');
     const reader=response.body.getReader(),decoder=new TextDecoder();
@@ -1874,6 +1924,9 @@ async function sendMessage(){
       }
       if(!type)return;
       let item={};try{item=JSON.parse(data);}catch{return;}
+      if(type==='start')state.chatAttemptId=item.attemptId;
+      if(type==='round_continued')showAgentEvent('ทำต่อจากจุดที่บันทึกไว้');
+      if(type==='context_compacted')showAgentEvent('จัดบริบทใหม่ใน Session เดิม');
       if(type==='session_continued'){
         sid=state.sessionId=item.sessionId;
         const sessions=state.sessionLists.get(gid)||[];
@@ -1889,7 +1942,7 @@ async function sendMessage(){
       if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();}
       if(type==='work_checkpoint_error')toast('บันทึกงานลง OngoingUnderstanding ไม่สำเร็จ');
       if(type==='error'){lastError=item.error||'Unknown Ollama error';}
-      if(type==='done')finished=true;
+      if(type==='done'||type==='paused'){finished=true;forgetChat();}
     };
     while(true){
       const result=await reader.read();
@@ -1899,9 +1952,17 @@ async function sendMessage(){
     }
     buffer+=decoder.decode();if(buffer.trim())handle(buffer);
     if(!finished)throw new Error(lastError||'Stream closed before completion');
-  }catch(e){toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';}
-  finally{
-    state.chatStopUrl=null;enableControls();
+  }catch(e){
+    try{
+      const final=await waitForChatTicket(ticketUrl);
+      sid=state.sessionId=final.sessionId;
+      if(final.status==='failed'||final.status==='interrupted')toast(e.message);
+      if(final.status==='needs_review')toast('ตรวจผลเครื่องมือก่อนทำงานต่อ');
+    }catch{
+      toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';
+    }
+  }finally{
+    state.chatStopUrl=null;state.chatAttemptId=null;enableControls();
     try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
     state.busy=false;enableControls();ui.input.focus();
     // The Core may still be creating the successor after the completed Chat
@@ -1932,4 +1993,4 @@ async function followAutomaticRollover(gid,sid){
    info=await api(base);
  }
 }
-(async()=>{try{await refreshGroups();await refreshModels();await showSession();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();
+(async()=>{try{await refreshGroups();await refreshModels();await showSession();await restoreChat();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();

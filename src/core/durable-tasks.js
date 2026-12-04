@@ -265,6 +265,14 @@ export function createDurableTasks({store}){
      task.checkpoint={...task.checkpoint,updatedAt:iso(),continuation};
      return save(gid,task);
    },
+   recordRoundCheckpoint(gid,tid,{runId,expectedRevision,understandingCheckpoint}){
+     const task=load(gid,tid);expect(task,expectedRevision);
+     if(task.status!=='running'||task.runId!==runId||unsettled(task))
+       throw fail('Task run is no longer safe to continue',409);
+     const actionIds=task.actions.filter(action=>action.runId===runId&&action.status==='succeeded').map(action=>action.id);
+     task.checkpoint={...task.checkpoint,updatedAt:iso(),roundContinuation:{actionIds,understandingCheckpoint}};
+     return save(gid,task);
+   },
    beforeAction(gid,tid,runId,{pluginId,toolName,args,risk='unknown'}={}){
      const task=load(gid,tid);
      if(task.status!=='running'||task.runId!==runId)throw fail('Task run no longer owns this Tool call',409);
@@ -275,9 +283,10 @@ export function createDurableTasks({store}){
       // source Session merely because context was compacted and transferred.
       // Deliberate edits in a later user Chat turn have a separate runId.
       const transferAt=task.checkpoint?.continuation?.at;
-      if(fileTargetSha256&&transferAt&&task.actions.some(a=>a.runId===runId&&
+     const checkpointActionIds=task.checkpoint?.roundContinuation?.actionIds||[];
+      if(fileTargetSha256&&(transferAt||checkpointActionIds.length)&&task.actions.some(a=>a.runId===runId&&
         a.pluginId===pluginId&&a.toolName===toolName&&a.status==='succeeded'&&
-        a.fileTargetSha256===fileTargetSha256&&a.createdAt<=transferAt))
+        a.fileTargetSha256===fileTargetSha256&&(checkpointActionIds.includes(a.id)||(transferAt&&a.createdAt<=transferAt))))
         throw fail('This file was already written successfully before automatic Session continuation. Do not replay the write; continue remaining steps or request an explicit edit.',409);
      const safeRisk=truncate(risk,60);
      const readOnly=isReadOnlyAction(safeRisk);
@@ -325,7 +334,8 @@ export function createDurableTasks({store}){
      task.pauseReason=uncertain?'Tool outcome unknown; review required'
        :result==='interrupted'?'Chat stopped/interrupted; explicit resume required'
        :result==='error'?'Chat failed; review before another turn'
-       :'Chat turn complete; Task remains open until explicitly marked complete';
+       :result==='round_limit'?'Model call limit reached; continue from the recorded Tool receipts'
+        :'Chat turn complete; Task remains open until explicitly marked complete';
      task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:iso(),runId};
      task.lastAnswer=answer?truncate(answer,6000):null;
      if(summary!==undefined&&typeof summary==='string'&&summary.length<=12000)task.summary=summary;

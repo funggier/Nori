@@ -49,14 +49,15 @@ export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, groupId, sessionId=null, memory, workspaceKnowledge,
   isPluginEnabled=()=>true,
   think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
-  beforeToolRound=null, onExecution=null, maxRounds=12, maxActions=5
+  beforeToolRound=null, onRoundLimit=null, onExecution=null, maxRounds=12, maxActions=5
 }){
   const discovered=new Set(), inspected=new Set(), visibleTools=new Map();
   const transcript=[...messages];
   let actionCount=0, memoryWrites=0, tooling=false;
   const recentResults=[];
   const trace=[];
-  for(let round=0;round<maxRounds;round++){
+  let roundLimit=maxRounds;
+  for(let round=0;round<roundLimit;round++){
     raiseIfAborted(signal);
     let usage=null;
     const response=await modelBackend.chat({
@@ -64,6 +65,7 @@ export async function runAgentTurn({
       onUsage:reported=>{usage=reported;onUsage(reported);},
       tools:DISCOVERY_TOOLS,returnMessage:true,signal
     });
+    raiseIfAborted(signal);
     // The provider adapter must return a structured message so tool calls
     // cannot be inferred from arbitrary text (prompt injection protection).
     if(!response||typeof response!=='object'||!Array.isArray(response.tool_calls))
@@ -81,7 +83,7 @@ export async function runAgentTurn({
     }
     tooling=true;
     if(response.tool_calls.length>4)throw new Error('Model requested too many tools in one round');
-    if(beforeToolRound&&usage&&trace.length&&round+1<maxRounds&&actionCount<maxActions){
+    if(beforeToolRound&&usage&&trace.length&&round+1<roundLimit&&actionCount<maxActions){
       const continuation=await beforeToolRound({usage,trace,recentResults});
       raiseIfAborted(signal);
       if(continuation){
@@ -190,6 +192,7 @@ export async function runAgentTurn({
               onEvent('tool_result',{toolName:approval.toolName,success:false,status:'blocked'});
             }else{
               if(journalAction)await toolJournal.actionState(journalAction.id,'dispatching');
+              raiseIfAborted(signal);
               dispatched=true;
               const record=await memory.note(groupId,{kind:args.kind,text:args.text,
                 expectedRevision:args.expectedRevision,source:'Conversation: user-reported'});
@@ -274,6 +277,7 @@ export async function runAgentTurn({
               if(!journalAction&&toolJournal?.onAuthorized)
                 journalAction=await toolJournal.onAuthorized(action);
               if(journalAction)await toolJournal.actionState(journalAction.id,'dispatching');
+              raiseIfAborted(signal);
               dispatched=true;
               const execution=await selected.execute(groupId,approval.ticketId,approval.requiresConfirmation);
               if(journalAction)await toolJournal.actionState(journalAction.id,
@@ -306,7 +310,7 @@ export async function runAgentTurn({
           }
         }
       }else result={error:'Unknown Nori tool; use available discovery tools only'};
-      if(beforeToolRound&&result?.status==='success'&&result.actionId){
+      if((beforeToolRound||onRoundLimit)&&result?.status==='success'&&result.actionId){
         recentResults.push({actionId:result.actionId,toolName:result.toolName,
           excerpt:limited(result.output,1100)});
         if(recentResults.length>2)recentResults.shift();
@@ -314,8 +318,16 @@ export async function runAgentTurn({
       const toolName=typeof name==='string'?name:'invalid';
       transcript.push({role:'tool',tool_name:toolName,content:limited(reply(result),15000)});
     }
+    if(onRoundLimit&&round+1===maxRounds&&actionCount<maxActions){
+      raiseIfAborted(signal);
+      const checkpoint=await onRoundLimit({usage,trace,recentResults});
+      raiseIfAborted(signal);
+      if(checkpoint){
+        transcript.splice(0,transcript.length,...checkpoint.messages);
+        roundLimit+=maxRounds;
+      }
+    }
   }
-  const fallback='หยุดรอบการทำงานอัตโนมัติแล้ว เพราะถึงขีดจำกัดการเรียกโมเดลต่อข้อความ กรุณาตรวจผลก่อนสั่งทำต่อ';
-  onEvent('token',{text:fallback});
-  return {content:fallback,trace,tooling};
+  return {content:'พักงานไว้เมื่อถึงขีดจำกัดรอบของโมเดล ตรวจจุดที่ค้างหรือสั่งทำต่อได้',
+    trace,tooling,reason:'round_limit'};
 }

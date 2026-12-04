@@ -21,7 +21,8 @@ import {createSafeRollover} from './core/safe-rollover.js';
 import {createAutoRollover,nativeContextUsage} from './core/auto-rollover.js';
 import {createGroupContinuityRefiner} from './core/group-continuity.js';
 import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/work-checkpoints.js';
-import {liveTaskContinuation} from './core/task-continuation.js';
+import {liveTaskContinuation,resumeChatRound} from './core/task-continuation.js';
+import {createChatTickets} from './core/chat-tickets.js';
 import {automaticTaskGoal,taskForChat,taskOriginalRequest,tracksWorkEffect} from './core/automatic-chat-task.js';
 import {createWorkspaceKnowledge} from './core/workspace-knowledge.js';
 import {createProcessKnowledgeObserver} from './core/process-knowledge-observer.js';
@@ -115,6 +116,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const memory=createUnderstandingManager({store,pluginDir});
   const knowledgeIngestion=createKnowledgeIngestion({store,memory,broker:epiweaveBroker,ollama});
   const durable=createDurableTasks({store});
+  const chatTickets=createChatTickets({store,durable});
+  const activeTickets=new Map();
   const groupContinuity=createGroupContinuityRefiner({store,modelBackend:ollama});
   const active = new Map();
   const autoMemory=createAutoMemory({store,modelBackend:ollama,isChatBusy:()=>active.size>0});
@@ -370,6 +373,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             knowledgeIngestion.clearGroup(gid);
             safeRollover.clearGroup(gid);
             for(const key of planPreviews.keys())if(key.startsWith(gid+':'))planPreviews.delete(key);
+            chatTickets.closeGroup(gid);
             const deleted=store.deleteGroup(gid);
             return json(res,200,deleted);
           } finally { deletingGroups.delete(gid); }
@@ -694,11 +698,31 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           pending.resolve(body.approved);
           return json(res,200,{accepted:true,approved:body.approved});
         }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/chat\/tickets\/([0-9a-f-]+)$/i);
+        if(match&&req.method==='GET')return json(res,200,{ticket:chatTickets.get(match[1],match[2])});
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/chat\/requests\/([0-9a-f-]+)(\/stop)?$/i);
+        if(match&&match[3]&&req.method==='POST'){
+          const [,gid,requestId]=match;
+          const {attemptId}=await payload(req);
+          const ticket=chatTickets.stop(gid,requestId,attemptId);
+          const running=ticket&&activeTickets.get(ticket.id);
+          const stopped=!!(ticket?.status==='stopping'&&running?.attemptId===ticket.attemptId);
+          if(stopped)running.abort.abort();
+          return json(res,200,{stopped,ticket});
+        }
+        if(match&&!match[3]&&req.method==='GET'){
+          const ticket=chatTickets.findRequest(match[1],match[2]);
+          if(!ticket)throw requestError('Chat Ticket not found',404);
+          return json(res,200,{ticket});
+        }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/chat\/stop$/i);
         if (match && req.method === 'POST') {
           store.getSession(match[1], match[2]);
           const running = active.get(match[1] + ':' + match[2]);
           if (!running) return json(res, 200, { stopped: false, reason: 'No running response' });
+          const chat=[...activeTickets.values()].find(ticket=>ticket.abort===running);
+          if(chat&&chatTickets.stop(match[1],chat.requestId,chat.attemptId)?.status!=='stopping')
+            return json(res,200,{stopped:false,reason:'No running response'});
           running.abort();
           return json(res, 200, { stopped: true });
         }
@@ -706,10 +730,17 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if (match && req.method === 'POST') {
           const [,gid,sourceSid]=match,sourceKey=gid+':'+sourceSid;
           let sid=sourceSid,key=sourceKey;
-          const body=await payload(req);
-          if ([...active.keys()].some(k => k.startsWith(gid + ':'))||summaryBusy.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid)||deletingGroups.has(gid)) throw requestError('Another Chat or Understanding refresh is already running in this group', 409);
+          const body=await payload(req),requestId=body.requestId??crypto.randomUUID();
           const content = String(body.content ?? '').trim();
           if (!content || content.length > 20000) throw requestError('Message length must be between 1 and 20000');
+          const intent={content,model:body.model,thinkMode:body.thinkMode,useTools:body.useTools,maxTokens:body.maxTokens,taskId:body.taskId};
+          if(deletingGroups.has(gid))throw requestError('Workspace is being deleted',409);
+          if(body.requestId!==undefined){
+            const ticket=chatTickets.findRequest(gid,requestId,intent);
+            if(ticket)return json(res,200,{ticket,replayed:true});
+          }
+          if ([...active.keys()].some(k => k.startsWith(gid + ':'))||summaryBusy.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid))
+            throw requestError('Another Chat or Understanding refresh is already running in this group',409);
           const s = store.getSession(gid, sid);
           const selectedModel = String(body.model || s.model || '').trim();
           if (!selectedModel || selectedModel.length > 200) throw requestError('Select an Ollama model first');
@@ -719,7 +750,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)) throw requestError('Invalid maxTokens');
           const useTools=body.useTools===undefined?(s.useTools!==false):body.useTools;
           if(typeof useTools!=='boolean')throw requestError('useTools must be boolean');
-          const abort = new AbortController();
+          const admission=chatTickets.accept(gid,sid,requestId,intent);
+          if(!admission.created)return json(res,200,{ticket:admission.ticket,replayed:true});
+          const ticket=admission.ticket,abort=new AbortController();
+          const updateTicket=patch=>chatTickets.update(gid,ticket.id,ticket.attemptId,patch);
+          const ownsAttempt=()=>activeTickets.get(ticket.id)?.abort===abort&&!abort.signal.aborted;
+          activeTickets.set(ticket.id,{requestId,attemptId:ticket.attemptId,abort});
           autoMemory.chatStarted();
           active.set(key, abort); // Reserve the Group before model-based routing or execution.
           let taskId=null,taskRun=null,toolsForTurn=useTools;
@@ -730,12 +766,16 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(selection?.discussionOnly)toolsForTurn=false;
             else if(selection){
               taskId=selection.id;
+              updateTicket({taskId});
               taskRun=durable.startTurn(gid,taskId,sid,selection.revision);
             }
           }catch(error){
-            active.delete(key);
+            active.delete(key);activeTickets.delete(ticket.id);
             autoMemory.chatFinished();
-            if(abort.signal.aborted)throw requestError('Stopped by user',409);
+            const stopped=abort.signal.aborted;
+            chatTickets.finish(gid,ticket.id,ticket.attemptId,{
+              status:stopped?'cancelled':'failed',reason:stopped?'user_stop':'routing_failed',content:undefined});
+            if(stopped)throw requestError('Stopped by user',409);
             throw error;
           }
           let bindingFailed=false;
@@ -746,11 +786,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             // Model/Tools/Thinking are Group policy. Any Session changes the
             // common workspace policy so later Sessions use the same rules.
             store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,useTools:toolsForTurn});
-            userMessage=store.addMessage(gid, sid, 'user', content);
+            userMessage=store.addMessage(gid,sid,'user',content,{chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
+            updateTicket({userMessageId:userMessage.id,content:undefined});
             const historyEntries=store.messages(gid,sid,40).filter(m=>['user','assistant'].includes(m.role)&&m.status!=='error');
             const history=historyEntries.map(m=>({role:m.role,content:m.content}));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-            evt(res, 'start', { model: selectedModel, provider: 'ollama', useTools:toolsForTurn });
+            evt(res,'start',{model:selectedModel,provider:'ollama',useTools:toolsForTurn,ticketId:ticket.id,attemptId:ticket.attemptId});
             let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge);
             if(useTools&&!toolsForTurn)prompt+='\n\nWhether the newest message asks to continue a Task is unclear. Answer any clear question or discussion. If action is needed, ask what to continue. Do not claim to have executed a Task or tool in this turn.';
             if(s.handoff&&s.handoff.provenance?.kind!=='live_task_continuation'){
@@ -790,11 +831,16 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               configuredWindowTokens:s.contextWindow,estimateIsTokenizerAccurate:false});
             const keepalive=setInterval(()=>{if(!res.writableEnded&&!res.destroyed)res.write(': keepalive\n\n');},15000);
             let agentTrace=[];
-            let text;
+            let text,pauseReason=null;
             const makeContinuation=()=>liveTaskContinuation({store,durable,memory,modelBackend:ollama,
-              gid,sid,taskId,runId:taskRun.runId,userMessage,signal:abort.signal,
-              canMove:()=>active.get(sourceKey)===abort&&store.getSession(gid,sourceSid).status==='running'&&
+              gid,sid,taskId,runId:taskRun.runId,userMessage,signal:abort.signal,chatTicket:ticket,
+              canMove:()=>ownsAttempt()&&active.get(sourceKey)===abort&&store.getSession(gid,sourceSid).status==='running'&&
                 !pendingApprovals.has(sourceKey)&&!deletingGroups.has(gid),
+              onCompact:body.requestId?checkpoint=>{
+                updateTicket({checkpoint:{reason:'context_pressure',sessionId:sid,understandingCheckpoint:checkpoint}});
+                evt(res,'context_compacted',{ticketId:ticket.id,sessionId:sid});
+              }:null,
+              beforeMove:()=>updateTicket({handoff:{sourceSessionId:sid,status:'preparing'}}),
               onMove:({successor,checkpoint})=>{
                 sid=successor.id;key=gid+':'+sid;
                 active.set(key,abort);
@@ -803,13 +849,17 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 store.updateSession(gid,sourceSid,{status:'idle'});
                 store.setCheckpoint(gid,sourceSid,{status:'continued',successorSessionId:sid,
                   runId:taskRun.runId,understandingCheckpoint:checkpoint});
-                evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId});
+                updateTicket({sessionId:sid,handoff:{sourceSessionId:sourceSid,successorSessionId:sid,status:'committed'}});
+                evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId,ticketId:ticket.id,attemptId:ticket.attemptId});
               }});
             let continuation=taskRun&&toolsForTurn?makeContinuation():null;
             try{
               if(toolsForTurn){
                 const onEvent=(event,data)=>{
-                  if(event==='token')entire+=data.text||'';
+                  if(event==='token'){
+                    if(body.requestId&&taskRun&&durable.get(gid,taskId).status==='needs_review')return;
+                    entire+=data.text||'';
+                  }
                   if(event==='tool_proposed'||event==='tool_result')store.appendAgentEvent(gid,sid,{
                     event,toolName:data.toolName,status:data.status||'proposed',actionId:data.actionId,taskId,readOnly:data.readOnly});
                   if(event==='tool_result'&&!taskRun){
@@ -828,6 +878,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
                   onUsage:usage=>{latestUsage=usage;},onEvent,
                   beforeToolRound:details=>continuation?.(details),
+                  onRoundLimit:async details=>{
+                    const boundary=await resumeChatRound({store,durable,memory,gid,sid,taskId,
+                      runId:taskRun?.runId,userMessage,ticketId:ticket.id,signal:abort.signal,
+                      canResume:()=>ownsAttempt()&&!pendingApprovals.has(key),...details});
+                    if(boundary&&ownsAttempt()){
+                      updateTicket({checkpoint:{reason:'round_limit',sessionId:sid,userMessageId:userMessage.id,
+                        receiptCount:boundary.receiptCount,understandingCheckpoint:boundary.checkpoint}});
+                      evt(res,'round_continued',{ticketId:ticket.id,attemptId:ticket.attemptId,sessionId:sid});
+                      return boundary;
+                    }
+                    return null;
+                  },
                   onExecution:({pluginId,execution,args})=>{
                     try{
                       const saved=workspaceKnowledge.observe(gid,{sessionId:sid,taskId,pluginId,execution,args});
@@ -847,6 +909,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                         const task=durable.create(gid,{goal:automaticTaskGoal(userMessage.content),sessionId:sid},
                           {kind:'chat-tool',messageId:userMessage.id});
                         taskId=task.id;
+                        updateTicket({taskId});
                         taskRun=durable.startTurn(gid,taskId,sid);
                         store.bindAutomaticTask(gid,sid,taskId);
                         continuation=makeContinuation();
@@ -871,7 +934,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     return allowed;
                   }
                 });
-                text=result.content;agentTrace=result.trace;
+                text=result.content;agentTrace=result.trace;pauseReason=result.reason||null;
+                if(body.requestId&&taskRun&&durable.get(gid,taskId).status==='needs_review'){
+                  pauseReason='tool_outcome_uncertain';
+                  text='พักงานไว้ กรุณาตรวจผลเครื่องมือก่อนทำงานต่อ';
+                }
               }else{
                 text=await ollama.chat({model:selectedModel,
                   messages:[{role:'system',content:prompt},...history],
@@ -879,27 +946,33 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   onUsage:usage=>{latestUsage=usage;},onToken:delta=>{entire+=delta;evt(res,'token',{text:delta});}});
               }
             }finally{clearInterval(keepalive);}
+            if(abort.signal.aborted)throw requestError('Stopped by user',409);
             taskAnswer=String(text??entire);
-            assistant = store.addMessage(gid, sid, 'assistant', text, { provider: 'ollama', model: selectedModel, status:'complete',agentTrace,...(taskId?{taskId}:{}) });
+            assistant=store.addMessage(gid,sid,'assistant',taskAnswer,{provider:'ollama',model:selectedModel,
+              status:pauseReason?'paused':'complete',agentTrace,chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,
+              ...(taskId?{taskId}:{}),...(pauseReason?{pauseReason}:{})});
             if(latestUsage){
               store.recordContextUsage(gid,sid,{...latestUsage,model:selectedModel,messageId:assistant.id});
               evt(res,'context_usage',latestUsage);
             }
             // Commit a durable Group checkpoint BEFORE streaming done.
             // This survives even if the user deletes every Session afterward.
-            try{store.recordGroupTurn(gid,{sessionId:sid,userSessionId:sourceSid,userMessage,
+            try{if(!pauseReason)store.recordGroupTurn(gid,{sessionId:sid,userSessionId:sourceSid,userMessage,
               assistantMessage:assistant,toolActivity:agentTrace.length>0,taskId});}
             catch(e){console.error('[Nori] Could not save SessionGroup continuity:',e.message)}
             store.updateSession(gid, sid, { status: 'idle' });
-            store.setCheckpoint(gid, sid, { status: 'complete', messageId: assistant.id, model: selectedModel });
-            turnOutcome='success';
+            store.setCheckpoint(gid,sid,{status:pauseReason?'paused':'complete',messageId:assistant.id,
+              model:selectedModel,ticketId:ticket.id,...(pauseReason?{reason:pauseReason}:{})});
+            turnOutcome=pauseReason||'success';
             // Autonomous Memory is durable and runs after the answer; no approval modal.
-            try{if(enableAutomaticMemory)autoMemory.enqueue({groupId:gid,sessionId:sourceSid,message:userMessage,model:selectedModel});}
+            try{if(!pauseReason&&enableAutomaticMemory)autoMemory.enqueue({groupId:gid,sessionId:sourceSid,message:userMessage,model:selectedModel});}
             catch(e){console.error('[Nori] Auto Memory enqueue:',e.message);}
           } catch (e) {
             const interrupted = abort.signal.aborted;
             turnOutcome=interrupted?'interrupted':'error';
-            store.addMessage(gid, sid, 'assistant', entire || '[Ollama error: ' + e.message + ']', { provider: 'ollama', model: selectedModel, status: interrupted ? 'interrupted' : 'error' });
+            assistant=store.addMessage(gid,sid,'assistant',entire||(interrupted?'หยุดการตอบแล้ว':'[Ollama error: '+e.message+']'),
+              {provider:'ollama',model:selectedModel,status:interrupted?'interrupted':'error',
+               chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
             store.updateSession(gid, sid, { status: interrupted ? 'idle' : 'error' });
             store.setCheckpoint(gid, sid, { status: interrupted ? 'interrupted' : 'error', error: interrupted ? 'Stopped by user' : e.message });
             evt(res, 'error', { error: interrupted ? 'Stopped by user' : e.message });
@@ -909,13 +982,26 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               try{task=durable.finishTurn(gid,taskId,taskRun.runId,{result:turnOutcome,answer:taskAnswer||entire});}
               catch(e){console.error('[Nori] Durable task checkpoint failure:',e.message)}
             }
+            let finalized=null;
+            try{
+              const status=task?.status==='needs_review'?'needs_review':
+                ({success:'completed',round_limit:'paused',tool_outcome_uncertain:'needs_review',interrupted:'cancelled',error:'failed'})[turnOutcome];
+              const reason=status==='needs_review'?'tool_outcome_uncertain':
+                ({success:null,round_limit:'round_limit',interrupted:'user_stop',error:'turn_error'})[turnOutcome];
+              finalized=chatTickets.finish(gid,ticket.id,ticket.attemptId,{status,reason,assistantId:assistant?.id??null,taskId,sessionId:sid,content:undefined});
+            }catch(error){evt(res,'error',{error:'Could not persist the Chat Ticket: '+error.message});}
             const savedWork=await saveWork(gid,{task,sid,sourceSid,turnId:userMessage?.id,
               assistantId:assistant?.id,outcome:turnOutcome,tools:turnTools});
             if(!savedWork)evt(res,'work_checkpoint_error',{message:'Could not save the work checkpoint to OngoingUnderstanding'});
-            active.delete(sourceKey);active.delete(key);pendingApprovals.delete(key);
+            active.delete(sourceKey);active.delete(key);activeTickets.delete(ticket.id);pendingApprovals.delete(key);
             autoMemory.chatFinished();
-            if(turnOutcome==='success'&&assistant){
-              evt(res,'done',{assistant,taskId});
+            if(finalized&&(finalized.status==='paused'||finalized.status==='needs_review')){
+              evt(res,'paused',{ticket:finalized,assistant,reason:finalized.reason});
+              // Legacy clients use done as a transport marker after an ordinary model answer.
+              if(!body.requestId&&turnOutcome==='success')evt(res,'done',{assistant,taskId,ticketId:ticket.id,status:finalized.status});
+            }
+            if(finalized?.status==='completed'&&assistant){
+              evt(res,'done',{assistant,taskId,ticketId:ticket.id});
               // Durable Tasks already persist verified task checkpoints at Group scope.
               // Avoid a second LLM operation that can mistake Task answers for proof.
               let automaticStarted=false;
@@ -955,10 +1041,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   });
   server.on('close',()=>{
     processObserver.close();autoMemory.close().catch(()=>{});tools.close().catch(()=>{});creativeTools.close().catch(()=>{});
-    webTools.close().catch(()=>{});epiweaveBroker.close().catch(()=>{});workspaceKnowledge.close();
+    webTools.close().catch(()=>{});epiweaveBroker.close().catch(()=>{});workspaceKnowledge.close();chatTickets.close();
     Promise.allSettled([recoveryWork,autoRollover.close()]).then(()=>memory.close()).catch(()=>{});
   });
-  return { server, store, ollama, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, autoMemory, safeRollover, autoRollover, groupContinuity };
+  return { server, store, ollama, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';

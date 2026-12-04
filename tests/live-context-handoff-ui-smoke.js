@@ -9,9 +9,14 @@ process.env.PLAYWRIGHT_BROWSERS_PATH=runtime;
 const require=createRequire(path.resolve('Plugins/WebAccess/vendor/package.json'));
 const {chromium}=require('playwright-core');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-context-handoff-ui-'));
-let stopObserved=false;
+let stopObserved=false,reloadCalls=0;
+const reloadAnswer=Promise.withResolvers();
 const model={base:'fake://',async models(){return[{id:'mock-model',name:'Mock Model'}]},
   async chat(input){
+    if(input.messages.at(-1)?.content==='Reload this response'){
+      reloadCalls++;
+      return reloadAnswer.promise;
+    }
     if(input.messages.at(-1)?.content==='Stop this response'){
       await new Promise((resolve,reject)=>{
         const timeout=setTimeout(()=>reject(new Error('Core did not stop the test response')),20000);
@@ -83,7 +88,7 @@ try{
  await stop.waitFor();
  await page.locator('#messageInput').fill('Follow-up in the same Session');
  await page.locator('#messageInput').press('Enter');
- const stopping=page.waitForResponse(r=>r.url().endsWith('/'+target.id+'/chat/stop'));
+ const stopping=page.waitForResponse(r=>r.url().includes('/chat/requests/')&&r.url().endsWith('/stop'));
  await stop.click();
  if(!(await (await stopping).json()).stopped)throw Error('Core did not acknowledge Stop');
  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
@@ -98,6 +103,15 @@ try{
  if(follows.length!==1||afterStop.at(-1)?.status!=='complete'||app.store.listSessions(gid).length!==sessions.length)
    throw Error('The composer must send the next message once in the same Session after Stop');
 
+ const reloadAdmitted=page.waitForResponse(r=>r.url().endsWith('/'+target.id+'/chat')&&r.request().method()==='POST');
+ await page.locator('#messageInput').fill('Reload this response');
+ await send.click();
+ await reloadAdmitted;
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.getByRole('button',{name:'หยุดการตอบ',exact:true}).waitFor({timeout:15000});
+ reloadAnswer.resolve('Answer restored from the same Ticket');
+ await page.getByText('Answer restored from the same Ticket',{exact:true}).waitFor({timeout:15000});
+ if(reloadCalls!==1)throw Error('Reload reissued the model call');
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({viewport:innerWidth,docWidth:document.documentElement.scrollWidth,
    actionsClient:document.querySelector('#topbar .topActions').clientWidth,
@@ -107,8 +121,9 @@ try{
  console.log('CONTEXT_HANDOFF_UI_REAL '+JSON.stringify({success:true,contextWindow:final.contextWindow,
    sessionCount:sessions.length,linkedTask:t.id,priorMessagesCopied:0,
    actionsReplayed:0,ollamaReportedPromptTokens:final.lastUsage.promptTokens,
-   stoppedFromSendButton:true,draftPreserved:true,sameSessionFollowUp:true}));
+   stoppedFromSendButton:true,draftPreserved:true,sameSessionFollowUp:true,restoredTicketWithoutReplay:true}));
 }finally{
+ reloadAnswer.resolve('Answer restored from the same Ticket');
  if(context)await context.close().catch(()=>{});
  await new Promise(resolve=>app.server.close(resolve));
  await app.tools.close();await app.creativeTools.close();await app.webTools.close();await app.memory.close();

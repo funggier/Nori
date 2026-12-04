@@ -1,0 +1,166 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {createApp} from '../src/server.js';
+
+const post=(url,body)=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+const get=async(url)=>(await fetch(url)).json();
+const deferred=()=>Promise.withResolvers();
+const draft=(name,args)=>({tool_calls:[{function:{name,arguments:args}}]});
+const tool=(target,content)=>draft('nori_use_tool',{pluginId:'LocalComputer',name:'write_file',arguments:{path:target,content}});
+const discover=draft('nori_find_plugins',{query:'local computer'});
+const model='mock';
+async function start(app){
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ return 'http://127.0.0.1:'+app.server.address().port;
+}
+async function stop(app){
+ if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
+ await app.autoRollover.close();await app.groupContinuity.close();await app.memory.close();
+}
+async function fixture(t,{chat,adapter}){
+ const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-chat-tickets-'));
+ const modelBackend={base:'mock://chat-ticket',models:async()=>[{id:model}],chat};
+ const make=()=>createApp({dataDir,modelBackend,toolAdapter:adapter,enableAutomaticMemory:false});
+ const app=make(),group=app.store.createGroup('Ticket Workspace');
+ const session=app.store.createSession(group.id,'Initial Chat',model);
+ app.store.setAutoRolloverSettings(group.id,session.id,{enabled:false,expectedRevision:0});
+ let server=app;
+ const groupUrl=async()=>awaitStart(server);
+ async function awaitStart(instance){return (await start(instance))+'/api/groups/'+group.id;}
+ t.after(async()=>{await stop(server);fs.rmSync(dataDir,{recursive:true,force:true,maxRetries:8,retryDelay:80});});
+ return {app,group,session,groupUrl:await groupUrl(),reopen:async()=>{await stop(server);server=make();return {app:server,groupUrl:await groupUrl()};}};
+}
+function streamEvents(text){
+ return text.trim().split('\n\n').flatMap(block=>{
+  const name=block.match(/^event: (.+)$/m)?.[1],data=block.match(/^data: (.+)$/m)?.[1];
+  return name&&data?[[name,JSON.parse(data)]]:[];
+ });
+}
+
+test('Ticket is persisted before routing, deduplicates requests and binds Stop to its own attempt',async t=>{
+ const first=deferred(),second=deferred(),entered=deferred(),secondEntered=deferred();
+ let calls=0;
+ t.after(()=>{first.resolve('late model answer');second.resolve('one durable result');});
+ const f=await fixture(t,{chat:async input=>{
+  if(input.format==='json')return JSON.stringify({summary:'Verified fixture continuity summary.',nextSteps:[]});
+  calls++;
+  if(calls===1){entered.resolve();return first.promise;}
+  secondEntered.resolve();return second.promise;
+ }});
+ const url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
+ const firstId=crypto.randomUUID(),secondId=crypto.randomUUID(),intent={requestId:firstId,content:'First input',model,useTools:false};
+ const request=f.groupUrl+'/chat/requests/'+firstId;
+ const pending=post(url,intent);
+ await entered.promise;
+ const active=(await get(request)).ticket;
+ assert.equal(active.status,'running');
+ assert.equal((await (await post(url,intent)).json()).ticket.id,active.id);
+ assert.equal((await post(url,{...intent,content:'Conflicting input'})).status,409);
+ assert.equal((await post(request+'/stop',{attemptId:crypto.randomUUID()})).status,409);
+ assert.equal((await (await post(request+'/stop',{attemptId:active.attemptId})).json()).stopped,true);
+ first.resolve('late model answer');
+ assert.doesNotMatch(await (await pending).text(),/event: done/);
+ assert.equal((await get(request)).ticket.status,'cancelled');
+
+ const pendingNext=post(url,{...intent,requestId:secondId});
+ await secondEntered.promise;
+ assert.equal((await (await post(request+'/stop',{attemptId:active.attemptId})).json()).stopped,false);
+ second.resolve('one durable result');
+ const output=streamEvents(await (await pendingNext).text());
+ const finished=output.find(([name])=>name==='done')[1];
+ const repeated=(await get(f.groupUrl+'/chat/tickets/'+finished.ticketId)).ticket;
+ assert.equal(repeated.assistant.content,'one durable result');
+ assert.equal(repeated.status,'completed');
+ assert.equal(f.app.store.messages(f.group.id,f.session.id).filter(message=>message.role==='user').length,2);
+ const opened=await f.reopen();
+ const recovered=(await get(opened.groupUrl+'/chat/tickets/'+repeated.id)).ticket;
+ assert.equal(recovered.assistant.id,repeated.assistant.id);
+ assert.equal(calls,2);
+ const untouched=opened.app.store.createGroup('Other Workspace');
+ const wrongGroup=opened.groupUrl.replace(f.group.id,untouched.id);
+ assert.equal((await fetch(wrongGroup+'/chat/tickets/'+repeated.id)).status,404);
+});
+
+test('Twelve model rounds pause without progress and do not mark the answer complete',async t=>{
+ let calls=0;
+ const f=await fixture(t,{chat:async()=>{calls++;return discover;}});
+ const id=crypto.randomUUID(),url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
+ const output=streamEvents(await (await post(url,{requestId:id,content:'Bounded discovery',model,useTools:true})).text());
+ const pause=output.find(([key])=>key==='paused')?.[1];
+ assert.equal(pause?.reason,'round_limit');
+ assert.equal(pause.assistant.status,'paused');
+ assert.equal(output.some(([key])=>key==='done'),false);
+ assert.equal((await get(f.groupUrl+'/chat/requests/'+id)).ticket.status,'paused');
+ assert.equal(f.app.store.getCheckpoint(f.group.id,f.session.id).reason,'round_limit');
+ assert.equal(calls,12);
+});
+
+test('Same Ticket and Session resume after a settled write and do not repeat its file target',async t=>{
+ const calls=[],inputs=[];
+ const firstPath=path.join(os.tmpdir(),'nori-ticket-first.txt'),secondPath=path.join(os.tmpdir(),'nori-ticket-second.txt');
+ const plans=[
+  discover,draft('nori_read_skill',{pluginId:'LocalComputer'}),
+  draft('nori_find_tools',{pluginId:'LocalComputer',query:'write_file'}),
+  tool(firstPath,'first effect'),...Array(8).fill(discover),
+  tool(firstPath,'attempted duplicate with different content'),tool(secondPath,'finish remaining effect'),
+  {content:'Completed durable work.',tool_calls:[]}
+ ];
+ const f=await fixture(t,{chat:async input=>{
+  inputs.push(input.messages.map(item=>({...item})));
+  input.onUsage?.({promptTokens:900,completionTokens:10});
+  return plans[inputs.length-1];
+ },adapter:{
+  async listLocalComputerTools(){return [{name:'write_file',description:'Fixture write',inputSchema:{type:'object'},
+   metadata:{safety:'filesystem-write'}}];},
+  async invokeLocalComputer(name,args){calls.push(args.path);return {isError:false,content:[{type:'text',text:args.content}]};}
+ }});
+ f.app.store.setPluginAccess(f.group.id,'LocalComputer',true,0);
+ f.app.store.setPluginPermission(f.group.id,'LocalComputer','allow',1,true);
+ const id=crypto.randomUUID(),content='Make both changes, retaining the receipt of the first.';
+ const output=streamEvents(await (await post(f.groupUrl+'/sessions/'+f.session.id+'/chat',
+   {requestId:id,content,model,useTools:true})).text());
+ const continued=output.find(([key])=>key==='round_continued')?.[1];
+ const ticket=(await get(f.groupUrl+'/chat/requests/'+id)).ticket;
+ assert.equal(ticket.status,'completed',JSON.stringify(output.map(([key,event])=>[key,event.error])));
+ assert.equal(continued?.ticketId,ticket.id);
+ assert.equal(continued.sessionId,f.session.id);
+ assert.equal(output.find(([key])=>key==='start')?.[1].attemptId,continued.attemptId);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+ assert.equal(inputs[12].at(-1).content,content);
+ assert.match(inputs[12][0].content,/first effect/);
+ assert.ok(ticket.checkpoint.understandingCheckpoint);
+ assert.deepEqual(calls,[firstPath,secondPath]);
+ assert.equal(inputs.length,15);
+});
+
+test('Restart reconciles saved results and unknown Tool effects without running the model',async t=>{
+ let calls=0;
+ const f=await fixture(t,{chat:async()=>{calls++;throw Error('Recovery must not send a new model request');}});
+ const resultId=crypto.randomUUID();
+ const result=f.app.chatTickets.accept(f.group.id,f.session.id,resultId,{content:'Saved answer before delivery'}).ticket;
+ const assistant=f.app.store.addMessage(f.group.id,f.session.id,'assistant','Persisted before shutdown',
+  {status:'complete',chatTicketId:result.id,chatAttemptId:result.attemptId});
+
+ const task=f.app.durable.create(f.group.id,{goal:'Uncertain external write'});
+ const {runId}=f.app.durable.startTurn(f.group.id,task.id,f.session.id);
+ const unknownId=crypto.randomUUID();
+ const unknown=f.app.chatTickets.accept(f.group.id,f.session.id,unknownId,{content:'Pending outcome'}).ticket;
+ f.app.chatTickets.update(f.group.id,unknown.id,unknown.attemptId,{taskId:task.id});
+ const action=f.app.durable.beforeAction(f.group.id,task.id,runId,
+  {pluginId:'LocalComputer',toolName:'fixture_write',args:{target:'fixture.txt'},risk:'filesystem-write'});
+ f.app.durable.actionState(f.group.id,task.id,runId,action.id,'dispatching');
+
+ const opened=await f.reopen();
+ const saved=(await get(opened.groupUrl+'/chat/requests/'+resultId)).ticket;
+ assert.equal(saved.status,'completed');
+ assert.equal(saved.assistant.id,assistant.id);
+ const review=(await get(opened.groupUrl+'/chat/requests/'+unknownId)).ticket;
+ assert.equal(review.status,'needs_review');
+ assert.equal(review.reason,'tool_outcome_uncertain');
+ assert.equal(opened.app.durable.get(f.group.id,task.id).actions.at(-1).status,'uncertain');
+ assert.equal(calls,0);
+});

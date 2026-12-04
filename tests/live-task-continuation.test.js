@@ -144,21 +144,34 @@ test('Live Task resumes under the same run, drops the stale proposal, rejects re
  assert.equal(app.store.getAutoRolloverStatus(group.id,source.id).successorSessionId,dest);
 });
 
-test('Stop from the original Chat cancels the transferred round and expires the new approval',async t=>{
+for(const stopByTicket of [false,true])test('Stop by '+(stopByTicket?'Ticket':'original Session')+' cancels the transferred round and expires the new approval',async t=>{
  const {app,group,task,groupUrl,prefix,calls}=await fixture(t);
- const response=await post(prefix+'/chat',{taskId:task.id,content:userText,model:modelName});
- let dest=null,expired=null,ended=false;
+ const requestId=crypto.randomUUID(),ticketRoute=groupUrl+'/chat/requests/'+requestId;
+ const response=await post(prefix+'/chat',{taskId:task.id,content:userText,model:modelName,
+  ...(stopByTicket?{requestId}:{})});
+ let dest=null,expired=null,ended=false,attempt;
  for await(const [type,data] of events(response)){
-  if(type==='session_continued')dest=data.sessionId;
+  if(type==='start')attempt=data;
+  if(type==='session_continued'){
+   dest=data.sessionId;
+   assert.equal(data.ticketId,attempt.ticketId);
+   assert.equal(data.attemptId,attempt.attemptId);
+  }
   if(type==='approval_required'){
    if(dest){
     expired=data.ticketId;
-    assert.equal((await post(prefix+'/chat/stop',{}).then(result=>result.json())).stopped,true);
+    const stopUrl=stopByTicket?ticketRoute+'/stop':prefix+'/chat/stop';
+    assert.equal((await post(stopUrl,{attemptId:attempt.attemptId}).then(result=>result.json())).stopped,true);
    }else assert.equal((await post(prefix+'/chat/approve',{ticketId:data.ticketId,approved:true})).status,200);
   }
   if(type==='error')ended=true;
  }
  assert.ok(dest&&expired&&ended);
+ if(stopByTicket){
+  const stopped=(await fetch(ticketRoute).then(result=>result.json())).ticket;
+  assert.equal(stopped.status,'cancelled');
+  assert.equal(stopped.sessionId,dest);
+ }
  assert.deepEqual(calls,['first']);
  assert.equal(app.durable.get(group.id,task.id).actions.at(-1).status,'blocked');
  assert.equal((await post(groupUrl+'/sessions/'+dest+'/chat/approve',{ticketId:expired,approved:true})).status,404);

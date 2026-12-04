@@ -22,7 +22,7 @@ const rounds=[
  draft('nori_find_plugins',{query:'Local Computer'}),
  draft('nori_read_skill',{pluginId:'LocalComputer'}),
  draft('nori_find_tools',{pluginId:'LocalComputer',query:name}),
- operation('first'),operation('discarded'),operation('second')
+ operation('first'),operation('discarded'),operation('discarded'),operation('second')
 ];
 let calls=[],index=0,realAnswers=0,windowTokens=8192;
 const backend={
@@ -31,7 +31,7 @@ const backend={
  activeContextWindow:async()=>windowTokens,
  async chat(options){
   const round=index++;
-  if(round===5)assert.match(options.messages[0].content,/continuing the same live user request/);
+  if(round===5||round===6)assert.match(options.messages[0].content,/continuing the same live user request/);
   if(round<rounds.length){
    options.onUsage?.({promptTokens:round>=4?Math.ceil(windowTokens*0.9):1200,completionTokens:15});
    return rounds[round];
@@ -91,10 +91,16 @@ try{
  assert.match(answer.content,/[\u0e00-\u0e7f]/);
  assert.equal(answer.status,'complete');
  assert.deepEqual(calls,['first','second']);
- assert.equal(index,7);
+ assert.equal(index,8);
  assert.equal(realAnswers,native?1:0);
  assert.equal(app.store.listSessions(g.id).length,2);
  assert.equal(successor.handoff.provenance.kind,'live_task_continuation');
+ const ticket=app.chatTickets.get(g.id,successor.handoff.provenance.chatTicketId);
+ assert.equal(ticket.attemptId,successor.handoff.provenance.chatAttemptId);
+ assert.equal(ticket.sourceSessionId,source.id);
+ assert.equal(ticket.sessionId,successor.id);
+ assert.equal(ticket.assistant.id,answer.id);
+ assert.equal(ticket.status,'completed');
  const ref=successor.handoff.provenance.understandingCheckpoint;
  assert.equal((await app.memory.readWork(g.id,ref.revision)).hash,ref.hash);
  await page.reload({waitUntil:'domcontentloaded'});
@@ -104,7 +110,7 @@ try{
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  assert.deepEqual(errors,[]);
  console.log('LIVE_TASK_CONTINUATION_UI_PASS '+JSON.stringify({realAnswers,model,windowTokens,
-  thresholdSimulated:true,automaticMove:true,toolDispatches:calls.length,preservedRequest:true,checkpointRevision:ref.revision}));
+  thresholdSimulated:true,automaticMove:true,ticketPersistedAcrossHandoff:true,toolDispatches:calls.length,preservedRequest:true,checkpointRevision:ref.revision}));
 }finally{
  if(browser)await browser.close().catch(()=>{});
  if(app.server.listening&&g){
