@@ -8,7 +8,9 @@
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.25.4 (Windows x64)
+## Status — 0.25.5 (Windows x64)
+
+- **v0.25.5** Recovers the original requirements when a linked Task resumes after the source request leaves recent Chat context. A matching retained Workspace checkpoint can supply the history after source Session deletion. [Thai release notes](docs/RELEASE_NOTES_v0.25.5_TH.md).
 
 - **v0.25.4** Contextual Task continuation in Chat. Nori interprets the latest message against the current Session, Workspace history, and open Tasks. It can resume a uniquely identified Task, ask which Task to resume, or continue the conversation. [Thai release notes](docs/RELEASE_NOTES_v0.25.4_TH.md).
 
