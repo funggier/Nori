@@ -7,7 +7,7 @@ const error=(message,status=409)=>Object.assign(new Error(message),{status});
 const now=()=>new Date().toISOString();
 
 export function createChatTickets({store,durable}){
- const connections=new Map();
+ const recoveredGroups=new Set();
  function publicTicket(gid,{fingerprint,content,...ticket}){
   if(!ticket.assistantId)return ticket;
   try{
@@ -61,19 +61,23 @@ export function createChatTickets({store,durable}){
    save(db,ticket);
   }
  }
- function database(gid){
+ function withDatabase(gid,operation){
   store.getGroup(gid);
-  if(connections.has(gid))return connections.get(gid);
   const db=new DatabaseSync(path.join(store.baseDir,'SessionGroups',gid,'ChatTickets.sqlite'));
   try{
-   db.exec(`PRAGMA busy_timeout=5000;
-    CREATE TABLE IF NOT EXISTS chat_tickets (
+   db.exec('PRAGMA busy_timeout=5000;');
+   if(!recoveredGroups.has(gid)){
+    db.exec(`CREATE TABLE IF NOT EXISTS chat_tickets (
      id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL, record TEXT NOT NULL
     );`);
-   recover(gid,db);
-  }catch(e){db.close();throw e;}
-  connections.set(gid,db);
-  return db;
+    recover(gid,db);
+    recoveredGroups.add(gid);
+   }
+   return operation(db);
+  }finally{
+   // Windows cannot remove a Workspace while a connection holds its SQLite file.
+   db.close();
+  }
  }
  function checked(db,id){
   const ticket=read(db,'id',id);
@@ -81,46 +85,53 @@ export function createChatTickets({store,durable}){
   return ticket;
  }
  function update(gid,id,attemptId,patch,{allowStopping=false}={}){
-  const db=database(gid),ticket=checked(db,id);
-  if(ticket.attemptId!==attemptId||!(ticket.status==='running'||(allowStopping&&ticket.status==='stopping')))
-   throw error('Chat attempt no longer owns this Ticket');
-  return save(db,{...ticket,...patch,updatedAt:now()});
+  return withDatabase(gid,db=>{
+   const ticket=checked(db,id);
+   if(ticket.attemptId!==attemptId||!(ticket.status==='running'||(allowStopping&&ticket.status==='stopping')))
+    throw error('Chat attempt no longer owns this Ticket');
+   return save(db,{...ticket,...patch,updatedAt:now()});
+  });
  }
  function fingerprint({content,model,thinkMode,useTools,maxTokens,taskId}){
   return crypto.createHash('sha256').update(JSON.stringify([content,model,thinkMode,useTools,maxTokens,taskId])).digest('hex');
  }
+ function findRequest(db,gid,requestId,input){
+  const existing=read(db,'request_id',requestId);
+  if(existing&&input&&fingerprint(input)!==existing.fingerprint)
+   throw error('Chat request ID is already bound to a different request');
+  return existing?publicTicket(gid,existing):null;
+ }
  return {
   findRequest(gid,requestId,input){
-   const existing=read(database(gid),'request_id',requestId);
-   if(existing&&input&&fingerprint(input)!==existing.fingerprint)
-    throw error('Chat request ID is already bound to a different request');
-   return existing?publicTicket(gid,existing):null;
+   return withDatabase(gid,db=>findRequest(db,gid,requestId,input));
   },
   accept(gid,sessionId,requestId,input){
-   const db=database(gid),id=crypto.randomUUID(),ts=now();
-   const record={id,requestId:requestId.toLowerCase(),attemptId:crypto.randomUUID(),
-    sourceSessionId:sessionId,sessionId,taskId:null,status:'running',reason:null,
-    content:input.content,fingerprint:fingerprint(input),createdAt:ts,updatedAt:ts};
-   const inserted=db.prepare('INSERT INTO chat_tickets VALUES (?,?,?,?) ON CONFLICT(request_id) DO NOTHING')
-    .run(record.id,record.requestId,record.status,JSON.stringify(record));
-   if(inserted.changes===0)return {ticket:this.findRequest(gid,requestId,input),created:false};
-   return {ticket:publicTicket(gid,record),created:true};
+   return withDatabase(gid,db=>{
+    const id=crypto.randomUUID(),ts=now();
+    const record={id,requestId:requestId.toLowerCase(),attemptId:crypto.randomUUID(),
+     sourceSessionId:sessionId,sessionId,taskId:null,status:'running',reason:null,
+     content:input.content,fingerprint:fingerprint(input),createdAt:ts,updatedAt:ts};
+    const inserted=db.prepare('INSERT INTO chat_tickets VALUES (?,?,?,?) ON CONFLICT(request_id) DO NOTHING')
+     .run(record.id,record.requestId,record.status,JSON.stringify(record));
+    if(inserted.changes===0)return {ticket:findRequest(db,gid,requestId,input),created:false};
+    return {ticket:publicTicket(gid,record),created:true};
+   });
   },
-  get(gid,id){return publicTicket(gid,checked(database(gid),id));},
+  get(gid,id){return withDatabase(gid,db=>publicTicket(gid,checked(db,id)));},
   update(gid,id,attemptId,patch){return publicTicket(gid,update(gid,id,attemptId,patch));},
   finish(gid,id,attemptId,patch){return publicTicket(gid,update(gid,id,attemptId,patch,{allowStopping:true}));},
   stop(gid,requestId,attemptId){
-   const db=database(gid),ticket=read(db,'request_id',requestId);
-   if(!ticket)return null;
-   if(attemptId&&ticket.attemptId!==attemptId)throw error('Chat attempt changed before Stop');
-   if(ticket.status==='running'){
-    ticket.status='stopping';ticket.reason='user_stop';ticket.updatedAt=now();save(db,ticket);
-   }
-   return publicTicket(gid,ticket);
+   return withDatabase(gid,db=>{
+    const ticket=read(db,'request_id',requestId);
+    if(!ticket)return null;
+    if(attemptId&&ticket.attemptId!==attemptId)throw error('Chat attempt changed before Stop');
+    if(ticket.status==='running'){
+     ticket.status='stopping';ticket.reason='user_stop';ticket.updatedAt=now();save(db,ticket);
+    }
+    return publicTicket(gid,ticket);
+   });
   },
-  closeGroup(gid){
-   connections.get(gid)?.close();connections.delete(gid);
-  },
-  close(){for(const gid of connections.keys())this.closeGroup(gid);}
+  closeGroup(gid){recoveredGroups.delete(gid);},
+  close(){recoveredGroups.clear();}
  };
 }

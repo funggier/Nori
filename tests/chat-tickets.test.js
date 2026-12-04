@@ -83,6 +83,7 @@ test('Ticket is persisted before routing, deduplicates requests and binds Stop t
  const untouched=opened.app.store.createGroup('Other Workspace');
  const wrongGroup=opened.groupUrl.replace(f.group.id,untouched.id);
  assert.equal((await fetch(wrongGroup+'/chat/tickets/'+repeated.id)).status,404);
+ assert.equal(opened.app.store.deleteGroup(f.group.id).deleted,true);
 });
 
 test('Twelve model rounds pause without progress and do not mark the answer complete',async t=>{
