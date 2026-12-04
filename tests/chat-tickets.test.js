@@ -165,3 +165,41 @@ test('Restart reconciles saved results and unknown Tool effects without running 
  assert.equal(opened.app.durable.get(f.group.id,task.id).actions.at(-1).status,'uncertain');
  assert.equal(calls,0);
 });
+
+test('An admitted resume stays in history with its review notice when Task routing is blocked',async t=>{
+ let modelCalls=0;
+ const latest='ทำต่อครับ';
+ const f=await fixture(t,{chat:async input=>{
+  modelCalls++;
+  const context=JSON.parse(input.messages.at(-1).content);
+  assert.equal(context.newestMessage,latest);
+  assert.ok(!context.sessionMessages.some(message=>message.text===latest));
+  return JSON.stringify({intent:'resume',taskLabel:'task_1'});
+ }});
+ const task=f.app.durable.create(f.group.id,{goal:'Review an uncertain click',sessionId:f.session.id});
+ f.app.store.bindAutomaticTask(f.group.id,f.session.id,task.id);
+ const {runId}=f.app.durable.startTurn(f.group.id,task.id,f.session.id);
+ const action=f.app.durable.beforeAction(f.group.id,task.id,runId,
+  {pluginId:'WebAccess',toolName:'web_browser_click',args:{selector:'.fixture'},risk:'website-interaction'});
+ f.app.durable.actionState(f.group.id,task.id,runId,action.id,'dispatching');
+ f.app.durable.actionState(f.group.id,task.id,runId,action.id,'uncertain');
+ f.app.durable.finishTurn(f.group.id,task.id,runId,{result:'interrupted'});
+ const requestId=crypto.randomUUID();
+ const intent={requestId,content:latest,model,useTools:true};
+ const url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
+ const blocked=await post(url,intent);
+ assert.equal(blocked.status,409);
+ const {ticket}=await blocked.json();
+ assert.equal(ticket.status,'needs_review');
+ assert.equal(ticket.reason,'tool_outcome_uncertain');
+ assert.equal(ticket.taskId,task.id);
+ const {messages}=await get(f.groupUrl+'/sessions/'+f.session.id+'/messages');
+ assert.deepEqual(messages.map(m=>m.id),[ticket.userMessageId,ticket.assistantId]);
+ assert.equal(messages[0].content,latest);
+ assert.equal(messages[1].status,'paused');
+ assert.match(messages[1].content,/ตรวจผลเครื่องมือ/u);
+ const duplicate=await (await post(url,intent)).json();
+ assert.equal(duplicate.ticket.id,ticket.id);
+ assert.equal(modelCalls,1);
+ assert.equal(f.app.durable.get(f.group.id,task.id).actions.length,1);
+});

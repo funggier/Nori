@@ -112,6 +112,22 @@ try{
  reloadAnswer.resolve('Answer restored from the same Ticket');
  await page.getByText('Answer restored from the same Ticket',{exact:true}).waitFor({timeout:15000});
  if(reloadCalls!==1)throw Error('Reload reissued the model call');
+
+ const taskRun=app.durable.startTurn(gid,t.id,target.id);
+ const action=app.durable.beforeAction(gid,t.id,taskRun.runId,
+  {pluginId:'WebAccess',toolName:'web_browser_click',args:{selector:'.fixture'},risk:'website-interaction'});
+ app.durable.actionState(gid,t.id,taskRun.runId,action.id,'dispatching');
+ app.durable.actionState(gid,t.id,taskRun.runId,action.id,'uncertain');
+ app.durable.finishTurn(gid,t.id,taskRun.runId,{result:'interrupted'});
+ const reviewText='พักงานไว้ กรุณาเปิด Task เพื่อตรวจผลเครื่องมือก่อนทำงานต่อ';
+ await page.locator('#messageInput').fill('ทำต่อครับ');
+ await send.click();
+ await page.getByText(reviewText,{exact:true}).waitFor({timeout:15000});
+ await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
+ if(await page.locator('#messageInput').inputValue())throw Error('Recorded request was restored as an unsent draft');
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.getByText('ทำต่อครับ',{exact:true}).waitFor({timeout:15000});
+ await page.getByText(reviewText,{exact:true}).waitFor({timeout:15000});
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({viewport:innerWidth,docWidth:document.documentElement.scrollWidth,
    actionsClient:document.querySelector('#topbar .topActions').clientWidth,
@@ -121,7 +137,7 @@ try{
  console.log('CONTEXT_HANDOFF_UI_REAL '+JSON.stringify({success:true,contextWindow:final.contextWindow,
    sessionCount:sessions.length,linkedTask:t.id,priorMessagesCopied:0,
    actionsReplayed:0,ollamaReportedPromptTokens:final.lastUsage.promptTokens,
-   stoppedFromSendButton:true,draftPreserved:true,sameSessionFollowUp:true,restoredTicketWithoutReplay:true}));
+   stoppedFromSendButton:true,draftPreserved:true,sameSessionFollowUp:true,restoredTicketWithoutReplay:true,blockedResumeSurvivesReload:true}));
 }finally{
  reloadAnswer.resolve('Answer restored from the same Ticket');
  if(context)await context.close().catch(()=>{});

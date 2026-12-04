@@ -36,7 +36,7 @@ const taskRoutingPrompt=[
  'ใช้ความหมายนี้กับทุกภาษา ตอบ JSON เฉพาะ intent และ taskLabel ห้ามเพิ่มคำอธิบาย',
 ].join(' ');
 
-export async function taskForChat({session,taskId,content,useTools,store,durable,groupId,modelBackend,model,signal}){
+export async function taskForChat({session,taskId,content,useTools,store,durable,groupId,modelBackend,model,signal,admittedMessageId}){
  if(taskId!==undefined&&taskId!==null&&taskId!=='')return {id:String(taskId)};
  if(session.handoff?.taskId&&session.handoff.provenance?.automaticTask!==true)return {id:session.handoff.taskId};
  if(!useTools)return null;
@@ -49,7 +49,8 @@ export async function taskForChat({session,taskId,content,useTools,store,durable
  if(linked&&!offered.includes(linked))offered[offered.length-1]=linked;
  const candidates=offered.map((task,index)=>({label:'task_'+(index+1),task}));
  const labels=new Map(candidates.map(({label,task})=>[task.id,label]));
- const recent=store.messages(groupId,session.id,6)
+ const recent=store.messages(groupId,session.id,admittedMessageId?7:6)
+  .filter(message=>message.id!==admittedMessageId).slice(-6)
   .filter(message=>['user','assistant'].includes(message.role)&&!['error','interrupted'].includes(message.status))
   .map(message=>({role:message.role,text:message.content.slice(0,650),task:labels.get(message.taskId)}));
  const groupRecent=store.getGroupContinuity(groupId).recent?.filter(turn=>turn.sessionId!==session.id).slice(-3).map(turn=>({

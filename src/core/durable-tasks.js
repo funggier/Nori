@@ -244,7 +244,8 @@ export function createDurableTasks({store}){
      const task=load(gid,tid);
      if(expectedRevision!==undefined)expect(task,expectedRevision);
      if(task.status==='running')throw fail('Task already has a running Chat turn',409);
-     if(task.status==='needs_review'||unsettled(task))throw fail('Task contains unresolved tool outcomes. Reconcile first; never replay automatically.',409);
+     if(task.status==='needs_review'||unsettled(task))throw Object.assign(
+       fail('Task contains unresolved tool outcomes. Reconcile first; never replay automatically.',409),{code:'TASK_NEEDS_REVIEW'});
      if(['completed','cancelled'].includes(task.status))throw fail('Task is closed; create another Task to continue',409);
      const runId=crypto.randomUUID();
      task.status='running';task.runId=runId;task.runningSessionId=sid;

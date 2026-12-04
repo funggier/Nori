@@ -1904,6 +1904,11 @@ async function sendMessage(){
     const response=await fetch(chatUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId,content,model,thinkMode,useTools,...(taskId?{taskId}:{})})});
     if(!response.ok){
       const error=await response.json();
+      if(error.ticket?.userMessageId&&error.ticket?.assistantId){
+        forgetChat();
+        sid=state.sessionId=error.ticket.sessionId;
+        return;
+      }
       if(!ui.input.value)ui.input.value=draft;
       if(response.status<500)forgetChat();
       throw new Error(error.error||'Chat failed');

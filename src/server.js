@@ -758,10 +758,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           activeTickets.set(ticket.id,{requestId,attemptId:ticket.attemptId,abort});
           autoMemory.chatStarted();
           active.set(key, abort); // Reserve the Group before model-based routing or execution.
-          let taskId=null,taskRun=null,toolsForTurn=useTools;
+          let taskId=null,taskRun=null,toolsForTurn=useTools,userMessage=null;
+          const persistUserMessage=()=>{
+            userMessage=store.addMessage(gid,sid,'user',content,{chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
+            updateTicket({userMessageId:userMessage.id,content:undefined});
+          };
           try{
+            if(body.requestId!==undefined)persistUserMessage();
             const selection=await taskForChat({session:s,taskId:body.taskId,content,useTools,store,durable,
-              groupId:gid,modelBackend:ollama,model:selectedModel,signal:abort.signal});
+              groupId:gid,modelBackend:ollama,model:selectedModel,signal:abort.signal,admittedMessageId:userMessage?.id});
             if(abort.signal.aborted)throw requestError('Stopped by user',409);
             if(selection?.discussionOnly)toolsForTurn=false;
             else if(selection){
@@ -773,21 +778,30 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             active.delete(key);activeTickets.delete(ticket.id);
             autoMemory.chatFinished();
             const stopped=abort.signal.aborted;
-            chatTickets.finish(gid,ticket.id,ticket.attemptId,{
-              status:stopped?'cancelled':'failed',reason:stopped?'user_stop':'routing_failed',content:undefined});
+            const review=error.code==='TASK_NEEDS_REVIEW';
+            const status=stopped?'cancelled':review?'needs_review':'failed';
+            const reason=stopped?'user_stop':review?'tool_outcome_uncertain':'routing_failed';
+            const notice=stopped?'หยุดการตอบแล้ว':review?'พักงานไว้ กรุณาเปิด Task เพื่อตรวจผลเครื่องมือก่อนทำงานต่อ':
+              (error.status&&error.status<500?error.message:'Nori เริ่มรอบนี้ไม่สำเร็จ กรุณาลองอีกครั้ง');
+            const assistant=userMessage?store.addMessage(gid,sid,'assistant',notice,{
+              model:selectedModel,status:stopped?'interrupted':review?'paused':'error',
+              ...(taskId?{taskId}:{}),...(review?{pauseReason:reason}:{}),
+              chatTicketId:ticket.id,chatAttemptId:ticket.attemptId}):null;
+            const finalized=chatTickets.finish(gid,ticket.id,ticket.attemptId,{
+              status,reason,assistantId:assistant?.id??null,content:undefined});
+            if(assistant)return json(res,stopped?409:error.status||500,{error:notice,ticket:finalized});
             if(stopped)throw requestError('Stopped by user',409);
             throw error;
           }
           let bindingFailed=false;
-          let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,userMessage=null,assistant=null;
+          let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null;
           const turnTools=[];
           try {
             store.updateSession(gid, sid, { model: selectedModel, thinkMode, useTools, status: 'running' });
             // Model/Tools/Thinking are Group policy. Any Session changes the
             // common workspace policy so later Sessions use the same rules.
             store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,useTools:toolsForTurn});
-            userMessage=store.addMessage(gid,sid,'user',content,{chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
-            updateTicket({userMessageId:userMessage.id,content:undefined});
+            if(!userMessage)persistUserMessage();
             const historyEntries=store.messages(gid,sid,40).filter(m=>['user','assistant'].includes(m.role)&&m.status!=='error');
             const history=historyEntries.map(m=>({role:m.role,content:m.content}));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
