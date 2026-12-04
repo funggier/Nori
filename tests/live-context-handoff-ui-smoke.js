@@ -9,8 +9,22 @@ process.env.PLAYWRIGHT_BROWSERS_PATH=runtime;
 const require=createRequire(path.resolve('Plugins/WebAccess/vendor/package.json'));
 const {chromium}=require('playwright-core');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-context-handoff-ui-'));
+let stopObserved=false;
 const model={base:'fake://',async models(){return[{id:'mock-model',name:'Mock Model'}]},
-  async chat(input){input.onUsage?.({promptTokens:333,completionTokens:9});return 'Handoff context accepted'}};
+  async chat(input){
+    if(input.messages.at(-1)?.content==='Stop this response'){
+      await new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>reject(new Error('Core did not stop the test response')),20000);
+        const stopped=()=>{clearTimeout(timeout);resolve();};
+        if(input.signal.aborted)stopped();
+        else input.signal.addEventListener('abort',stopped,{once:true});
+      });
+      stopObserved=true;
+      throw new Error('Stopped test response');
+    }
+    input.onUsage?.({promptTokens:333,completionTokens:9});
+    return 'Handoff context accepted';
+  }};
 const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model});
 let context;
 try{
@@ -56,9 +70,34 @@ try{
  await page.locator('#agentTools').uncheck();
  await page.locator('#messageInput').fill('What is the task goal?');
  await page.locator('#sendBtn').click();
- await page.waitForFunction(()=>document.querySelector('#messageInput')&&!document.querySelector('#stopBtn:not(.hidden)'),null,{timeout:15000});
+ await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  const final=app.store.getSession(gid,target.id);
  if(final.lastUsage?.promptTokens!==333)throw Error('Actual provider tokens not persisted after new Session chat');
+
+ const send=page.locator('#sendBtn');
+ const admitted=page.waitForResponse(r=>r.url().endsWith('/'+target.id+'/chat')&&r.request().method()==='POST');
+ await page.locator('#messageInput').fill('Stop this response');
+ await send.click();
+ if(!(await admitted).ok())throw Error('Core did not admit the test response');
+ const stop=page.getByRole('button',{name:'หยุดการตอบ',exact:true});
+ await stop.waitFor();
+ await page.locator('#messageInput').fill('Follow-up in the same Session');
+ await page.locator('#messageInput').press('Enter');
+ const stopping=page.waitForResponse(r=>r.url().endsWith('/'+target.id+'/chat/stop'));
+ await stop.click();
+ if(!(await (await stopping).json()).stopped)throw Error('Core did not acknowledge Stop');
+ await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
+ if(!stopObserved||app.store.messages(gid,target.id).at(-1)?.status!=='interrupted')
+   throw Error('Stop button did not interrupt the active model response');
+ if(await page.locator('#messageInput').inputValue()!=='Follow-up in the same Session')
+   throw Error('Stop lost the unsent draft');
+ await send.click();
+ await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
+ const afterStop=app.store.messages(gid,target.id);
+ const follows=afterStop.filter(message=>message.role==='user'&&message.content==='Follow-up in the same Session');
+ if(follows.length!==1||afterStop.at(-1)?.status!=='complete'||app.store.listSessions(gid).length!==sessions.length)
+   throw Error('The composer must send the next message once in the same Session after Stop');
+
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({viewport:innerWidth,docWidth:document.documentElement.scrollWidth,
    actionsClient:document.querySelector('#topbar .topActions').clientWidth,
@@ -67,7 +106,8 @@ try{
  if(errors.length)throw Error('Browser JavaScript errors: '+errors.join('; '));
  console.log('CONTEXT_HANDOFF_UI_REAL '+JSON.stringify({success:true,contextWindow:final.contextWindow,
    sessionCount:sessions.length,linkedTask:t.id,priorMessagesCopied:0,
-   actionsReplayed:0,ollamaReportedPromptTokens:final.lastUsage.promptTokens}));
+   actionsReplayed:0,ollamaReportedPromptTokens:final.lastUsage.promptTokens,
+   stoppedFromSendButton:true,draftPreserved:true,sameSessionFollowUp:true}));
 }finally{
  if(context)await context.close().catch(()=>{});
  await new Promise(resolve=>app.server.close(resolve));

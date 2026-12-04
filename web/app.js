@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], online:false, busy:false, expanded:new Set(), controller:null, refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], online:false, busy:false, chatStopUrl:null, stopPending:false, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
 async function api(url, method='GET', body) {
   const response = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : undefined, body: body ? JSON.stringify(body) : undefined});
@@ -52,8 +52,12 @@ function enableControls() {
   ui.select.disabled = !ready || !state.online || state.busy || !state.models.length;
   $('thinkMode').disabled = !ready || state.busy;
   $('agentTools').disabled = !ready || state.busy;
-  ui.send.disabled = !ready || !state.online || state.busy || !modelAvailable || !ui.input.value.trim();
-  $('stopBtn').classList.toggle('hidden', !state.busy || !state.sessionId);
+  const label=state.busy?'หยุดการตอบ':'ส่งข้อความ';
+  ui.send.textContent=state.busy?'■':'↑';
+  ui.send.setAttribute('aria-label',label);
+  ui.send.title=label;
+  ui.send.disabled=state.stopPending||(state.busy?!state.chatStopUrl:
+    !ready||!state.online||!modelAvailable||!ui.input.value.trim());
   $('workspaceMenu').disabled = !ready || !state.groupId || state.busy;
   $('taskInChat').disabled = state.busy;
 }
@@ -1525,12 +1529,17 @@ $('thinkMode').onchange=async()=>{
 };
 ui.input.oninput=enableControls;
 ui.input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendMessage();}};
-$('stopBtn').onclick=async()=>{
-  if(!state.groupId||!state.sessionId)return;
-  try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId+'/chat/stop','POST',{});toast('ส่งคำสั่งหยุดไปที่ Core แล้ว');}
-  catch(e){toast(e.message);}
-};
-ui.send.onclick=sendMessage;
+async function stopChat(){
+  if(!state.chatStopUrl||state.stopPending)return;
+  state.stopPending=true;enableControls();
+  try{
+    const {stopped}=await api(state.chatStopUrl,'POST',{});
+    if(stopped)state.chatStopUrl=null;
+    else if(state.chatStopUrl)toast('Core ไม่พบการตอบที่กำลังทำงาน');
+  }catch(e){toast(e.message);}
+  finally{state.stopPending=false;enableControls();}
+}
+ui.send.onclick=()=>state.busy?stopChat():sendMessage();
 function showAgentEvent(message){
   const item=document.createElement('div');item.className='agentEvent';item.textContent=message;
   ui.messages.append(item);scrollBottom();return item;
@@ -1820,7 +1829,7 @@ async function openTasks(){
 $('taskInChat').onclick=openTasks;
 
 async function sendMessage(){
-  if(state.busy||!state.viewReady||!state.online)return;
+  if(state.busy||state.stopPending||!state.viewReady||!state.online)return;
   const draft=ui.input.value,content=draft.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
   if(!content||!state.models.some(choice=>choice.id===model))return;
   let gid=state.groupId,sid=state.sessionId;
@@ -1842,10 +1851,13 @@ async function sendMessage(){
   }
   ui.empty.style.display='none';createMessage('user',content);const bubble=createMessage('assistant','',''+model);
   if(ui.input.value===draft)ui.input.value='';
+  const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat';
+  // Core keeps the original Session route as a Stop alias during a live rollover.
+  state.chatStopUrl=chatUrl+'/stop';
   enableControls();scrollBottom();
   try {
     const taskId=state.taskGroupId===gid?state.taskId:null;
-    const response=await fetch('/api/groups/'+gid+'/sessions/'+sid+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content,model,thinkMode,useTools,...(taskId?{taskId}:{})})});
+    const response=await fetch(chatUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content,model,thinkMode,useTools,...(taskId?{taskId}:{})})});
     if(!response.ok){
       const error=await response.json();
       if(!ui.input.value)ui.input.value=draft;
@@ -1889,6 +1901,7 @@ async function sendMessage(){
     if(!finished)throw new Error(lastError||'Stream closed before completion');
   }catch(e){toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';}
   finally{
+    state.chatStopUrl=null;enableControls();
     try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
     state.busy=false;enableControls();ui.input.focus();
     // The Core may still be creating the successor after the completed Chat
