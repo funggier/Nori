@@ -1,17 +1,14 @@
-# Config
+# Nori Config
 
-Copy `Local.example.cmd` to `Local.cmd`, uncomment the settings you want to use, and restart Nori with `Start-Nori.cmd`.
+ไฟล์ต้นแบบ: `Local.example.cmd` — คัดลอกเป็น `Local.cmd`, เลือกเปิด `set "NORI_...=..."` ที่ต้องการ แล้ว Restart Nori ด้วย `Start-Nori.cmd`.
 
-Common settings
-- `NORI_HOST`: defaults to `127.0.0.1` (localhost only for safety).
-- `NORI_PORT`: defaults to `8787`.
-- `NORI_OLLAMA_URL`: defaults to `http://127.0.0.1:11434`.
-- `NORI_DATA_DIR`: optional absolute or relative path for data storage (default `./Data`).
-- `NORI_OLLAMA_LOAD_TIMEOUT_MS` controls how long Nori waits for an HTTP response from each Ollama model call. It defaults to 240,000 ms and accepts 30,000–600,000 ms.
+**คู่มือภาษาไทยพร้อมคำสั่งตัวอย่างครบทุก Environment Override**: [docs/CONFIG_TH.md](../docs/CONFIG_TH.md)
 
-- `NORI_OPENROUTER_API_KEY` supplies the OpenRouter key when a key has not been saved in Settings.
-- `NORI_OPENCODE_API_KEY` supplies the OpenCode Console key for Console, Go, and linked Workspace models.
+- Core ทั้งหมด: Host, Port, Data, Ollama External Provider, OpenRouter/OpenCode, Memory Timeout และ Debug
+- Plugins: WebAccess (Search, SearXNG legacy URL, Brave API, Chromium Engine, Executable Override, Headless, Download Limits)
+- ตัวแปรภายใน `NORI_LAUNCH_*` ถูกกำหนดโดย Launcher เท่านั้น ห้ามแก้เอง
+- เก็บ Data, Runtime, Chromium และ Plugins ภายในโฟลเดอร์ Nori. สำหรับ `NORI_DATA_DIR` ใช้ `%~dp0..\Data` เพื่อให้ย้ายโฟลเดอร์ได้; อย่าตั้งพาธตายตัว
+- ค่า `NORI_OLLAMA_URL`, `NORI_OPENROUTER_API_KEY`, `NORI_OPENCODE_API_KEY` เป็น **fallback**. หากบันทึกค่าเดียวกันใน Settings ของ Nori, Settings ชนะ. ค่า Env อื่นที่ระบุไว้มีผลตรงตามการทำงานของโค้ด
+- ค่า SearXNG ที่รวมภายใน Nori ตั้งผ่าน **Plugins → SearXNG**; ตัวแปร `NORI_SEARXNG_URL` คือ fallback ของ WebAccess เดิม
 
-Use **Settings → Ollama** to change the address or choose **OpenRouter** or **OpenCode** in Settings to save an API key. Changes apply to future requests as soon as you save. You can test either connection from its settings page. The example also lists the background memory timeout, continuity diagnostics, and WebAccess settings.
-
-Binding to non-loopback interfaces is deliberately blocked in this version because authentication and authorization for LAN clients are not implemented. Do not expose the server through a reverse proxy without adding authentication.
+**ความปลอดภัย:** `Config\Local.cmd` มี API Keys ได้ ไม่รวมใน Release, ไม่ควร Commit, ไม่ควรส่งให้ผู้อื่น. Nori ยอมรับ Host เฉพาะ Loopback จนกว่าจะมี Authentication สำหรับ LAN.

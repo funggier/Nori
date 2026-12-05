@@ -49,7 +49,7 @@ if ((Test-Path -LiteralPath (Join-Path $webVendor 'package-lock.json')) -and -no
   try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Web Access dependencies installation failed'} }
   finally { Pop-Location }
 }
-$items = @('src','web','Plugins','Config','docs','scripts','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd')
+$items = @('src','web','Plugins','Config','docs','scripts','tests','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd')
 foreach($item in $items) {
   $source = Join-Path $root $item
   if (-not (Test-Path -LiteralPath $source)) { throw "Required source not found: $item" }
@@ -68,17 +68,27 @@ $actualNodeVersion = (& $NodeExe --version).Trim()
 if ($actualNodeVersion -ne $licensedNodeVersion) { throw "Bundled Node.js version $actualNodeVersion differs from licensed version $licensedNodeVersion. Update third_party/nodejs/LICENSE from the official matching Node.js tag and the VERSION file before building." }
 Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $runtimeDir 'LICENSE-Node.js.txt') -Force
 & (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $runtimeDir 'SearXNG')
-$optionalBrowserDir = Join-Path $root 'Runtime\Browsers'
-if(Test-Path -LiteralPath $optionalBrowserDir){
-  Write-Host '[Nori] Including optional installed portable browser runtime...'
-  Copy-Item -LiteralPath $optionalBrowserDir -Destination (Join-Path $runtimeDir 'Browsers') -Recurse -Force
+$browserDir = Join-Path $root 'Runtime\Browsers'
+if(-not(Test-Path -LiteralPath $browserDir)){
+  throw 'Missing bundled Chromium: install it inside Nori Runtime/Browsers before building the complete portable package.'
 }
+Copy-Item -LiteralPath $browserDir -Destination (Join-Path $runtimeDir 'Browsers') -Recurse -Force
+# Playwright's installation registry contains machine-specific absolute paths
+# and is not required for bundled browser execution after relocation.
+$browserInstallRegistry=Join-Path $runtimeDir 'Browsers\.links'
+if(Test-Path -LiteralPath $browserInstallRegistry){Remove-Item -LiteralPath $browserInstallRegistry -Recurse -Force}
+Get-ChildItem -LiteralPath (Join-Path $runtimeDir 'Browsers') -Filter 'debug.log' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
+& (Join-Path $root 'scripts\Assert-BundledChromium.ps1') -PortableRoot $stage | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Data') | Out-Null
 # Do not copy source Data, credentials, local overrides, or Git history.
 $localCmd = Join-Path $stage 'Config\Local.cmd'
 if (Test-Path -LiteralPath $localCmd) { Remove-Item -LiteralPath $localCmd -Force }
 & (Join-Path $runtimeDir 'node.exe') --check (Join-Path $stage 'src\server.js')
 if ($LASTEXITCODE -ne 0) { throw 'Packaged runtime failed server syntax check' }
+& (Join-Path $runtimeDir 'node.exe') (Join-Path $stage 'tests\portable-bundled-browser-smoke.mjs') $stage
+if($LASTEXITCODE -ne 0){throw 'Bundled Chromium failed the packaged launch smoke test'}
+$privateData=@(Get-ChildItem -LiteralPath (Join-Path $stage 'Data') -File -Recurse -Force -ErrorAction SilentlyContinue)
+if($privateData.Count){throw 'Packaged Data contains files after acceptance test; refusing to distribute'}
 if (-not $NoZip) {
   if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
   Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Optimal

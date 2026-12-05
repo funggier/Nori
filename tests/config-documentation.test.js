@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const root=fileURLToPath(new URL('..',import.meta.url));
+const file=relative=>fs.readFileSync(path.join(root,relative),'utf8');
+const envPattern=/(?:process\.env|(?<![\w.])env)\.(NORI_[A-Z0-9_]+)|\$env:(NORI_[A-Z0-9_]+)/g;
+function sourcePaths(parent){
+  const found=[];
+  const walk=dir=>{
+    for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+      if(['node_modules','.git','dist','Runtime','Data'].includes(entry.name))continue;
+      const full=path.join(dir,entry.name);
+      if(entry.isDirectory())walk(full);
+      else if(/\.(?:js|mjs|ps1|cmd)$/.test(entry.name))found.push(full);
+    }
+  };
+  walk(path.join(root,parent));
+  return found;
+}
+const runtimeSources=[...sourcePaths('src'),...sourcePaths('scripts'),...sourcePaths('Plugins')];
+const expected=new Set();
+for(const p of runtimeSources){
+  const body=fs.readFileSync(p,'utf8');
+  for(const m of body.matchAll(envPattern)){
+    const key=m[1]||m[2];
+    if(!key.startsWith('NORI_LAUNCH_'))expected.add(key);
+  }
+}
+
+test('Every user-supported NORI environment override has a complete Config sample and Thai manual entry',()=>{
+  const example=file('Config/Local.example.cmd');
+  const guide=file('docs/CONFIG_TH.md');
+  const tick=String.fromCharCode(96);
+  assert.equal(expected.size,17,'Review new environment settings and update documentation when this changes');
+  for(const key of [...expected].sort()){
+    assert.match(example,new RegExp('rem set "'+key+'='),'missing commented sample for '+key);
+    assert.ok(guide.includes(tick+key+tick),'missing Thai manual entry for '+key);
+    assert.ok(guide.includes('set "'+key+'='),'missing complete manual example for '+key);
+  }
+  const sampleKeys=[...example.matchAll(/rem set "(NORI_[A-Z0-9_]+)=/g)].map(m=>m[1]);
+  assert.deepEqual(new Set(sampleKeys),expected,'Example must not advertise unsupported or internal settings');
+  assert.match(guide,/Settings.+fallback/i);
+  assert.match(file('Config/README.md'),/CONFIG_TH\.md/);
+});
+test('Both portable builders require bundled Chromium, and relocation tests launch it',()=>{
+  for(const p of ['Build-Portable.ps1','scripts/Build-Portable-From-Base.ps1']){
+    if(!fs.existsSync(path.join(root,p)))continue; // Source-only builder is not shipped inside the portable app.
+    const body=file(p);
+    assert.match(body,/Assert-BundledChromium\.ps1/);
+    assert.match(body,/portable-bundled-browser-smoke\.mjs/);
+  }
+  const relocation=file('scripts/Test-Portable-Relocation.ps1');
+  assert.match(relocation,/Assert-BundledChromium\.ps1/);
+  assert.match(relocation,/portable-bundled-browser-smoke\.mjs/);
+  assert.match(file('src/core/web-tools.js'),/path\.resolve\(path\.resolve\(pluginDir,'\.\.'\),env\.NORI_WEB_BROWSER_EXECUTABLE\)/);
+  assert.match(file('Plugins/WebAccess/vendor/browser.mjs'),/BrowserTemp/);
+});

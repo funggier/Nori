@@ -20,7 +20,9 @@ export function createWebBrowser({dataDir,browsersDir,executablePath,engine='chr
       playwright=await import('playwright-core');
     }
     const dir=path.join(dataDir,'SessionGroups',groupId,'WebAccess','BrowserProfile',engine);
+    const browserTemp=path.join(dataDir,'Runtime','BrowserTemp');
     fs.mkdirSync(dir,{recursive:true});
+    fs.mkdirSync(browserTemp,{recursive:true});
     const resolvedExe=executablePath?path.resolve(executablePath):undefined;
     if(resolvedExe&&!fs.existsSync(resolvedExe))throw err('Configured browser executable does not exist',503);
     // Start a short-lived authenticated loopback proxy BEFORE the browser.
@@ -29,6 +31,8 @@ export function createWebBrowser({dataDir,browsersDir,executablePath,engine='chr
     let context;
     try{
       context=await playwright[engine].launchPersistentContext(dir,{
+        // Keep Chromium scratch files inside Nori's portable Data folder.
+        env:{...process.env,TEMP:browserTemp,TMP:browserTemp},
         ...(resolvedExe?{executablePath:resolvedExe}:{}),
         proxy:egress.proxyOptions,
         headless,acceptDownloads:false,serviceWorkers:'block',javaScriptEnabled:true,

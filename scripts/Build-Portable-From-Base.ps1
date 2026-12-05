@@ -7,6 +7,7 @@ $manifest=Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | Conve
 $version=[string]$manifest.version
 if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid Nori package version'}
 $base=(Resolve-Path -LiteralPath $BasePortableDirectory).Path
+& (Join-Path $root 'scripts\Assert-BundledChromium.ps1') -PortableRoot $base | Out-Null
 $requiredBase=@(
   'Runtime\node.exe',
   'Runtime\LICENSE-Node.js.txt',
@@ -40,6 +41,7 @@ if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
 # then explicitly verify expected Chromium assets before ZIP creation.
 $browserSource=Join-Path $base 'Runtime\Browsers'
 $browserTarget=Join-Path $stage 'Runtime\Browsers'
+if(-not(Test-Path -LiteralPath $browserSource)){throw 'Bundled Chromium is required in the base portable package'}
 if(Test-Path -LiteralPath $browserSource){
   & robocopy.exe $browserSource $browserTarget /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
   if($LASTEXITCODE -ge 8){throw "Robocopy browser resources failed: $LASTEXITCODE"}
@@ -52,6 +54,22 @@ if(Test-Path -LiteralPath $browserSource){
       throw "Browser runtime resource missing after second pass: $relative"
     }
   }
+}
+$browserInstallRegistry=Join-Path $browserTarget '.links'
+if(Test-Path -LiteralPath $browserInstallRegistry){Remove-Item -LiteralPath $browserInstallRegistry -Recurse -Force}
+Get-ChildItem -LiteralPath $browserTarget -Filter 'debug.log' -Recurse -File -ErrorAction SilentlyContinue |Remove-Item -Force
+$browserCheck=& (Join-Path $root 'scripts\Assert-BundledChromium.ps1') -PortableRoot $stage
+# Overlay first-party WebAccess sources without touching the self-contained
+# vendor node_modules copied from the tested portable base.
+$sourceWeb=Join-Path $root 'Plugins\WebAccess'
+$targetWeb=Join-Path $stage 'Plugins\WebAccess'
+Get-ChildItem -LiteralPath $sourceWeb -File -Recurse | Where-Object {
+  $_.FullName -notmatch '\\vendor\\node_modules\\'
+} | ForEach-Object {
+  $relative=$_.FullName.Substring($sourceWeb.Length+1)
+  $target=Join-Path $targetWeb $relative
+  New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+  Copy-Item -LiteralPath $_.FullName -Destination $target -Force
 }
 foreach($folder in @('src','web','docs','scripts','tests')){
   Copy-Item -LiteralPath (Join-Path $root $folder) -Destination $stage -Recurse -Force
@@ -115,12 +133,20 @@ $requiredRelease=@(
   'docs\AUTOMATIC_MEMORY_TH.md',
   'docs\TWO_LEVEL_MEMORY_TH.md',
   'docs\KNOWLEDGE_IMPORT_TH.md',
-  'Runtime\LICENSE-Node.js.txt'
+  'Runtime\LICENSE-Node.js.txt',
+  'docs\CONFIG_TH.md',
+  'tests\config-documentation.test.js',
+  'tests\portable-bundled-browser-smoke.mjs',
+  'scripts\Assert-BundledChromium.ps1'
 )
 foreach($file in $requiredRelease){
   if(-not(Test-Path -LiteralPath (Join-Path $stage $file))){throw "Staged release component missing: $file"}
 }
 & (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\SearXNG')
+& $runtime (Join-Path $stage 'tests\portable-bundled-browser-smoke.mjs') $stage
+if($LASTEXITCODE -ne 0){throw 'Staged bundled Chromium failed launch smoke test'}
+$privateData=@(Get-ChildItem -LiteralPath $stagedData -File -Recurse -Force | Where-Object {$_.Name -ne '.gitkeep'})
+if($privateData.Count){throw 'Staged portable browser smoke left private Data inside release'}
 if(Test-Path -LiteralPath $zip){throw 'Refusing to overwrite an existing portable Release ZIP'}
 # Use the .NET ZIP writer instead of Compress-Archive's enumeration helper
 # (unstable with large node_modules dependency trees on Windows).
@@ -166,6 +192,10 @@ try {
     'tests/automatic-chat-task.test.js',
     'tests/live-automatic-task-knowledge-ui-smoke.js',
     ('docs/RELEASE_NOTES_v'+$version+'_TH.md'),
+    'docs/CONFIG_TH.md',
+    'tests/config-documentation.test.js',
+    'tests/portable-bundled-browser-smoke.mjs',
+    'scripts/Assert-BundledChromium.ps1',
     'docs/AUTO_SAFE_ROLLOVER_TH.md',
     'docs/AUTO_ROLLOVER_DEFAULT_TH.md',
     'docs/GROUP_PLUGIN_PERMISSIONS_TH.md',
@@ -191,6 +221,10 @@ try {
     $_ -eq 'Nori-Portable-Windows-x64/credentials.json'
   })
   if($secrets.Count){throw 'Archive contains local credentials or config'}
+  foreach($relative in $browserCheck.relativeFiles){
+    $entry='Nori-Portable-Windows-x64/'+$relative.Replace([char]92,'/')
+    if(-not($entries -contains $entry)){throw "Archive missing bundled Chromium component: $entry"}
+  }
 }
 finally{$archive.Dispose()}
 [pscustomobject]@{

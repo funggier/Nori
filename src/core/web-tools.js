@@ -116,7 +116,8 @@ export function createWebToolBroker({
       browserLoader=import(pathToFileURL(path.join(vendor,'browser.mjs')).href).then(m=>m.createWebBrowser({
         dataDir:store.baseDir,
         browsersDir:path.join(path.resolve(pluginDir,'..'),'Runtime','Browsers'),
-        executablePath:env.NORI_WEB_BROWSER_EXECUTABLE||undefined,
+        executablePath:env.NORI_WEB_BROWSER_EXECUTABLE
+          ?path.resolve(path.resolve(pluginDir,'..'),env.NORI_WEB_BROWSER_EXECUTABLE):undefined,
         engine:env.NORI_WEB_BROWSER_ENGINE||'chromium',
         headless:env.NORI_WEB_BROWSER_HEADLESS!=='0'
       }));

@@ -69,10 +69,10 @@ set "NORI_BRAVE_SEARCH_API_KEY=YOUR_API_KEY"
 
 ## Browser แบบ Portable
 
-- Browser Module ใช้ **Playwright Core** ที่รวมมากับ Plugin; เลือก Engine `chromium`, `firefox`, `webkit` ผ่าน `NORI_WEB_BROWSER_ENGINE` โดยเริ่มต้น Chromium; ตัว Executable ที่ติดตั้งแบบ Portable อยู่ใน `Runtime/Browsers/` หากติดตั้งเพิ่ม
+- Browser Module ใช้ **Playwright Core** และ **Chromium + Chromium Headless Shell ที่รวมอยู่ใน Nori Portable เป็นข้อบังคับของ Full Release**; ค่าเริ่มต้นใช้ `chromium`. หากเลือก `firefox` หรือ `webkit` ต้องบรรจุไบนารีของ Engine นั้นใน `Runtime/Browsers/` เพิ่มเอง
 - คำสั่งติดตั้ง Chromium: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Install-WebBrowser.ps1`; สำหรับ Firefox ที่ใช้ Playwright: เพิ่ม `-Browser firefox` และตั้ง `NORI_WEB_BROWSER_ENGINE=firefox` (Browser ของ Playwright แยกจาก Firefox Profile หลักของผู้ใช้)
-- เมื่อมี Browser ในโฟลเดอร์ Nori ระบบ Build จะคัดลอกเข้า Portable ZIP ให้อัตโนมัติ; หากไม่รวม Browser Binary สามารถดาวน์โหลดเพิ่มได้เฉพาะเครื่องปลายทาง
-- หรือกำหนด `NORI_WEB_BROWSER_EXECUTABLE` เป็นพาธจริงของ Chromium ที่คุณมีอยู่
+- ระบบ Build/Release ต้องตรวจครบทั้ง Chromium และ Chromium Headless Shell ก่อนสร้าง ZIP; หากขาดจะ **หยุด Build** ไม่เผยแพร่ชุดที่ไม่สมบูรณ์
+- หรือกำหนด `NORI_WEB_BROWSER_EXECUTABLE` เป็นพาธสัมพัทธ์จาก Nori Root ของ Browser ภายในชุด Portable ได้ (เช่น `Runtime\\Browsers\\chromium-1255\\chrome-win64\\chrome.exe`); การชี้พาธภายนอกเป็นตัวเลือกที่ทำให้การย้ายโฟลเดอร์ไม่ครอบคลุม Browser นั้น
 - `NORI_WEB_BROWSER_HEADLESS=0` เปิดหน้าต่าง Browser แบบเห็นได้
 - การเปิดเว็บไซต์จะไม่ย้าย Firefox Profile จริงของผู้ใช้มาใช้อัตโนมัติ และไม่แก้ไฟล์โปรแกรม Browser ที่ติดตั้งเดิม
 

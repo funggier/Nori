@@ -137,3 +137,7 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 
 ## v0.16.0 Global / SessionGroup Memory
 หน้าเว็บ: Global Memory อยู่ในเมนูด้านซ้าย และ Group Memory อยู่บนแถบด้านบนเมื่อเลือก SessionGroup. สามารถกำหนดข้อความ Preferences/Notes/Observations/Inferences และเก็บประวัติย้อนหลังกี่ Revision ตั้งแต่ 0–50 (ค่าเริ่มต้น 5 รุ่นก่อนหน้า + Current). หากบันทึกเกินจำนวนที่ตั้ง Revision Memory เก่าสุดจะถูกลบออกจริง; ประวัติของ OngoingUnderstanding ไม่ถูกตัดตามกติกานี้ ดู docs/TWO_LEVEL_MEMORY_TH.md
+
+### ตัวเลือก Config ทั้งหมดและการบังคับค่า
+
+ไฟล์ `Config/Local.example.cmd` มีตัวอย่าง Environment Override ที่ Nori ใช้ได้จริงครบทุกตัว. อ่าน [คู่มือ Config / Portable](CONFIG_TH.md) สำหรับค่าเริ่มต้น ขอบเขต Core/Plugin ลำดับความสำคัญเทียบกับ Settings และวิธีไม่ให้พาธ Absolute ผูกกับเครื่องเก่า.

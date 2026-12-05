@@ -41,6 +41,9 @@ try{
     & $node (Join-Path $relocated 'tests\live-managed-process-evidence-smoke.js')
     if($LASTEXITCODE -ne 0){throw "Relocated real LocalComputer MCP acceptance failed (exit $LASTEXITCODE)"}
   }finally{Pop-Location}
+  & (Join-Path $relocated 'scripts\Assert-BundledChromium.ps1') -PortableRoot $relocated | Out-Null
+  & $node (Join-Path $relocated 'tests\portable-bundled-browser-smoke.mjs') $relocated
+  if($LASTEXITCODE -ne 0){throw 'Relocated bundled Chromium failed offline launch smoke'}
   $browser=Join-Path $relocated 'Runtime\Browsers'
   if(Test-Path -LiteralPath $browser){
     Push-Location -LiteralPath $relocated
