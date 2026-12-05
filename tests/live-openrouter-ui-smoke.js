@@ -85,7 +85,7 @@ const openCodeFetch=async(url,options)=>{
 const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model,
   openRouterKey:'',openRouterFetch,openCodeKey:'',openCodeFetch});
 const group=app.store.createGroup('Provider UI');
-app.store.createSession(group.id,'Provider chat');
+const session=app.store.createSession(group.id,'Provider chat');
 let context;
 try{
   await Promise.all([listen(app.server),listen(local)]);
@@ -159,13 +159,15 @@ try{
   await page.locator('#saveProviderConnection').click();
   await status.getByText('บันทึกการเชื่อมต่อแล้ว',{exact:true}).waitFor();
   await page.getByRole('button',{name:'ทดสอบการเชื่อมต่อ',exact:true}).click();
-  await status.getByText('เชื่อมต่อได้ · 3 โมเดล · 1 รุ่นฟรีเฉพาะแอป OpenCode',{exact:true}).waitFor();
+  await status.getByText('เชื่อมต่อได้ · 3 โมเดล',{exact:true}).waitFor();
   await page.locator('#dialogClose').click();
-  await provider.selectOption('opencode');
-  const free=models.locator('optgroup[label="ฟรี · ใช้ในแอป OpenCode"] option');
-  await free.waitFor({state:'attached'});
-  assert.equal(await free.textContent(),'Free Test Model');
-  assert.equal(await free.isDisabled(),true);
+  app.store.updateSession(group.id,session.id,{model:'opencode://console/sample-model-free'});
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.querySelector('#modelProvider')?.value==='opencode'&&
+    !document.querySelector('#modelSelect')?.disabled);
+  assert.equal(await models.inputValue(),'');
+  assert.equal(await models.getByText('Free Test Model',{exact:true}).count(),0);
+  assert.equal(await models.locator('optgroup[label="ฟรี · ใช้ในแอป OpenCode"]').count(),0);
   await models.selectOption({label:'Go · Test Model'});
   await page.locator('#messageInput').fill('Connect to OpenCode Go');
   await page.locator('#sendBtn').click();
@@ -186,7 +188,7 @@ try{
   assert.equal(await page.locator('html').evaluate(element=>getComputedStyle(element).colorScheme),'dark');
   assert.deepEqual(errors,[]);
   console.log('MODEL_PROVIDERS_UI_PASS '+JSON.stringify({
-    settings:true,liveEndpointChange:true,openRouter:true,openCodeConsole:true,openCodeFreeListed:true,openCodeGo:true,openCodeWorkspace:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
+    settings:true,liveEndpointChange:true,openRouter:true,openCodeConsole:true,openCodeFreeHidden:true,openCodeGo:true,openCodeWorkspace:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
   }));
 }finally{
   if(context)await context.close().catch(()=>{});
