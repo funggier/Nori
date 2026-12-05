@@ -58,7 +58,7 @@ try{
   $zip=[IO.Compression.ZipFile]::OpenRead($archive)
   try{
     $names=@($zip.Entries|ForEach-Object{$_.FullName.Replace([char]92,'/')})
-    $required=@('docs/DURABLE_TASKS_TH.md','docs/WEB_ACCESS_TH.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','ReleaseNotes-TH.md')
+    $required=@('docs/DURABLE_TASKS_TH.md','docs/WEB_ACCESS_TH.md','docs/CONFIG_TH.md','Config/Local.example.cmd','Config/README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','ReleaseNotes-TH.md')
     $missing=@(foreach($item in $required){if(-not(@($names|Where-Object{$_ -eq ('Nori-'+$Version+'-Documentation-TH/'+$item)}).Count)){$item}})
     if($missing.Count){throw 'Documentation ZIP missing: '+($missing -join ', ')}
     [pscustomobject]@{path=$archive;files=@(Get-ChildItem -LiteralPath $staging -Recurse -File).Count;bytes=(Get-Item $archive).Length;sha256=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash}|ConvertTo-Json -Compress
