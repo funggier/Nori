@@ -9,7 +9,7 @@ Plugin นี้ **ไม่ใช่ระบบเข้าถึง localhost
 ## ขั้นตอนใช้งาน
 
 1. เปิด Nori → สร้าง/เลือก SessionGroup → **Plugins → Web Access**
-2. เปิด **Enable for this Group** เพื่ออนุญาตการใช้งานเว็บสาธารณะ อ่าน Metadata/Skill ได้แม้ยัง Disabled
+2. เลือก **เปิดใช้งาน · Ask Before Use** หรือ **เปิดใช้งาน · Allow All** ของ WebAccess เพื่ออนุญาตการใช้งานเว็บสาธารณะ อ่าน Metadata/Skill ได้แม้ยัง Disabled
 3. เลือก **Ask Before Use** (เริ่มต้น) หรือ **Allow All** (ยอมรับความเสี่ยงแล้ว)
 4. เปิด checkbox **Tools** ใน Chat
 5. พิมพ์ เช่น “ช่วยค้นข้อมูลปัจจุบันเกี่ยวกับ Unity Audio พร้อมอ้างอิง URL ต้นฉบับ” หรือ “อ่าน https://example.com/ แล้วสรุปให้หน่อย”

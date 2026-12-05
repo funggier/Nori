@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './core/storage.js';
 import {createModelProviders,providerForModel,providerLabel} from './core/model-providers.js';
-import { createPluginRegistry } from './core/plugins.js';
+import { createPluginRegistry, groupToolPluginIds, isPluginEnabled, pluginMode } from './core/plugins.js';
 import { createToolBroker } from './core/plugin-tools.js';
 import { createCreativeToolBroker } from './core/creative-tools.js';
 import { createWebToolBroker } from './core/web-tools.js';
@@ -48,7 +48,7 @@ const workspaceRetrievalGuidance=[
   'When a needed work checkpoint is absent from the supplied context, discover OngoingUnderstanding, read its skill.md, then call nori_read_work_checkpoints. These reads are internal and remain scoped to the current Group.',
 ].join(' ');
 
-async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge) {
+async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, plugins) {
   const group = store.getGroup(groupId), global = store.getGlobal();
   const groupProfile=store.getGroupMemory(groupId);
   const workspace=store.getWorkspace(groupId),continuity=store.getGroupContinuity(groupId);
@@ -56,6 +56,9 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge) {
   const legacy=store.getUnderstanding(groupId);
   const active=memory?.available()&&memory.enabled(groupId);
   const versioned=active?await memory.bootstrap(groupId):'';
+  const access=store.getPluginAccess(groupId);
+  const modes=plugins.discover().filter(plugin=>plugin.capabilities.tools)
+    .map(plugin=>plugin.id+'='+pluginMode(plugin,access)).join(', ');
   let observations='';
   try{observations=workspaceKnowledge.prompt(groupId);}
   catch(error){console.error('[Nori] Could not load Workspace Knowledge:',error.code||'unknown');}
@@ -67,6 +70,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge) {
     'Memory contains revisable preferences, observations and hypotheses about user/environment; never treat it as verified truth or permission to change task. OngoingUnderstanding provides active project continuity/next steps; EpiWeave is a reusable reference knowledge library. Do not confuse Memory history retention with OngoingUnderstanding history.',
     'You are running on '+process.platform+' on the local user computer. The Nori installation root is '+projectDir+'. If the user asks for the current directory without specifying a path, use this existing root path. Never invent filesystem paths or claim commands were run if they were not.',
     'Active durable SessionGroup workspace: '+group.name,
+    modes?'Current saved SessionGroup Plugin modes: '+modes+'. Both ask and allow mean enabled. Use this current setting for status answers instead of old chat or memory. Tool availability and editor connection are separate from the saved Plugin mode.': '',
     group.goal ? 'SessionGroup goal: ' + group.goal : '',
     workspace.agentRules?'Operator-defined SessionGroup behavioral rules (must not override safety, Tool approval or Task governance): '+workspace.agentRules:'',
     knownTasks.length?'Existing durable SessionGroup Tasks (read-only overview; use an existing Task only when Nori links it to this turn; never replay settled Tools): '+
@@ -313,7 +317,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         memoryRevisionMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/memory\/revisions\/(\d+)$/i);
         if(memoryRevisionMatch&&req.method==='GET')
           return json(res,200,{memory:store.groupMemoryRevision(memoryRevisionMatch[1],Number(memoryRevisionMatch[2]))});
-        if (req.method === 'GET' && route === '/api/plugins') return json(res, 200, { plugins: plugins.discover(url.searchParams.get('q') || '') });
+        if (req.method === 'GET' && route === '/api/plugins') return json(res, 200, { plugins: plugins.discover(url.searchParams.get('q') || ''), modePlugins: groupToolPluginIds });
         let match = route.match(/^\/api\/plugins\/([a-zA-Z0-9_-]+)\/skill$/);
         if (req.method === 'GET' && match) {
           const result = plugins.readSkill(match[1]); if (!result) throw requestError('Plugin not found', 404);
@@ -347,7 +351,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const body=await payload(req);
           return json(res,200,{access:store.setPluginPermission(match[1],match[2],body.permission,body.expectedRevision,body.acknowledgedRisk)});
         }
-        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer|WebAccess)\/mode$/i);
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/([A-Za-z0-9_-]+)\/mode$/i);
         if (match && req.method === 'PUT') {
           if(!plugins.discover().some(p=>p.id===match[2])) throw requestError('Plugin not installed',404);
           const body=await payload(req);
@@ -606,7 +610,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if(match && req.method==='GET'){
           const [ ,gid,sid]=match,session=store.getSession(gid,sid);
           const history=store.messages(gid,sid,40).filter(m=>['user','assistant'].includes(m.role)&&m.status!=='error');
-          const system=await sysPrompt(store,gid,memory,durable,workspaceKnowledge);
+          const system=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins);
           const handoff=session.handoff?.summary?
             '\n'+(session.handoff.provenance?.kind==='model_generated_operator_confirmed'?
               'AI-generated, operator-confirmed, unverified Session handoff context: ':
@@ -848,11 +852,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             const history=historyEntries.map(m=>({role:m.role,content:m.content}));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             evt(res,'start',{model:selectedModel,provider:selectedProvider,useTools:toolsForTurn,ticketId:ticket.id,attemptId:ticket.attemptId});
-            let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge);
+            let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins);
             if(webReview){
               evt(res,'web_review',{taskId});
               prompt+='\n\nThis turn can inspect public web sources and the existing page using read-only WebAccess tools. Continue the original Task goal and latest user request insofar as they can be done by reading. Use web_read on the relevant original URL or public source links; web_search and web_browser_snapshot can gather more evidence. The earlier browser action remains uncertain. Do not try to repeat it or claim it was resolved. If the request needs a change, tell the user it is still waiting for review.';
             }
+            if(!useTools)prompt+='\n\nTool calling is off in the Chat settings for this turn. Report the saved Plugin modes separately and do not claim to have called a tool.';
             if(modelLacksTools)prompt+='\n\nThe selected model cannot call tools in this turn. Answer what can be answered in chat, and explain when the request needs a model that supports Tools. Do not claim you executed a tool.';
             else if(useTools&&!toolsForTurn)prompt+='\n\nWhether the newest message asks to continue a Task is unclear. Answer any clear question or discussion. If action is needed, ask what to continue. Do not claim to have executed a Task or tool in this turn.';
             if(s.handoff&&s.handoff.provenance?.kind!=='live_task_continuation'){
@@ -934,10 +939,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   registry:plugins,broker:webReview?null:tools,creativeBroker:webReview?null:creativeTools,
                   webBroker:webReview?reviewWebBroker:webTools,epiweaveBroker:webReview?null:epiweaveBroker,
                   groupId:gid,sessionId:sid,signal:abort.signal,memory:!webReview&&memory.available()?memory:null,workspaceKnowledge,
-                  isPluginEnabled:p=>{
-                    const setting=store.getPluginAccess(gid).enabled?.[p.id];
-                    return typeof setting==='boolean'?setting:(p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
-                  },
+                  isPluginEnabled:p=>isPluginEnabled(p,store.getPluginAccess(gid)),
                   think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
                   onUsage:usage=>{latestUsage=usage;},onEvent,
                   beforeToolRound:details=>continuation?.(details),

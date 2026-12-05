@@ -4,7 +4,7 @@
 
 ## เป้าหมายหลัก: บอกตำแหน่งโปรแกรมกับ AI ได้โดยตรง
 
-**ไม่จำเป็นต้องกรอกพาธเองในหน้าตั้งค่า** เพียงเปิด Nori แล้วเลือก SessionGroup ที่ต้องการ จากนั้นเข้า Plugins → Creative Apps → Enable และเลือก **Ask Before Use** (ค่าเริ่มต้น) หรือ **Allow All** หลังยอมรับความเสี่ยง
+เลือก SessionGroup แล้วเปิด **Plugins → SessionGroup Plugins & Permissions** ตั้ง **CreativeApps** เป็น **เปิดใช้งาน · Ask Before Use** หรือ **เปิดใช้งาน · Allow All** หลังยอมรับความเสี่ยง ตัวเลือกนี้บันทึกสถานะเปิดใช้งานและสิทธิ์พร้อมกันสำหรับทุก Session ในกลุ่ม
 
 ในแชทที่เปิด checkbox **Tools** ให้บอก AI ด้วยภาษาปกติ เช่น
 

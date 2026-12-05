@@ -1334,6 +1334,7 @@ $('pluginsBtn').onclick=async()=>{
     const [result,groupAccess]=await Promise.all([api('/api/plugins'),gid?api(accessUrl):Promise.resolve(null)]);
     if(state.groupId!==gid)return;
     const plugins=result.plugins||[];
+    const modePlugins=result.modePlugins;
     let access=groupAccess?.access;
     const activeGroup=state.groups.find(g=>g.id===gid);
     openModal('SessionGroup Plugins & Permissions',c=>{
@@ -1341,89 +1342,71 @@ $('pluginsBtn').onclick=async()=>{
       note.textContent='ขอบเขตสิทธิ์: '+(gid?(activeGroup?.name||gid):'กรุณาเลือก SessionGroup')+
         ' · การตั้งค่า Allow / Ask ใช้ร่วมกันทุก Session ทั้งปัจจุบันและที่จะสร้างในกลุ่มนี้ รวม Session ที่เกิดจาก Rollover · SessionGroup อื่นไม่รับสิทธิ์นี้';
       c.append(note);
+
+      const controls=new Map();
+      let saving=false;
+      const syncControls=()=>{for(const update of controls.values())update();};
+      const saveSetting=async(pluginId,setting,values,successText)=>{
+        if(saving)return;
+        saving=true;
+        syncControls();
+        try{
+          access=(await api('/api/groups/'+gid+'/plugins/'+encodeURIComponent(pluginId)+'/'+setting,'PUT',{
+            ...values,expectedRevision:access.revision
+          })).access;
+          toast(successText);
+        }catch(e){
+          try{access=(await api(accessUrl)).access;}catch{}
+          toast(e.message);
+        }finally{
+          saving=false;
+          syncControls();
+        }
+      };
       if(gid&&access){
         const section=document.createElement('div');
         section.id='groupPluginPermissionPanel';section.className='pluginItem';
         const heading=document.createElement('strong');
         heading.textContent='SessionGroup · สถานะและสิทธิ์ Plugin';
-        section.append(heading);
         const explanation=document.createElement('p');explanation.className='hint';
-        explanation.textContent='เลือกโหมดของ LocalComputer และ WebAccess เพื่อบันทึกสถานะเปิดใช้งานพร้อมสิทธิ์ใน SessionGroup นี้ · Ask Before Use ขออนุญาตสำหรับเครื่องมือที่ต้องยืนยัน · Allow All ใช้เครื่องมือในขอบสิทธิ์ของ Plugin ได้โดยไม่ถามซ้ำ';
-        section.append(explanation);
-        const pluginModeLabels={off:'ปิดใช้งาน',ask:'เปิดใช้งาน · Ask Before Use',allow:'เปิดใช้งาน · Allow All'};
-        const managedControls=new Map();
-        const activeMode=id=>access.enabled?.[id]===true?(access.permissions?.[id]||'ask'):'off';
-        for(const pluginId of ['LocalComputer','OngoingUnderstanding','CreativeApps','WebAccess','EpiWeave']){
-          if(!plugins.some(p=>p.id===pluginId))continue;
-          const managed=pluginId==='LocalComputer'||pluginId==='WebAccess';
+        explanation.textContent='เลือกโหมดเพื่อบันทึกสถานะเปิดใช้งานและสิทธิ์ในครั้งเดียว · Ask Before Use ขออนุญาตเมื่อเครื่องมือต้องยืนยัน · Allow All ใช้เครื่องมือในขอบสิทธิ์ของ Plugin ได้โดยไม่ถามซ้ำ';
+        section.append(heading,explanation);
+        const modeLabels={off:'ปิดใช้งาน',ask:'เปิดใช้งาน · Ask Before Use',allow:'เปิดใช้งาน · Allow All'};
+        const description={
+          LocalComputer:'เครื่องมืออาจเข้าถึงข้อมูลและเปลี่ยนระบบ Windows ได้จริง รวม Shell, Process และ Git',
+          CreativeApps:'เครื่องมืออาจเชื่อมต่อโปรแกรม ตั้งค่า และเปลี่ยนแปลงโปรเจกต์สร้างสรรค์',
+          WebAccess:'คำค้นหาและคำขอจะถูกส่งออกไปยังบริการภายนอก เครื่องมืออาจคลิก กรอกฟอร์ม หรือดาวน์โหลดได้',
+          OngoingUnderstanding:'Nori สามารถบันทึกความจำของ SessionGroup นี้ได้',
+          EpiWeave:'Nori สามารถใช้คลังความรู้ส่วนกลางที่เปิดให้ SessionGroup อื่นเข้าถึงได้'
+        };
+        const activeMode=id=>access.enabled?.[id]===true?(access.permissions?.[id]==='allow'?'allow':'ask'):'off';
+        for(const pluginId of modePlugins){
+          if(!plugins.some(plugin=>plugin.id===pluginId))continue;
           const label=document.createElement('label');
-          label.textContent=managed?pluginId:pluginId+' · '+(access.enabled?.[pluginId]===true?'Enabled':'Default/Disabled');
+          label.textContent=pluginId;
           const select=document.createElement('select');
           select.id='groupPermission-'+pluginId;
           select.dataset.groupPermission=pluginId;
           select.style.width='100%';select.style.maxWidth='none';
-          const options=managed?pluginModeLabels:{ask:'Ask Before Use',allow:'Allow for this SessionGroup'};
-          for(const [mode,text] of Object.entries(options)){
+          for(const [mode,text] of Object.entries(modeLabels)){
             const option=document.createElement('option');option.value=mode;option.textContent=text;select.append(option);
           }
           label.append(select);section.append(label);
-          if(managed){
+          controls.set(select,()=>{
             select.value=activeMode(pluginId);
-            managedControls.set(pluginId,select);
-            select.onchange=async()=>{
-              const mode=select.value,previous=activeMode(pluginId);
-              if(mode===previous)return;
-              const acknowledge=mode==='allow';
-              const exposure=pluginId==='LocalComputer'
-                ? 'เครื่องมืออาจเข้าถึงข้อมูลและเปลี่ยนระบบ Windows ได้จริง'
-                : 'คำค้นหาอาจถูกส่งให้ผู้ให้บริการค้นหา และเว็บไซต์ปลายทางจะเห็นคำขอ';
-              const allowDetail=pluginId==='LocalComputer'
-                ? 'รวม Shell, Process และ Git'
-                : 'รวมการคลิก กรอกฟอร์ม และดาวน์โหลดผ่าน Browser';
-              if((acknowledge||(previous==='off'&&mode==='ask'))&&!window.confirm(
-                pluginId+' · '+pluginModeLabels[mode]+' ใน SessionGroup '+(activeGroup?.name||gid)+'? '+exposure+
-                (acknowledge?' · เครื่องมือจะทำงานโดยไม่ถามทุกคำสั่ง '+allowDetail:'')
-              )){
-                select.value=previous;return;
-              }
-              const controls=Array.from(section.querySelectorAll('select'));
-              for(const control of controls)control.disabled=true;
-              try{
-                access=(await api('/api/groups/'+gid+'/plugins/'+pluginId+'/mode','PUT',{
-                  mode,expectedRevision:access.revision,acknowledgedRisk:acknowledge
-                })).access;
-                toast('บันทึก '+pluginId+' · '+pluginModeLabels[activeMode(pluginId)]+' แล้ว');
-              }catch(e){
-                try{access=(await api(accessUrl)).access;}catch{}
-                toast(e.message);
-              }finally{
-                for(const [id,control] of managedControls)control.value=activeMode(id);
-                for(const control of controls)control.disabled=false;
-              }
-            };
-            continue;
-          }
-          select.value=access.permissions?.[pluginId]||'ask';
+            select.disabled=saving;
+          });
           select.onchange=async()=>{
-            const selected=select.value,previous=access.permissions?.[pluginId]||'ask';
-            if(selected===previous)return;
-            if(selected==='allow'&&!window.confirm(
-              'Allow '+pluginId+' ใน SessionGroup '+(activeGroup?.name||gid)+
-              ' ใช้ร่วมกันทุก Session รวม Session ที่สร้างใหม่ โดยไม่ถามก่อนเรียก Tool ทุกครั้งในขอบสิทธิ์นี้?')){
+            const mode=select.value,previous=activeMode(pluginId);
+            if(mode===previous)return;
+            const acknowledge=mode==='allow';
+            if((acknowledge||(previous==='off'&&mode==='ask'))&&!window.confirm(
+              modeLabels[mode]+' '+pluginId+' สำหรับ '+(activeGroup?.name||gid)+'? '+description[pluginId]+
+              (acknowledge?' · Nori ใช้เครื่องมือในขอบสิทธิ์นี้ได้โดยไม่ถามซ้ำ':'')
+            )){
               select.value=previous;return;
             }
-            select.disabled=true;
-            try{
-              access=(await api('/api/groups/'+gid+'/plugins/'+pluginId+'/permission','PUT',{
-                permission:selected,expectedRevision:access.revision,
-                acknowledgedRisk:selected==='allow'
-              })).access;
-              toast('บันทึก '+pluginId+' '+selected.toUpperCase()+' สำหรับทุก Session ใน SessionGroup');
-              // Refresh the Plugin cards too so they never display stale permissions.
-              await $('pluginsBtn').click();
-            }catch(e){
-              select.value=previous;toast(e.message);
-            }finally{select.disabled=false}
+            await saveSetting(pluginId,'mode',{mode,acknowledgedRisk:acknowledge},'บันทึก '+pluginId+' · '+modeLabels[mode]+' แล้ว');
           };
         }
         c.append(section);
@@ -1457,133 +1440,71 @@ $('pluginsBtn').onclick=async()=>{
             });
           });box.append(refs);
         }
-        if(p.id!=='LocalComputer'&&p.id!=='WebAccess'){
+
+        if(!modePlugins.includes(p.id)){
           const status=document.createElement('small');
+          const enabled=()=>access?.enabled?.[p.id] ?? (p.capabilities.skill&&!p.capabilities.tools);
           const toggle=btn('','secondary',async()=>{
             if(!gid)return toast('เลือก SessionGroup ก่อน');
-            const enabled=access.enabled?.[p.id] ?? (p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
-            if(!enabled&&p.id==='CreativeApps'&&!window.confirm('เปิด Creative Apps ให้ SessionGroup นี้ใช้งานโปรแกรมสร้างงานจริง (Blender/Unity/Godot/Roblox/MonoGame/CLIP STUDIO) ได้หรือไม่? เมื่อเปิดแล้ว การใช้เครื่องมือยังต้องผ่าน Permission ที่กำหนด'))return;
-            if(!enabled&&p.id==='EpiWeave'&&!window.confirm('EpiWeave ใช้คลังความรู้ส่วนกลางหนึ่งชุดร่วมกันทุก SessionGroup การเปิดใช้จะทำให้กลุ่มนี้สามารถค้นข้อมูลที่บันทึกจากกลุ่มอื่นได้ และการลบ Session/SessionGroup จะไม่ลบความรู้ที่เก็บไว้ เปิดใช้งานหรือไม่?'))return;
+            const next=!enabled();
+            await saveSetting(p.id,'enable',{enabled:next},'บันทึก '+p.name+' แล้ว');
+          });
+          controls.set(toggle,()=>{
+            status.textContent='SessionGroup: '+(!gid?'เลือกกลุ่มก่อน':enabled()?'Enabled':'Disabled');
+            toggle.textContent=enabled()?'Disable for this Group':'Enable for this Group';
+            toggle.disabled=!gid||saving;
+          });
+          box.append(status,toggle);
+        }
+        if(p.id==='CreativeApps'){
+          const tip=document.createElement('div');tip.className='hint';
+          tip.textContent='ใช้ผ่านแชทได้เลย เช่น “Blender อยู่ที่ T:\\Programs\\Blender\\blender.exe” หรือ “โปรเจกต์ Godot อยู่ที่ T:\\Games\\MyProject” AI จะตรวจพาธและใช้สิทธิ์ตามโหมดที่เลือก';
+          const metadataButton=btn('ดู Creative Apps Tools','secondary',async()=>{
+            if(!gid)return toast('กรุณาเลือก SessionGroup');
             try{
-              access=(await api('/api/groups/'+gid+'/plugins/'+encodeURIComponent(p.id)+'/enable','PUT',{enabled:!enabled,expectedRevision:access.revision})).access;
-              refreshStatus();
+              const response=await api('/api/groups/'+gid+'/plugins/CreativeApps/tools');
+              openModal('Creative Apps · Tools',content=>{
+                const head=document.createElement('div');head.className='hint';head.textContent='อ่าน Metadata ได้แม้ไม่ได้เปิดใช้ Plugin · '+response.tools.length+' Tools';
+                const pre=document.createElement('pre');pre.textContent=JSON.stringify(response.tools.map(x=>({name:x.name,description:x.description,inputSchema:x.inputSchema})),null,2);
+                content.append(head,pre);
+              });
+            }catch(e){toast(e.message)}
+          });
+          box.append(tip,metadataButton);
+        }
+        if(p.id==='EpiWeave'){
+          const hint=document.createElement('div');hint.className='hint';
+          hint.textContent='Global Knowledge Graph · คลังความรู้ชุดเดียวทุก SessionGroup · ข้อมูลอยู่ใน Data/Global/EpiWeave · การลบ Session/Group ไม่ลบคลังนี้ · Reset-Data.cmd เป็นคำสั่งผู้ใช้เท่านั้น';
+          const inspect=btn('ดู EpiWeave Tools','secondary',async()=>{
+            if(!gid)return toast('เลือก SessionGroup ก่อน');
+            try{
+              const result=await api('/api/groups/'+gid+'/plugins/EpiWeave/tools');
+              openModal('EpiWeave · Knowledge Tools',container=>{
+                const note=document.createElement('div');note.className='hint';
+                note.textContent='ดู Tool Metadata ได้แม้ยังไม่ได้ Enable · คลังความรู้ทั้งหมดอยู่ที่ Data/Global/EpiWeave ไม่อยู่ใต้ SessionGroup';
+                const pre=document.createElement('pre');pre.textContent=JSON.stringify(result.tools,null,2);
+                container.append(note,pre);
+              });
             }catch(e){toast(e.message);}
           });
-          const refreshStatus=()=>{
-            const enabled=access?.enabled?.[p.id] ?? (p.id==='OngoingUnderstanding'||(p.capabilities.skill&&!p.capabilities.tools));
-            status.textContent='SessionGroup: '+(!gid?'เลือกกลุ่มก่อน':enabled?'Enabled':'Disabled');
-            toggle.textContent=enabled?'Disable for this Group':'Enable for this Group';toggle.disabled=!gid;
-          };
-          box.append(status,toggle);refreshStatus();
-          if(p.id==='CreativeApps'){
-            const label=document.createElement('label');label.textContent='Creative Apps Tool Permission';
-            const select=document.createElement('select');select.style.maxWidth='none';select.style.width='100%';
-            for(const [value,desc] of [['ask','Ask Before Use · ขออนุญาตก่อนตั้งค่าหรือเรียก Tool'],['allow','Allow All · AI เรียก Creative Apps Tools ได้โดยไม่ถามซ้ำ']]){
-              const opt=document.createElement('option');opt.value=value;opt.textContent=desc;select.append(opt);
-            }
-            select.value=access?.permissions?.CreativeApps||'ask';select.disabled=!gid;
-            select.onchange=async()=>{
-              if(!gid)return;
-              const next=select.value,previous=access.permissions?.CreativeApps||'ask';
-              if(next==='allow'&&!window.confirm('Allow All จะอนุญาตให้ AI ตั้งค่าการเชื่อมต่อและใช้เครื่องมือแก้โปรเจกต์ใน Creative Apps โดยไม่ถามทุกคำสั่ง ยอมรับความเสี่ยงหรือไม่?')){
-                select.value=previous;return;
-              }
-              try{
-                access=(await api('/api/groups/'+gid+'/plugins/CreativeApps/permission','PUT',
-                  {permission:next,expectedRevision:access.revision,acknowledgedRisk:next==='allow'})).access;
-                select.value=access.permissions?.CreativeApps||'ask';toast('บันทึกสิทธิ์ Creative Apps แล้ว');
-              }catch(e){select.value=previous;toast(e.message)}
-            };
-            label.append(select);
-            const tip=document.createElement('div');tip.className='hint';
-            tip.textContent='ใช้ผ่านแชทได้เลย เช่น “Blender อยู่ที่ T:\\Programs\\Blender\\blender.exe” หรือ “โปรเจกต์ Godot อยู่ที่ T:\\Games\\MyProject” AI จะตรวจพาธและขออนุญาตก่อนบันทึก';
-            const metadataButton=btn('ดู Creative Apps Tools','secondary',async()=>{
-              if(!gid)return toast('กรุณาเลือก SessionGroup');
-              try{
-                const response=await api('/api/groups/'+gid+'/plugins/CreativeApps/tools');
-                openModal('Creative Apps · Tools',content=>{
-                  const head=document.createElement('div');head.className='hint';head.textContent='อ่าน Metadata ได้แม้ไม่ได้เปิดใช้ Plugin · '+response.tools.length+' Tools';
-                  const pre=document.createElement('pre');pre.textContent=JSON.stringify(response.tools.map(x=>({name:x.name,description:x.description,inputSchema:x.inputSchema})),null,2);
-                  content.append(head,pre);
-                });
-              }catch(e){toast(e.message)}
-            });
-            box.append(label,tip,metadataButton);
-          }
-          if(p.id==='EpiWeave'){
-            const hint=document.createElement('div');hint.className='hint';
-            hint.textContent='Global Knowledge Graph · คลังความรู้ชุดเดียวทุก SessionGroup · ข้อมูลอยู่ใน Data/Global/EpiWeave · การลบ Session/Group ไม่ลบคลังนี้ · Reset-Data.cmd เป็นคำสั่งผู้ใช้เท่านั้น';
-            const modeLabel=document.createElement('label');modeLabel.textContent='EpiWeave Knowledge Tool Permission';
-            const mode=document.createElement('select');mode.style.width='100%';mode.style.maxWidth='none';
-            for(const [value,label] of [['ask','Ask Before Use · ยืนยันก่อนค้นหรือบันทึกความรู้'],['allow','Allow All · AI ค้นและบันทึกความรู้ในคลังกลางได้โดยไม่ถามซ้ำ']]){
-              const option=document.createElement('option');option.value=value;option.textContent=label;mode.append(option);
-            }
-            mode.value=access?.permissions?.EpiWeave||'ask';mode.disabled=!gid;
-            mode.onchange=async()=>{
-              if(!gid)return;
-              const previous=access.permissions?.EpiWeave||'ask',selected=mode.value;
-              if(selected==='allow'&&!window.confirm('Allow All ของ EpiWeave อนุญาตให้ Nori ค้นและเขียนความรู้ที่ทุก SessionGroup เข้าถึงได้โดยไม่ขออนุญาตรายครั้ง คุณยอมรับการใช้คลังร่วมกันนี้หรือไม่?')){
-                mode.value=previous;return;
-              }
-              try{
-                access=(await api('/api/groups/'+gid+'/plugins/EpiWeave/permission','PUT',
-                  {permission:selected,expectedRevision:access.revision,acknowledgedRisk:selected==='allow'})).access;
-                mode.value=access.permissions?.EpiWeave||'ask';
-                toast('บันทึก EpiWeave Knowledge Tool Permission แล้ว');
-              }catch(e){mode.value=previous;toast(e.message);}
-            };
-            modeLabel.append(mode);
-            const inspect=btn('ดู EpiWeave Tools','secondary',async()=>{
-              if(!gid)return toast('เลือก SessionGroup ก่อน');
-              try{
-                const result=await api('/api/groups/'+gid+'/plugins/EpiWeave/tools');
-                openModal('EpiWeave · Knowledge Tools',container=>{
-                  const note=document.createElement('div');note.className='hint';
-                  note.textContent='ดู Tool Metadata ได้แม้ยังไม่ได้ Enable · คลังความรู้ทั้งหมดอยู่ที่ Data/Global/EpiWeave ไม่อยู่ใต้ SessionGroup';
-                  const pre=document.createElement('pre');pre.textContent=JSON.stringify(result.tools,null,2);
-                  container.append(note,pre);
-                });
-              }catch(e){toast(e.message);}
-            });
-            box.append(hint,modeLabel,inspect);
-            if(gid)appendKnowledgeImportControls(box,gid,()=>access);
-          }
-          if(p.id==='OngoingUnderstanding'){
-            const permissionLabel=document.createElement('label');permissionLabel.textContent='AI Memory Write Permission';
-            const mode=document.createElement('select');mode.style.maxWidth='none';mode.style.width='100%';
-            for(const [value,label] of [['ask','Ask Before Use · ถามก่อนบันทึกความจำ'],['allow','Allow All · AI บันทึกได้โดยไม่ถามซ้ำ']]){
-              const option=document.createElement('option');option.value=value;option.textContent=label;mode.append(option);
-            }
-            mode.value=access?.permissions?.OngoingUnderstanding||'ask';mode.disabled=!gid;
-            mode.onchange=async()=>{
-              if(!gid)return;
-              const selected=mode.value,old=access.permissions?.OngoingUnderstanding||'ask';
-              if(selected==='allow'&&!window.confirm('อนุญาตให้ Nori บันทึกความจำแบบอัตโนมัติใน SessionGroup นี้โดยไม่ถามก่อนทุกครั้งหรือไม่? ความจำอาจมีข้อผิดพลาดจาก AI และมี Revision History ให้ตรวจย้อนหลัง')){
-                mode.value=old;return;
-              }
-              try{
-                access=(await api('/api/groups/'+gid+'/plugins/OngoingUnderstanding/permission','PUT',
-                  {permission:selected,expectedRevision:access.revision,acknowledgedRisk:selected==='allow'})).access;
-                mode.value=access.permissions?.OngoingUnderstanding||'ask';
-                toast('บันทึก Memory Write Permission แล้ว');
-              }catch(e){mode.value=old;toast(e.message);}
-            };
-            permissionLabel.append(mode);
-            const inspect=btn('อ่านความจำ / Revision History','secondary',async()=>{
-              if(!gid)return;
-              try{
-                const record=await api('/api/groups/'+gid+'/understanding/versioned');
-                const versions=await api('/api/groups/'+gid+'/understanding/revisions?limit=30');
-                openModal(p.name+' · Group Memory',c=>{
-                  const info=document.createElement('div');info.className='hint';
-                  info.textContent='Revision '+record.record.revision+' · '+versions.history.total+' revision(s) · SQLite แยกกลุ่ม';
-                  const pre=document.createElement('pre');pre.textContent=JSON.stringify(record.record.understanding,null,2);
-                  c.append(info,pre);
-                });
-              }catch(e){toast(e.message);}
-            });
-            box.append(permissionLabel,inspect);
-          }
+          box.append(hint,inspect);
+          if(gid)appendKnowledgeImportControls(box,gid,()=>access);
+        }
+        if(p.id==='OngoingUnderstanding'){
+          const inspect=btn('อ่านความจำ / Revision History','secondary',async()=>{
+            if(!gid)return;
+            try{
+              const record=await api('/api/groups/'+gid+'/understanding/versioned');
+              const versions=await api('/api/groups/'+gid+'/understanding/revisions?limit=30');
+              openModal(p.name+' · Group Memory',c=>{
+                const info=document.createElement('div');info.className='hint';
+                info.textContent='Revision '+record.record.revision+' · '+versions.history.total+' revision(s) · SQLite แยกกลุ่ม';
+                const pre=document.createElement('pre');pre.textContent=JSON.stringify(record.record.understanding,null,2);
+                c.append(info,pre);
+              });
+            }catch(e){toast(e.message);}
+          });
+          box.append(inspect);
         }
         if(p.id==='WebAccess'){
           const hint=document.createElement('div');hint.className='hint';
@@ -1609,6 +1530,7 @@ $('pluginsBtn').onclick=async()=>{
         }
         c.append(box);
       }
+      syncControls();
     });
   }catch(e){toast(e.message);}
 };

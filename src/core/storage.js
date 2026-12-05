@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {createProfileMemory} from './profile-memory.js';
+import {groupToolPluginIds} from './plugins.js';
 import {providerForModel} from './model-providers.js';
 import {tailMessages,pageMessages as readMessagePage,messageById as readMessageById,contextWindow as readContextWindow,reverseMessages} from './message-pages.js';
 
@@ -471,7 +472,7 @@ export function createStore(baseDir) {
       writeJson(file, next); touchGroup(gid); return next;
     },
     setPluginPermission(gid, pluginId, permission, expectedRevision, acknowledgedRisk = false) {
-      if (!['LocalComputer','OngoingUnderstanding','CreativeApps','WebAccess','EpiWeave'].includes(pluginId)) throw httpError('Unknown Plugin permission scope', 404);
+      if (!groupToolPluginIds.includes(pluginId)) throw httpError('Unknown Plugin permission scope', 404);
       if (!['ask', 'allow'].includes(permission)) throw httpError('Permission must be ask or allow');
       if (permission === 'allow' && acknowledgedRisk !== true) throw httpError('Allow All requires risk acknowledgement', 403);
       const file = path.join(groupPath(gid), 'plugins.json');
@@ -481,7 +482,7 @@ export function createStore(baseDir) {
       writeJson(file, next); touchGroup(gid); return next;
     },
     setPluginMode(gid, pluginId, mode, expectedRevision, acknowledgedRisk = false) {
-      if (!['LocalComputer', 'WebAccess'].includes(pluginId)) throw httpError('Unknown Plugin mode scope', 404);
+      if (!groupToolPluginIds.includes(pluginId)) throw httpError('Unknown Plugin mode scope', 404);
       if (!['off', 'ask', 'allow'].includes(mode)) throw httpError('Mode must be off, ask or allow');
       if (mode === 'allow' && acknowledgedRisk !== true) throw httpError('Allow All requires risk acknowledgement', 403);
       const file = path.join(groupPath(gid), 'plugins.json');

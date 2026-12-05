@@ -1,6 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+export const groupToolPluginIds=Object.freeze(['LocalComputer','OngoingUnderstanding','CreativeApps','WebAccess','EpiWeave']);
+
+export function isPluginEnabled(plugin,access){
+  const enabled=access.enabled?.[plugin.id];
+  return typeof enabled==='boolean'?enabled:plugin.capabilities.skill&&!plugin.capabilities.tools;
+}
+
+export function pluginMode(plugin,access){
+  if(!isPluginEnabled(plugin,access))return 'off';
+  return access.permissions?.[plugin.id]==='allow'?'allow':'ask';
+}
+
 const safeId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(id);
 const safeRelative = value => typeof value === 'string' &&
   value.length > 0 && value.length < 240 &&

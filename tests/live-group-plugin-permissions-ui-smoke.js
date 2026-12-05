@@ -11,19 +11,56 @@ process.env.PLAYWRIGHT_BROWSERS_PATH=path.join(root,'Runtime','Browsers');
 const require=createRequire(path.join(root,'Plugins','WebAccess','vendor','package.json'));
 const {chromium}=require('playwright-core');
 const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-group-plugins-ui-'));
-const backend={base:'mock://plugins-ui',models:async()=>[{id:'mock',name:'Mock'}],chat:async()=>''};
+const pluginId='CreativeApps',toolName='creative_list_locations';
+const toolCall=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
+const backend={base:'mock://plugins-ui',models:async()=>[{id:'mock',name:'Mock'}],
+ chat:async({messages,tools})=>{
+  const prompt=messages[0].content;
+  const userIndex=messages.findLastIndex(message=>message.role==='user');
+  const request=messages[userIndex]?.content;
+  if(request==='Check the current CreativeApps mode'){
+   assert.match(prompt,/Current saved SessionGroup Plugin modes: [^\n]*CreativeApps=ask/);
+   assert.match(prompt,/Tool calling is off in the Chat settings/);
+   assert.ok(messages.some(message=>message.content==='CreativeApps is disabled.'));
+   assert.ok(!tools?.length);
+   return 'CreativeApps is enabled in Ask mode.';
+  }
+  if(request!=='List the saved CreativeApps test locations')return '';
+  assert.match(prompt,/Current saved SessionGroup Plugin modes: [^\n]*CreativeApps=allow/);
+  const replies=messages.slice(userIndex+1).filter(message=>message.role==='tool')
+   .map(message=>JSON.parse(message.content));
+  switch(replies.length){
+   case 0:return toolCall('nori_find_plugins',{query:'CreativeApps'});
+   case 1:
+    assert.equal(replies[0].plugins.find(plugin=>plugin.id===pluginId).enabled,true);
+    return toolCall('nori_read_skill',{pluginId});
+   case 2:
+    assert.equal(replies[1].pluginId,pluginId);
+    return toolCall('nori_find_tools',{pluginId,query:toolName});
+   case 3:
+    assert.ok(replies[2].tools.some(tool=>tool.name===toolName));
+    return toolCall('nori_use_tool',{pluginId,name:toolName,arguments:{}});
+   default:
+    assert.equal(replies[3].status,'success');
+    assert.deepEqual(JSON.parse(replies[3].output).structuredContent.providers,{});
+    return {content:'Read saved CreativeApps locations.',tool_calls:[]};
+  }
+ }
+};
 const app=createApp({dataDir:path.join(folder,'Data'),pluginDir:path.join(root,'Plugins'),
  webDir:path.join(root,'web'),modelBackend:backend,enableAutomaticMemory:false,
+ creativeAdapter:{listCreativeAppsTools:async()=>[]},
  toolAdapter:{
   listLocalComputerTools:async()=>[{name:'test_read',description:'Read test data',inputSchema:{type:'object'}}],
   invokeLocalComputer:async()=>({isError:false,content:[{type:'text',text:'ok'}]}),
   closeLocalComputer:async()=>{}
  }});
-const modePlugins=['LocalComputer','WebAccess'];
+const modePlugins=['LocalComputer','WebAccess','CreativeApps'];
 let browser;
 try{
  const a=app.store.createGroup('Group Alpha','A goals');
  const sa=app.store.createSession(a.id,'Alpha Session 1','mock');
+ app.store.addMessage(a.id,sa.id,'assistant','CreativeApps is disabled.');
  app.store.createSession(a.id,'Alpha Session 2','mock');
  const b=app.store.createGroup('Group Beta','B goals');
  app.store.createSession(b.id,'Beta Session','mock');
@@ -60,7 +97,7 @@ try{
  acceptConfirmation=false;
  await page.locator('#groupPermission-LocalComputer').selectOption('allow');
  await page.waitForFunction(()=>document.getElementById('groupPermission-LocalComputer')?.value==='off');
- assert.equal((await readAccess()).revision,2);
+ assert.equal((await readAccess()).revision,modePlugins.length);
  acceptConfirmation=true;
  for(const pluginId of modePlugins){
   const select=page.locator('#groupPermission-'+pluginId);
@@ -87,9 +124,11 @@ try{
   assert.equal(app.store.getPluginAccess(b.id).enabled[pluginId]===true,false);
   assert.equal(app.store.getPluginAccess(b.id).permissions[pluginId],undefined);
 
-  const [broker,tool,args]=pluginId==='LocalComputer'
-   ? [app.tools,'test_read',{}]
-   : [app.webTools,'web_browser_open',{url:'https://example.com/'}];
+  const [broker,tool,args]={
+   LocalComputer:[app.tools,'test_read',{}],
+   WebAccess:[app.webTools,'web_browser_open',{url:'https://example.com/'}],
+   CreativeApps:[app.creativeTools,toolName,{}]
+  }[pluginId];
   assert.equal((await broker.prepare(a.id,tool,args)).requiresConfirmation,false);
   await changeMode(pluginId,'off');
   assert.equal((await readAccess()).enabled[pluginId],false);
@@ -107,22 +146,43 @@ try{
  for(const pluginId of modePlugins)
   assert.equal(await page.locator('#groupPermission-'+pluginId).inputValue(),'allow');
 
- const remaining=['CreativeApps','EpiWeave','OngoingUnderstanding'];
+ const remaining=['EpiWeave','OngoingUnderstanding'];
  for(const pluginId of remaining){
-   const select=page.locator('#groupPermission-'+pluginId);
-   await select.waitFor();
-   if(await select.inputValue()==='allow')continue;
-   const saved=page.waitForResponse(r=>r.url()===groupUrl+'/plugins/'+pluginId+'/permission'&&r.request().method()==='PUT');
-   await select.selectOption('allow');
-   assert.equal((await saved).status(),200);
+   await changeMode(pluginId,'off');
+   assert.equal(app.store.getPluginAccess(a.id).enabled[pluginId],false,pluginId);
+   await changeMode(pluginId,'ask');
+   assert.equal(app.store.getPluginAccess(a.id).enabled[pluginId],true,pluginId);
+   assert.equal(app.store.getPluginAccess(a.id).permissions[pluginId],'ask',pluginId);
+   await changeMode(pluginId,'allow');
    assert.equal(app.store.getPluginAccess(a.id).permissions[pluginId],'allow',pluginId);
  }
  assert.equal(Object.keys(app.store.getPluginAccess(a.id).permissions).length,5);
+ await changeMode('CreativeApps','ask');
  await page.locator('#dialogClose').click();
- await page.getByRole('button',{name:'ประวัติ Session ของ Group Alpha'}).click();
+ const alphaHistory=page.getByRole('button',{name:'ประวัติ Session ของ Group Alpha'});
+ await alphaHistory.click();
+ await page.locator('.sessionItem').filter({hasText:'Alpha Session 1'}).click();
+ const postChat=async(request,answer)=>{
+   await page.locator('#messageInput').fill(request);
+   await page.locator('#sendBtn').click();
+   await page.getByText(answer,{exact:true}).waitFor();
+   await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor();
+ };
+ const chatTools=page.locator('#agentTools');
+ await chatTools.uncheck();
+ await postChat('Check the current CreativeApps mode','CreativeApps is enabled in Ask mode.');
+ await page.locator('#pluginsBtn').click();
+ await changeMode('CreativeApps','allow');
+ await page.locator('#dialogClose').click();
+ await chatTools.check();
+ await postChat('List the saved CreativeApps test locations','Read saved CreativeApps locations.');
+ const trace=app.store.messages(a.id,sa.id,20).at(-1).agentTrace;
+ assert.equal(trace.find(item=>item.toolName===toolName)?.status,'success');
+ if(!await page.locator('.sessionItem').filter({hasText:'Alpha Session 2'}).isVisible())await alphaHistory.click();
  await page.locator('.sessionItem').filter({hasText:'Alpha Session 2'}).click();
  await page.locator('#pluginsBtn').click();
  assert.equal(await page.locator('#groupPermission-LocalComputer').inputValue(),'allow');
+ assert.equal(await page.locator('#groupPermission-CreativeApps').inputValue(),'allow');
  await page.locator('#dialogClose').click();
  await page.locator('.groupTitle').filter({hasText:'Group Beta'}).click();
  await page.waitForFunction(()=>document.getElementById('crumbGroup')?.textContent.includes('Group Beta'),null,{timeout:7000});
@@ -151,7 +211,8 @@ try{
  assert.ok(bounds.width<=bounds.viewport+1,'Mobile should not overflow '+JSON.stringify(bounds));
  assert.deepEqual(errors,[]);
  console.log('GROUP_PLUGIN_PERMISSIONS_UI_PASS '+JSON.stringify({
-  persistedModes:modePlugins,legacyOff:true,cancelSafe:true,revisionConflict:true,reloadPersists:true,
+  persistedModes:[...modePlugins,...remaining],legacyOff:true,cancelSafe:true,revisionConflict:true,reloadPersists:true,
+  activeChatMode:true,creativeToolExecution:true,
   brokerFollowsMode:true,groupIsolation:true,sameGroupSessions:2,rolloverInherits:true,
   allSessionScope:true,groupDetailsEntry:true,mobile:true}));
 }finally{
