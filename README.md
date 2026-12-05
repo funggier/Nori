@@ -8,7 +8,7 @@ Use **Settings** in the sidebar to configure the Ollama address or enter an Open
 
 Hosted model providers receive the prompt, relevant Workspace context and any tool results passed to the selected model. Usage may incur charges. Ordinary hosted chat does not trigger a second model call for background summaries. You can select a separate model under Global Memory for automatic memory. Automatic context rollover uses Ollama runtime measurements. The API key is kept in the local Data directory and is not returned to the browser after saving. A fallback key may be configured in [Local.example.cmd](Config/Local.example.cmd).
 
-OpenCode lists eligible text chat models under the Console or Go plan name. The connection test checks the key and model catalog. OpenCode app-only free models are excluded from the list.
+OpenCode lists eligible chat models under Console, Go, or the provider connected to the Workspace. Workspace connections use their OpenCode gateway and the Chat Completions or Responses protocol listed in the catalog. The connection test checks the key and model list without requesting generation. OpenCode app-only free models are excluded from the list.
 
 ## License
 

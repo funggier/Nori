@@ -49,9 +49,25 @@ const openCodeKey='oc_sk_ui_fixture';
 const openCodeFetch=async(url,options)=>{
   assert.equal(options.headers.Authorization,'Bearer '+openCodeKey);
   const route=new URL(url).pathname;
-  if(route==='/console/api/v1/models')return Response.json({'opencode-go':{models:{'go-chat':{
-    id:'go-chat',type:'chat',name:'Test Model',limit:{context:65536},capabilities:{tools:{supported:false}}
-  }}}});
+  if(route==='/console/api/v1/models')return Response.json({
+    'opencode-go':{models:{'go-chat':{
+      id:'go-chat',type:'chat',name:'Test Model',limit:{context:65536},capabilities:{tools:{supported:false}}
+    }}},
+    openai:{models:{gpt:{id:'gpt',type:'chat',name:'GPT Model',limit:{context:128000},
+      capabilities:{tools:{supported:false}},
+      api:{responses:{base_url:'https://opencode.ai/inference/custom/conn_ui_fixture'}}}}}
+  });
+  if(route==='/inference/custom/conn_ui_fixture/responses'){
+    const body=JSON.parse(options.body);
+    assert.equal(body.model,'gpt');
+    assert.equal(body.store,false);
+    return new Response([
+      'data: '+JSON.stringify({type:'response.output_text.delta',delta:'Workspace UI answer'}),
+      'data: '+JSON.stringify({type:'response.completed',response:{
+        status:'completed',output:[],usage:{input_tokens:42,output_tokens:5}
+      }})
+    ].join('\n\n')+'\n\n');
+  }
   assert.equal(route,'/inference/go/openai/v1/chat/completions');
   assert.match(options.headers['x-opencode-session'],/^ses_[a-f0-9]{32}$/);
   assert.equal(JSON.parse(options.body).model,'go-chat');
@@ -138,7 +154,7 @@ try{
   await page.locator('#saveProviderConnection').click();
   await status.getByText('บันทึกการเชื่อมต่อแล้ว',{exact:true}).waitFor();
   await page.getByRole('button',{name:'ทดสอบการเชื่อมต่อ',exact:true}).click();
-  await status.getByText('เชื่อมต่อได้ · 1 โมเดล',{exact:true}).waitFor();
+  await status.getByText('เชื่อมต่อได้ · 2 โมเดล',{exact:true}).waitFor();
   await page.locator('#dialogClose').click();
   await provider.selectOption('opencode');
   await models.selectOption({label:'Go · Test Model'});
@@ -149,10 +165,14 @@ try{
   await page.reload({waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='opencode://go/go-chat');
   assert.equal(await provider.inputValue(),'opencode');
+  await models.selectOption({label:'Workspace · OpenAI · GPT Model'});
+  await page.locator('#messageInput').fill('Connect to the workspace model');
+  await page.locator('#sendBtn').click();
+  await page.getByText('Workspace UI answer',{exact:true}).waitFor();
   assert.equal(await page.locator('html').evaluate(element=>getComputedStyle(element).colorScheme),'dark');
   assert.deepEqual(errors,[]);
   console.log('MODEL_PROVIDERS_UI_PASS '+JSON.stringify({
-    settings:true,liveEndpointChange:true,openRouter:true,openCodeGo:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
+    settings:true,liveEndpointChange:true,openRouter:true,openCodeGo:true,openCodeWorkspace:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
   }));
 }finally{
   if(context)await context.close().catch(()=>{});

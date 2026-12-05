@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {createChatCompletions,providerError as fail} from './chat-completions.js';
+import {chatResponses} from './responses.js';
 
 const base='https://opencode.ai';
 const tiers=[
@@ -28,15 +29,47 @@ function consoleFreeModel(model){
   return /(?:[:.-]free)$/i.test(model.id)||(zero(input?.price)&&zero(output?.price));
 }
 
-function fromCatalog(tier,models){
-  return Object.values(models||{}).filter(model=>canChat(model)&&
-    (tier.id==='go'||!consoleFreeModel(model))).map(model=>({
-    id:tier.id+'/'+model.id,slug:model.id,route:tier.path,
-    name:tier.label+' · '+(typeof model.name==='string'&&model.name?model.name.slice(0,180):model.id),
+function chatRecord(id,label,model,route,protocol='chat-completions'){
+  return {id,slug:model.id,route,protocol,
+    name:label+' · '+(typeof model.name==='string'&&model.name?model.name.slice(0,180):model.id),
     contextLength:Number.isInteger(model.limit?.context)&&model.limit.context>=1024?model.limit.context:null,
     toolsAvailable:model.capabilities?.tools?.supported??null,
-    reasoningAvailable:false
-  }));
+    reasoningAvailable:false};
+}
+
+function fromCatalog(tier,models){
+  return Object.values(models||{}).filter(model=>canChat(model)&&
+    (tier.id==='go'||!consoleFreeModel(model))).map(model=>
+    chatRecord(tier.id+'/'+model.id,tier.label,model,tier.path));
+}
+
+function workspaceRoute(value,suffix){
+  let url;
+  try{url=new URL(value);}catch{return null;}
+  if(url.origin!==base||url.username||url.password||url.search||url.hash||
+    !/^\/inference\/custom\/conn_[a-zA-Z0-9_-]+\/?$/.test(url.pathname))return null;
+  return url.pathname.replace(/\/$/,'')+'/'+suffix;
+}
+
+function workspaceCatalog(namespace,provider){
+  if(!/^[\w.-]{1,40}$/.test(namespace))return [];
+  const label='Workspace · '+(namespace==='openai'?'OpenAI':namespace.replace(/^console-/,''));
+  const result=[];
+  for(const model of Object.values(provider?.models||{})){
+    if(!canChat(model))continue;
+    const id='connected/'+namespace+'/'+model.id;
+    if(id.length>189)continue;
+    const endpoints={'chat-completions':'chat/completions',responses:'responses'};
+    const preference=[model.recommended_api,'chat-completions','responses'];
+    for(const protocol of new Set(preference)){
+      if(!Object.hasOwn(endpoints,protocol))continue;
+      const route=workspaceRoute(model.api?.[protocol]?.base_url,endpoints[protocol]);
+      if(!route)continue;
+      result.push(chatRecord(id,label,model,route,protocol));
+      break;
+    }
+  }
+  return result;
 }
 
 export function createOpenCode({apiKey,fetchImpl}={}){
@@ -48,7 +81,11 @@ export function createOpenCode({apiKey,fetchImpl}={}){
     const payload=await request('/console/api/v1/models',{signal});
     if(!payload||typeof payload!=='object'||Array.isArray(payload))
       throw fail('OpenCode ส่งรายการโมเดลไม่ถูกต้อง');
-    const entries=tiers.flatMap(tier=>fromCatalog(tier,payload[tier.namespace]?.models));
+    const builtin=new Set(tiers.map(tier=>tier.namespace));
+    const entries=[
+      ...tiers.flatMap(tier=>fromCatalog(tier,payload[tier.namespace]?.models)),
+      ...Object.entries(payload).filter(([id])=>!builtin.has(id)).flatMap(([id,provider])=>workspaceCatalog(id,provider))
+    ];
     catalog=new Map(entries.map(model=>[model.id,model]));
     expiresAt=Date.now()+60000;
     return [...catalog.values()];
@@ -68,8 +105,9 @@ export function createOpenCode({apiKey,fetchImpl}={}){
     // Go requires a session header. Only use Nori session UUIDs in the header.
     const id=typeof sessionId==='string'&&/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(sessionId)?
       sessionId:randomUUID();
-    return chat(selected.route,{...options,model:selected.slug},{
-      headers:{'x-opencode-session':'ses_'+id.replaceAll('-','')}
-    });
+    const headers={'x-opencode-session':'ses_'+id.replaceAll('-','')};
+    const input={...options,model:selected.slug};
+    return selected.protocol==='responses'?chatResponses(request,selected.route,input,headers):
+      chat(selected.route,input,{headers});
   }};
 }

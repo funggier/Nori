@@ -74,7 +74,8 @@ export async function runAgentTurn({
       role:'assistant', content:limited(response.content,30000),
       ...(response.tool_calls.length?{tool_calls:response.tool_calls}:{}),
       ...(response.thinking?{thinking:limited(response.thinking,30000)}:{}),
-      ...(Array.isArray(response.reasoningDetails)?{reasoningDetails:response.reasoningDetails}:{})
+      ...(Array.isArray(response.reasoningDetails)?{reasoningDetails:response.reasoningDetails}:{}),
+      ...(Array.isArray(response.responseItems)?{responseItems:response.responseItems}:{})
     };
     transcript.push(assistant);
     if(!response.tool_calls.length){

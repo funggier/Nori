@@ -41,19 +41,35 @@ function readChoice(payload,onUsage,returnMessage,allowTools,{label,httpError}) 
     ...(typeof message.reasoning==='string'?{thinking:message.reasoning}:{})}:asText(message.content);
 }
 
-async function readStream(response,onToken,onUsage,{label,httpError}) {
+export async function* readServerEvents(response,label) {
   if(!response.body)throw fail(label+' ไม่ได้ส่งสตรีมคำตอบ');
   const decoder=new TextDecoder();
-  let buffer='',lines=[],answer='';
-  function consume(line) {
-    if(line.startsWith('data:')){
-      lines.push(line.slice(5).trimStart());
-      return false;
-    }
-    if(line||!lines.length)return false;
-    const data=lines.join('\n');
+  let buffer='',lines=[];
+  function consume(line){
+    if(line.startsWith('data:'))lines.push(line.slice(5).trimStart());
+    if(line||!lines.length)return;
+    const payload=lines.join('\n');
     lines=[];
-    if(data==='[DONE]')return true;
+    return payload;
+  }
+  for await(const chunk of response.body){
+    buffer+=decoder.decode(chunk,{stream:true});
+    let end;
+    while((end=buffer.indexOf('\n'))!==-1){
+      const payload=consume(buffer.slice(0,end).replace(/\r$/,''));
+      buffer=buffer.slice(end+1);
+      if(payload!==undefined)yield payload;
+    }
+  }
+  buffer+=decoder.decode();
+  const last=consume(buffer.replace(/\r$/,''))??consume('');
+  if(last!==undefined)yield last;
+}
+
+async function readStream(response,onToken,onUsage,{label,httpError}) {
+  let answer='';
+  for await(const data of readServerEvents(response,label)){
+    if(data==='[DONE]')return answer;
     const payload=JSON.parse(data);
     if(payload?.error)throw httpError(payload.error.code);
     const choice=payload.choices?.[0];
@@ -62,22 +78,9 @@ async function readStream(response,onToken,onUsage,{label,httpError}) {
     reportUsage(payload.usage,onUsage);
     const token=asText(choice?.delta?.content);
     if(token){answer+=token;onToken?.(token);}
-    return false;
   }
-  for await(const chunk of response.body){
-    buffer+=decoder.decode(chunk,{stream:true});
-    let end;
-    while((end=buffer.indexOf('\n'))!==-1){
-      const line=buffer.slice(0,end).replace(/\r$/,'');
-      buffer=buffer.slice(end+1);
-      if(consume(line))return answer;
-    }
-  }
-  buffer+=decoder.decode();
-  if(consume(buffer.replace(/\r$/,''))||consume(''))return answer;
   throw fail(label+' ปิดการเชื่อมต่อก่อนส่งคำตอบครบ');
 }
-
 
 export function createChatCompletions({base,label,apiKey,fetchImpl=fetch,statusMessages={}}){
   const key=asText(apiKey).trim();

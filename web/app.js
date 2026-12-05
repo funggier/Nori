@@ -243,7 +243,7 @@ function setComposerModel(preferred='',provider='ollama'){
   ui.select.value=preferred||(state.modelProvider==='ollama'?available[0]?.id||'':'');
   const connection=state.providers.find(item=>item.id===state.modelProvider),name=providerName(state.modelProvider);
   $('connectionDot').className='dot '+(connection?.online?'online':'offline');
-  $('connectionText').textContent=connection?.online?name+' เชื่อมต่อแล้ว · '+connection.modelCount+' โมเดล':
+  $('connectionText').textContent=connection?.online&&(!connection.reason||connection.modelCount)?name+' เชื่อมต่อแล้ว · '+connection.modelCount+' โมเดล':
     name+' · '+(connection?.error||connection?.reason||'ยังไม่เชื่อมต่อ');
 }
 function applyComposerPolicy(policy={}){
@@ -1238,7 +1238,7 @@ async function openProviderSettings(provider){
     const test=btn('ทดสอบการเชื่อมต่อ','secondary',()=>perform(async()=>{
       status.textContent='กำลังทดสอบการเชื่อมต่อที่บันทึกไว้…';
       const result=await api('/api/providers/'+provider+'/test','POST');
-      status.textContent=result.online?'เชื่อมต่อได้ · '+result.modelCount+' โมเดล':
+      status.textContent=result.online&&(!result.reason||result.modelCount)?'เชื่อมต่อได้ · '+result.modelCount+' โมเดล':
         result.error||result.reason||'ยังไม่เชื่อมต่อ';
       await refreshModels();
     }));
@@ -1250,7 +1250,7 @@ async function openProviderSettings(provider){
     content.append(field.wrapper,hint);
     if(provider==='opencode'){
       const scope=document.createElement('p');scope.className='hint';
-      scope.textContent='ใช้คีย์ของ Workspace ใน OpenCode Console รายการโมเดลจะแสดง Console หรือ Go ตามสิทธิ์ของบัญชี';
+      scope.textContent='ใช้คีย์จาก OpenCode Console เพื่อดูโมเดล Console, Go และผู้ให้บริการที่เชื่อมไว้กับ Workspace';
       content.append(scope);
     }
     content.append(controls,status);

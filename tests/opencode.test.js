@@ -132,3 +132,74 @@ test('OpenCode settings hide credentials and Go keeps one session ID across tool
   assert.equal(context.nativeUsage.windowTokens,131072);
   assert.equal(context.nativeUsage.promptTokens,782);
 });
+
+test('OpenCode lists connected Workspace models and uses their Responses and Chat Completions paths',async()=>{
+  const workspaceBase='https://opencode.ai/inference/custom/conn_example';
+  const responsesPath='/inference/custom/conn_example/responses';
+  const chatPath='/inference/custom/conn_example/chat/completions';
+  const reasoning={id:'rs_1',type:'reasoning',summary:[],encrypted_content:'opaque-fixture'};
+  const calls=[];
+  const workspace={
+    openai:{models:{
+      gpt:{...cloudRecord,id:'gpt',name:'GPT',recommended_api:'responses',
+        api:{responses:{base_url:workspaceBase}}},
+      'gpt-chat':{...cloudRecord,id:'gpt-chat',name:'GPT Chat',
+        api:{'chat-completions':{base_url:workspaceBase}}},
+      'external':{...cloudRecord,id:'external',api:{responses:{base_url:'https://example.invalid/inference/custom/conn_evil'}}},
+      'disguised':{...cloudRecord,id:'disguised',api:{responses:{base_url:'https://opencode.ai@evil.invalid/inference/custom/conn_evil'}}},
+      'bad-path':{...cloudRecord,id:'bad-path',api:{responses:{base_url:workspaceBase+'?redirect=elsewhere'}}},
+      'messages-only':{...cloudRecord,id:'messages-only',api:{messages:{base_url:workspaceBase}}}
+    }},
+    opencode:{models:{'model-free':{...cloudRecord,id:'model-free'}}}
+  };
+  const done=(output)=>({status:'completed',output,usage:{input_tokens:25,output_tokens:4}});
+  const message=text=>({id:'msg_1',type:'message',role:'assistant',content:[{type:'output_text',text}]});
+  const openCodeFetch=async(url,options)=>{
+    const target=new URL(url);
+    assert.equal(target.origin,'https://opencode.ai');
+    assert.equal(options.headers.Authorization,'Bearer '+key);
+    assert.equal(options.redirect,'error');
+    if(target.pathname===catalogPath)return Response.json(workspace);
+    const body=JSON.parse(options.body);
+    calls.push({path:target.pathname,body});
+    if(target.pathname===chatPath){
+      assert.equal(body.model,'gpt-chat');
+      return sse('Chat answer');
+    }
+    assert.equal(target.pathname,responsesPath);
+    assert.equal(body.model,'gpt');
+    assert.equal(body.store,false);
+    if(body.stream){
+      const chunk=event({type:'response.output_text.delta',delta:'Workspace answer'});
+      return new Response(chunk+event({type:'response.completed',response:done([message('Workspace answer')])}));
+    }
+    if(body.input.some(item=>item.type==='function_call_output')){
+      assert.deepEqual(body.input.find(item=>item.type==='reasoning'),reasoning);
+      assert.equal(body.input.find(item=>item.type==='function_call').call_id,'call_response');
+      assert.equal(body.input.find(item=>item.type==='function_call_output').output,'read result');
+      return Response.json(done([message('Results processed')]));
+    }
+    assert.deepEqual(body.include,['reasoning.encrypted_content']);
+    assert.deepEqual(body.tools,[{type:'function',name:'read',parameters:{type:'object'},strict:false}]);
+    return Response.json(done([reasoning,{id:'fc_1',type:'function_call',call_id:'call_response',
+      name:'read',arguments:'{}'}]));
+  };
+  const client=createOpenCode({apiKey:key,fetchImpl:openCodeFetch});
+  const options={sessionId,messages:[{role:'user',content:'Hello'}]};
+  assert.deepEqual((await client.models()).map(x=>x.id),['connected/openai/gpt','connected/openai/gpt-chat']);
+  await assert.rejects(client.chat({...options,model:'connected/openai/external'}),{status:404});
+  const delta=[],usage=[];
+  assert.equal(await client.chat({...options,model:'connected/openai/gpt',onToken:value=>delta.push(value),
+    onUsage:value=>usage.push(value)}),'Workspace answer');
+  assert.deepEqual(delta,['Workspace answer']);
+  assert.deepEqual(usage,[{promptTokens:25,completionTokens:4}]);
+  const tools=[{type:'function',function:{name:'read',parameters:{type:'object'}}}];
+  const request={...options,model:'connected/openai/gpt',returnMessage:true,tools};
+  const turn=await client.chat(request);
+  assert.equal(turn.tool_calls[0].id,'call_response');
+  assert.equal((await client.chat({...request,messages:[...options.messages,turn,{
+    role:'tool',tool_call_id:'call_response',content:'read result'
+  }]})).content,'Results processed');
+  assert.equal(await client.chat({...options,model:'connected/openai/gpt-chat'}),'Chat answer');
+  assert.deepEqual(calls.map(call=>call.path),[responsesPath,responsesPath,responsesPath,chatPath]);
+});

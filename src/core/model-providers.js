@@ -85,9 +85,10 @@ export function createModelProviders({
     const adapter=adapters[id];
     try{
       const items=await adapter.models({refresh});
-      const models=items.map(({parameters,route,slug,...item})=>({...item,
+      const models=items.map(({parameters,route,slug,protocol,...item})=>({...item,
         id:definitions[id].prefix+item.id,provider:id}));
-      return {...definition,online:true,models};
+      const reason=id==='opencode'&&!models.length?'ยืนยันคีย์ได้ แต่ไม่มีโมเดลแชทที่ Nori เรียกได้ใน Workspace นี้':null;
+      return {...definition,online:true,models,...(reason?{reason}:{})};
     }catch(e){return {...definition,online:false,models:[],error:e.message};}
   }
 
