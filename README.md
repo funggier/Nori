@@ -16,7 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.27.2 (Windows x64)
+## Status — 0.28.0 (Windows x64)
+
+- **v0.28.0** Runs staged work and continuation from Chat and fixes Chat submission on LAN HTTP. Ollama requests and accepted tasks run on the Nori server. [Thai release notes](docs/RELEASE_NOTES_v0.28.0_TH.md).
 
 - **v0.27.2** Adds opt-in private LAN IP binding via `NORI_HOST`, required HTTP Basic password (auto-generated on first LAN launch), secure-by-default localhost fallback and status/lifecycle verification. HTTP Basic is unencrypted, so use trusted private LAN only. [Thai config guide](docs/CONFIG_TH.md).
 

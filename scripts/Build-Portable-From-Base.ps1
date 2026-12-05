@@ -34,7 +34,11 @@ $releaseDir=Join-Path $dist ('Release-'+$version+'-'+[guid]::NewGuid().ToString(
 $zip=Join-Path $releaseDir ('Nori-v'+$version+'-Portable-Windows-x64.zip')
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
-& robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS /XD (Join-Path $base 'Runtime\SearXNG') | Out-Null
+$sourceFolders=@('src','web','docs','scripts','tests')
+# Source-owned directories come from the checkout so deleted files cannot
+# survive an upgrade of the base archive.
+$excluded=@('Runtime\SearXNG')+$sourceFolders | ForEach-Object {Join-Path $base $_}
+& robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS /XD @excluded | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
 # Windows robocopy can return successfully while browser resource subdirectories
 # are still missing in some nested Chromium trees. Retry only that subtree,
@@ -71,7 +75,7 @@ Get-ChildItem -LiteralPath $sourceWeb -File -Recurse | Where-Object {
   New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
   Copy-Item -LiteralPath $_.FullName -Destination $target -Force
 }
-foreach($folder in @('src','web','docs','scripts','tests')){
+foreach($folder in $sourceFolders){
   Copy-Item -LiteralPath (Join-Path $root $folder) -Destination $stage -Recurse -Force
 }
 $plugin=Join-Path $stage 'Plugins\EpiWeave'
@@ -118,6 +122,7 @@ $requiredRelease=@(
   'src\core\lan-access.js',
   'tests\lan-access.test.js',
   'tests\live-lan-lifecycle-smoke.ps1',
+  'tests\live-lan-chat-ui-smoke.js',
   'scripts\Launch-Nori-Detached.cmd',
   'tests\live-windows-deploy-wrapper-smoke.ps1',
   'tests\workspace-process-knowledge.test.js',
@@ -189,6 +194,7 @@ try {
     'src/core/lan-access.js',
     'tests/lan-access.test.js',
     'tests/live-lan-lifecycle-smoke.ps1',
+    'tests/live-lan-chat-ui-smoke.js',
     'scripts/Launch-Nori-Detached.cmd',
     'tests/live-windows-deploy-wrapper-smoke.ps1',
     'tests/workspace-process-knowledge.test.js',

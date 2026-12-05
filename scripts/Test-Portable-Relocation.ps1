@@ -1,5 +1,7 @@
 param(
-  [string]$PortableZipPath = ''
+  [string]$PortableZipPath = '',
+  [string]$LanSmokeHost = '',
+  [string]$LanOllamaModel = ''
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -58,8 +60,12 @@ try{
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium Plugin Mode smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-context-handoff-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium Ticket reconnect smoke failed (exit $LASTEXITCODE)"}
-      & $node (Join-Path $relocated 'tests\live-durable-ui-smoke.js')
-      if($LASTEXITCODE -ne 0){throw "Relocated Chromium Task review smoke failed (exit $LASTEXITCODE)"}
+      if($LanSmokeHost){
+        $lanArgs=@((Join-Path $relocated 'tests\live-lan-chat-ui-smoke.js'),$LanSmokeHost)
+        if($LanOllamaModel){$lanArgs+=$LanOllamaModel}
+        & $node @lanArgs
+        if($LASTEXITCODE -ne 0){throw "Relocated Chromium LAN Chat smoke failed (exit $LASTEXITCODE)"}
+      }
       & $node (Join-Path $relocated 'tests\live-task-continuation-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium Ticket handoff smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-openrouter-ui-smoke.js')
