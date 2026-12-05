@@ -23,6 +23,8 @@ function canChat(model){
   return (!Array.isArray(input)||input.includes('text'))&&(!Array.isArray(output)||output.includes('text'));
 }
 
+const freeModelReason='โมเดลฟรีนี้ใช้ได้ผ่านแอป OpenCode';
+
 function consoleFreeModel(model){
   const {input,output}=model.cost?.text||{};
   const zero=price=>price===0||price==='0';
@@ -41,6 +43,16 @@ function fromCatalog(tier,models){
   return Object.values(models||{}).filter(model=>canChat(model)&&
     (tier.id==='go'||!consoleFreeModel(model))).map(model=>
     chatRecord(tier.id+'/'+model.id,tier.label,model,tier.path));
+}
+
+function freeConsoleCatalog(...sources){
+  const entries=sources.flatMap(source=>Object.values(source||{}))
+    .filter(model=>canChat(model)&&consoleFreeModel(model));
+  return [...new Map(entries.map(model=>['console/'+model.id,{
+    id:'console/'+model.id,
+    name:typeof model.name==='string'&&model.name?model.name.slice(0,180):model.id,
+    reason:freeModelReason
+  }])).values()];
 }
 
 function workspaceRoute(value,suffix){
@@ -74,10 +86,10 @@ function workspaceCatalog(namespace,provider){
 
 export function createOpenCode({apiKey,fetchImpl}={}){
   const {configured,request,chat}=createChatCompletions({base,label:'OpenCode',apiKey,fetchImpl,statusMessages});
-  let catalog=null,expiresAt=0;
+  let cached=null,expiresAt=0;
 
-  async function models({signal,refresh=false}={}){
-    if(catalog&&Date.now()<expiresAt&&!refresh)return [...catalog.values()];
+  async function catalog({signal,refresh=false}={}){
+    if(cached&&Date.now()<expiresAt&&!refresh)return cached;
     const [payload,inference]=await Promise.all([
       request('/console/api/v1/models',{signal}),
       request('/inference/v1/models',{signal}).catch(error=>({failure:error}))
@@ -89,26 +101,31 @@ export function createOpenCode({apiKey,fetchImpl}={}){
     const [consoleTier,goTier]=tiers;
     const hasInferenceCatalog=Array.isArray(inference?.data);
     const denied=[401,403].includes(inference?.failure?.status);
-    const consoleModels=hasInferenceCatalog?inference.data:denied?[]:payload[consoleTier.namespace]?.models;
+    const workspaceConsole=payload[consoleTier.namespace]?.models;
+    const consoleModels=hasInferenceCatalog?inference.data:denied?[]:workspaceConsole;
     const builtin=new Set(tiers.map(tier=>tier.namespace));
     const entries=[
       ...fromCatalog(consoleTier,consoleModels),
       ...fromCatalog(goTier,payload[goTier.namespace]?.models),
       ...Object.entries(payload).filter(([id])=>!builtin.has(id)).flatMap(([id,provider])=>workspaceCatalog(id,provider))
     ];
-    catalog=new Map(entries.map(model=>[model.id,model]));
+    const unavailableModels=freeConsoleCatalog(workspaceConsole,consoleModels);
+    const unavailableIds=new Set(unavailableModels.map(model=>model.id));
+    cached={models:[...new Map(entries.filter(model=>!unavailableIds.has(model.id)).map(model=>[model.id,model])).values()],
+      unavailableModels};
     expiresAt=Date.now()+(hasInferenceCatalog?60000:5000);
-    return [...catalog.values()];
+    return cached;
   }
 
   async function modelInfo(id,options){
-    const entries=await models(options);
-    const selected=entries.find(model=>model.id===id);
+    const {models,unavailableModels}=await catalog(options);
+    const selected=models.find(model=>model.id===id);
+    if(unavailableModels.some(model=>model.id===id))throw fail(freeModelReason,403);
     if(!selected)throw fail('โมเดลนี้ไม่อยู่ในรายการ OpenCode ของบัญชี',404);
     return selected;
   }
 
-  return {base,configured,models,modelInfo,async chat(options){
+  return {base,configured,catalog,models:async options=>(await catalog(options)).models,modelInfo,async chat(options){
     const {model,sessionId,signal,tools}=options;
     const selected=await modelInfo(model,{signal});
     if(tools?.length&&selected.toolsAvailable===false)throw fail('โมเดล OpenCode นี้ไม่รองรับ Tools',400);

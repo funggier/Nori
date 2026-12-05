@@ -81,22 +81,27 @@ export function createModelProviders({
   async function inspect(id,{refresh=false}={}){
     const definition=definitionsForUi().find(item=>item.id===id);
     if(!definition)throw error('ไม่พบผู้ให้บริการโมเดล',404);
-    if(!definition.available)return {...definition,online:false,models:[]};
+    if(!definition.available)return {...definition,online:false,models:[],unavailableModels:[]};
     const adapter=adapters[id];
     try{
-      const items=await adapter.models({refresh});
-      const models=items.map(({parameters,route,slug,protocol,...item})=>({...item,
-        id:definitions[id].prefix+item.id,provider:id}));
+      const result=adapter.catalog?await adapter.catalog({refresh}):
+        {models:await adapter.models({refresh}),unavailableModels:[]};
+      const toPublic=({parameters,route,slug,protocol,...item})=>({...item,
+        id:definitions[id].prefix+item.id,provider:id});
+      const models=result.models.map(toPublic);
+      const unavailableModels=result.unavailableModels.map(toPublic);
       const reason=id==='opencode'&&!models.length?'ยืนยันคีย์ได้ แต่ไม่มีโมเดลแชทที่ Nori เรียกได้ใน Workspace นี้':null;
-      return {...definition,online:true,models,...(reason?{reason}:{})};
-    }catch(e){return {...definition,online:false,models:[],error:e.message};}
+      return {...definition,online:true,models,unavailableModels,...(reason?{reason}:{})};
+    }catch(e){return {...definition,online:false,models:[],unavailableModels:[],error:e.message};}
   }
 
   async function catalog(options){
     const entries=await Promise.all(ids.map(id=>inspect(id,options)));
     const online=entries.some(item=>item.online);
     return {provider:'ollama',online,models:entries.flatMap(item=>item.models),
-      providers:entries.map(({models,...item})=>({...item,modelCount:models.length})),
+      unavailableModels:entries.flatMap(item=>item.unavailableModels),
+      providers:entries.map(({models,unavailableModels,...item})=>({...item,modelCount:models.length,
+        ...(unavailableModels.length?{unavailableModelCount:unavailableModels.length}:{})})),
       ...(!online?{error:entries.find(item=>item.error)?.error}:{})};
   }
   function adapterFor(model){

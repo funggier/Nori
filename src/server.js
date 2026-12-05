@@ -230,8 +230,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         const providerTest=route.match(/^\/api\/providers\/([a-z]+)\/test$/);
         if(req.method==='POST'&&providerTest){
-          const {models:available,...status}=await models.inspect(providerTest[1],{refresh:true});
-          return json(res,200,{...status,modelCount:available.length});
+          const {models:available,unavailableModels,...status}=await models.inspect(providerTest[1],{refresh:true});
+          return json(res,200,{...status,modelCount:available.length,
+            ...(unavailableModels.length?{unavailableModelCount:unavailableModels.length}:{})});
         }
         // A SessionGroup is the durable workspace; Sessions are disposable chat views.
         let groupPolicyMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/workspace$/i);

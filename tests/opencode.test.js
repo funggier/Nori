@@ -29,12 +29,14 @@ function fixture(complete){
     calls.push(call);
     if(call.headers.Authorization!=='Bearer '+key)
       return Response.json({error:{message:key}},{status:401});
-    if(call.path===consoleCatalogPath)return Response.json({data:[cloudRecord]});
+    if(call.path===consoleCatalogPath)return Response.json({data:[cloudRecord,
+      {...cloudRecord,id:'free-model'},{...cloudRecord,id:'inference-only-free'}]});
     if(call.path===catalogPath){
       return Response.json({
         opencode:{models:{
           'workspace-only':{...cloudRecord,id:'workspace-only'},
           'free-model':{...cloudRecord,id:'free-model',cost:{text:{input:{price:0},output:{price:0}}}},
+          'workspace-only-free':{...cloudRecord,id:'workspace-only-free'},
           'text-to-image':{...cloudRecord,id:'text-to-image',type:'image'}
         }},
         'opencode-go':{models:{'the-model':cloudRecord}},
@@ -64,7 +66,9 @@ test('OpenCode uses the authenticated chat catalog and routes identical model ID
   const models=await client.models();
   assert.deepEqual(models.map(({id,name})=>[id,name]),[['console/the-model','Console · Model'],['go/the-model','Go · Model']]);
   assert.equal(calls.length,2);
-  await assert.rejects(client.chat({...options,model:'console/free-model'}),{status:404});
+  assert.deepEqual((await client.catalog()).unavailableModels.map(model=>model.id).sort(),
+    ['console/free-model','console/inference-only-free','console/workspace-only-free']);
+  await assert.rejects(client.chat({...options,model:'console/free-model'}),{status:403});
   await assert.rejects(client.chat({...options,model:'console/workspace-only'}),{status:404});
   const usage=[];
   assert.equal(await client.chat({...options,model:'console/the-model',onUsage:value=>usage.push(value)}),'Console answer');
@@ -117,6 +121,11 @@ test('OpenCode settings hide credentials and Go keeps one session ID across tool
   const service=JSON.parse(await api('/api/providers/opencode/test','POST'));
   assert.equal(service.online,true);
   assert.equal(service.modelCount,2);
+  assert.equal(service.unavailableModelCount,3);
+  const catalog=JSON.parse(await api('/api/models'));
+  assert.equal(catalog.unavailableModels.length,3);
+  assert.ok(catalog.unavailableModels.every(model=>model.provider==='opencode'));
+  assert.ok(!catalog.models.some(model=>model.id.endsWith('-free')));
   assert.ok(calls.every(call=>[catalogPath,consoleCatalogPath].includes(call.path)),'Connection test must not call a model');
   const g=app.store.createGroup('OpenCode test'),s=app.store.createSession(g.id,'Chat');
   const route='/api/groups/'+g.id+'/sessions/'+s.id;

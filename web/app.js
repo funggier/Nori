@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], unavailableModels:[], providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
 async function api(url, method='GET', body) {
   const response = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : undefined, body: body ? JSON.stringify(body) : undefined});
@@ -47,13 +47,16 @@ function closeSidebar() { $('sidebar').classList.remove('visible'); }
 function escapeTime(value) { return value ? new Date(value).toLocaleString('th-TH', {dateStyle:'short', timeStyle:'short'}) : ''; }
 const providerName=id=>state.providers.find(item=>item.id===id)?.label||
   ({ollama:'Ollama',openrouter:'OpenRouter',opencode:'OpenCode'})[id]||id;
+const modelCountText=({modelCount,unavailableModelCount})=>modelCount+' โมเดล'+
+  (unavailableModelCount?' · '+unavailableModelCount+' รุ่นฟรีเฉพาะแอป OpenCode':'');
 function enableControls() {
   const ready = state.viewReady;
   const selected=state.models.find(model=>model.id===ui.select.value);
   const modelAvailable=!!selected;
   ui.input.disabled=!ready;
   $('modelProvider').disabled=!ready||state.busy||!state.providers.length;
-  ui.select.disabled=!ready||state.busy||!state.models.some(model=>model.provider===state.modelProvider);
+  const canBrowseModels=[...state.models,...state.unavailableModels].some(model=>model.provider===state.modelProvider);
+  ui.select.disabled=!ready||state.busy||!canBrowseModels;
   $('thinkMode').disabled=!ready||state.busy||selected?.reasoningAvailable===false;
   const tools=$('agentTools');
   tools.disabled=!ready||state.busy||selected?.toolsAvailable===false;
@@ -226,6 +229,7 @@ function setComposerModel(preferred='',provider='ollama'){
   state.modelProvider=known?.provider||state.providers.find(item=>preferred.startsWith(item.id+'://'))?.id||provider;
   $('modelProvider').value=state.modelProvider;
   const available=state.models.filter(model=>model.provider===state.modelProvider);
+  const unavailable=state.unavailableModels.filter(model=>model.provider===state.modelProvider);
   const placeholder=document.createElement('option');
   placeholder.value='';placeholder.disabled=true;
   placeholder.textContent=available.length?'เลือกโมเดล':'ไม่มีโมเดลให้เลือก';
@@ -235,7 +239,17 @@ function setComposerModel(preferred='',provider='ollama'){
     option.value=model.id;option.textContent=model.name;
     ui.select.append(option);
   }
-  if(preferred&&!known){
+  if(unavailable.length){
+    const group=document.createElement('optgroup');
+    group.label='ฟรี · ใช้ในแอป OpenCode';
+    for(const model of unavailable){
+      const option=document.createElement('option');
+      option.value=model.id;option.textContent=model.name;option.title=model.reason;
+      option.disabled=true;group.append(option);
+    }
+    ui.select.append(group);
+  }
+  if(preferred&&!known&&!unavailable.some(model=>model.id===preferred)){
     const option=document.createElement('option');
     option.value=preferred;option.textContent=preferred.replace(/^[a-z]+:\/\//,'')+' · ใช้งานไม่ได้';
     option.disabled=true;ui.select.append(option);
@@ -243,7 +257,7 @@ function setComposerModel(preferred='',provider='ollama'){
   ui.select.value=preferred||(state.modelProvider==='ollama'?available[0]?.id||'':'');
   const connection=state.providers.find(item=>item.id===state.modelProvider),name=providerName(state.modelProvider);
   $('connectionDot').className='dot '+(connection?.online?'online':'offline');
-  $('connectionText').textContent=connection?.online&&(!connection.reason||connection.modelCount)?name+' เชื่อมต่อแล้ว · '+connection.modelCount+' โมเดล':
+  $('connectionText').textContent=connection?.online?name+' เชื่อมต่อแล้ว · '+modelCountText(connection):
     name+' · '+(connection?.error||connection?.reason||'ยังไม่เชื่อมต่อ');
 }
 function applyComposerPolicy(policy={}){
@@ -1238,7 +1252,7 @@ async function openProviderSettings(provider){
     const test=btn('ทดสอบการเชื่อมต่อ','secondary',()=>perform(async()=>{
       status.textContent='กำลังทดสอบการเชื่อมต่อที่บันทึกไว้…';
       const result=await api('/api/providers/'+provider+'/test','POST');
-      status.textContent=result.online&&(!result.reason||result.modelCount)?'เชื่อมต่อได้ · '+result.modelCount+' โมเดล':
+      status.textContent=result.online?'เชื่อมต่อได้ · '+modelCountText(result):
         result.error||result.reason||'ยังไม่เชื่อมต่อ';
       await refreshModels();
     }));
@@ -1618,6 +1632,7 @@ async function refreshModels({refresh=false}={}){
     const result=await api('/api/models'+(refresh?'?refresh=1':''));
     if(request!==catalogRequest)return;
     state.models=result.models||[];
+    state.unavailableModels=result.unavailableModels||[];
     state.providers=result.providers||[];
     state.online=!!result.online;
     const menu=$('modelProvider');
@@ -1630,7 +1645,7 @@ async function refreshModels({refresh=false}={}){
     setComposerModel(state.preferredModel,state.modelProvider);
   }catch(e){
     if(request!==catalogRequest)return;
-    state.online=false;state.models=[];
+    state.online=false;state.models=[];state.unavailableModels=[];
     setComposerModel(state.preferredModel,state.modelProvider);
     $('connectionText').textContent=e.message;
   }

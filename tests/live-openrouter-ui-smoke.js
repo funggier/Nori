@@ -52,7 +52,7 @@ const openCodeFetch=async(url,options)=>{
   if(route==='/inference/v1/models')return Response.json({data:[{
     id:'console-chat',type:'chat',name:'Paid Model',limit:{context:65536},
     capabilities:{tools:{supported:false}},recommended_api:'responses'
-  }]});
+  },{id:'sample-model-free',type:'chat',name:'Free Test Model'}]});
   if(route==='/console/api/v1/models')return Response.json({
     'opencode-go':{models:{'go-chat':{
       id:'go-chat',type:'chat',name:'Test Model',limit:{context:65536},capabilities:{tools:{supported:false}}
@@ -159,9 +159,13 @@ try{
   await page.locator('#saveProviderConnection').click();
   await status.getByText('บันทึกการเชื่อมต่อแล้ว',{exact:true}).waitFor();
   await page.getByRole('button',{name:'ทดสอบการเชื่อมต่อ',exact:true}).click();
-  await status.getByText('เชื่อมต่อได้ · 3 โมเดล',{exact:true}).waitFor();
+  await status.getByText('เชื่อมต่อได้ · 3 โมเดล · 1 รุ่นฟรีเฉพาะแอป OpenCode',{exact:true}).waitFor();
   await page.locator('#dialogClose').click();
   await provider.selectOption('opencode');
+  const free=models.locator('optgroup[label="ฟรี · ใช้ในแอป OpenCode"] option');
+  await free.waitFor({state:'attached'});
+  assert.equal(await free.textContent(),'Free Test Model');
+  assert.equal(await free.isDisabled(),true);
   await models.selectOption({label:'Go · Test Model'});
   await page.locator('#messageInput').fill('Connect to OpenCode Go');
   await page.locator('#sendBtn').click();
@@ -182,7 +186,7 @@ try{
   assert.equal(await page.locator('html').evaluate(element=>getComputedStyle(element).colorScheme),'dark');
   assert.deepEqual(errors,[]);
   console.log('MODEL_PROVIDERS_UI_PASS '+JSON.stringify({
-    settings:true,liveEndpointChange:true,openRouter:true,openCodeConsole:true,openCodeGo:true,openCodeWorkspace:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
+    settings:true,liveEndpointChange:true,openRouter:true,openCodeConsole:true,openCodeFreeListed:true,openCodeGo:true,openCodeWorkspace:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
   }));
 }finally{
   if(context)await context.close().catch(()=>{});
