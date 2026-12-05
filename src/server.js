@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './core/storage.js';
 import {createModelProviders,providerForModel,providerLabel} from './core/model-providers.js';
-import { createPluginRegistry, groupToolPluginIds, isPluginEnabled, pluginMode } from './core/plugins.js';
+import { createPluginRegistry, groupToolPluginIds, isPluginEnabled, pluginMode, resolvePluginAccess } from './core/plugins.js';
 import { createToolBroker } from './core/plugin-tools.js';
 import { createCreativeToolBroker } from './core/creative-tools.js';
 import { createWebToolBroker } from './core/web-tools.js';
@@ -57,8 +57,11 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
   const active=memory?.available()&&memory.enabled(groupId);
   const versioned=active?await memory.bootstrap(groupId):'';
   const access=store.getPluginAccess(groupId);
-  const modes=plugins.discover().filter(plugin=>plugin.capabilities.tools)
+  const installed=plugins.discover();
+  const modes=installed.filter(plugin=>plugin.capabilities.tools)
     .map(plugin=>plugin.id+'='+pluginMode(plugin,access)).join(', ');
+  const skillModes=installed.filter(plugin=>plugin.capabilities.skill&&!plugin.capabilities.tools)
+    .map(plugin=>plugin.id+'='+(isPluginEnabled(plugin,access)?'on':'off')).join(', ');
   let observations='';
   try{observations=workspaceKnowledge.prompt(groupId);}
   catch(error){console.error('[Nori] Could not load Workspace Knowledge:',error.code||'unknown');}
@@ -71,6 +74,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
     'You are running on '+process.platform+' on the local user computer. The Nori installation root is '+projectDir+'. If the user asks for the current directory without specifying a path, use this existing root path. Never invent filesystem paths or claim commands were run if they were not.',
     'Active durable SessionGroup workspace: '+group.name,
     modes?'Current saved SessionGroup Plugin modes: '+modes+'. Both ask and allow mean enabled. Use this current setting for status answers instead of old chat or memory. Tool availability and editor connection are separate from the saved Plugin mode.': '',
+    skillModes?'Current saved SessionGroup Skill-only Plugins: '+skillModes+'. Use these saved settings for Skill status and discovery.': '',
     group.goal ? 'SessionGroup goal: ' + group.goal : '',
     workspace.agentRules?'Operator-defined SessionGroup behavioral rules (must not override safety, Tool approval or Task governance): '+workspace.agentRules:'',
     knownTasks.length?'Existing durable SessionGroup Tasks (read-only overview; use an existing Task only when Nori links it to this turn; never replay settled Tools): '+
@@ -105,6 +109,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const store = createStore(dataDir);
   const models=createModelProviders({store,ollama:modelBackend,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch});
   const plugins = createPluginRegistry(pluginDir);
+  const pluginAccessForUi=access=>resolvePluginAccess(access,plugins.discover());
   const tools = createToolBroker({pluginDir,store,adapter:toolAdapter});
   const creativeTools=createCreativeToolBroker({pluginDir,store,adapter:creativeAdapter});
   const webTools=createWebToolBroker({pluginDir,store,env:webEnv||process.env,
@@ -337,25 +342,25 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return json(res,200,result);
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugin-access$/i);
-        if (match && req.method === 'GET') return json(res,200,{access:store.getPluginAccess(match[1])});
+        if (match && req.method === 'GET') return json(res,200,{access:pluginAccessForUi(store.getPluginAccess(match[1]))});
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/([A-Za-z0-9_-]+)\/enable$/i);
         if (match && req.method === 'PUT') {
           const available=plugins.discover().some(p=>p.id===match[2]);
           if(!available) throw requestError('Plugin not installed',404);
           const body=await payload(req);
-          return json(res,200,{access:store.setPluginAccess(match[1],match[2],body.enabled,body.expectedRevision)});
+          return json(res,200,{access:pluginAccessForUi(store.setPluginAccess(match[1],match[2],body.enabled,body.expectedRevision))});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer|OngoingUnderstanding|CreativeApps|WebAccess|EpiWeave)\/permission$/i);
         if (match && req.method === 'PUT') {
           if(!plugins.discover().some(p=>p.id===match[2])) throw requestError('Plugin not installed',404);
           const body=await payload(req);
-          return json(res,200,{access:store.setPluginPermission(match[1],match[2],body.permission,body.expectedRevision,body.acknowledgedRisk)});
+          return json(res,200,{access:pluginAccessForUi(store.setPluginPermission(match[1],match[2],body.permission,body.expectedRevision,body.acknowledgedRisk))});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/([A-Za-z0-9_-]+)\/mode$/i);
         if (match && req.method === 'PUT') {
           if(!plugins.discover().some(p=>p.id===match[2])) throw requestError('Plugin not installed',404);
           const body=await payload(req);
-          return json(res,200,{access:store.setPluginMode(match[1],match[2],body.mode,body.expectedRevision,body.acknowledgedRisk)});
+          return json(res,200,{access:pluginAccessForUi(store.setPluginMode(match[1],match[2],body.mode,body.expectedRevision,body.acknowledgedRisk))});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/WebAccess\/providers$/i);
         if(match&&req.method==='GET'){

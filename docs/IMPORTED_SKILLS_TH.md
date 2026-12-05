@@ -28,7 +28,7 @@
 - การค้น Metadata และอ่านเอกสารทำได้แม้ Plugin ถูก Disable; แต่ Agent ไม่สามารถนำ Skill ที่ Disabled ไปใช้ผ่าน `nori_read_skill`
 - Nori อ่านไฟล์เสริมเฉพาะชื่อใน `plugin.json.references` ผ่าน **Allowlist**, ปฏิเสธ `../`, เส้นทางสัมบูรณ์ และการผ่าน symlink ออกนอก Plugin; ไฟล์ขนาดเกินขอบเขตไม่เปิดอ่าน
 - มี `GET /api/plugins/:id/files` และ `GET /api/plugins/:id/file?path=...` สำหรับการอ่าน Reference; ทุกอย่างผ่าน Core API ไม่ผูกกับหน้าเว็บ
-- Agent ใช้ `nori_read_plugin_file(pluginId,path)` หลังจาก Discover + Read Skill เท่านั้น; ไม่ส่งไฟล์อ้างอิงทั้งหมดให้โมเดลในครั้งเดียว
+- Agent ใช้ `nori_read_plugin_file(pluginId,path)` หลังจากค้นและอ่าน `skill.md` แล้ว Core ตรวจสถานะของ SessionGroup ซ้ำก่อนอ่าน `skill.md` และไฟล์อ้างอิงทุกครั้ง การปิด Skill ระหว่างแชทจึงหยุดการอ่านไฟล์เพิ่มเติม
 - **ข้อสำคัญ:** Skill เป็นคำแนะนำการทำงาน ไม่สามารถเปลี่ยนความสามารถของ Ollama, เพิ่ม Thinking Tokens จริง, เพิ่ม Tool Permission หรือให้ Nori ทำงานเบื้องหลังได้ด้วยตนเอง
 - การใช้ `MakePortableProgram` เป็น Skill ไม่ได้ยืนยันว่าโปรแกรมทุกส่วน Portable; ยังต้องทดสอบ Runtime/Package/Relocation จริง
 - การทำ `MakeModularProgram` เป็น Skill ไม่ได้แปลว่าทุกส่วนควรแยกเป็น Module; ต้องประเมินความเหมาะสมตามต้นฉบับ

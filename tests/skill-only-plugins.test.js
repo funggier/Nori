@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.js';
-import { createPluginRegistry } from '../src/core/plugins.js';
+import { createPluginRegistry, isPluginEnabled } from '../src/core/plugins.js';
 import { runAgentTurn } from '../src/core/agent.js';
 import { createStore } from '../src/core/storage.js';
 
@@ -103,5 +103,32 @@ test('Agent uses Skill only after discovery and reads reference on demand, honor
     assert.match(observed[0].plugins[0].name,/MakePortableProgram/);
     assert.match(observed[1].error,/disabled/i);
     assert.match(observed[2].error,/Discover and read/);
+  }finally{fs.rmSync(dir,{recursive:true,force:true})}
+});
+
+test('Disabling a Skill during a Chat turn blocks a subsequent reference read',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-skill-disable-'));
+  try{
+    const store=createStore(dir),group=store.createGroup('Workspace');
+    const registry=createPluginRegistry(pluginsDir);
+    const pluginId='MakePortableProgram';
+    const call=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
+    let reference;
+    const backend={async chat({messages}){
+      const results=messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
+      if(!results.length)return call('nori_find_plugins',{query:pluginId});
+      if(results.length===1)return call('nori_read_skill',{pluginId});
+      if(results.length===2){
+        assert.ok(results[1].content,'the initial Skill read succeeded while enabled');
+        store.setPluginAccess(group.id,pluginId,false,0);
+        return call('nori_read_plugin_file',{pluginId,path:'references/validation.md'});
+      }
+      reference=results[2];
+      return {content:'Finished',tool_calls:[]};
+    }};
+    await runAgentTurn({modelBackend:backend,model:'fake',messages:[{role:'user',content:'Use the installed Skill'}],
+      registry,broker:{},groupId:group.id,isPluginEnabled:p=>isPluginEnabled(p,store.getPluginAccess(group.id))});
+    assert.match(reference?.error??'',/disabled/i);
+    assert.equal(reference.content,undefined);
   }finally{fs.rmSync(dir,{recursive:true,force:true})}
 });

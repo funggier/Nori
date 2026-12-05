@@ -43,6 +43,7 @@ const parseArgs=(value)=>{
 };
 const limited=(s,max=12000)=>String(s??'').slice(0,max);
 const reply=(value)=>JSON.stringify(value);
+const disabledSkill=id=>id+' is disabled in the current SessionGroup. Enable it in Plugins for this Workspace.';
 const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error('Agent stopped'),{name:'AbortError'})};
 
 export async function runAgentTurn({
@@ -51,7 +52,7 @@ export async function runAgentTurn({
   think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, onRoundLimit=null, onExecution=null, maxRounds=12, maxActions=5
 }){
-  const discovered=new Set(), inspected=new Set(), visibleTools=new Map();
+  const discovered=new Map(), inspected=new Set(), visibleTools=new Map();
   const transcript=[...messages];
   let actionCount=0, memoryWrites=0, tooling=false;
   const recentResults=[];
@@ -106,19 +107,17 @@ export async function runAgentTurn({
         const query=limited(args.query,120).toLowerCase();
         const matches=registry.discover(query);
         const plugins=(matches.length?matches:registry.discover('')).slice(0,12);
-        plugins.forEach(p=>discovered.add(p.id));
+        for(const plugin of plugins)discovered.set(plugin.id,plugin);
         result={plugins:plugins.map(p=>({id:p.id,name:p.name,description:p.description,capabilities:p.capabilities,enabled:!!isPluginEnabled(p)})),note:'The enabled field shows Plugin activation in this SessionGroup. Ask/Allow permission applies only after activation. If a required Plugin is disabled, direct the user to Plugins → SessionGroup Plugins & Permissions. Metadata remains readable in the UI. Skill-only Plugins provide guidance, never tool execution rights.'};
         onEvent('agent_step',{step:'discover_plugins',count:plugins.length});
       }else if(name==='nori_read_skill'){
         const id=String(args.pluginId||'');
-        if(!discovered.has(id))result={error:'Discover the Plugin by nori_find_plugins first'};
+        const installed=discovered.get(id);
+        if(!installed)result={error:'Discover the Plugin by nori_find_plugins first'};
+        else if(!isPluginEnabled(installed))result={error:disabledSkill(id)};
         else{
           const plugin=registry.readSkill(id);
           if(!plugin)result={error:'Plugin not found'};
-          else if(!isPluginEnabled(plugin))result={error:
-            id==='WebAccess'||id==='LocalComputer'
-              ? id+' is disabled in the current SessionGroup. In Plugins → SessionGroup Plugins & Permissions, select an enabled mode for '+id+'.'
-              : id+' is disabled in the current SessionGroup. Enable it in Plugins for this Workspace.'};
           else{
             inspected.add(id);
             result={pluginId:id,content:limited(plugin.content,14000),references:plugin.references||[],capabilities:plugin.capabilities};
@@ -220,6 +219,7 @@ export async function runAgentTurn({
       }else if(name==='nori_read_plugin_file'){
         const id=String(args.pluginId||'');
         if(!inspected.has(id))result={error:'Discover and read this Plugin skill.md first'};
+        else if(!isPluginEnabled(discovered.get(id)))result={error:disabledSkill(id)};
         else{
           const file=registry.readFile(id,args.path);
           if(!file)result={error:'File is not a permitted reference in this Plugin'};

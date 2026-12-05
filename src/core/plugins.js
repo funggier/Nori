@@ -8,6 +8,12 @@ export function isPluginEnabled(plugin,access){
   return typeof enabled==='boolean'?enabled:plugin.capabilities.skill&&!plugin.capabilities.tools;
 }
 
+export function resolvePluginAccess(access,plugins){
+  const enabled={...access.enabled};
+  for(const plugin of plugins)enabled[plugin.id]=isPluginEnabled(plugin,access);
+  return {...access,enabled};
+}
+
 export function pluginMode(plugin,access){
   if(!isPluginEnabled(plugin,access))return 'off';
   return access.permissions?.[plugin.id]==='allow'?'allow':'ask';
@@ -52,7 +58,7 @@ export function createPluginRegistry(dir) {
         version:String(manifest.version||'0.0.0').slice(0,80),
         description:rawDescription.slice(0,500),
         capabilities:{skill,tools},permissions:Array.isArray(manifest.permissions)?manifest.permissions:[],
-        references,enabled:true,folder,skillPath
+        references,folder,skillPath
       }];
     } catch {return []}
   });

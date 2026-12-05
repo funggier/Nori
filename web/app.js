@@ -1443,7 +1443,7 @@ $('pluginsBtn').onclick=async()=>{
 
         if(!modePlugins.includes(p.id)){
           const status=document.createElement('small');
-          const enabled=()=>access?.enabled?.[p.id] ?? (p.capabilities.skill&&!p.capabilities.tools);
+          const enabled=()=>access?.enabled?.[p.id]===true;
           const toggle=btn('','secondary',async()=>{
             if(!gid)return toast('เลือก SessionGroup ก่อน');
             const next=!enabled();
