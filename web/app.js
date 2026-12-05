@@ -80,12 +80,45 @@ function appendThinking(bubble,text,live=false){
   }
   body.append(document.createTextNode(text));
 }
-function createMessage(role, content='', model='', status='', trace=[], before=null, thinking='') {
+function renderWorkProgress(container,progress,before=null){
+  if(!progress)return;
+  let panel=container.querySelector(':scope > .workProgress');
+  if(!panel){
+    panel=document.createElement('details');
+    panel.className='workProgress';
+    container.insertBefore(panel,before);
+  }
+  const header=document.createElement('summary');
+  const done=progress.stages.filter(stage=>stage.status==='checkpointed').length;
+  const next=progress.stages.filter(stage=>progress.readyStageIds.includes(stage.id));
+  header.textContent=progress.blockedTool?'งานติดที่ '+progress.blockedTool
+    :next.length?'ขั้นที่พร้อมทำต่อ · '+next.map(stage=>stage.title).join(' / ')
+    :'บันทึกครบ '+done+' ขั้น';
+  const goal=document.createElement('strong');goal.textContent=progress.goal;
+  const steps=document.createElement('ul');
+  for(const stage of progress.stages){
+    const step=document.createElement('li');
+    const status=stage.status==='checkpointed'?'บันทึกแล้ว':progress.readyStageIds.includes(stage.id)?'พร้อมทำ':'รอ';
+    const waiting=stage.dependsOn.filter(id=>progress.stages.some(item=>item.id===id&&item.status!=='checkpointed'))
+      .map(id=>progress.stages.find(item=>item.id===id).title);
+    step.textContent=status+' · '+stage.title+(stage.summary?' · '+stage.summary:'')+
+      (waiting.length?' · รอ '+waiting.join(', '):'');
+    steps.append(step);
+  }
+  panel.replaceChildren(header,goal,steps);
+  if(progress.lastReopened){
+    const reason=document.createElement('p');
+    reason.textContent='เหตุที่กลับมาตรวจใหม่ · '+progress.lastReopened.summary;
+    panel.append(reason);
+  }
+}
+function createMessage(role, content='', model='', status='', trace=[], before=null, thinking='', workProgress=null) {
   const root = document.createElement('div'); root.className='message '+role+(status==='interrupted'?' interrupted':'');
   const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=content;
   const meta=document.createElement('div');meta.className='msgMeta'; meta.textContent=(role==='assistant'?('Nori'+(model?' · '+model:'')):'You')+(status==='interrupted'?' · Interrupted':'');
   root.append(bubble,meta);
   if(role==='assistant'&&thinking)appendThinking(bubble,thinking);
+  if(role==='assistant')renderWorkProgress(root,workProgress,bubble);
   if(Array.isArray(trace)&&trace.length){
     const actions=document.createElement('div');actions.className='msgMeta';
     actions.textContent='Tools: '+trace.map(t=>t.toolName+' ('+t.status+')').join(' · ');
@@ -114,7 +147,7 @@ async function loadEarlierMessages(){
   if(state.groupId!==g||state.sessionId!==s||state.messagePage!==page)return;
   const anchor=ui.messages.firstElementChild;
   for(const item of batch.messages)
-   createMessage(item.role,item.content,item.model,item.status,item.agentTrace,anchor,item.thinking);
+   createMessage(item.role,item.content,item.model,item.status,item.agentTrace,anchor,item.thinking,item.workProgress);
   page.cursor=batch.paging.nextCursor;
   page.hasMore=batch.paging.hasMore;
   // Hold the same visible line in place when older messages are prepended.
@@ -286,7 +319,8 @@ async function showSession() {
       if(!current())return;
       applyComposerPolicy(details.session);
       if(continuation?.message)createMessage('user',continuation.message.content);
-      for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace,null,m.thinking);
+      for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace,null,m.thinking,m.workProgress);
+      renderWorkProgress(ui.messages,details.activeWork);
       state.messagePage={cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore,loading:false};
       showOlderButton();
       if(history.messages.length||waiting.pending||continuation?.message){ui.empty.style.display='none';scrollBottom();}
@@ -1832,6 +1866,7 @@ async function sendMessage(){
       if(type==='start')state.chatAttemptId=item.attemptId;
       if(type==='round_continued')showAgentEvent('ทำต่อจากจุดที่บันทึกไว้');
       if(type==='checking_evidence')showAgentEvent('กำลังตรวจหลักฐานของคำสั่งก่อนหน้า');
+      if(type==='work_progress'&&bubble.parentElement)renderWorkProgress(bubble.parentElement,item,bubble);
       if(type==='workflow_planned')showAgentEvent('แบ่งงานเป็น '+item.stageCount+' ช่วง');
       if(type==='workflow_checkpoint')showAgentEvent('บันทึกความคืบหน้าช่วง '+item.stage+' จาก '+item.stageCount);
       if(type==='context_compacted')showAgentEvent('จัดบริบทใหม่ใน Session เดิม');
@@ -1853,6 +1888,7 @@ async function sendMessage(){
       if(type==='error'){lastError=item.error||'เกิดข้อผิดพลาดจากผู้ให้บริการโมเดล';}
       if(type==='done'||type==='paused'||type==='failed'){
         if(item.assistant?.content)bubble.textContent=item.assistant.content;
+        if(bubble.parentElement)renderWorkProgress(bubble.parentElement,item.assistant?.workProgress,bubble);
         finished=true;forgetChat();
       }
     };

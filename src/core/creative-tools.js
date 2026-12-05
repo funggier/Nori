@@ -23,6 +23,13 @@ const meta=[
   metadata:{family:'creative-app-setup',safety:'read-only'}}
 ];
 
+export class CreativeLocationRejected extends Error {
+  constructor(cause){
+    super(cause.message,{cause});
+    this.status=cause.status||400;
+  }
+}
+
 export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapter}){
   const vendor=path.join(path.resolve(pluginDir),'CreativeApps','vendor');
   let loader=null;
@@ -79,7 +86,10 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
     return{provider,absolute,purpose,type};
   }
   async function setProgramLocation(input){
-    const {provider,absolute,purpose,type}=validateLocation(input);
+    let validated;
+    try{validated=validateLocation(input);}
+    catch(cause){throw new CreativeLocationRejected(cause);}
+    const {provider,absolute,purpose,type}=validated;
     let candidate=null,meaning='Saved an existing location hint; application MCP bridge is not yet confirmed.';
     if(provider==='clipstudio'){
       candidate=type==='file'?absolute:path.join(absolute,'CLIPStudioPaint.exe');
@@ -188,7 +198,11 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
         const text=JSON.stringify(result);
         if(text.length>150000)result={isError:!success,content:[{type:'text',text:text.slice(0,130000)+'\n[RESULT_TRUNCATED]'}]};
         return{actionId,toolName:ticket.name,success,result};
-      }catch(e){message=bounded(e.message||e,380);throw e}
+      }catch(e){
+        message=bounded(e.message||e,380);
+        if(e instanceof CreativeLocationRejected)e.actionId=actionId;
+        throw e;
+      }
       finally{audit(gid,{actionId,groupId:gid,pluginId:'CreativeApps',toolName:ticket.name,
         risk:ticket.risk,permission:mode,confirmed:confirmed===true,
         startedAt:start,finishedAt:new Date().toISOString(),success,message})}

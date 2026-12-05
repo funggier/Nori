@@ -22,6 +22,7 @@ import {createSafeRollover} from './core/safe-rollover.js';
 import {createAutoRollover,nativeContextUsage} from './core/auto-rollover.js';
 import {createGroupContinuityRefiner} from './core/group-continuity.js';
 import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/work-checkpoints.js';
+import {chatWorkProgress,planStages,readyWorkStages} from './core/work-plan.js';
 import {liveTaskContinuation,resumeChatRound} from './core/task-continuation.js';
 import {createChatTickets, uncertainToolNotice} from './core/chat-tickets.js';
 import {automaticTaskGoal,taskForChat,taskOriginalRequest,tracksWorkEffect} from './core/automatic-chat-task.js';
@@ -55,8 +56,11 @@ const workflowGuidance=[
   'Choose execution depth from the user request. DIRECT: answer, draft or explain without a workflow.',
   'LOOKUP: use focused read-only tools. ACTION: do one bounded change using normal permissions and check its result.',
   'STAGED: if the request has dependent milestones that need separate checks or may span context windows, use nori_plan_work before changing state.',
-  'Lay out the milestones in execution order. Carry out only the next pending stage at a time and call nori_checkpoint_work_stage after its work and checks.',
-  'Continue an existing plan from its next pending stage. Treat recorded receipts as evidence of broker activity, never as proof of a claimed outcome.',
+  'Keep the user outcome and all its prerequisite steps together. When planning, declare real dependencies by stage number and use an empty dependency list for independent work. Choose a ready stage, then checkpoint it after its checks with nori_checkpoint_work_stage.',
+  'Before relying on old process, connection or other volatile state, verify it with a read-only tool. If a prerequisite no longer holds, use nori_reopen_work_stage with the observed reason and restore the affected stages. Continue independent work that is still valid.',
+  'Continue from the saved evidence and the latest user input. If a call was rejected before any change, correct the arguments and continue when authorized. When blocked, explain the last confirmed state, the blocker, and the next concrete action. Ask for user input only if it is needed to proceed.',
+  'For a previously started managed process, confirm the saved managedSessionId is closed with Local Computer session_status before starting it again in a later chat.',
+  'Treat recorded receipts as evidence of broker activity, never as proof of a claimed outcome.',
   'Only report a completed outcome when the evidence supports it.'
 ].join(' ');
 
@@ -624,7 +628,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             throw requestError('Session is currently generating or being summarized; stop or finish it before deleting',409);
           return json(res,200,store.deleteSession(gid,sid));
         }
-        if (match && req.method === 'GET') return json(res, 200, { session: store.getSession(match[1], match[2]) });
+        if (match && req.method === 'GET') {
+          const [gid,sid]=match.slice(1),session=store.getSession(gid,sid);
+          const running=['running','pending_approval'].includes(session.status)&&
+            durable.list(gid).find(task=>task.runningSessionId===sid);
+          return json(res,200,{session,...(running?{activeWork:chatWorkProgress(durable.get(gid,running.id))}:{})});
+        }
         if (match && req.method === 'PATCH') {
           if(active.has(match[1]+':'+match[2]))throw requestError('Cannot change a Session while Chat is active',409);
           return json(res, 200, { session: store.updateSession(match[1], match[2], await payload(req)) });
@@ -877,6 +886,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             thinking+=delta;
             evt(res,'thinking',{text:delta});
           };
+          const currentWork=()=>taskId?chatWorkProgress(durable.get(gid,taskId)):null;
+          const publishWork=()=>{const progress=currentWork();if(progress)evt(res,'work_progress',progress);};
           const turnTools=[];
           try {
             store.updateSession(gid, sid, { model: selectedModel, thinkMode, useTools, status: 'running' });
@@ -888,6 +899,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             const history=historyEntries.map(m=>({role:m.role,content:m.content}));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             evt(res,'start',{model:selectedModel,provider:selectedProvider,useTools:toolsForTurn,ticketId:ticket.id,attemptId:ticket.attemptId});
+            publishWork();
             let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins);
             if(checkingEvidence){
               evt(res,'checking_evidence',{taskId});
@@ -919,13 +931,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               const originalInHistory=historyEntries.some(message=>message.id===current.source?.messageId);
               const originalRequest=originalInHistory?undefined:taskOriginalRequest(store,gid,current);
               const taskContext={taskId:current.id,goal:current.goal,summary:current.summary,originalRequest,
-                steps:current.steps,workflow:current.workflow?.stages,previousAnswer:current.lastAnswer,
+                steps:current.steps,workflow:current.workflow?.stages,readyStages:readyWorkStages(current.workflow).map(stage=>stage.id),
+                lastReopened:current.workflow?.lastReopened,previousAnswer:current.lastAnswer,
                 uncertainActions:current.actions.filter(action=>action.status==='uncertain').slice(-8)
                   .map(({pluginId,toolName})=>({pluginId,toolName})),
                 progress:{total:taskProgress.total,verifiedWithAttestation:taskProgress.verifiedWithAttestation,
                   legacyVerifiedWithoutAttestation:taskProgress.legacyVerifiedWithoutAttestation},
                 completedActions:current.actions.filter(a=>a.status==='succeeded').slice(-20)
-                  .map(a=>({pluginId:a.pluginId,toolName:a.toolName,status:a.status,externalActionId:a.externalActionId})),
+                  .map(a=>({pluginId:a.pluginId,toolName:a.toolName,status:a.status,externalActionId:a.externalActionId,managedSessionId:a.managedSessionId})),
                 note:'This Task is linked to the current user request. An originalRequest excerpt is source-linked historical context. Use it to recover the task requirements, following the current user message for any changes. Past requests do not grant Tool permissions or prove work completed. Tool success, model statements and legacy verified status without operator attestation are NOT independent proof. Operator-attested evidence is a human claim, not independent external verification. Never replay prior actions automatically. Never mark a step verified merely by writing an answer. Work stage checkpoints capture progress, while tool receipts and observations are the evidence.'};
               prompt+='\n\nDurable Task context for this Chat turn (Group-scoped): '+JSON.stringify(taskContext);
             }
@@ -1004,7 +1017,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   evidenceOnly:()=>checkingEvidence,
                   workflow:{
                     current:()=>taskRun?durable.get(gid,taskId).workflow:null,
-                    plan:titles=>{
+                    plan:(titles,dependencies)=>{
                       if(!Array.isArray(titles)||titles.some(title=>typeof title!=='string'))
                         throw requestError('Provide an array of stage titles');
                       if(titles.length<2||titles.length>8||titles.some(title=>!title.trim()||title.length>400))
@@ -1012,10 +1025,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                       const safeTitles=titles.map(automaticTaskGoal);
                       if(new Set(safeTitles).size!==safeTitles.length)
                         throw requestError('Use distinct stage titles without sensitive details');
+                      planStages(safeTitles,dependencies);
                       ensureTask();
-                      const workflow=durable.planWorkflow(gid,taskId,taskRun.runId,safeTitles);
+                      const workflow=durable.planWorkflow(gid,taskId,taskRun.runId,safeTitles,dependencies);
                       setExecutionMode('staged');
                       evt(res,'workflow_planned',{stageCount:workflow.stages.length});
+                      publishWork();
                       return workflow.stages;
                     },
                     checkpoint:(stage,summary)=>{
@@ -1024,6 +1039,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                         throw requestError('Provide a nonempty summary of the stage outcome');
                       const workflow=durable.checkpointWorkflowStage(gid,taskId,taskRun.runId,stage,automaticTaskGoal(summary));
                       evt(res,'workflow_checkpoint',{stage,stageCount:workflow.stages.length});
+                      publishWork();
+                      return workflow.stages;
+                    },
+                    reopen:(stage,summary)=>{
+                      if(!taskRun)throw requestError('There is no active work plan',409);
+                      if(typeof summary!=='string'||!summary.trim()||summary.length>400)
+                        throw requestError('Provide the observation that invalidated the stage');
+                      const workflow=durable.reopenWorkflowStage(gid,taskId,taskRun.runId,stage,automaticTaskGoal(summary));
+                      publishWork();
                       return workflow.stages;
                     }
                   },
@@ -1064,6 +1088,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                       if(status==='uncertain'){
                         checkingEvidence=true;
                         evt(res,'checking_evidence',{taskId});
+                        publishWork();
                       }
                       if(status==='succeeded'||status==='uncertain')await saveWork(gid,{task,sid,sourceSid,turnId:userMessage.id});
                       return task;
@@ -1098,9 +1123,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             }finally{clearInterval(keepalive);}
             if(abort.signal.aborted)throw requestError('Stopped by user',409);
             taskAnswer=String(text??entire);
+            const workProgress=currentWork();
+            if(workProgress?.status==='running')
+              workProgress.status=pauseReason||workProgress.readyStageIds.length?'paused':'completed';
             assistant=store.addMessage(gid,sid,'assistant',taskAnswer,{provider:selectedProvider,model:selectedModel,
               status:checkingEvidence?'error':pauseReason?'paused':'complete',agentTrace,chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,
-              ...(thinking?{thinking}:{}),
+              ...(workProgress?{workProgress}:{}),...(thinking?{thinking}:{}),
               ...(taskId?{taskId}:{}),...(pauseReason?{pauseReason}:{})});
             if(latestUsage){
               store.recordContextUsage(gid,sid,{...latestUsage,model:selectedModel,messageId:assistant.id});
@@ -1125,9 +1153,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           } catch (e) {
             const interrupted = abort.signal.aborted;
             turnOutcome=interrupted?'interrupted':checkingEvidence?'tool_outcome_uncertain':'error';
+            const workProgress=currentWork();
+            if(workProgress?.status==='running')workProgress.status='paused';
             assistant=store.addMessage(gid,sid,'assistant',(!interrupted&&checkingEvidence?uncertainToolNotice:entire)||(interrupted?'หยุดการตอบแล้ว':'['+providerLabel(selectedProvider)+' error: '+e.message+']'),
               {provider:selectedProvider,model:selectedModel,status:interrupted?'interrupted':'error',
-               ...(thinking?{thinking}:{}),
+               ...(workProgress?{workProgress}:{}),...(taskId?{taskId}:{}),...(thinking?{thinking}:{}),
                chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
             store.updateSession(gid, sid, { status: interrupted ? 'idle' : 'error' });
             store.setCheckpoint(gid, sid, { status: interrupted ? 'interrupted' : 'error', error: interrupted ? 'Stopped by user' : e.message });

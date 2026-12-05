@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {planStages,readyWorkStages,reopenWorkStages} from './work-plan.js';
+import {recoverLegacyLocationRejection} from './location-recovery.js';
 
 const iso=()=>new Date().toISOString();
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -249,6 +251,10 @@ export function createDurableTasks({store}){
      const task=load(gid,tid);
      if(expectedRevision!==undefined)expect(task,expectedRevision);
      if(task.status==='running')throw fail('Task already has a running Chat turn',409);
+     if(task.status==='needs_review'&&recoverLegacyLocationRejection(task,rootDir(gid),read)){
+       if(!unsettled(task))task.status='paused';
+       save(gid,task);
+     }
      if(task.status==='needs_review'||unsettled(task))throw Object.assign(
        fail('Task contains unresolved tool outcomes. Reconcile first; never replay automatically.',409),{code:'TASK_NEEDS_REVIEW'});
      if(['completed','cancelled'].includes(task.status))throw fail('Task is closed; create another Task to continue',409);
@@ -279,14 +285,14 @@ export function createDurableTasks({store}){
      task.checkpoint={...task.checkpoint,updatedAt:iso(),roundContinuation:{actionIds,understandingCheckpoint}};
      return save(gid,task);
    },
-   planWorkflow(gid,tid,runId,titles){
+   planWorkflow(gid,tid,runId,titles,dependencies){
      const task=load(gid,tid);
      if(task.status!=='running'||task.runId!==runId)throw fail('This turn does not own the work plan',409);
      if(task.workflow)return shallow(task.workflow);
      const stages=safeSteps(titles);
      if(stages.length<2||stages.length>8)throw fail('A work plan needs two to eight ordered stages');
      if(new Set(stages.map(stage=>stage.title)).size!==stages.length)throw fail('Stage titles must be distinct');
-     task.workflow={stages:stages.map(({id,title})=>({id,title,status:'pending'})),
+     task.workflow={stages:planStages(stages.map(stage=>stage.title),dependencies),
        actionOffset:task.actions.length};
      return save(gid,task).workflow;
    },
@@ -295,8 +301,8 @@ export function createDurableTasks({store}){
      if(task.status!=='running'||task.runId!==runId||unsettled(task))
        throw fail('This turn cannot checkpoint a stage while an external outcome is unresolved',409);
      const workflow=task.workflow;
-     const stage=workflow?.stages.find(item=>item.status==='pending');
-     if(!stage||stage.id!==stageId)throw fail('Only the next pending stage can be checkpointed',409);
+     const stage=readyWorkStages(workflow).find(item=>item.id===stageId);
+     if(!stage)throw fail('The next pending stage must have all dependencies complete',409);
      stage.actionIds=task.actions.slice(workflow.actionOffset)
        .filter(action=>action.status==='succeeded').map(action=>action.id);
      stage.summary=summary;
@@ -305,7 +311,19 @@ export function createDurableTasks({store}){
      workflow.actionOffset=task.actions.length;
      return save(gid,task).workflow;
    },
-   beforeAction(gid,tid,runId,{pluginId,toolName,args,risk='unknown'}={}){
+   reopenWorkflowStage(gid,tid,runId,stageId,summary){
+     const task=load(gid,tid);
+     if(task.status!=='running'||task.runId!==runId||unsettled(task))
+       throw fail('This turn cannot reopen a stage while an external outcome is unresolved',409);
+     const workflow=task.workflow;
+     if(!workflow?.stages.some(stage=>stage.id===stageId&&stage.status==='checkpointed'))
+       throw fail('Only a checkpointed work stage can be reopened',409);
+     reopenWorkStages(workflow,stageId);
+     workflow.lastReopened={stageId,summary,at:iso()};
+     workflow.actionOffset=task.actions.length;
+     return save(gid,task).workflow;
+   },
+   beforeAction(gid,tid,runId,{pluginId,toolName,args,risk='unknown',closedProcessSessions}={}){
      const task=load(gid,tid);
      if(task.status!=='running'||task.runId!==runId)throw fail('Task run no longer owns this Tool call',409);
      if(task.actions.length>=500)throw fail('Task Tool Action limit (500) reached',429);
@@ -323,13 +341,18 @@ export function createDurableTasks({store}){
      const safeRisk=truncate(risk,60);
      const readOnly=isReadOnlyAction(safeRisk);
      if(!readOnly){
-       const prior=task.actions.find(a=>a.pluginId===pluginId&&a.toolName===toolName&&
-         ['succeeded','dismissed'].includes(a.status)&&
+       const matches=task.actions.filter(a=>a.pluginId===pluginId&&a.toolName===toolName&&
          (a.canonicalArgsSha256===canonicalDigest||a.argsSha256===digest||a.argsSha256===canonicalDigest));
-       if(prior?.status==='succeeded')
-         throw fail('This side-effect Tool call already succeeded in this Task. Automatic duplicate execution is blocked. Verify the prior action before making a new deliberate request.',409);
-       if(prior?.status==='dismissed')
+       if(matches.some(a=>a.status==='dismissed'))
          throw fail('The user dismissed review of this Tool call and its outcome is unknown. Do not repeat it in this Task.',409);
+       const prior=matches.findLast(a=>a.status==='succeeded');
+       const managedStart=pluginId==='LocalComputer'&&toolName==='start_process';
+       const previouslyClosed=managedStart&&prior?.runId!==runId&&prior?.managedSessionId&&
+         closedProcessSessions?.has(prior.managedSessionId);
+       if(prior&&!previouslyClosed)
+         throw fail(managedStart&&prior.managedSessionId?
+           'This process was started earlier. Check whether managed session '+prior.managedSessionId+' has closed with session_status before starting it again in a later chat turn.':
+           'This side-effect Tool call already succeeded in this Task. Automatic duplicate execution is blocked. Verify the prior action before making a new deliberate request.',409);
      }
      const action={id:crypto.randomUUID(),runId,pluginId:truncate(pluginId,96),toolName:truncate(toolName,160),
        risk:safeRisk,argsSha256:digest,canonicalArgsSha256:canonicalDigest,
@@ -337,7 +360,7 @@ export function createDurableTasks({store}){
      task.actions.push(action);save(gid,task);
      return shallow(action);
    },
-   actionState(gid,tid,runId,aid,status,{note,externalActionId}={}){
+   actionState(gid,tid,runId,aid,status,{note,externalActionId,managedSessionId}={}){
      if(!ACTIONS.has(status))throw fail('Invalid Task Tool action status');
      const task=load(gid,tid);
      if(task.runId!==runId||task.status!=='running')throw fail('Task run no longer owns this Tool call',409);
@@ -351,6 +374,9 @@ export function createDurableTasks({store}){
      action.status=status;action.updatedAt=iso();
      action.note=note?truncate(note,700):null;
      if(externalActionId)action.externalActionId=truncate(externalActionId,120);
+     if(status==='succeeded'&&action.pluginId==='LocalComputer'&&action.toolName==='start_process'&&
+       typeof managedSessionId==='string'&&/^proc-\d{1,20}-\d{1,12}$/.test(managedSessionId))
+       action.managedSessionId=managedSessionId;
      if(status==='uncertain'){task.status='needs_review';task.pauseReason='Tool outcome unknown; reconcile before resuming'}
      return save(gid,task);
    },

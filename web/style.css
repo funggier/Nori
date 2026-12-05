@@ -49,3 +49,6 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .modelThinking{max-width:100%;color:#aeb8c4;background:#22272e;border:1px solid #3a424c;border-radius:9px;font-size:13px;line-height:1.6}
 .modelThinking summary{cursor:pointer;padding:7px 10px}
 .modelThinkingText{padding:0 10px 8px;max-height:14rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.workProgress{box-sizing:border-box;max-width:100%;margin:4px 0 8px;padding:8px 10px;border:1px solid #334155;border-radius:8px;background:#171e2e;color:#e2e8f0;font-size:.86rem;overflow-wrap:anywhere}
+.workProgress summary{cursor:pointer;font-weight:600}.workProgress strong{display:block;margin-top:8px}.workProgress ul{margin:6px 0 0;padding-inline-start:1.4rem}.workProgress li+li{margin-top:4px}

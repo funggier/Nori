@@ -21,10 +21,10 @@ async function stop(app){
  if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
  await app.autoRollover.close();await app.groupContinuity.close();await app.memory.close();
 }
-async function fixture(t,{chat,adapter,webFetchImpl,webBrowserAdapter}){
+async function fixture(t,{chat,adapter,creativeAdapter,webFetchImpl,webBrowserAdapter}){
  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-chat-tickets-'));
  const modelBackend={base:'mock://chat-ticket',models:async()=>[{id:model}],chat};
- const make=()=>createApp({dataDir,modelBackend,toolAdapter:adapter,webFetchImpl,webBrowserAdapter,enableAutomaticMemory:false});
+ const make=()=>createApp({dataDir,modelBackend,toolAdapter:adapter,creativeAdapter,webFetchImpl,webBrowserAdapter,enableAutomaticMemory:false});
  const app=make(),group=app.store.createGroup('Ticket Workspace');
  const session=app.store.createSession(group.id,'Initial Chat',model);
  app.store.setAutoRolloverSettings(group.id,session.id,{enabled:false,expectedRevision:0});
@@ -449,4 +449,163 @@ test('A staged Chat saves ordered checkpoints and follows the pending stage in a
  assert.equal(f.app.durable.get(f.group.id,persisted.id).status,'completed');
  assert.deepEqual(f.app.durable.get(f.group.id,persisted.id).workflow.stages.map(stage=>stage.summary),
   ['Requirements identified','Delivery scope documented']);
+});
+
+test('Related work keeps independent results and resumes the active goal after reopening a dependency',async t=>{
+ let routing;
+ const f=await fixture(t,{chat:async input=>{
+  if(input.format){
+   routing=JSON.parse(input.messages[1].content);
+   return JSON.stringify({intent:'resume',taskLabel:'unspecified'});
+  }
+  const toolResults=input.messages.filter(message=>message.role==='tool');
+  const checkpoint=(stage,summary)=>draft('nori_checkpoint_work_stage',{stage,summary});
+  const message=input.messages.findLast(message=>message.role==='user').content;
+  if(message==='ทำโมเดลต้นไม้ครับ'){
+   return [
+    draft('nori_plan_work',{stages:['เตรียมรูปทรง','เปิด Blender','เชื่อม MCP','บันทึกโมเดล'],dependencies:[[],[],[2],[1,3]]}),
+    checkpoint(1,'มีแบบต้นไม้'),checkpoint(2,'Blender เปิดอยู่'),checkpoint(3,'อ่านฉากผ่าน MCP ได้')
+   ][toolResults.length]||{content:'รอสร้างต้นไม้',tool_calls:[]};
+  }
+  assert.match(input.messages[0].content,/readyStages.*\[4\]/);
+  return [
+   draft('nori_reopen_work_stage',{stage:2,summary:'ตรวจล่าสุดพบว่า Blender ปิดแล้ว'}),
+   checkpoint(4,'This stage must still be blocked'),
+   checkpoint(2,'Blender เปิดใหม่แล้ว'),checkpoint(3,'อ่านฉากอีกครั้งได้'),checkpoint(4,'ตรวจไฟล์ต้นไม้แล้ว')
+  ][toolResults.length]||{content:'บันทึกโมเดลเสร็จ',tool_calls:[]};
+ }});
+ const base=f.groupUrl+'/sessions/'+f.session.id;
+ const run=async content=>{
+  const response=await post(base+'/chat',{requestId:crypto.randomUUID(),content,model,useTools:true});
+  assert.equal(response.status,200);
+  return streamEvents(await response.text());
+ };
+ const first=await run('ทำโมเดลต้นไม้ครับ');
+ const paused=first.find(([event])=>event==='paused')[1];
+ const taskId=paused.ticket.taskId;
+ assert.deepEqual(paused.assistant.workProgress.readyStageIds,[4]);
+ const unrelated=f.app.durable.create(f.group.id,{goal:'Unrelated work',sessionId:f.session.id});
+ f.app.store.bindAutomaticTask(f.group.id,f.session.id,unrelated.id);
+ const next=await run('ลองใหม่ครับ');
+ const reopened=next.find(([event,data])=>event==='work_progress'&&data.lastReopened)[1];
+ assert.deepEqual(reopened.stages.map(stage=>stage.status),['checkpointed','pending','pending','pending']);
+ assert.deepEqual(reopened.readyStageIds,[2]);
+ assert.equal(reopened.stages[0].summary,'มีแบบต้นไม้');
+ const done=next.find(([event])=>event==='done')[1];
+ assert.equal(done.taskId,taskId);
+ assert.deepEqual(done.assistant.workProgress.readyStageIds,[]);
+ assert.equal(done.assistant.workProgress.status,'completed');
+ assert.equal(routing.openTasks.find(item=>item.label===routing.activeSessionTask).goal,'ทำโมเดลต้นไม้ครับ');
+ assert.equal(f.app.durable.get(f.group.id,unrelated.id).status,'planned');
+ assert.equal(f.app.durable.list(f.group.id).length,2);
+ const history=await get(base+'/messages');
+ assert.deepEqual(history.messages.at(-1).workProgress,done.assistant.workProgress);
+});
+
+test('Creative Apps path validation allows a corrected tool call in the same authorized chat',async t=>{
+ let folder;
+ const f=await fixture(t,{
+  creativeAdapter:{async listCreativeAppsTools(){return []}},
+  chat:async input=>{
+   const prior=input.messages.filter(message=>message.role==='tool');
+   const setLocation=purpose=>draft('nori_use_tool',{pluginId:'CreativeApps',name:'creative_set_program_location',
+    arguments:{provider:'blender',location:folder,purpose}});
+   if(prior.length===4)assert.match(prior.at(-1).content,/An executable path must refer to an existing file/);
+   return [
+    draft('nori_find_plugins',{query:'creative apps'}),
+    draft('nori_read_skill',{pluginId:'CreativeApps'}),
+    draft('nori_find_tools',{pluginId:'CreativeApps',query:'creative_set_program_location'}),
+    setLocation('executable'),setLocation('folder')
+   ][prior.length]||{content:'Saved the Blender folder',tool_calls:[]};
+  }
+ });
+ folder=f.app.store.baseDir;
+ const access=f.app.store.getPluginAccess(f.group.id);
+ const enabled=f.app.store.setPluginAccess(f.group.id,'CreativeApps',true,access.revision);
+ f.app.store.setPluginPermission(f.group.id,'CreativeApps','allow',enabled.revision,true);
+ const response=await post(f.groupUrl+'/sessions/'+f.session.id+'/chat',{
+  requestId:crypto.randomUUID(),content:'Save Blender folder',model,useTools:true});
+ const events=streamEvents(await response.text());
+ assert.equal(events.some(([name])=>name==='checking_evidence'),false);
+ const done=events.find(([name])=>name==='done')[1];
+ const task=f.app.durable.get(f.group.id,done.taskId);
+ assert.deepEqual(task.actions.map(action=>action.status),['blocked','succeeded']);
+ assert.ok(task.actions[0].externalActionId);
+ const record=JSON.parse(fs.readFileSync(path.join(folder,'Plugins','CreativeApps','locations.json'),'utf8'));
+ assert.equal(record.providers.blender.purpose,'folder');
+});
+
+test('Legacy Creative Apps path validation rejection is recovered via a unique matching audit',async t=>{
+ const f=await fixture(t,{chat:async()=>({content:'done',tool_calls:[]})});
+ const create=name=>{
+  const task=f.app.durable.create(f.group.id,{goal:name,sessionId:f.session.id});
+  const {runId}=f.app.durable.startTurn(f.group.id,task.id,f.session.id);
+  const action=f.app.durable.beforeAction(f.group.id,task.id,runId,{
+   pluginId:'CreativeApps',toolName:'creative_set_program_location',args:{purpose:'executable'},risk:'application-change'});
+  f.app.durable.actionState(f.group.id,task.id,runId,action.id,'dispatching');
+  return {task,runId,action};
+ };
+ const auditDir=path.join(f.app.store.baseDir,'SessionGroups',f.group.id,'Tools');
+ fs.mkdirSync(auditDir,{recursive:true});
+ const entry=(item,message)=>{
+  const startedAt=new Date().toISOString();
+  const actionId=crypto.randomUUID();
+  fs.appendFileSync(path.join(auditDir,'audit.jsonl'),JSON.stringify({
+   groupId:f.group.id,pluginId:'CreativeApps',toolName:'creative_set_program_location',actionId,
+   startedAt,finishedAt:startedAt,success:false,message})+'\n');
+  f.app.durable.actionState(f.group.id,item.task.id,item.runId,item.action.id,'uncertain',{
+   note:'Tool dispatch was attempted; external outcome cannot be assumed'});
+  f.app.durable.finishTurn(f.group.id,item.task.id,item.runId);
+  return actionId;
+ };
+ const badPath=create('Invalid path');
+ const receipt=entry(badPath,'An executable path must refer to an existing file');
+ const unknown=create('Timeout');
+ entry(unknown,'Adapter timed out');
+ const resumed=f.app.durable.startTurn(f.group.id,badPath.task.id,f.session.id);
+ assert.equal(resumed.task.actions[0].status,'blocked');
+ assert.equal(resumed.task.actions[0].externalActionId,receipt);
+ assert.throws(()=>f.app.durable.startTurn(f.group.id,unknown.task.id,f.session.id),{code:'TASK_NEEDS_REVIEW'});
+});
+
+test('A managed process can be opened again in a later chat only after a confirmed close',async t=>{
+ const sessionId='proc-6000000000000-1',program='blender.exe';
+ const calls=[];
+ const toolCall=(name,arguments_)=>draft('nori_use_tool',{pluginId:'LocalComputer',name,arguments:arguments_});
+ const launch=toolCall('start_process',{program});
+ const status=toolCall('session_status',{session_id:sessionId});
+ const f=await fixture(t,{
+  adapter:{
+   async listLocalComputerTools(){return ['start_process','session_status'].map(name=>({
+    name,description:name,inputSchema:{type:'object'},metadata:{safety:name==='session_status'?'read-only':'process-control'}
+   }))},
+   async invokeLocalComputer(name){
+    calls.push(name);
+    const record={session_id:name==='start_process'&&calls.filter(call=>call===name).length>1?'proc-6000000000000-2':sessionId,
+     running:name==='start_process',completed:name==='session_status'};
+    return {content:[{type:'text',text:JSON.stringify(record)}]};
+   }
+  },
+  chat:async input=>{
+   if(input.format)return JSON.stringify({intent:'resume',taskLabel:'unspecified'});
+   const continued=input.messages.findLast(message=>message.role==='user').content==='เปิดใหม่';
+   const previous=input.messages.filter(message=>message.role==='tool');
+   if(continued&&previous.length===4)assert.match(previous.at(-1).content,/Check whether managed session/);
+   return [
+    draft('nori_find_plugins',{query:'local computer'}),
+    draft('nori_read_skill',{pluginId:'LocalComputer'}),
+    draft('nori_find_tools',{pluginId:'LocalComputer',query:''}),launch,...(continued?[status,launch]:[])
+   ][previous.length]||{content:'Completed',tool_calls:[]};
+  }
+ });
+ const current=f.app.store.getPluginAccess(f.group.id);
+ const enabled=f.app.store.setPluginAccess(f.group.id,'LocalComputer',true,current.revision);
+ f.app.store.setPluginPermission(f.group.id,'LocalComputer','allow',enabled.revision,true);
+ const url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
+ for(const content of ['เปิด Blender','เปิดใหม่']){
+  const response=await post(url,{requestId:crypto.randomUUID(),content,model,useTools:true});
+  assert.ok(streamEvents(await response.text()).some(([name])=>name==='done'));
+ }
+ assert.deepEqual(calls,['start_process','session_status','start_process']);
+ assert.equal(f.app.durable.list(f.group.id).length,1);
 });

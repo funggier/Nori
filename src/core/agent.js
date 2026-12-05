@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import {isReadOnlyAction} from './durable-tasks.js';
+import {readyWorkStages} from './work-plan.js';
+import {CreativeLocationRejected} from './creative-tools.js';
 
 const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
@@ -27,9 +29,13 @@ export const DISCOVERY_TOOLS=[
   definition('nori_read_plugin_file','Read one additional reference or asset file from a discovered and inspected Plugin. The file path must exactly match a listed reference. This is documentation only, not execution.',
     {pluginId:{type:'string',description:'Exact Plugin ID already inspected with nori_read_skill'},
      path:{type:'string',description:'A path from that Plugin\'s references list such as references/validation.md'}},['pluginId','path']),
-  definition('nori_plan_work','For a multi-stage request, persist one ordered plan before effects. Use 2–8 distinct stage titles without secrets. Returns the existing plan on continuation.',
-    {stages:{type:'array',minItems:2,maxItems:8,items:{type:'string',maxLength:400}}},['stages']),
-  definition('nori_checkpoint_work_stage','Checkpoint the next stage after its work and checks are done. Describe the observed outcome without secrets. A checkpoint does not certify the outcome.',
+  definition('nori_plan_work','Persist one plan for a multi-stage goal before launching effects. Returns the existing plan on continuation.',
+    {stages:{type:'array',minItems:2,maxItems:8,items:{type:'string',maxLength:400}},
+     dependencies:{type:'array',minItems:2,maxItems:8,items:{type:'array',maxItems:7,items:{type:'integer',minimum:1,maximum:7}},
+      description:'One list per stage of earlier stage numbers it needs. Example [[],[],[1,2]]. Omit for a linear plan.'}},['stages']),
+  definition('nori_checkpoint_work_stage','Checkpoint a ready stage after its work and checks are done. Describe the observed outcome without secrets.',
+    {stage:{type:'integer',minimum:1,maximum:8},summary:{type:'string',maxLength:400}},['stage','summary']),
+  definition('nori_reopen_work_stage','Reopen a checkpointed stage when a fresh observation shows its outcome no longer holds. Dependent steps become pending while independent steps are retained.',
     {stage:{type:'integer',minimum:1,maximum:8},summary:{type:'string',maxLength:400}},['stage','summary']),
   definition('nori_find_tools','Search callable Tool metadata (name, description, JSON input schema) from an inspected Plugin. CreativeApps connects to editors; WebAccess reads web pages; SearXNG searches multiple engines; EpiWeave to the shared temporal knowledge graph. Discover and read its skill.md first. Metadata discovery does not grant execution.',
     {pluginId:{type:'string',description:'Exact Plugin ID: WebAccess, SearXNG, CreativeApps, EpiWeave or LocalComputer. Defaults to LocalComputer for backward compatibility.'},
@@ -53,6 +59,13 @@ const canObserve=(pluginId,name,risk)=>isReadOnlyAction(risk)&&
   !(pluginId==='WebAccess'&&name==='web_browser_close');
 const checkpointInterval=12;
 
+function managedProcessRecord(result){
+ if(typeof result?.structuredContent?.session_id==='string')return result.structuredContent;
+ const content=result?.content?.find(item=>item.type==='text')?.text;
+ if(typeof content!=='string'||content.length>20000)return null;
+ try{return JSON.parse(content);}catch{return null;}
+}
+
 export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, searxngBroker, groupId, sessionId=null, memory, workspaceKnowledge,
   isPluginEnabled=()=>true,
@@ -72,6 +85,7 @@ export async function runAgentTurn({
     trace,tooling,reason:'tool_limit'
   });
   let checkpointedTraceLength=0;
+  const closedProcessSessions=new Set();
   const roundLimit=maxRounds??Infinity;
   for(let round=0;round<roundLimit;round++){
     raiseIfAborted(signal);
@@ -97,7 +111,7 @@ export async function runAgentTurn({
     if(typeof response.thinking==='string'&&response.thinking)
       onEvent('thinking',{text:assistant.thinking,round:round+1});
     if(!response.tool_calls.length){
-      const pending=workflow?.current()?.stages.find(stage=>stage.status==='pending');
+      const [pending]=readyWorkStages(workflow?.current());
       if(pending&&!evidenceOnly()){
         if(!promptedForPending&&round+1<roundLimit){
           promptedForPending=true;
@@ -190,11 +204,13 @@ export async function runAgentTurn({
               observations:history.observations.length,processes:history.processes.length});
           }catch(error){result={error:limited(error.message,240),status:error.status||400};}
         }
-      }else if(name==='nori_plan_work'||name==='nori_checkpoint_work_stage'){
+      }else if(['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(name)){
         if(!workflow||evidenceOnly())result={error:'Workflow changes are unavailable while checking an uncertain outcome'};
         else{
           try{
-            result=name==='nori_plan_work'?workflow.plan(args.stages):workflow.checkpoint(args.stage,args.summary);
+            if(name==='nori_plan_work')result=workflow.plan(args.stages,args.dependencies);
+            else if(name==='nori_reopen_work_stage')result=workflow.reopen(args.stage,args.summary);
+            else result=workflow.checkpoint(args.stage,args.summary);
           }catch(error){result={error:limited(error.message,350)};}
         }
       }else if(name==='nori_record_understanding'){
@@ -302,7 +318,9 @@ export async function runAgentTurn({
             approval=await selected.prepare(groupId,args.name,args.arguments,{sessionId});
             // Write-ahead journal BEFORE approval or any external action.
             // If journaling fails, fail closed: never dispatch a Tool.
-            const action={pluginId,toolName:args.name,args:args.arguments,risk:approval.risk};
+            const startedProcess=pluginId==='LocalComputer'&&args.name==='start_process';
+            const action={pluginId,toolName:args.name,args:args.arguments,risk:approval.risk,
+              ...(startedProcess?{closedProcessSessions}:{})};
             readOnly=isReadOnlyAction(approval.risk);
             if(evidenceOnly()&&!canObserve(pluginId,args.name,approval.risk))
               throw new Error('Only read-only tools are available while checking an uncertain outcome');
@@ -325,9 +343,14 @@ export async function runAgentTurn({
               raiseIfAborted(signal);
               dispatched=true;
               const execution=await selected.execute(groupId,approval.ticketId,approval.requiresConfirmation);
+              const processStatus=pluginId==='LocalComputer'&&args.name==='session_status';
+              const processRecord=execution.success&&(startedProcess||processStatus)?managedProcessRecord(execution.result):null;
+              if(processStatus&&readOnly&&processRecord?.session_id===args.arguments?.session_id&&
+                processRecord.running===false&&processRecord.completed===true)
+                closedProcessSessions.add(processRecord.session_id);
               if(journalAction)await toolJournal.actionState(journalAction.id,
                 execution.success?'succeeded':readOnly?'blocked':'uncertain',
-                {externalActionId:execution.actionId,
+                {externalActionId:execution.actionId,managedSessionId:startedProcess?processRecord?.session_id:undefined,
                  note:execution.success?'Broker reported success':'Broker reported tool error; partial effects may require review'});
               result={status:execution.success?'success':'tool_error',actionId:execution.actionId,
                 pluginId,toolName:execution.toolName,output:limited(JSON.stringify(execution.result),10000)};
@@ -341,14 +364,16 @@ export async function runAgentTurn({
             // A prepared but never dispatched ticket must be invalidated; no
             // stale approval may survive a journal refusal or model error.
             if(!dispatched&&approval?.ticketId)selected.discard?.(groupId,approval.ticketId);
+            const rejected=error instanceof CreativeLocationRejected;
+            const status=dispatched&&!readOnly&&!rejected?'uncertain':'blocked';
             if(journalAction){
-              try{await toolJournal.actionState(journalAction.id,
-                dispatched&&!readOnly?'uncertain':'blocked',
-                {note:dispatched?'Tool dispatch was attempted; external outcome cannot be assumed':'Tool was not dispatched: '+limited(error.message,220)});
-              }catch{/* Preserve original error; write-ahead record still needs review on restart. */}
+              const note=status==='uncertain'?'Tool dispatch was attempted; external outcome cannot be assumed'
+                :rejected?'Creative Apps rejected the location before changing it'
+                :dispatched?'Read-only Tool failed':'Tool was not dispatched: '+limited(error.message,220);
+              try{await toolJournal.actionState(journalAction.id,status,{note,externalActionId:rejected?error.actionId:undefined});}
+              catch{/* Preserve original error; write-ahead record still needs review on restart. */}
             }
             if(signal?.aborted)throw error;
-            const status=dispatched&&!readOnly?'uncertain':'blocked';
             result={error:limited(error.message,350),status};
             onEvent('tool_result',{toolName:limited(args.name,100),success:false,status,readOnly});
             trace.push({pluginId,toolName:limited(args.name,100),status,readOnly,journaled:!!journalAction});
