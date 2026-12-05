@@ -741,3 +741,52 @@ test('A dispatched tool settles once and queued chat input replaces later propos
  assert.deepEqual(calls,['first.txt']);
  assert.equal((await get(target)).ticket.assistant.content,'Only the first effect completed');
 });
+
+test('Additive live input keeps the original goal, prior receipts and remaining steps',async t=>{
+ const entered=deferred(),finish=deferred(),effects=[];
+ t.after(()=>finish.resolve());
+ const f=await fixture(t,{
+  adapter:{
+   async listLocalComputerTools(){return[{name:'write_file',description:'Write a fixture file',
+    inputSchema:{type:'object'},metadata:{safety:'file-mutation'}}]},
+   async invokeLocalComputer(name,args){
+    effects.push(args.path);
+    if(args.path==='first.txt'){entered.resolve();await finish.promise;}
+    return {content:[{type:'text',text:'Saved '+args.path}]};
+   }
+  },
+  chat:async input=>{
+   const results=input.messages.filter(message=>message.role==='tool');
+   const userMessages=input.messages.filter(message=>message.role==='user').map(message=>message.content);
+   if(userMessages.at(-1)==='Add a bibliography as well'){
+    assert.deepEqual(userMessages.slice(-2),['Prepare the outline and draft','Add a bibliography as well']);
+    assert.match(input.messages[0].content,/Integrate compatible additions into the original goal/);
+    assert.match(results[3].content,/Saved first.txt/);
+    if(results.length===4)return {tool_calls:[
+     ...tool('second.txt','Original remaining draft').tool_calls,
+     ...tool('bibliography.txt','Added bibliography').tool_calls]};
+    return {content:'Outline, draft and bibliography saved',tool_calls:[]};
+   }
+   return [discover,draft('nori_read_skill',{pluginId:'LocalComputer'}),
+    draft('nori_find_tools',{pluginId:'LocalComputer',query:'write_file'}),tool('first.txt','Outline')][results.length]
+    ||{content:'Unexpected answer',tool_calls:[]};
+  }
+ });
+ f.app.store.setPluginAccess(f.group.id,'LocalComputer',true,0);
+ f.app.store.setPluginPermission(f.group.id,'LocalComputer','allow',1,true);
+ const requestId=crypto.randomUUID(),url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
+ const started=post(url,{requestId,content:'Prepare the outline and draft',model,useTools:true});
+ await entered.promise;
+ const target=f.groupUrl+'/chat/requests/'+requestId;
+ const {ticket}=await get(target);
+ const sent=await post(target+'/input',{
+  inputId:crypto.randomUUID(),attemptId:ticket.attemptId,content:'Add a bibliography as well'});
+ assert.equal(sent.status,202);
+ finish.resolve();
+ await (await started).text();
+ assert.deepEqual(effects,['first.txt','second.txt','bibliography.txt']);
+ const final=(await get(target)).ticket;
+ assert.equal(final.id,ticket.id);
+ assert.equal(final.status,'completed');
+ assert.equal(final.assistant.content,'Outline, draft and bibliography saved');
+});

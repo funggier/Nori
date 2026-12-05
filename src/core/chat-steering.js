@@ -1,3 +1,11 @@
+const liveInputGuidance=[
+ 'The user has added one or more messages to this active Chat turn.',
+ 'Integrate compatible additions into the original goal, its constraints and any remaining work.',
+ 'Use verified tool results and completed steps from this turn. Repeat a step only when the combined request requires rechecking or changing it.',
+ 'When a new instruction explicitly changes an earlier requirement, update that part and keep the other requirements.',
+ 'Continue within the original tool permissions.'
+].join(' ');
+
 export function createChatSteering(){
  const entries=new Map();
  const listeners=new Set();
@@ -18,6 +26,10 @@ export function createChatSteering(){
   appendTo(transcript){
    const pending=[...entries.values()].slice(applied);
    applied=entries.size;
+   // The first system message can change during context compaction.
+   const system=transcript[0];
+   if(applied&&system?.role==='system'&&!system.content.includes(liveInputGuidance))
+    transcript[0]={...system,content:system.content+'\n\n'+liveInputGuidance};
    for(const message of pending)transcript.push({role:'user',content:message.content});
    return pending;
   },
