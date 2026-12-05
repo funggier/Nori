@@ -45,7 +45,8 @@ $('openSidebar').onclick = () => $('sidebar').classList.add('visible');
 $('closeSidebar').onclick = () => $('sidebar').classList.remove('visible');
 function closeSidebar() { $('sidebar').classList.remove('visible'); }
 function escapeTime(value) { return value ? new Date(value).toLocaleString('th-TH', {dateStyle:'short', timeStyle:'short'}) : ''; }
-const providerName=id=>state.providers.find(item=>item.id===id)?.label||(id==='openrouter'?'OpenRouter':'Ollama');
+const providerName=id=>state.providers.find(item=>item.id===id)?.label||
+  ({ollama:'Ollama',openrouter:'OpenRouter',opencode:'OpenCode'})[id]||id;
 function enableControls() {
   const ready = state.viewReady;
   const selected=state.models.find(model=>model.id===ui.select.value);
@@ -164,7 +165,8 @@ function renderSidebar() {
 let contextViewKey='',contextRequestId=0;
 const contextNumber=value=>Number(value).toLocaleString('en-US');
 const contextWindowLabel=source=>({ollama_active_runtime:'ขนาดที่ Ollama โหลดจริง',
- openrouter_model_catalog:'ขนาดตามรายการโมเดล OpenRouter',operator_requested:'ขนาดที่ตั้งไว้ใน Workspace'})[source];
+ openrouter_model_catalog:'ขนาดตามรายการโมเดล OpenRouter',
+ opencode_model_catalog:'ขนาดตามรายการโมเดล OpenCode',operator_requested:'ขนาดที่ตั้งไว้ใน Workspace'})[source];
 function renderContextUsage(usage){
  const control=$('contextUsage'),label=$('contextUsageText'),fill=$('contextUsageFill');
  control.classList.remove('near','over');
@@ -221,7 +223,7 @@ async function selectSession(gid,sid) {
 function setComposerModel(preferred='',provider='ollama'){
   const known=state.models.find(model=>model.id===preferred);
   state.preferredModel=preferred;
-  state.modelProvider=known?.provider||(preferred.startsWith('openrouter://')?'openrouter':provider);
+  state.modelProvider=known?.provider||state.providers.find(item=>preferred.startsWith(item.id+'://'))?.id||provider;
   $('modelProvider').value=state.modelProvider;
   const available=state.models.filter(model=>model.provider===state.modelProvider);
   const placeholder=document.createElement('option');
@@ -235,7 +237,7 @@ function setComposerModel(preferred='',provider='ollama'){
   }
   if(preferred&&!known){
     const option=document.createElement('option');
-    option.value=preferred;option.textContent=preferred.replace(/^openrouter:\/\//,'')+' · ใช้งานไม่ได้';
+    option.value=preferred;option.textContent=preferred.replace(/^[a-z]+:\/\//,'')+' · ใช้งานไม่ได้';
     option.disabled=true;ui.select.append(option);
   }
   ui.select.value=preferred||(state.modelProvider==='ollama'?available[0]?.id||'':'');
@@ -366,7 +368,7 @@ async function openContextBudget(){
       api('/api/groups/'+gid+'/sessions/'+sid),
       api('/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover')
     ]);
-    const ctx=r.context,cloud=ctx.provider==='openrouter';
+    const ctx=r.context,cloud=ctx.provider!=='ollama';
     openModal('Context Budget · '+details.session.title,c=>{
       const figures=document.createElement('p');figures.className='hint';
       figures.textContent='ประวัติที่ส่งล่าสุด '+ctx.historyMessageCount+' ข้อความ · ~'+ctx.estimatedPromptTokens.toLocaleString()+
@@ -379,7 +381,7 @@ async function openContextBudget(){
         ' · output '+contextNumber(r.nativeUsage.completionTokens)+' tokens · '+escapeTime(r.nativeUsage.at):
         'ยังไม่มี Prompt Tokens ที่โมเดลรายงานสำหรับ Session นี้';
       const note=document.createElement('p');note.className='hint';
-      note.textContent=cloud?'OpenRouter รายงานจำนวน tokens ของคำขอ ขนาด Context อ้างอิงรายการโมเดล':
+      note.textContent=cloud?providerName(ctx.provider)+' รายงานจำนวน tokens ของคำขอ ขนาด Context อ้างอิงรายการโมเดล':
         'Nori ใช้จำนวน Tokens ที่ Ollama รายงานจริง การส่งต่อระหว่างรอบงานต้องผูก Task และมีหลักฐานเรียก Tool ครบ การส่งต่อหลังจบแชทใช้เงื่อนไขปลอดภัยเดิม';
       const limit=input('เป้าหมาย Context (tokens; เว้นว่าง = ใช้ค่า Ollama เดิม)',ctx.configuredWindowTokens??'');
       limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';limit.el.step='1024';
@@ -1182,7 +1184,7 @@ $('settingsBtn').onclick=()=>openSettings().catch(e=>toast(e.message));
 
 async function openProviderSettings(provider){
   let {settings}=await api('/api/providers/settings');
-  const cloud=provider==='openrouter';
+  const cloud=provider!=='ollama';
   openModal('Settings · '+providerName(provider),content=>{
     content.append(btn('‹ Settings','secondary compact dialogBack',()=>openSettings().catch(e=>toast(e.message))));
     const field=input(cloud?'API key':'URL ของ Ollama',cloud?'':settings.ollama.url);
@@ -1195,12 +1197,12 @@ async function openProviderSettings(provider){
     const status=document.createElement('p');status.className='hint';status.setAttribute('role','status');
     function showSavedState(){
       if(cloud){
-        hint.textContent=settings.openrouter.configured?
-          (settings.openrouter.source==='environment'?'ใช้ API key จาก Config':'บันทึก API key ไว้ใน Nori แล้ว'):
-          'OpenRouter ยังไม่มี API key';
-        clear.disabled=!settings.openrouter.configured;
-        reset.disabled=settings.openrouter.source==='environment'||
-          (!settings.openrouter.configured&&!settings.openrouter.environmentConfigured);
+        const connection=settings[provider];
+        hint.textContent=connection.configured?
+          (connection.source==='environment'?'ใช้ API key จาก Config':'บันทึก API key ไว้ใน Nori แล้ว'):
+          providerName(provider)+' ยังไม่มี API key';
+        clear.disabled=!connection.configured;
+        reset.disabled=connection.source==='environment'||(!connection.configured&&!connection.environmentConfigured);
       }else hint.textContent='ใช้กับโมเดล Ollama ใน Nori ทุก Workspace';
     }
     const controls=document.createElement('div');controls.className='workspaceActions';
@@ -1245,7 +1247,13 @@ async function openProviderSettings(provider){
     controls.append(primary,test,reset);
     if(cloud)controls.append(clear);
     showSavedState();
-    content.append(field.wrapper,hint,controls,status);
+    content.append(field.wrapper,hint);
+    if(provider==='opencode'){
+      const scope=document.createElement('p');scope.className='hint';
+      scope.textContent='ใช้คีย์ของ Workspace ใน OpenCode Console รายการโมเดลจะแสดง Console หรือ Go ตามสิทธิ์ของบัญชี';
+      content.append(scope);
+    }
+    content.append(controls,status);
   });
 }
 async function openLocalComputerTools(gid){
@@ -2088,7 +2096,7 @@ async function sendMessage(){
       if(type==='approval_required'){showApproval(gid,sid,item);}
       if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();}
       if(type==='work_checkpoint_error')toast('บันทึกงานลง OngoingUnderstanding ไม่สำเร็จ');
-      if(type==='error'){lastError=item.error||'Unknown Ollama error';}
+      if(type==='error'){lastError=item.error||'เกิดข้อผิดพลาดจากผู้ให้บริการโมเดล';}
       if(type==='done'||type==='paused'){
         if(item.assistant?.content)bubble.textContent=item.assistant.content;
         finished=true;forgetChat();

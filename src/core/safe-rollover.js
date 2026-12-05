@@ -73,7 +73,7 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
      // Prior Tool effects are context ONLY, not pending actions to replay.
      completedActions:task.actions.filter(a=>a.status==='succeeded').slice(-12).map(a=>({
       id:a.id,pluginId:a.pluginId,toolName:a.toolName,status:a.status}))}}:{})};
-   const text=await modelBackend.chat({model:model.trim(),stream:false,format:'json',think:false,
+   const text=await modelBackend.chat({model:model.trim(),sessionId:sid,stream:false,format:'json',think:false,
     numPredict:1800,numCtx:session.contextWindow||undefined,
     signal:AbortSignal.timeout(90000),messages:[{role:'system',content:instruction},
      {role:'user',content:JSON.stringify(input)}]});

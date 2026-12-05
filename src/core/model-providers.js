@@ -1,13 +1,16 @@
 import {createOllama} from './ollama.js';
 import {createOpenRouter} from './openrouter.js';
+import {createOpenCode} from './opencode.js';
 
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const defaultOllamaUrl='http://127.0.0.1:11434';
 const definitions={
   ollama:{label:'Ollama',prefix:''},
-  openrouter:{label:'OpenRouter',prefix:'openrouter://'}
+  openrouter:{label:'OpenRouter',prefix:'openrouter://',key:'openrouterKey',create:createOpenRouter},
+  opencode:{label:'OpenCode',prefix:'opencode://',key:'opencodeKey',create:createOpenCode}
 };
 const ids=Object.keys(definitions);
+const hosted=ids.filter(id=>definitions[id].key);
 
 export const providerForModel=model=>ids.find(id=>definitions[id].prefix&&
   typeof model==='string'&&model.startsWith(definitions[id].prefix))||'ollama';
@@ -24,28 +27,35 @@ function validateOllamaUrl(value){
   return url.href.replace(/\/$/,'');
 }
 
-export function createModelProviders({store,ollama,ollamaUrl,openRouterKey,openRouterFetch}){
+export function createModelProviders({
+  store,ollama,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch
+}){
   const environment={
     ollamaUrl:ollamaUrl||process.env.NORI_OLLAMA_URL||defaultOllamaUrl,
-    openrouterKey:safeText(openRouterKey??process.env.NORI_OPENROUTER_API_KEY)
+    openrouterKey:safeText(openRouterKey??process.env.NORI_OPENROUTER_API_KEY),
+    opencodeKey:safeText(openCodeKey??process.env.NORI_OPENCODE_API_KEY)
   };
+  const fetchers={openrouter:openRouterFetch,opencode:openCodeFetch};
   let settings=store.readModelProviderSettings(),adapters;
   function load(){
     const customOllama=settings.ollamaUrl;
-    adapters={
-      ollama:customOllama?createOllama(customOllama):ollama||createOllama(environment.ollamaUrl),
-      openrouter:createOpenRouter({apiKey:settings.openrouterKey??environment.openrouterKey,fetchImpl:openRouterFetch})
-    };
+    adapters={ollama:customOllama?createOllama(customOllama):ollama||createOllama(environment.ollamaUrl)};
+    for(const id of hosted){
+      const {key,create}=definitions[id];
+      adapters[id]=create({apiKey:settings[key]??environment[key],fetchImpl:fetchers[id]});
+    }
   }
   load();
   const definitionsForUi=()=>ids.map(id=>({id,label:providerLabel(id),available:id==='ollama'||adapters[id].configured,
-    ...(id==='openrouter'&&!adapters[id].configured?{reason:'ตั้ง API key ใน Settings'}:{})}));
+    ...(id!=='ollama'&&!adapters[id].configured?{reason:'ตั้ง API key ใน Settings'}:{})}));
   function visible(){
+    const credentials=Object.fromEntries(hosted.map(id=>{
+      const {key}=definitions[id],configured=adapters[id].configured;
+      return [id,{configured,environmentConfigured:!!environment[key],
+        source:configured?(settings[key]===undefined?'environment':'settings'):'none'}];
+    }));
     return {revision:settings.revision,providers:definitionsForUi(),
-      ollama:{url:settings.ollamaUrl||environment.ollamaUrl},
-      openrouter:{configured:adapters.openrouter.configured,environmentConfigured:!!environment.openrouterKey,
-        source:settings.openrouterKey===undefined?(environment.openrouterKey?'environment':'none'):
-          settings.openrouterKey?'settings':'none'}};
+      ollama:{url:settings.ollamaUrl||environment.ollamaUrl},...credentials};
   }
   function update({expectedRevision,provider,url,apiKey}={}){
     if(expectedRevision!==settings.revision)throw error('การตั้งค่าถูกเปลี่ยน กรุณาเปิด Settings อีกครั้ง',409);
@@ -53,12 +63,13 @@ export function createModelProviders({store,ollama,ollamaUrl,openRouterKey,openR
     if(provider==='ollama'){
       if(url===null)delete next.ollamaUrl;
       else next.ollamaUrl=validateOllamaUrl(url);
-    }else if(provider==='openrouter'){
-      if(apiKey===null)delete next.openrouterKey;
+    }else if(hosted.includes(provider)){
+      const {key,label}=definitions[provider];
+      if(apiKey===null)delete next[key];
       else{
-        if(typeof apiKey!=='string'||apiKey.length>512||/\s/.test(apiKey))
-          throw error('API key ของ OpenRouter ไม่ถูกต้อง');
-        next.openrouterKey=apiKey;
+        if(typeof apiKey!=='string'||apiKey.length>512||/[^\x21-\x7e]/.test(apiKey))
+          throw error('API key ของ '+label+' ไม่ถูกต้อง');
+        next[key]=apiKey;
       }
     }else throw error('ไม่พบผู้ให้บริการโมเดล',404);
     store.writeModelProviderSettings(next);
@@ -74,7 +85,7 @@ export function createModelProviders({store,ollama,ollamaUrl,openRouterKey,openR
     const adapter=adapters[id];
     try{
       const items=await adapter.models({refresh});
-      const models=items.map(({parameters,...item})=>({...item,
+      const models=items.map(({parameters,route,slug,...item})=>({...item,
         id:definitions[id].prefix+item.id,provider:id}));
       return {...definition,online:true,models};
     }catch(e){return {...definition,online:false,models:[],error:e.message};}

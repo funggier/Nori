@@ -45,8 +45,24 @@ const openRouterFetch=async(url,options)=>{
     else options.signal.addEventListener('abort',abort,{once:true});
   });
 };
+const openCodeKey='oc_sk_ui_fixture';
+const openCodeFetch=async(url,options)=>{
+  assert.equal(options.headers.Authorization,'Bearer '+openCodeKey);
+  const route=new URL(url).pathname;
+  if(route==='/console/api/v1/models')return Response.json({'opencode-go':{models:{'go-chat':{
+    id:'go-chat',type:'chat',name:'Test Model',limit:{context:65536},capabilities:{tools:{supported:false}}
+  }}}});
+  assert.equal(route,'/inference/go/openai/v1/chat/completions');
+  assert.match(options.headers['x-opencode-session'],/^ses_[a-f0-9]{32}$/);
+  assert.equal(JSON.parse(options.body).model,'go-chat');
+  return new Response([
+    'data: '+JSON.stringify({choices:[{delta:{content:'Go UI answer'}}]}),
+    'data: '+JSON.stringify({choices:[],usage}),
+    'data: [DONE]'
+  ].join('\n\n')+'\n\n');
+};
 const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model,
-  openRouterKey:'',openRouterFetch});
+  openRouterKey:'',openRouterFetch,openCodeKey:'',openCodeFetch});
 const group=app.store.createGroup('Provider UI');
 app.store.createSession(group.id,'Provider chat');
 let context;
@@ -62,7 +78,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(address,{waitUntil:'domcontentloaded'});
   const provider=page.locator('#modelProvider'),models=page.locator('#modelSelect');
-  await page.waitForFunction(()=>document.querySelector('#modelProvider')?.options.length===2);
+  await page.waitForFunction(()=>document.querySelector('#modelProvider')?.options.length===3);
   assert.equal(await provider.inputValue(),'ollama');
   await page.locator('#settingsBtn').click();
   await page.getByRole('button',{name:'Ollama',exact:true}).click();
@@ -114,10 +130,29 @@ try{
   await page.reload({waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='openrouter://vendor/chat');
   assert.equal(await provider.inputValue(),'openrouter');
+  await page.setViewportSize({width:1060,height:800});
+  await page.locator('#settingsBtn').click();
+  await page.getByRole('button',{name:'OpenCode',exact:true}).click();
+  assert.equal(await value.getAttribute('type'),'password');
+  await value.fill(openCodeKey);
+  await page.locator('#saveProviderConnection').click();
+  await status.getByText('บันทึกการเชื่อมต่อแล้ว',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'ทดสอบการเชื่อมต่อ',exact:true}).click();
+  await status.getByText('เชื่อมต่อได้ · 1 โมเดล',{exact:true}).waitFor();
+  await page.locator('#dialogClose').click();
+  await provider.selectOption('opencode');
+  await models.selectOption({label:'Go · Test Model'});
+  await page.locator('#messageInput').fill('Connect to OpenCode Go');
+  await page.locator('#sendBtn').click();
+  await page.getByText('Go UI answer',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor();
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='opencode://go/go-chat');
+  assert.equal(await provider.inputValue(),'opencode');
   assert.equal(await page.locator('html').evaluate(element=>getComputedStyle(element).colorScheme),'dark');
   assert.deepEqual(errors,[]);
-  console.log('OPENROUTER_UI_PASS '+JSON.stringify({
-    settings:true,liveEndpointChange:true,cloudModel:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
+  console.log('MODEL_PROVIDERS_UI_PASS '+JSON.stringify({
+    settings:true,liveEndpointChange:true,openRouter:true,openCodeGo:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
   }));
 }finally{
   if(context)await context.close().catch(()=>{});

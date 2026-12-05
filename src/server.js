@@ -97,9 +97,9 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge) {
     !memory?.available()&&legacy.nextSteps.length?'Legacy next steps: '+legacy.nextSteps.join('; '):''
   ].filter(Boolean).join('\n\n');
 }
-export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, enableAutomaticMemory = true } = {}) {
+export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, enableAutomaticMemory = true } = {}) {
   const store = createStore(dataDir);
-  const models=createModelProviders({store,ollama:modelBackend,ollamaUrl,openRouterKey,openRouterFetch});
+  const models=createModelProviders({store,ollama:modelBackend,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch});
   const plugins = createPluginRegistry(pluginDir);
   const tools = createToolBroker({pluginDir,store,adapter:toolAdapter});
   const creativeTools=createCreativeToolBroker({pluginDir,store,adapter:creativeAdapter});
@@ -216,7 +216,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return json(res,200,await models.catalog({refresh:url.searchParams.get('refresh')==='1'}));
         if(req.method==='GET'&&route==='/api/providers')return json(res,200,{providers:[
           ...models.definitionsForUi(),
-          ...['openai','chatgpt','opencode'].map(id=>({id,label:id,available:false,reason:'Adapter not implemented'}))
+          ...['openai','chatgpt'].map(id=>({id,label:id,available:false,reason:'Adapter not implemented'}))
         ]});
         if(route==='/api/providers/settings'){
           if(req.method==='GET')return json(res,200,{settings:models.visible()});
@@ -439,7 +439,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               'Propose 1–12 useful NEW steps, no duplicates with existing steps. Do not label steps completed.',
               'Do not expand the scope into new projects or allocate resources without human approval.'
             ].join(' ');
-            const response=await models.chat({model,stream:false,think:false,format:'json',numPredict:2048,messages:[
+            const response=await models.chat({model,sessionId:current.originSessionId,stream:false,think:false,format:'json',numPredict:2048,messages:[
               {role:'system',content:instruction},
               {role:'user',content:JSON.stringify({
                 goal:current.goal.slice(0,6000),summary:current.summary.slice(0,5000),
@@ -574,7 +574,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const prompt = 'Update the ongoing understanding for this SessionGroup using these messages. Preserve enduring decisions and facts, do not invent outcomes. Return ONLY valid JSON with fields summary (string), decisions (array of strings), facts (array of strings), nextSteps (array of strings).';
           const summaryModel=session.model||b.model;
           const sourceProvider=providerForModel(summaryModel);
-          const content = await models.chat({ model: summaryModel, messages: [
+          const content = await models.chat({ model: summaryModel, sessionId:session.id, messages: [
             { role: 'system', content: prompt }, { role: 'user', content: JSON.stringify({ existing: u, newMessages: source }) }
           ], stream: false, think: false, numPredict: 2048 });
           let parsed;
@@ -610,7 +610,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             '\n'+(session.handoff.provenance?.kind==='model_generated_operator_confirmed'?
               'AI-generated, operator-confirmed, unverified Session handoff context: ':
               'Operator-provided Session handoff note: ')+session.handoff.summary:'';
-          const cloud=session.provider==='openrouter';
+          const cloud=session.provider!=='ollama';
           let activeWindow=null;
           if(session.lastUsage?.model===session.model){
             try{
@@ -621,7 +621,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const context=summarizeContext({messages:history,systemPrompt:system+handoff,
             windowTokens:cloud?activeWindow:session.contextWindow,lastUsage:cloud?null:session.lastUsage});
           context.provider=session.provider;
-          if(cloud)context.note='OpenRouter context limits are from the model catalog. Byte-based estimates are approximate.';
+          if(cloud)context.note='Context limits from '+providerLabel(session.provider)+' are from the model catalog. Byte-based estimates are approximate.';
           return json(res,200,{context,rollover:rolloverAdvice(context),
             nativeUsage:nativeContextUsage(session,activeWindow)});
         }
@@ -1002,7 +1002,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   text='พักงานไว้ กรุณาตรวจผลเครื่องมือก่อนทำงานต่อ';
                 }
               }else{
-                text=await models.chat({model:selectedModel,
+                text=await models.chat({model:selectedModel,sessionId:sid,
                   messages:[{role:'system',content:prompt},...history],
                   signal:abort.signal,think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
                   onUsage:usage=>{latestUsage=usage;},onToken:delta=>{entire+=delta;evt(res,'token',{text:delta});}});

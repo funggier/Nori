@@ -1,0 +1,129 @@
+export const providerError=(message,status=502)=>Object.assign(new Error(message),{status});
+const fail=providerError;
+const asText=value=>typeof value==='string'?value:'';
+
+function toProviderMessage(message) {
+  const {role,content,tool_calls,tool_call_id,reasoningDetails,thinking}=message;
+  const result={role,content:asText(content)};
+  if(role==='tool')result.tool_call_id=tool_call_id;
+  if(role==='assistant'&&tool_calls?.length){
+    result.content=content||null;
+    result.tool_calls=tool_calls;
+    if(reasoningDetails?.length)result.reasoning_details=reasoningDetails;
+    else if(thinking)result.reasoning=thinking;
+  }
+  return result;
+}
+
+function reportUsage(usage,onUsage) {
+  if(Number.isInteger(usage?.prompt_tokens)&&usage.prompt_tokens>=0&&
+    Number.isInteger(usage.completion_tokens)&&usage.completion_tokens>=0){
+    onUsage?.({promptTokens:usage.prompt_tokens,completionTokens:usage.completion_tokens});
+  }
+}
+
+function readChoice(payload,onUsage,returnMessage,allowTools,{label,httpError}) {
+  if(payload?.error)throw httpError(payload.error.code);
+  const choice=payload?.choices?.[0],message=choice?.message;
+  if(!message||['error','content_filter'].includes(choice.finish_reason))
+    throw fail(label+' ไม่ได้ส่งคำตอบที่ใช้งานได้');
+  reportUsage(payload.usage,onUsage);
+  const toolCalls=message.tool_calls??[];
+  if(!Array.isArray(toolCalls)||toolCalls.some(call=>!allowTools||call?.type!=='function'||
+    typeof call.id!=='string'||!call.id||typeof call.function?.name!=='string'||
+    typeof call.function.arguments!=='string')||new Set(toolCalls.map(call=>call.id)).size!==toolCalls.length)
+    throw fail(label+' ส่งรายการเรียกเครื่องมือไม่ถูกต้อง');
+  if(choice.finish_reason==='length'&&toolCalls.length)
+    throw fail(label+' ตอบถึงเพดาน tokens ก่อนส่งคำสั่งเครื่องมือครบ');
+
+  return returnMessage?{role:'assistant',content:asText(message.content),tool_calls:toolCalls,
+    ...(Array.isArray(message.reasoning_details)?{reasoningDetails:message.reasoning_details}:{}),
+    ...(typeof message.reasoning==='string'?{thinking:message.reasoning}:{})}:asText(message.content);
+}
+
+async function readStream(response,onToken,onUsage,{label,httpError}) {
+  if(!response.body)throw fail(label+' ไม่ได้ส่งสตรีมคำตอบ');
+  const decoder=new TextDecoder();
+  let buffer='',lines=[],answer='';
+  function consume(line) {
+    if(line.startsWith('data:')){
+      lines.push(line.slice(5).trimStart());
+      return false;
+    }
+    if(line||!lines.length)return false;
+    const data=lines.join('\n');
+    lines=[];
+    if(data==='[DONE]')return true;
+    const payload=JSON.parse(data);
+    if(payload?.error)throw httpError(payload.error.code);
+    const choice=payload.choices?.[0];
+    if(['error','content_filter'].includes(choice?.finish_reason))
+      throw fail(label+' หยุดส่งคำตอบก่อนจบ');
+    reportUsage(payload.usage,onUsage);
+    const token=asText(choice?.delta?.content);
+    if(token){answer+=token;onToken?.(token);}
+    return false;
+  }
+  for await(const chunk of response.body){
+    buffer+=decoder.decode(chunk,{stream:true});
+    let end;
+    while((end=buffer.indexOf('\n'))!==-1){
+      const line=buffer.slice(0,end).replace(/\r$/,'');
+      buffer=buffer.slice(end+1);
+      if(consume(line))return answer;
+    }
+  }
+  buffer+=decoder.decode();
+  if(consume(buffer.replace(/\r$/,''))||consume(''))return answer;
+  throw fail(label+' ปิดการเชื่อมต่อก่อนส่งคำตอบครบ');
+}
+
+
+export function createChatCompletions({base,label,apiKey,fetchImpl=fetch,statusMessages={}}){
+  const key=asText(apiKey).trim();
+  const configured=!!key&&key!=='REPLACE_WITH_YOUR_OWN_KEY';
+  const httpError=code=>{
+    const number=Number(code);
+    const status=Number.isInteger(number)&&number>=400&&number<600?number:502;
+    return fail('HTTP '+status+(statusMessages[status]?' · '+statusMessages[status]:''),status);
+  };
+  const errors={label,httpError};
+  async function request(route,{body,headers={},signal,timeoutMs=10000}={},read=response=>response.json()){
+    if(!configured)throw fail('ใส่ API key ของ '+label+' ใน Settings ก่อน',503);
+    signal?.throwIfAborted();
+    const timeout=AbortSignal.timeout(timeoutMs);
+    const combined=signal?AbortSignal.any([signal,timeout]):timeout;
+    try{
+      const response=await fetchImpl(base+route,{method:body?'POST':'GET',redirect:'error',
+        headers:{Authorization:'Bearer '+key,...(body?{'Content-Type':'application/json'}:{}),...headers},
+        ...(body?{body:JSON.stringify(body)}:{}),signal:combined});
+      if(!response.ok){
+        await response.body?.cancel().catch(()=>{});
+        throw httpError(response.status);
+      }
+      return await read(response);
+    }catch(error){
+      signal?.throwIfAborted();
+      if(timeout.aborted)throw fail(label+' หมดเวลารอคำตอบ',504);
+      if(error.status)throw error;
+      // Upstream error bodies can contain prompts or credentials.
+      throw fail('เชื่อมต่อ '+label+' หรืออ่านคำตอบไม่ได้',502);
+    }
+  }
+
+  async function chat(route,{
+    model,messages,signal,onToken,onUsage,stream=true,returnMessage=false,numPredict,tools,format
+  },{headers,extensions}={}){
+    const hasTools=Array.isArray(tools)&&tools.length>0;
+    const body={model,messages:messages.map(toProviderMessage),stream:stream&&!returnMessage,...extensions};
+    if(Number.isInteger(numPredict)&&numPredict>0)body.max_tokens=numPredict;
+    if(hasTools)body.tools=tools;
+    if(format)body.messages.unshift({role:'system',content:'Return only valid JSON.'+
+      (typeof format==='object'?' JSON Schema: '+JSON.stringify(format):'')});
+    if(body.stream)body.stream_options={include_usage:true};
+    return request(route,{body,headers,signal,timeoutMs:240000},body.stream?
+      response=>readStream(response,onToken,onUsage,errors):
+      async response=>readChoice(await response.json(),onUsage,returnMessage,hasTools,errors));
+  }
+  return {configured,request,chat};
+}

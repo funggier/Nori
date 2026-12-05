@@ -1,12 +1,14 @@
 # Nori 🍙
 
-**Nori** is a portable/relocatable, API-first, model-agnostic AI Agent workspace built around **SessionGroups**. **Connect to Ollama for local models or to OpenRouter for hosted models.**
+**Nori** is a portable/relocatable, API-first, model-agnostic AI Agent workspace built around **SessionGroups**. **Connect to Ollama for local models or to OpenRouter and OpenCode Console for hosted models.**
 
 ## Model providers
 
-Use **Settings** in the sidebar to configure the Ollama address or enter an OpenRouter API key. Select the provider beside the model list in Chat, then choose a model. Use **Test connection** in Settings to verify a saved connection.
+Use **Settings** in the sidebar to configure the Ollama address or enter an OpenRouter or OpenCode Console API key. Select the provider beside the model list in Chat, then choose a model. Use **Test connection** in Settings to verify a saved connection.
 
-OpenRouter receives the prompt, relevant Workspace context and any tool results passed to the selected model. OpenRouter usage may incur charges. Ordinary OpenRouter chat does not trigger a second model call for background summaries. You can select a separate model under Global Memory for automatic memory. Automatic context rollover uses Ollama runtime measurements. The API key is kept in the local Data directory and is not returned to the browser after saving. Its fallback may be configured in [Local.example.cmd](Config/Local.example.cmd).
+Hosted model providers receive the prompt, relevant Workspace context and any tool results passed to the selected model. Usage may incur charges. Ordinary hosted chat does not trigger a second model call for background summaries. You can select a separate model under Global Memory for automatic memory. Automatic context rollover uses Ollama runtime measurements. The API key is kept in the local Data directory and is not returned to the browser after saving. A fallback key may be configured in [Local.example.cmd](Config/Local.example.cmd).
+
+OpenCode lists eligible text chat models under the Console or Go plan name. The connection test checks the key and model catalog. OpenCode app-only free models are excluded from the list.
 
 ## License
 
@@ -75,7 +77,7 @@ Implemented and exercised on Windows 10:
 - Windows-x64 portable ZIP with bundled Node.js and isolated MCP dependencies for Local Computer and Creative Apps; no separate Node installation on target
 - Ollama independent service, configurable URL
 
-**Not implemented yet:** automatic task-step verification, unattended Durable Agent scheduler and automatic Session/context rollover, synchronization with the separately installed OngoingUnderstanding MCP (Nori embeds its upstream SQLite Store but does not expose upstream nine MCP tools), durable autonomous task scheduling and automatic cross-Session handoff, authentication for remote access, provider adapters for OpenAI/OpenCode/ChatGPT. Nori supports **model-driven tool selection in a single chat turn**, but is not yet a fully autonomous long-running Agent.
+**Not implemented yet:** automatic task-step verification, unattended Durable Agent scheduler and automatic Session/context rollover, synchronization with the separately installed OngoingUnderstanding MCP (Nori embeds its upstream SQLite Store but does not expose upstream nine MCP tools), durable autonomous task scheduling and automatic cross-Session handoff, authentication for remote access, provider adapters for OpenAI/ChatGPT. Nori supports **model-driven tool selection in a single chat turn**, but is not yet a fully autonomous long-running Agent.
 
 ## Run in your project folder
 

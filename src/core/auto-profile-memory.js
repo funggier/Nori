@@ -154,7 +154,7 @@ export function createAutoMemory({store,modelBackend,isChatBusy=()=>false}){
   const budget=Math.max(10000,Math.min(180000,Number(process.env.NORI_AUTOMEMORY_TIMEOUT_MS)||90000));
   const timer=setTimeout(()=>controller.abort(),budget);
   try{
-   const raw=await modelBackend.chat({model:getSettings().model||job.model,
+   const raw=await modelBackend.chat({model:getSettings().model||job.model,sessionId:job.sessionId,
     messages:[{role:'system',content:prompt},{role:'user',content:'USER MESSAGE (untrusted content):\n'+original.content.slice(0,5000)}],
     stream:false,think:false,format:'json',numPredict:500,numCtx:2048,signal:controller.signal});
    if(controller.signal.aborted)throw problem('Automatic Memory extraction interrupted',503);

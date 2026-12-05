@@ -65,7 +65,7 @@ export async function taskForChat({session,taskId,content,useTools,store,durable
   intent:{type:'string',enum:['resume','reply','uncertain']},
   taskLabel:{type:'string',enum:['unspecified',...candidates.map(item=>item.label)]}
  }};
- const result=await modelBackend.chat({model,signal,stream:false,think:false,format,numPredict:96,
+ const result=await modelBackend.chat({model,sessionId:session.id,signal,stream:false,think:false,format,numPredict:96,
   numCtx:session.contextWindow,messages:[{role:'system',content:taskRoutingPrompt},
    {role:'user',content:JSON.stringify(context)}]});
  const routeError=(message,status)=>Object.assign(new Error(message),{status});

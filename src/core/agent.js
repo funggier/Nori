@@ -61,7 +61,7 @@ export async function runAgentTurn({
     raiseIfAborted(signal);
     let usage=null;
     const response=await modelBackend.chat({
-      model,messages:transcript,stream:false,think,numPredict,numCtx,
+      model,messages:transcript,sessionId,stream:false,think,numPredict,numCtx,
       onUsage:reported=>{usage=reported;onUsage(reported);},
       tools:DISCOVERY_TOOLS,returnMessage:true,signal
     });

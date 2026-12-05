@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import test from 'node:test';
+import {createApp} from '../src/server.js';
+import {createOpenCode} from '../src/core/opencode.js';
+
+const key='oc_sk_fixture';
+const catalogPath='/console/api/v1/models';
+const consolePath='/inference/openai/v1/chat/completions';
+const goPath='/inference/go/openai/v1/chat/completions';
+const sessionId='1a5df145-331d-4bd0-b1a2-643643429b78';
+const sessionHeader='ses_'+sessionId.replaceAll('-','');
+const nativeUsage={prompt_tokens:782,completion_tokens:11};
+const cloudRecord={id:'the-model',type:'chat',name:'Model',limit:{context:131072},
+  modalities:{input:['text'],output:['text']},
+  capabilities:{tools:{supported:true},reasoning:{supported:true}}};
+
+function fixture(complete){
+  const calls=[];
+  async function openCodeFetch(url,options){
+    const target=new URL(url);
+    assert.equal(target.origin,'https://opencode.ai');
+    assert.equal(options.redirect,'error');
+    const call={path:target.pathname,body:options.body?JSON.parse(options.body):null,headers:options.headers};
+    calls.push(call);
+    if(call.headers.Authorization!=='Bearer '+key)
+      return Response.json({error:{message:key}},{status:401});
+    if(call.path===catalogPath){
+      return Response.json({
+        opencode:{models:{
+          'the-model':cloudRecord,
+          'free-model':{...cloudRecord,id:'free-model',cost:{text:{input:{price:0},output:{price:0}}}},
+          'text-to-image':{...cloudRecord,id:'text-to-image',type:'image'}
+        }},
+        'opencode-go':{models:{'the-model':cloudRecord}},
+        'console-other':{models:{'the-model':cloudRecord}}
+      });
+    }
+    return complete(call,options.signal);
+  }
+  return {calls,openCodeFetch};
+}
+
+const event=payload=>'data: '+JSON.stringify(payload)+'\n\n';
+const sse=answer=>new Response(event({choices:[{delta:{content:answer}}]})+
+  event({choices:[],usage:nativeUsage})+'data: [DONE]\n\n');
+
+test('OpenCode uses the authenticated chat catalog and routes identical model IDs by plan',async()=>{
+  const {calls,openCodeFetch}=fixture(call=>{
+    assert.ok([consolePath,goPath].includes(call.path));
+    assert.equal(call.headers['x-opencode-session'],sessionHeader);
+    assert.equal(call.body.model,'the-model');
+    assert.equal(call.body.provider,undefined);
+    assert.equal(call.body.stream_options.include_usage,true);
+    return sse(call.path===goPath?'Go answer':'Console answer');
+  });
+  const client=createOpenCode({apiKey:key,fetchImpl:openCodeFetch});
+  const options={sessionId,messages:[{role:'user',content:'Hello'}]};
+  const models=await client.models();
+  assert.deepEqual(models.map(({id,name})=>[id,name]),[['console/the-model','Console · Model'],['go/the-model','Go · Model']]);
+  assert.equal(calls.length,1);
+  await assert.rejects(client.chat({...options,model:'console/free-model'}),{status:404});
+  const usage=[];
+  assert.equal(await client.chat({...options,model:'console/the-model',onUsage:value=>usage.push(value)}),'Console answer');
+  assert.equal(await client.chat({...options,model:'go/the-model'}),'Go answer');
+  assert.deepEqual(usage,[{promptTokens:782,completionTokens:11}]);
+  assert.deepEqual(calls.map(call=>call.path),[catalogPath,consolePath,goPath]);
+});
+
+test('OpenCode settings hide credentials and Go keeps one session ID across tool calls',async t=>{
+  const {calls,openCodeFetch}=fixture(call=>{
+    assert.equal(call.path,goPath);
+    assert.equal(call.body.model,'the-model');
+    assert.equal(call.body.stream,false);
+    assert.ok(call.body.tools.some(tool=>tool.function.name==='nori_find_plugins'));
+    const receipt=call.body.messages.find(message=>message.role==='tool');
+    const message=receipt?{content:'Tool verified',tool_calls:[]}:
+      {content:null,tool_calls:[{id:'call_opencode',type:'function',
+        function:{name:'nori_find_plugins',arguments:'{"query":"web"}'}}]};
+    if(receipt)assert.equal(receipt.tool_call_id,'call_opencode');
+    return Response.json({usage:nativeUsage,choices:[{finish_reason:receipt?'stop':'tool_calls',message}]});
+  });
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-oc-'));
+  const app=createApp({dataDir:dir,modelBackend:{models:async()=>[{id:'local',name:'Local'}]},
+    openCodeKey:'',openCodeFetch,openRouterKey:'',enableAutomaticMemory:false});
+  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+app.server.address().port;
+  t.after(async()=>{
+    await new Promise(resolve=>app.server.close(resolve));
+    await app.memory.close();
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:120});
+  });
+  async function api(route,method='GET',body){
+    const response=await fetch(origin+route,{method,...(body?{
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    }:{})});
+    assert.equal(response.status,200);
+    const text=await response.text();
+    assert.ok(!text.includes(key));
+    return text;
+  }
+  const config='/api/providers/settings';
+  const set=async(expectedRevision,apiKey)=>JSON.parse(await api(config,'PUT',{expectedRevision,provider:'opencode',apiKey}));
+  await set(0,'wrong-key');
+  const rejected=JSON.parse(await api('/api/providers/opencode/test','POST'));
+  assert.equal(rejected.online,false);
+  assert.match(rejected.error,/401/);
+  const saved=await set(1,key);
+  assert.equal(saved.settings.opencode.configured,true);
+  assert.equal(saved.settings.openrouter.configured,false);
+  const service=JSON.parse(await api('/api/providers/opencode/test','POST'));
+  assert.equal(service.online,true);
+  assert.equal(service.modelCount,2);
+  assert.ok(calls.every(call=>call.path===catalogPath),'Connection test must not call a model');
+  const g=app.store.createGroup('OpenCode test'),s=app.store.createSession(g.id,'Chat');
+  const route='/api/groups/'+g.id+'/sessions/'+s.id;
+  const complete=await api(route+'/chat','POST',{
+    model:'opencode://go/the-model',content:'Use a tool and answer',useTools:true,requestId:crypto.randomUUID()
+  });
+  assert.match(complete,/Tool verified/);
+  assert.match(complete,/"provider":"opencode"/);
+  const runtimeCalls=calls.filter(call=>call.path===goPath);
+  assert.equal(runtimeCalls.length,2);
+  assert.deepEqual(runtimeCalls.map(call=>call.headers['x-opencode-session']),
+    Array(2).fill('ses_'+s.id.replaceAll('-','')));
+  const context=JSON.parse(await api(route+'/context'));
+  assert.equal(context.nativeUsage.provider,'opencode');
+  assert.equal(context.nativeUsage.windowSource,'opencode_model_catalog');
+  assert.equal(context.nativeUsage.windowTokens,131072);
+  assert.equal(context.nativeUsage.promptTokens,782);
+});

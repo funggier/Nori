@@ -1,23 +1,25 @@
 // Automatic-by-default, post-Chat, conservative Context rollover.
 // No tool calls, task continuation, historical action replay, or startup retries.
 // Group policy controls whether it runs. The Core verifies the OU checkpoint before switching.
+import {providerForModel} from './model-providers.js';
+
 const MAX_SOURCE=24;
 const result=(code,eligible=false,extra={})=>({eligible,reason:code,...extra});
 // Shared native Ollama token counts and runtime/configured window resolution.
 // The UI reads these same stored counts that automatic rollover evaluates.
 export function nativeContextUsage(session,activeWindowTokens=null){
- const usage=session?.lastUsage;
+ const usage=session?.lastUsage,provider=providerForModel(session?.model);
  if(!Number.isInteger(usage?.promptTokens)||usage.promptTokens<0||
-  !['ollama_native','openrouter_native'].includes(usage.source)||usage.model!==session?.model)return null;
- const cloud=usage.source==='openrouter_native';
+  usage.source!==provider+'_native'||usage.model!==session?.model)return null;
+ const cloud=provider!=='ollama';
  const active=Number.isInteger(activeWindowTokens)&&activeWindowTokens>=1024?activeWindowTokens:null;
 
  const configured=!cloud&&Number.isInteger(session.contextWindow)&&session.contextWindow>=1024?session.contextWindow:null;
  const windowTokens=active??configured;
  return {promptTokens:usage.promptTokens,completionTokens:usage.completionTokens,
   model:usage.model,at:usage.at,windowTokens:windowTokens??null,
-  ...(cloud?{provider:'openrouter'}:{}),
-  windowSource:active?(cloud?'openrouter_model_catalog':'ollama_active_runtime'):configured?'operator_requested':null,
+  ...(cloud?{provider}:{}),
+  windowSource:active?(cloud?provider+'_model_catalog':'ollama_active_runtime'):configured?'operator_requested':null,
   percent:windowTokens?Number((usage.promptTokens/windowTokens*100).toFixed(1)):null};
 }
 
