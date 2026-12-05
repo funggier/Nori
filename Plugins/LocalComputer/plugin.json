@@ -1,8 +1,9 @@
 {
   "id": "LocalComputer",
   "name": "Local Computer",
-  "version": "0.1.0",
-  "description": "Access your Windows computer: files, folders, processes, Git, system information, terminal, browser and other local automation through MCP tools; derived from LConnect 1.3.2 (MIT).",
+  "version": "0.2.0",
+  "description": "Manage the Windows host running Nori. Find processes by PID, local port or name, inspect files and logs, run commands, manage processes and services, control windows, and inspect Git. ค้นโปรเซส เจ้าของพอร์ต และจัดการเครื่อง Windows ผ่าน MCP.",
+  "keywords": ["windows process", "process lookup", "port owner", "pid", "โปรเซส", "โพรเซส", "พอร์ต"],
   "capabilities": {
     "skill": true,
     "tools": true

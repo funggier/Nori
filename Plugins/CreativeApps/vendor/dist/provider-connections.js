@@ -120,6 +120,15 @@ export class ProviderConnectionController {
             return this.manager.snapshot();
         });
     }
+    async setEnabled(provider, enabled) {
+        return this.serialized(async () => {
+            if (!this.base.providers[provider])
+                throw new Error("Provider is not declared in the local VGate configuration.");
+            const record = await this.registry.setEnabled(provider, enabled);
+            await this.manager.reloadConfig(mergeManagedProviderConfig(this.base, await this.registry.list()));
+            return { provider, saved: record, live: this.manager.snapshot().providers[provider] };
+        });
+    }
     async forget(provider) {
         return this.serialized(async () => {
             if (!this.base.providers[provider])

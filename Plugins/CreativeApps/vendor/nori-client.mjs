@@ -8,6 +8,8 @@ const vendorRoot=path.dirname(fileURLToPath(import.meta.url));
 const config=path.join(vendorRoot,'config','nori-default.json');
 const entry=path.join(vendorRoot,'dist','server-stdio.js');
 const safeTimeout=(n)=>Math.min(120000,Math.max(1000,Number(n)||25000));
+const gatewayReadOnly=new Set(['vgate_status','vgate_list_providers','vgate_provider_connections',
+  'vgate_provider_discover','vgate_provider_tools']);
 
 export function createCreativeAppsAdapter({dataDir}){
   let client=null,transport=null,connecting=null;
@@ -20,6 +22,7 @@ export function createCreativeAppsAdapter({dataDir}){
       fs.mkdirSync(path.dirname(connectionsFile),{recursive:true});
       const instance=new Client({name:'Nori Creative Apps',version:'0.1.0'},
         {versionNegotiation:{mode:'auto',probe:{timeoutMs:4000}}});
+      instance.onclose=()=>{if(client===instance){client=null;transport=null;}};
       const io=new StdioClientTransport({
         command:process.execPath,
         args:[entry],cwd:vendorRoot,
@@ -49,21 +52,28 @@ export function createCreativeAppsAdapter({dataDir}){
         cursor=response.nextCursor;
         if(acc.length>2500)throw new Error('Creative Apps tool limit exceeded');
       }while(cursor);
-      return acc.map(t=>({
+      // Downstream routes can change after the SDK's registration is frozen.
+      // Read live allowed schemas on the existing connection.
+      const live=await c.callTool({name:'vgate_provider_tools',arguments:{}},{timeout:20000});
+      const downstream=live.structuredContent?.tools;
+      if(live.isError||!Array.isArray(downstream))throw new Error('Creative Apps could not read the live MCP catalog');
+      if(downstream.length>2500)throw new Error('Creative Apps tool limit exceeded');
+      return [...acc.filter(tool=>tool.name.startsWith('vgate_')),...downstream].map(t=>({
         name:t.name,
         description:t.description||'',
         inputSchema:t.inputSchema||{type:'object',properties:{}},
         metadata:{
           family: t.name.startsWith('vgate_')?'gateway':t.name.split('__')[0],
-          safety:['vgate_status','vgate_list_providers','vgate_provider_connections','vgate_provider_discover'].includes(t.name)
-            ?'read-only':'application-change',
+          safety:gatewayReadOnly.has(t.name)?'read-only':'application-change',
           annotations:t.annotations||{}
         }
       }));
     },
     async invokeCreativeApps(name,args={},timeMs=30000){
       const c=await connect();
-      return c.callTool({name,arguments:args}, {timeout:safeTimeout(timeMs)});
+      const call=name.startsWith('vgate_')?{name,arguments:args}:
+        {name:'vgate_provider_invoke',arguments:{toolName:name,args}};
+      return c.callTool(call,{timeout:safeTimeout(timeMs)});
     },
     async closeCreativeApps(){
       const t=transport;transport=null;client=null;connecting=null;

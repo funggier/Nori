@@ -33,7 +33,7 @@ export const DISCOVERY_TOOLS=[
     {stage:{type:'integer',minimum:1,maximum:8},summary:{type:'string',maxLength:400}},['stage','summary']),
   definition('nori_find_tools','Search callable Tool metadata (name, description, JSON input schema) from an inspected Plugin. CreativeApps connects to editors; WebAccess reads web pages; SearXNG searches multiple engines; EpiWeave to the shared temporal knowledge graph. Discover and read its skill.md first. Metadata discovery does not grant execution.',
     {pluginId:{type:'string',description:'Exact Plugin ID: WebAccess, SearXNG, CreativeApps, EpiWeave or LocalComputer. Defaults to LocalComputer for backward compatibility.'},
-     query:{type:'string',description:'Search tool purpose, e.g. searxng_search, web_search, web_read, web_browser, web_download, creative_set_program_location, list_directory.'}},['query']),
+     query:{type:'string',description:'Search by purpose or exact name, e.g. local_process_lookup for PID/port/name, vgate_provider_connections for editor MCP, searxng_search, web_read, list_directory.'}},['query']),
   definition('nori_use_tool','Invoke a discovered Web Access, Local Computer, Creative Apps or EpiWeave tool with its validated arguments. A user can tell you where a program is installed in normal conversation; for Creative Apps select creative_set_program_location and supply the absolute path the user gave. Requires per-Group Plugin enablement and Ask/Allow permission.',
     {pluginId:{type:'string',description:'Plugin ID: WebAccess, SearXNG, CreativeApps, EpiWeave or LocalComputer; defaults LocalComputer'},
      name:{type:'string',description:'Exact tool name returned by nori_find_tools'},
@@ -275,9 +275,7 @@ export async function runAgentTurn({
         else{
           const query=limited(args.query,160),selected=brokers[pluginId];
           const matched=await selected.tools(groupId,query);
-          // Creative Apps has a small, stable 10-tool Gateway catalog. If a
-          // small model uses an imprecise query, show this entire safe metadata
-          // catalog rather than pushing it into guessing a tool name.
+          // An imprecise query can fall back to the first metadata page.
           const fallback=['CreativeApps','WebAccess','EpiWeave','SearXNG'].includes(pluginId)&&matched.length===0;
           const tools=fallback?await selected.tools(groupId,''):matched;
           const available=evidenceOnly()?tools.filter(tool=>canObserve(pluginId,tool.name,tool.metadata?.safety)):tools;

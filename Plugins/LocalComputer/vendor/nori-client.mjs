@@ -13,6 +13,7 @@ export async function connectLocalComputer() {
   if(connectPromise) return connectPromise;
   connectPromise=(async()=>{
     const instance=new Client({name:'Nori Local Computer',version:'0.1.0'}, {capabilities:{}});
+    instance.onclose=()=>{if(client===instance){client=null;transport=null;}};
     const io=new StdioClientTransport({
       command:process.execPath,
       args:[path.join(here,'lconnect-mcp.mjs')],

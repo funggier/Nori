@@ -16,16 +16,24 @@
 6. Respect the group's Tool Permission: **Ask Before Use** (default) requires explicit per-request confirmation; **Allow All** skips individual confirmation only after the user has deliberately selected it and acknowledged the risks. Every prepared ticket is short-lived and single-use, and changing access settings invalidates outstanding tickets.
 7. Record success/failure faithfully. Do not claim an action succeeded without reading tool results.
 
-## Examples
-- To inspect a folder, search for `list_directory` or `directory_tree`, then call with `{"path":"T:\\Space\\Projects"}`.
-- To review Git, use `git_status` with the requested repository path.
-- To execute a command, use `command_run` or `start_process` only when user understands the exact command and grants permission.
+## Choose a tool by task
+
+| Request | Use |
+| --- | --- |
+| Identify a process by PID, local TCP/UDP port, or executable name | Search for and call `local_process_lookup` with exactly one of `pid`, `port`, or `name`. A port can have multiple bindings and owners. Set `protocol` to `tcp`, `udp`, or `both` only for a port query. |
+| Inspect further after finding the owner | Use `process_details`, `process_tree`, `tcp_connections` or `udp_endpoints` with the specific PID and port. Check the returned state to distinguish a listener from a connected socket. |
+| Start, stop, or restart a process | Prefer `start_process` and `terminate_process` for MCP-managed sessions. Use `process_details` before `restart_process` and pass its `creation_time` as `expected_creation_time`; PIDs can be reused. |
+| Inspect a managed command | Use `session_status` and `read_process_events` on its returned session ID. A started command is not proof of a completed test or build. |
+| Files, Git, and logs | Use `list_directory`, `git_status`, or `tail_file` before deciding whether to modify files or run commands. |
+| Connect to a creative editor's MCP | Discover Creative Apps for its supported editors and connection setup. Use Local Computer to check the local process and port when needed. |
+
+Chat examples include “หาโปรเซส PID 1234”, “พอร์ต 8787 ใครเปิดอยู่” and “ค้นหาชื่อ blender.exe”. Use the exact tool name and returned schema with `nori_use_tool`.
 
 ## Boundaries
 - **This Plugin was copied from LConnect 1.3.2 into Nori and adapted; original LConnect files are not used at runtime and are not modified.**
 - Nori does not require OpenAI Tunnel, tunnel-client, ChatGPT credentials or LConnect service to run this Plugin.
-- Plugin code and MCP process run with the Windows account that starts Nori; this is **not an OS sandbox**. Read access and execution may be powerful. Keep the Nori API on localhost until authenticated access controls are implemented.
+- The MCP process uses the Windows account that starts Nori. Inspectors operate on that host, and file tools follow the configured directory scope.
 - The copy contains original MIT license and provenance. No secrets, `local-secrets`, tunnel settings or personal logs were copied.
 - Some tools require optional OS facilities (Git, browser drivers, Windows UI automation, etc.). They report genuine failures when unavailable.
 - Shell actions are included. In **Ask Before Use** they require explicit per-request confirmation; **Allow All** can invoke them without further prompts. Allow All has powerful host effects and should only be chosen consciously.
-- The model does **not yet automatically invoke** Local Computer in Nori chat; manual tool controls are available first. Future agent tool-calling will use the same authorization policy.
+- The Agent can call these tools in Chat using the SessionGroup permission. Nori establishes the bundled MCP connection when needed and reconnects on a subsequent call if the connection closes.

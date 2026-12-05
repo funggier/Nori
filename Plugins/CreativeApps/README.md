@@ -8,4 +8,11 @@ MCP Gateway: Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAIN
 
 The gateway is a child process started only when metadata/Tools are requested (not merely because the Nori Core starts). The Plugin itself defaults to Disabled in every SessionGroup. Tool Metadata is readable even when disabled. Executing any tool requires the Plugin enabled and Group permission: Ask Before Use (default), or Allow All after acknowledgement.
 
-No OpenAI tunnel, VGate credentials, original VGate machine config or prior user connections are copied. An OS sandbox or remote authentication is **not** implemented. Do not expose Nori outside localhost.
+No OpenAI tunnel, VGate credentials, original VGate machine config or prior user connections are copied. The gateway and its provider settings belong to the Nori installation.
+
+
+## จัดการ MCP จากแชท
+
+ถามสถานะหรือให้ค้นการติดตั้งก่อนเลือกเชื่อมต่อ เมื่อ Gateway รายงานว่า bridge พร้อม เครื่องมือของโปรแกรมจะเข้าแค็ตตาล็อกทันที ถอดการเชื่อมต่อแล้วเก็บค่าไว้ได้ด้วย `vgate_provider_set_enabled` และตั้งกลับเป็น `true` เพื่อเชื่อมใหม่ ใช้ `vgate_provider_forget` เมื่อต้องการล้างค่าที่บันทึก
+
+ตัวอย่างคำสั่ง “เช็ก MCP ของ Blender”, “เชื่อม Godot กับโปรเจกต์นี้” และ “ถอด MonoGame MCP ไว้ก่อน เก็บค่าเดิม”

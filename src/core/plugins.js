@@ -58,15 +58,18 @@ export function createPluginRegistry(dir) {
         version:String(manifest.version||'0.0.0').slice(0,80),
         description:rawDescription.slice(0,500),
         capabilities:{skill,tools},permissions:Array.isArray(manifest.permissions)?manifest.permissions:[],
-        references,folder,skillPath
+        references,folder,skillPath,
+        keywords:Array.isArray(manifest.keywords)?manifest.keywords.filter(value=>typeof value==='string')
+          .slice(0,24).map(value=>value.trim().toLowerCase()).filter(Boolean):[]
       }];
     } catch {return []}
   });
-  const present=p=>{const {folder,skillPath,...publicInfo}=p;return publicInfo};
+  const present=p=>{const {folder,skillPath,keywords,...publicInfo}=p;return publicInfo};
   return {
     discover(query=''){
       const q=String(query||'').trim().toLowerCase();
-      return installed().filter(p=>!q||(p.id+' '+p.name+' '+p.description).toLowerCase().includes(q)).map(present);
+      return installed().filter(p=>!q||(p.id+' '+p.name+' '+p.description).toLowerCase().includes(q)||
+        p.keywords.some(keyword=>q.includes(keyword))).map(present);
     },
     readSkill(id){
       if(!safeId(id))return null;

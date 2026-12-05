@@ -170,6 +170,17 @@ export function createGatewayServer(manager, connections) {
         description: "List configured downstream MCP providers and discovered capability counts. Supports SHA-256 conditional reads and a bounded digest-only metadata cache.",
         inputSchema: conditionalReadSchema
     }, async (args) => conditionalStatusResult(controlReadCache, "vgate_list_providers:v1", args, () => manager.snapshot()));
+    const providerId = z.enum(["roblox", "blender", "unity", "godot", "monogame", "clipstudio"]);
+    server.registerTool("vgate_provider_tools", {
+        description: "Read the live MCP tool catalog for a connected editor, including allowed tool names and input schemas. An empty list with a disabled or failed state means the bridge is not usable. Newly connected tools appear immediately.",
+        inputSchema: z.object({ provider: providerId.optional() })
+    }, async ({ provider }) => {
+        const live = manager.snapshot().providers;
+        const tools = manager.listTools().filter(tool => !provider || tool.providerId === provider)
+            .map(tool => ({ name: tool.upstreamName, description: tool.description,
+                inputSchema: tool.inputSchema, annotations: tool.annotations }));
+        return statusResult({ providers: provider ? { [provider]: live[provider] } : live, tools });
+    });
     server.registerTool("vgate_provider_invoke", {
         description: "Call a currently discovered, policy-allowed downstream tool even when a newly configured provider has not yet appeared in this ChatGPT session's tool catalog. Uses the same provider routes and policies as direct proxy tools.",
         inputSchema: z.object({
@@ -249,6 +260,20 @@ export function createGatewayServer(manager, connections) {
                 reconcileCapabilities();
                 controlReadCache.clear();
                 return statusResult({ ...result, clientReconnectRequired: clientReconnectRequired() });
+            }
+            catch (error) {
+                return connectionError(error);
+            }
+        });
+        server.registerTool("vgate_provider_set_enabled", {
+            description: "Disconnect a creative MCP provider while preserving its saved settings (enabled=false), or reconnect using those settings (enabled=true). Reports real bridge state in live.state. Use configure for a new connection and forget only to erase saved settings.",
+            inputSchema: z.object({ provider: providerId, enabled: z.boolean() })
+        }, async ({ provider, enabled }) => {
+            try {
+                const result = await connections.setEnabled(provider, enabled);
+                reconcileCapabilities();
+                controlReadCache.clear();
+                return statusResult(result);
             }
             catch (error) {
                 return connectionError(error);

@@ -1,8 +1,9 @@
 {
   "id": "CreativeApps",
   "name": "Creative Apps",
-  "version": "0.1.5-nori.1",
-  "description": "Connect to creative software and game editors through a local MCP gateway: Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAINT. Find provider availability, configure local bridges and use their tools with Group permissions.",
+  "version": "0.1.5-nori.2",
+  "description": "Manage editor MCP connections for Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAINT. Discover setup, connect, disconnect, reconnect, inspect live status, and discover editor tools without restarting Nori. เชื่อมต่อและควบคุมเครื่องมือในโปรแกรมสร้างสรรค์ผ่าน MCP.",
+  "keywords": ["editor mcp", "เชื่อมต่อ mcp", "เชื่อม mcp", "บริดจ์", "blender", "unity", "godot", "roblox studio", "monogame", "clip studio"],
   "capabilities": {
     "skill": true,
     "tools": true
@@ -27,6 +28,6 @@
     "sourceVersion": "0.1.5",
     "license": "MIT",
     "upstreamLocalSource": "T:\\Space\\Products\\MCPTools\\VGate",
-    "distribution": "copy of built runtime, source project not modified"
+    "distribution": "adapted copy of built runtime, original source project unchanged"
   }
 }

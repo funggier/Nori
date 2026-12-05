@@ -5,7 +5,8 @@ import {pathToFileURL} from 'node:url';
 
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
-const readOnly=new Set(['vgate_status','vgate_list_providers','vgate_provider_connections','vgate_provider_discover','creative_list_locations']);
+const readOnly=new Set(['vgate_status','vgate_list_providers','vgate_provider_connections',
+  'vgate_provider_discover','vgate_provider_tools','creative_list_locations']);
 const providers=['roblox','blender','unity','godot','monogame','clipstudio'];
 const bounded=(s,max)=>String(s??'').trim().slice(0,max);
 const meta=[
@@ -128,9 +129,19 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
   return{
     async tools(gid,query=''){
       const list=await catalog(gid),q=String(query).toLowerCase().trim();
-      const terms=q.split(/[^\\p{L}\\p{N}]+/u).filter(Boolean);
+      const exact=list.find(tool=>tool.name.toLowerCase()===q);
+      if(exact)return [exact];
+      if(/\bmcp\b|\b(?:connect|connection|disconnect|reconnect|bridge)\b|เชื่อม|สะพาน|บริดจ์/u.test(q)){
+        const preferred=/disconnect|reconnect|ตัดการเชื่อม|ถอด|ปิด|เชื่อมใหม่|เชื่อมต่อใหม่/u.test(q)
+          ?['vgate_provider_set_enabled','vgate_provider_tools','vgate_provider_connections']
+          :['vgate_provider_connections','vgate_provider_discover','vgate_provider_configure',
+            'vgate_provider_tools','vgate_provider_set_enabled','creative_set_program_location'];
+        const matches=preferred.map(name=>list.find(tool=>tool.name===name)).filter(Boolean);
+        if(matches.length)return matches;
+      }
+      const terms=q.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
       return list.filter(t=>{
-        const search=[t.name,t.description,t.metadata?.family].join(' ').toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu,' ');
+        const search=[t.name,t.description,t.metadata?.family].join(' ').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu,' ');
         return terms.every(term=>search.includes(term));
       });
     },

@@ -1283,7 +1283,7 @@ async function openLocalComputerTools(gid){
     const permission=permissionInfo.access.permissions?.LocalComputer||'ask';
     openModal('Local Computer · Tools',container=>{
       const intro=document.createElement('p');intro.className='hint';intro.textContent='อ่าน Metadata ของเครื่องมือได้เสมอ แม้ Plugin ยังปิดอยู่ · '+all.length+' tools · Permission: '+(permission==='allow'?'Allow All':'Ask Before Use')+(canExecute?'':' · เครื่องมือยังไม่เปิดใช้งาน');
-      const search=input('ค้นหาเครื่องมือ');search.el.placeholder='เช่น list_directory, git_status';
+      const search=input('ค้นหาเครื่องมือ');search.el.placeholder='เช่น PID, พอร์ต, local_process_lookup หรือ git_status';
       const toolLabel=document.createElement('label');toolLabel.textContent='เครื่องมือ';
       const selector=document.createElement('select');selector.style.maxWidth='none';selector.style.width='100%';
       const description=document.createElement('div');description.className='hint';
@@ -1303,6 +1303,7 @@ async function openLocalComputerTools(gid){
         metadata.textContent=t?JSON.stringify({name:t.name,metadata:t.metadata,inputSchema:t.inputSchema},null,2):'';
         if(t?.name==='list_directory')args.el.value=JSON.stringify({path:'.'},null,2);
         else if(t?.name==='git_status')args.el.value=JSON.stringify({repo_path:'.'},null,2);
+        else if(t?.name==='local_process_lookup')args.el.value=JSON.stringify({port:8787},null,2);
         else args.el.value='{}';
       };
       selector.onchange=update; search.el.oninput=refresh;
@@ -1539,15 +1540,25 @@ $('pluginsBtn').onclick=async()=>{
         }
         if(p.id==='CreativeApps'){
           const tip=document.createElement('div');tip.className='hint';
-          tip.textContent='ใช้ผ่านแชทได้เลย เช่น “Blender อยู่ที่ T:\\Programs\\Blender\\blender.exe” หรือ “โปรเจกต์ Godot อยู่ที่ T:\\Games\\MyProject” AI จะตรวจพาธและใช้สิทธิ์ตามโหมดที่เลือก';
+          tip.textContent='สั่งในแชทได้ เช่น “เช็ก MCP ของ Blender”, “เชื่อม Godot กับโปรเจกต์นี้” หรือ “ถอด MonoGame MCP และเก็บค่าเดิม” เมื่อเชื่อมต่อแล้ว เครื่องมือใหม่จะพร้อมให้ค้นในแชท';
           const metadataButton=btn('ดู Creative Apps Tools','secondary',async()=>{
             if(!gid)return toast('กรุณาเลือก SessionGroup');
             try{
               const response=await api('/api/groups/'+gid+'/plugins/CreativeApps/tools');
               openModal('Creative Apps · Tools',content=>{
-                const head=document.createElement('div');head.className='hint';head.textContent='อ่าน Metadata ได้แม้ไม่ได้เปิดใช้ Plugin · '+response.tools.length+' Tools';
-                const pre=document.createElement('pre');pre.textContent=JSON.stringify(response.tools.map(x=>({name:x.name,description:x.description,inputSchema:x.inputSchema})),null,2);
-                content.append(head,pre);
+                const search=input('ค้นหาด้วยชื่อโปรแกรมหรือชื่อเครื่องมือ');
+                search.el.placeholder='เช่น monogame หรือ vgate_provider_tools';
+                const head=document.createElement('div');head.className='hint';
+                const pre=document.createElement('pre');
+                const refresh=()=>{
+                  const query=search.el.value.trim().toLowerCase();
+                  const matching=response.tools.filter(tool=>(tool.name+' '+tool.description).toLowerCase().includes(query));
+                  head.textContent='พบ '+matching.length+' จาก '+response.tools.length+' เครื่องมือ';
+                  pre.textContent=JSON.stringify(matching.map(({name,description,inputSchema})=>({name,description,inputSchema})),null,2);
+                };
+                search.el.oninput=refresh;
+                refresh();
+                content.append(search.wrapper,head,pre);
               });
             }catch(e){toast(e.message)}
           });
@@ -1608,9 +1619,11 @@ $('pluginsBtn').onclick=async()=>{
           box.append(hint,providerInfo,infoButton);
         }
         if(p.id==='LocalComputer'){
+          const tip=document.createElement('div');tip.className='hint';
+          tip.textContent='สั่งในแชทได้ เช่น “ใครใช้พอร์ต 8787”, “ดูโปรเซส PID 1234” หรือ “หา blender.exe”';
           const open=btn('ดู Metadata / เครื่องมือ','secondary',()=>{if(gid)openLocalComputerTools(gid);});
           open.disabled=!gid;
-          box.append(open);
+          box.append(tip,open);
         }
         c.append(box);
       }

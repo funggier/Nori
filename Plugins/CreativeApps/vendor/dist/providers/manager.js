@@ -70,13 +70,35 @@ export class ProviderManager {
         this.initializeRuntimes();
         await this.connectAll();
     }
+    markUnavailable(runtime, message) {
+        for (const routes of [this.routes, this.promptRoutes, this.resourceRoutes]) {
+            for (const [name, route] of routes) {
+                if (route.providerId === runtime.id)
+                    routes.delete(name);
+            }
+        }
+        runtime.state = "error";
+        runtime.lastError = message;
+        runtime.client = undefined;
+        runtime.transport = undefined;
+        runtime.tools = [];
+        runtime.prompts = [];
+        runtime.resources = [];
+        runtime.resourceTemplateCount = 0;
+    }
     async connectOne(runtime) {
         runtime.state = "connecting";
         runtime.lastError = undefined;
         let client;
         let transport;
+        let closed = false;
         try {
             client = new Client({ name: "vgate-" + runtime.id, version: "0.1.5" }, { versionNegotiation: { mode: "auto", probe: { timeoutMs: Math.min(runtime.config.timeoutMs, 5000) } } });
+            client.onclose = () => {
+                closed = true;
+                if (runtime.client === client)
+                    this.markUnavailable(runtime, "MCP connection closed. Reconnect this provider to discover its tools again.");
+            };
             if (runtime.config.transport === "stdio") {
                 transport = new StdioClientTransport({
                     command: runtime.config.command,
@@ -193,6 +215,8 @@ export class ProviderManager {
                     resourceTemplateCount = 0;
                 }
             }
+            if (closed)
+                throw new Error("MCP connection closed during discovery.");
             runtime.client = client;
             runtime.transport = transport;
             runtime.tools = tools;
@@ -203,24 +227,7 @@ export class ProviderManager {
                 runtime.state = "ready";
         }
         catch (error) {
-            for (const [name, route] of this.routes) {
-                if (route.providerId === runtime.id)
-                    this.routes.delete(name);
-            }
-            for (const [name, route] of this.promptRoutes) {
-                if (route.providerId === runtime.id)
-                    this.promptRoutes.delete(name);
-            }
-            for (const [uri, route] of this.resourceRoutes) {
-                if (route.providerId === runtime.id)
-                    this.resourceRoutes.delete(uri);
-            }
-            runtime.state = "error";
-            runtime.lastError = errorMessage(error);
-            runtime.tools = [];
-            runtime.prompts = [];
-            runtime.resources = [];
-            runtime.resourceTemplateCount = 0;
+            this.markUnavailable(runtime, errorMessage(error));
             try {
                 await client?.close();
             }
@@ -231,8 +238,6 @@ export class ProviderManager {
                 }
                 catch { }
             }
-            runtime.client = undefined;
-            runtime.transport = undefined;
         }
     }
     listTools() {
@@ -298,11 +303,12 @@ export class ProviderManager {
         this.promptRoutes.clear();
         this.resourceRoutes.clear();
         for (const runtime of this.runtimes.values()) {
+            const client = runtime.client;
+            runtime.client = undefined;
             try {
-                await runtime.client?.close();
+                await client?.close();
             }
             catch { }
-            runtime.client = undefined;
             runtime.transport = undefined;
             runtime.tools = [];
             runtime.prompts = [];

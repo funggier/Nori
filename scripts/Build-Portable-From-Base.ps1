@@ -78,6 +78,18 @@ Get-ChildItem -LiteralPath $sourceWeb -File -Recurse | Where-Object {
 foreach($folder in $sourceFolders){
   Copy-Item -LiteralPath (Join-Path $root $folder) -Destination $stage -Recurse -Force
 }
+# Keep the verified vendor dependencies and replace the managed plugin code.
+foreach($name in @('LocalComputer','CreativeApps')){
+  foreach($relative in @('plugin.json','skill.md','README.md','vendor\nori-client.mjs')){
+    $file=Join-Path ('Plugins\'+$name) $relative
+    Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
+  }
+}
+foreach($relative in @('gateway.js','provider-settings.js','provider-settings.d.ts',
+                       'provider-connections.js','provider-connections.d.ts','providers\manager.js')){
+  $file=Join-Path 'Plugins\CreativeApps\vendor\dist' $relative
+  Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
+}
 $plugin=Join-Path $stage 'Plugins\EpiWeave'
 if(Test-Path -LiteralPath $plugin){Remove-Item -LiteralPath $plugin -Recurse -Force}
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\EpiWeave') -Destination $plugin -Recurse -Force

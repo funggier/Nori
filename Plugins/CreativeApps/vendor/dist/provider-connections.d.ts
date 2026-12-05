@@ -39,6 +39,7 @@ export declare class ProviderConnectionController {
     }>;
     discover(provider: string): Promise<ProviderDiscoveryResult>;
     private serialized;
+    setEnabled(provider: string, enabled: boolean): ReturnType<ProviderConnectionController["configure"]>;
     configure(provider: string, values: Record<string, unknown>, autoDetect?: boolean): Promise<{
         provider: string;
         saved: import("./provider-settings.js").MachineProviderRecord;

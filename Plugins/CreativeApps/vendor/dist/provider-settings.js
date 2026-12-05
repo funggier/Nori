@@ -160,6 +160,16 @@ export class MachineProviderRegistry {
         await this.persist(data);
         return record;
     }
+    async setEnabled(provider, enabled) {
+        const id = providerId(provider);
+        const data = await this.list();
+        const priorValues = data[id]?.values ?? {};
+        const values = enabled ? await validateValues(id, priorValues) : priorValues;
+        const record = { enabled, values };
+        data[id] = record;
+        await this.persist(data);
+        return record;
+    }
     async forget(provider) {
         const id = providerId(provider);
         const data = await this.list();

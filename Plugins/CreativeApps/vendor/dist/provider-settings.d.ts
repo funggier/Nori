@@ -17,6 +17,7 @@ export declare class MachineProviderRegistry {
     list(): Promise<MachineProviderRecords>;
     private persist;
     save(provider: string, input: Record<string, unknown>): Promise<MachineProviderRecord>;
+    setEnabled(provider: string, enabled: boolean): Promise<MachineProviderRecord>;
     forget(provider: string): Promise<MachineProviderRecord>;
 }
 export declare function mergeManagedProviderConfig(config: GatewayConfig, saved: MachineProviderRecords): GatewayConfig;

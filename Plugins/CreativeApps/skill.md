@@ -10,9 +10,11 @@
 4. Find relevant tools with `nori_find_tools({pluginId:"CreativeApps",query:"vgate_status"})`, `nori_find_tools({pluginId:"CreativeApps",query:"creative_set_program_location"})` or a provider/category name. The returned JSON input schema is authoritative.
 5. For an actual action, use `nori_use_tool({pluginId:"CreativeApps",name:"<exact tool name>",arguments:{...}})`. The Nori Core enforces enabled/permission and one-time approval in Ask mode.
 6. **Natural language path setup:** If the user says where an app executable, installation folder or project folder is, call `creative_set_program_location` through `nori_use_tool`. Example: `nori_use_tool({pluginId:"CreativeApps",name:"creative_set_program_location",arguments:{provider:"blender",location:"T:\\Programs\\Blender\\blender.exe"}})`. It validates existence and records the local hint, configures an actual provider ONLY when the gateway supports that type of path, and explicitly returns whether the bridge is still unverified. Read `references/natural-language-setup.md` for exact provider mapping.
-7. Check `vgate_status` / `vgate_list_providers` / `vgate_provider_connections` before using an application. Providers are **not enabled by default**. Do not assert an editor or bridge is connected until VGate reports it is ready.
-8. Use `vgate_provider_discover` to inspect known installations; use `vgate_provider_configure` with the discovered/validated fields to connect a provider only after the user deliberately requests or approves it. Never guess executable/project paths.
-9. Refresh discovery with `vgate_refresh` after updating a provider. Namespaced tools such as `godot__...` or `blender__...` appear as their providers become ready; `vgate_provider_invoke` may call an allowed newly connected provider before the tool catalog refreshes.
+7. Inspect **saved settings and live state** with `vgate_provider_connections`. Use `vgate_provider_discover` for the chosen editor's detected paths, bridge prerequisites, and configuration candidates.
+8. For a new connection, call `vgate_provider_configure` with those fields. Use `autoDetect: true` only when discovery gives one clear candidate. In the response, `saved` describes configuration and `live.state` describes the actual bridge.
+9. Use `vgate_provider_tools` with the provider ID to read its current state and ready tool schemas. Search `nori_find_tools` with the provider ID or exact namespaced name (such as `monogame__environment_status`), then call the result through `nori_use_tool`. New tools appear while the current Nori session remains open.
+10. To disconnect and keep settings, call `vgate_provider_set_enabled` with `enabled: false`. To reconnect using saved settings, use `enabled: true`. Use `vgate_provider_forget` only when the user asks to erase the saved settings. Connection settings are machine-wide within this Nori installation. Updating them can refresh other enabled providers.
+11. If the bridge is unavailable, report its actual state and the missing prerequisite. Use Local Computer's `local_process_lookup` to verify an editor process or a known local port. A running editor or open port is evidence about the host, while tool discovery confirms the MCP connection.
 
 ## Supported providers
 
@@ -32,7 +34,7 @@ Provider dependencies/programs are **not bundled** into Nori. Setup is local and
 - All runtime paths are derived from the active Nori folder, not the original VGate installation. **Configured external editor/project paths remain machine-specific** and may need reconfiguration after moving PCs.
 - `CreativeApps` **Plugin Enabled** is separate from **Provider Connected**. Neither grants Local Computer permissions.
 - Provider mutation/invocation tools can change real project files, scenes or application state under the current Windows user account. **Ask Before Use** is recommended. Allow All has substantial risks and requires explicit acknowledgement.
-- Nori only exposes its loopback API in this version, and has no remote authentication/OS sandbox. Do not expose it to LAN/Internet.
+- Nori exposes these actions through the selected SessionGroup and its Plugin permissions. The local MCP gateway uses stdio.
 - VGate upstream includes additional tunnel/credential workflows; **not included** in the Nori Plugin. Never copy VGate `local-secrets/`, `vgate.local.json`, `mcp-conf.yaml`, tunnel binary or running processes into Nori.
 
 See `references/natural-language-setup.md`, `references/provider-connections.md`, `references/gateway-architecture.md`, and `references/vgate-upstream-readme.md` for source details. The plugin uses the upstream MIT license retained as `vendor/LICENSE`.

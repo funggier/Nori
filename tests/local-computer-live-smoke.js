@@ -30,6 +30,26 @@ try{
  const catalog=await fetchJSON(base+'/tools');
  assert.equal(catalog.status,200);
  assert(catalog.tools.length>=130,'expected copied LConnect tool catalog');
+ const suggested=await fetchJSON(base+'/tools?q='+encodeURIComponent('ค้นหาโปรเซสจากพอร์ต'));
+ assert.equal(suggested.tools[0].name,'local_process_lookup');
+ const inspect=async(args)=>{
+   const prepared=await fetchJSON(base+'/prepare','POST',{toolName:'local_process_lookup',arguments:args});
+   assert.equal(prepared.status,200,JSON.stringify(prepared));
+   assert.equal(prepared.approval.risk,'read-only');
+   const execution=await fetchJSON(base+'/execute','POST',{ticketId:prepared.approval.ticketId,confirmed:true});
+   assert.equal(execution.execution.success,true,JSON.stringify(execution));
+   return JSON.parse(execution.execution.result.content[0].text);
+ };
+ const processInfo=await inspect({pid:process.pid});
+ assert.equal(processInfo.process.pid,process.pid);
+ assert.ok(processInfo.process.creation_time);
+ const byName=await inspect({name:path.basename(process.execPath)});
+ assert.ok(byName.processes.length>0);
+ const port=server.address().port;
+ const owners=await inspect({port,protocol:'tcp'});
+ assert.ok(owners.endpoints.some(row=>row.pid===process.pid&&row.state==='LISTENING'));
+ assert.equal((await fetchJSON(base+'/prepare','POST',{toolName:'local_process_lookup',
+  arguments:{pid:process.pid,port}})).status,400);
  const prepare=await fetchJSON(base+'/prepare','POST',{toolName:'list_directory',arguments:{path:nori,max_entries:20}});
  assert.equal(prepare.status,200);
  const denied=await fetchJSON(base+'/execute','POST',{ticketId:prepare.approval.ticketId,confirmed:false});
