@@ -52,6 +52,7 @@ export function createSearxngSettings(store,{runtime=createSearxngRuntime(store.
     },
     status:()=>runtime.status(),
     start:()=>runtime.start(),
-    stop:()=>runtime.stop()
+    stop:()=>runtime.stop(),
+    close:()=>runtime.stop?.()
   };
 }

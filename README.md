@@ -16,8 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.26.0 (Windows x64)
+## Status — 0.27.0 (Windows x64)
 
+- **v0.27.0** Includes native Windows SearXNG in the Portable ZIP, with default multi-engine search and an option for an existing server. Workspace Plugin and Skill settings apply to live Chat. [Thai release notes](docs/RELEASE_NOTES_v0.27.0_TH.md).
 - **v0.26.0** Adds OpenRouter and OpenCode alongside Ollama, with model selection in Chat and live provider settings. [Thai release notes](docs/RELEASE_NOTES_v0.26.0_TH.md).
 
 - **v0.25.9** Preserves chat messages when routing is blocked, supports read-only web continuation during pending review, and lets users dismiss an unverified Tool review. [Thai release notes](docs/RELEASE_NOTES_v0.25.9_TH.md).
@@ -135,7 +136,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Build-Portable.ps1
 
 Generated folder/ZIP: `dist/Nori-Portable-Windows-x64/` and `dist/Nori-v<version>-Portable-Windows-x64.zip`, with the version from `package.json`.
 
-The ZIP includes Windows Node.js runtime, source, Plugin dependencies, LICENSE, NOTICE and third-party license texts. It omits `Data/`, user credentials, LConnect local secrets and Nori machine-specific `Config/Local.cmd`. Extract the ZIP to another drive/folder, keep its internal folder structure, then use Start/Status/Stop commands. The only external requirement for Ollama chat is a running Ollama service at the configured endpoint. Versioned OngoingUnderstanding memory is included locally as a Plugin using Node.js 24+ built-in SQLite; the separate user's OngoingUnderstanding MCP service is not required or synchronized.
+The ZIP includes the Windows Node.js and SearXNG runtimes, source, Plugin dependencies, LICENSE, NOTICE and third-party license texts. The bundled SearXNG starts on demand without installing Docker, WSL or Python. It omits `Data/`, user credentials, LConnect local secrets and Nori machine-specific `Config/Local.cmd`. Extract the ZIP to another drive/folder, keep its internal folder structure, then use Start/Status/Stop commands. The only external requirement for Ollama chat is a running Ollama service at the configured endpoint. Versioned OngoingUnderstanding memory is included locally as a Plugin using Node.js 24+ built-in SQLite; the separate user's OngoingUnderstanding MCP service is not required or synchronized.
 
 To customize settings, copy `Config/Local.example.cmd` to `Config/Local.cmd`.
 

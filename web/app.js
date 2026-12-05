@@ -1377,7 +1377,7 @@ async function openSearxngSettings(){
     const showMode=()=>{
       status.textContent=mode.value==='custom'?'ใช้ API JSON ของเซิร์ฟเวอร์ที่คุณตั้งไว้':
         health.state==='running'?'SearXNG ของ Nori ทำงานที่ '+health.url:
-        health.reason||'Nori จะเริ่ม SearXNG ผ่าน Docker Desktop เมื่อเริ่มค้นหรือกดเริ่ม';
+        health.reason||'Nori จะเริ่ม SearXNG ที่มากับโปรแกรมเมื่อเริ่มค้นหรือกดเริ่ม';
       refresh();
     };
     async function run(action,message){

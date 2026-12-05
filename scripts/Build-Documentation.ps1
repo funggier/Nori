@@ -49,6 +49,9 @@ try{
       Copy-Item -LiteralPath $from -Destination (Join-Path $target 'LICENSE')
     }
   }
+  $searxng=Join-Path $staging 'third_party\searxng'
+  New-Item -ItemType Directory -Path $searxng -Force | Out-Null
+  Copy-Item -LiteralPath (Join-Path $root 'third_party\searxng\NOTICE.md') -Destination $searxng
   Copy-Item -LiteralPath $releaseNotes -Destination (Join-Path $staging 'ReleaseNotes-TH.md')
   if(Test-Path -LiteralPath $archive){Remove-Item -LiteralPath $archive -Force}
   Compress-Archive -LiteralPath $staging -DestinationPath $archive -CompressionLevel Optimal

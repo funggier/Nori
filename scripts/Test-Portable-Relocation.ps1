@@ -26,7 +26,7 @@ try{
   Move-Item -LiteralPath $original -Destination $relocated
   $node=Join-Path $relocated 'Runtime\node.exe'
   if(-not(Test-Path -LiteralPath $node)){throw 'Bundled runtime missing after relocation'}
-  foreach($script in @('portable-epiweave-smoke.mjs','portable-knowledge-import-smoke.mjs','portable-context-knowledge-smoke.mjs','portable-profile-memory-smoke.mjs','portable-memory-evidence-smoke.mjs','portable-auto-memory-smoke.mjs','portable-auto-memory-reliability-smoke.mjs','portable-long-context-smoke.mjs','portable-safe-rollover-smoke.mjs','portable-auto-rollover-smoke.mjs','portable-group-permissions-smoke.mjs')){
+  foreach($script in @('portable-epiweave-smoke.mjs','portable-knowledge-import-smoke.mjs','portable-context-knowledge-smoke.mjs','portable-profile-memory-smoke.mjs','portable-memory-evidence-smoke.mjs','portable-auto-memory-smoke.mjs','portable-auto-memory-reliability-smoke.mjs','portable-long-context-smoke.mjs','portable-safe-rollover-smoke.mjs','portable-auto-rollover-smoke.mjs','portable-group-permissions-smoke.mjs','portable-searxng-smoke.mjs')){
     & $node (Join-Path $relocated ('tests\'+$script)) $relocated
     if($LASTEXITCODE -ne 0){throw "Portable acceptance test failed: $script (exit $LASTEXITCODE)"}
   }

@@ -1135,7 +1135,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   });
   server.on('close',()=>{
     processObserver.close();autoMemory.close().catch(()=>{});tools.close().catch(()=>{});creativeTools.close().catch(()=>{});
-    webTools.close().catch(()=>{});epiweaveBroker.close().catch(()=>{});workspaceKnowledge.close();chatTickets.close();
+    webTools.close().catch(()=>{});Promise.resolve(searxngSettings.close()).catch(()=>{});epiweaveBroker.close().catch(()=>{});workspaceKnowledge.close();chatTickets.close();
     Promise.allSettled([recoveryWork,autoRollover.close()]).then(()=>memory.close()).catch(()=>{});
   });
   return { server, store, ollama:models, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity };

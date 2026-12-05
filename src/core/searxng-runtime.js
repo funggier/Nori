@@ -1,124 +1,127 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-import {setTimeout as delay} from 'node:timers/promises';
+import {spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {fileURLToPath} from 'node:url';
 
-const docker=promisify(execFile);
-const image='ghcr.io/searxng/searxng:2026.12.3-e4b326b57@sha256:b88c464ac3ed3d4345461c2bc2b9f5552c7ecd2dc5b09ca062e4ea7bbf9ca69b';
-const label='io.nori.searxng';
-const runtimeError=(message,status=503)=>Object.assign(new Error(message),{status});
+const bundle=fileURLToPath(new URL('../../Runtime/SearXNG/',import.meta.url));
+const python=path.join(bundle,'Python','python.exe');
+const launcher=path.join(bundle,'serve.py');
+const runtimeError=message=>Object.assign(new Error(message),{status:503});
+const missingMessage='ไม่พบ SearXNG สำหรับ Windows ใน Runtime/SearXNG กรุณาใช้ชุด Nori Portable';
 
 export const searxngDefaultEngines=Object.freeze(['bing','brave','wikipedia']);
 const managedEngineOverrides=[...searxngDefaultEngines,'duckduckgo','google'];
 
 export function createSearxngRuntime(dataDir){
-  const id=crypto.createHash('sha256').update(dataDir.toLowerCase()).digest('hex').slice(0,16);
-  const name='nori-searxng-'+id;
   const runtimeDir=path.join(dataDir,'Plugins','SearXNG','Runtime');
-  let starting=null,stopping=null;
+  let current,starting,stopping;
 
-  async function run(args,{timeout=7000,missing=false}={}){
-    try{
-      const {stdout}=await docker('docker.exe',['--context','desktop-linux',...args],{
-        windowsHide:true,timeout,maxBuffer:512000
-      });
-      return stdout.trim();
-    }catch(error){
-      const detail=String(error.stderr||error.message);
-      if(missing&&/no such (?:container|object)/i.test(detail))return null;
-      const message=error.code==='ENOENT'||/dockerDesktopLinuxEngine|Cannot connect to the Docker daemon|context .* not found/i.test(detail)
-        ? 'SearXNG ของ Nori ต้องใช้ Docker Desktop โหมด Linux ที่เปิดอยู่'
-        : 'Docker จัดการ SearXNG ไม่สำเร็จ: '+detail.replace(/\s+/g,' ').slice(0,280);
-      throw runtimeError(message);
-    }
+  function installed(){
+    return fs.existsSync(python)&&fs.existsSync(launcher);
   }
 
-  async function inspect(){
-    const output=await run(['container','inspect','--format','{{json .}}',name],{missing:true});
-    if(output===null)return {state:'stopped'};
-    const container=JSON.parse(output);
-    if(container.Config?.Labels?.[label]!==id||container.Config.Image!==image)
-      throw runtimeError('ชื่อคอนเทนเนอร์ SearXNG ถูกใช้อยู่โดยอินสแตนซ์อื่น',409);
-    if(!container.State?.Running)return {state:'stopped',id:container.Id};
-    const ports=container.NetworkSettings?.Ports?.['8080/tcp']||[];
-    const port=Number(ports[0]?.HostPort);
-    if(ports.length!==1||ports[0].HostIp!=='127.0.0.1'||!Number.isInteger(port)||port<1||port>65535)
-      throw runtimeError('พอร์ต SearXNG ที่ Nori ควบคุมต้องฟังบน 127.0.0.1 เท่านั้น',409);
-    return {state:'running',id:container.Id,url:'http://127.0.0.1:'+port};
-  }
-
-  function folders(){
+  function prepareFolders(){
     const config=path.join(runtimeDir,'Config'),cache=path.join(runtimeDir,'Cache');
     for(const folder of [config,cache])fs.mkdirSync(folder,{recursive:true});
     const settings=path.join(config,'settings.yml');
     if(!fs.existsSync(settings)){
       const secret=crypto.randomBytes(32).toString('hex');
-      fs.writeFileSync(settings,[
-        'use_default_settings: true',
-        'general:',
-        '  instance_name: "Nori SearXNG"',
-        'search:',
-        '  formats: [html, json]',
-        'server:',
-        '  secret_key: "'+secret+'"',
-        '  limiter: false',
-        '  image_proxy: false',
-        'engines:',
-        ...managedEngineOverrides.flatMap(engine=>['  - name: '+engine,'    disabled: false']),
-        ''
-      ].join('\n'),{flag:'wx',mode:0o600});
-    }
-    return {config,cache};
-  }
-
-  async function startContainer(){
-    const host=await run(['context','inspect','desktop-linux','--format','{{.Endpoints.docker.Host}}']);
-    if(host!=='npipe:////./pipe/dockerDesktopLinuxEngine')
-      throw runtimeError('SearXNG ของ Nori ต้องใช้ Docker Linux Engine ในเครื่อง',409);
-    let result=await inspect();
-    if(result.state==='running')return result;
-    if(result.id)await run(['container','start',result.id],{timeout:30000});
-    else{
-      const {config,cache}=folders();
-      await run(['container','run','--detach','--name',name,'--label',label+'='+id,'--publish','127.0.0.1::8080',
-        '--mount','type=bind,source='+config+',target=/etc/searxng',
-        '--mount','type=bind,source='+cache+',target=/var/cache/searxng',
-        '--env','FORCE_OWNERSHIP=false',image],{timeout:180000});
-    }
-    for(let attempt=0;attempt<24;attempt++){
-      result=await inspect();
-      if(result.state==='stopped')throw runtimeError('คอนเทนเนอร์ SearXNG หยุดก่อนพร้อมใช้งาน');
       try{
-        const response=await fetch(result.url+'/config',{signal:AbortSignal.timeout(1200),redirect:'error'});
-        await response.body?.cancel();
-        if(response.ok)return result;
-      }catch{/* Retry while the local service starts. */}
-      await delay(300);
+        fs.writeFileSync(settings,[
+          'use_default_settings: true',
+          'general:',
+          '  instance_name: "Nori SearXNG"',
+          'search:',
+          '  formats: [html, json]',
+          'server:',
+          '  secret_key: "'+secret+'"',
+          '  limiter: false',
+          '  image_proxy: false',
+          'engines:',
+          ...managedEngineOverrides.flatMap(engine=>['  - name: '+engine,'    disabled: false']),
+          ''
+        ].join('\n'),{flag:'wx',mode:0o600});
+      }catch(error){
+        if(error.code!=='EEXIST')throw error;
+      }
     }
-    throw runtimeError('SearXNG เริ่มทำงานแล้ว แต่ยังตอบ API ไม่ได้');
+    return {settings,cache};
   }
 
-  return{
+  function launch(){
+    if(!installed())throw runtimeError(missingMessage);
+    const {settings,cache}=prepareFolders();
+    const log=fs.openSync(path.join(runtimeDir,'searxng.log'),'a');
+    const windows=process.env.SystemRoot||process.env.WINDIR;
+    let child;
+    try{
+      child=spawn(python,['-I','-B','-u',launcher],{
+        cwd:runtimeDir,windowsHide:true,stdio:['pipe','pipe',log],
+        env:{SystemRoot:windows,PATH:windows?path.join(windows,'System32'):'',
+          SEARXNG_SETTINGS_PATH:settings,TEMP:cache,TMP:cache,
+          APPDATA:cache,LOCALAPPDATA:cache,USERPROFILE:cache,XDG_CACHE_HOME:cache}
+      });
+    }finally{
+      fs.closeSync(log);
+    }
+    const state={child};
+    current=state;
+    child.stdin.on('error',()=>{});
+    state.closed=new Promise(resolve=>child.once('close',()=>{
+      if(current===state)current=undefined;
+      resolve();
+    }));
+
+    return new Promise((resolve,reject)=>{
+      const lines=createInterface({input:child.stdout});
+      const timer=setTimeout(()=>fail('SearXNG เริ่มทำงานเกินเวลา กรุณาดู searxng.log'),20000);
+      function fail(message){
+        clearTimeout(timer);
+        child.kill();
+        reject(runtimeError(message));
+      }
+      child.on('error',()=>fail('เปิด SearXNG ไม่สำเร็จ กรุณาดู searxng.log'));
+      child.once('close',()=>{
+        clearTimeout(timer);
+        reject(runtimeError('SearXNG หยุดก่อนพร้อมใช้งาน กรุณาดู searxng.log'));
+      });
+      lines.on('line',line=>{
+        const port=/^NORI_SEARXNG (\d{1,5})$/.exec(line)?.[1];
+        if(!port||Number(port)<1||Number(port)>65535||state.url)return;
+        clearTimeout(timer);
+        state.url='http://127.0.0.1:'+port;
+        resolve({state:'running',url:state.url});
+      });
+    });
+  }
+
+  async function stop(){
+    const state=current;
+    if(!state)return {state:'stopped'};
+    state.child.stdin.end();
+    const force=setTimeout(()=>state.child.kill(),4000);
+    try{await state.closed;}
+    finally{clearTimeout(force);}
+    return {state:'stopped'};
+  }
+
+  return {
     async status(){
-      if(starting)return {state:'starting'};
       if(stopping)return {state:'stopping'};
-      try{const {state,url}=await inspect();return {state,url};}
-      catch(error){return {state:'unavailable',reason:error.message};}
+      if(starting)return {state:'starting'};
+      if(current?.url)return {state:'running',url:current.url};
+      return installed()?{state:'stopped'}:{state:'unavailable',reason:missingMessage};
     },
-    start(){
-      if(stopping)throw runtimeError('SearXNG กำลังหยุด กรุณาลองอีกครั้ง',409);
-      starting??=startContainer().finally(()=>{starting=null;});
+    async start(){
+      if(stopping)await stopping;
+      if(current?.url)return {state:'running',url:current.url};
+      starting??=launch().finally(()=>{starting=undefined;});
       return starting;
     },
     stop(){
-      if(starting)throw runtimeError('SearXNG กำลังเริ่ม กรุณาลองอีกครั้ง',409);
-      stopping??=(async()=>{
-        const state=await inspect();
-        if(state.state==='running')await run(['container','stop','--time','8',state.id],{timeout:18000});
-        return {state:'stopped'};
-      })().finally(()=>{stopping=null;});
+      stopping??=stop().finally(()=>{stopping=undefined;});
       return stopping;
     }
   };

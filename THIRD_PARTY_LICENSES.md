@@ -96,6 +96,10 @@ Chrome/Chrome for Testing; inspect the downloaded browser payload and
 applicable terms before public redistribution. Do not state that Apache-2.0
 on Nori Core licenses the browser binaries.
 
+## SearXNG Windows runtime in the Portable ZIP
+
+The package includes a separately running SearXNG HTTP service (AGPL-3.0-or-later) and an embedded CPython distribution. See [runtime notices and source information](third_party/searxng/NOTICE.md). The Portable ZIP retains the complete upstream archive, the modified application code, the build recipe, and the license materials distributed with Python and the locked wheels.
+
 ## External software and services NOT sublicensed by Nori
 
 Ollama and downloaded model weights, Blender, Unity, Godot, Roblox

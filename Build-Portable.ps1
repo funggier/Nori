@@ -67,6 +67,7 @@ $licensedNodeVersion = (Get-Content -LiteralPath $nodeVersionFile -Raw).Trim()
 $actualNodeVersion = (& $NodeExe --version).Trim()
 if ($actualNodeVersion -ne $licensedNodeVersion) { throw "Bundled Node.js version $actualNodeVersion differs from licensed version $licensedNodeVersion. Update third_party/nodejs/LICENSE from the official matching Node.js tag and the VERSION file before building." }
 Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $runtimeDir 'LICENSE-Node.js.txt') -Force
+& (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $runtimeDir 'SearXNG')
 $optionalBrowserDir = Join-Path $root 'Runtime\Browsers'
 if(Test-Path -LiteralPath $optionalBrowserDir){
   Write-Host '[Nori] Including optional installed portable browser runtime...'

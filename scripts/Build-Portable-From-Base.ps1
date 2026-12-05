@@ -33,7 +33,7 @@ $releaseDir=Join-Path $dist ('Release-'+$version+'-'+[guid]::NewGuid().ToString(
 $zip=Join-Path $releaseDir ('Nori-v'+$version+'-Portable-Windows-x64.zip')
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
-& robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
+& robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS /XD (Join-Path $base 'Runtime\SearXNG') | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
 # Windows robocopy can return successfully while browser resource subdirectories
 # are still missing in some nested Chromium trees. Retry only that subtree,
@@ -64,6 +64,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Config') | Out-Null
 foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Config\Local.example.cmd','Config\README.md')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
 }
+Copy-Item -LiteralPath (Join-Path $root 'third_party\searxng') -Destination (Join-Path $stage 'third_party') -Recurse -Force
 $stagedData=Join-Path $stage 'Data'
 New-Item -ItemType Directory -Force -Path $stagedData | Out-Null
 $unsafeData=@(Get-ChildItem -LiteralPath $stagedData -File -Force -Recurse | Where-Object {$_.Name -ne '.gitkeep'})
@@ -119,6 +120,7 @@ $requiredRelease=@(
 foreach($file in $requiredRelease){
   if(-not(Test-Path -LiteralPath (Join-Path $stage $file))){throw "Staged release component missing: $file"}
 }
+& (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\SearXNG')
 if(Test-Path -LiteralPath $zip){throw 'Refusing to overwrite an existing portable Release ZIP'}
 # Use the .NET ZIP writer instead of Compress-Archive's enumeration helper
 # (unstable with large node_modules dependency trees on Windows).
@@ -137,6 +139,11 @@ try {
     'Plugins/EpiWeave/Reset-Data.cmd',
     'Plugins/SearXNG/plugin.json',
     'Plugins/SearXNG/skill.md',
+    'Runtime/SearXNG/Python/python.exe',
+    'Runtime/SearXNG/serve.py',
+    'Runtime/SearXNG/Upstream/LICENSE',
+    'Runtime/SearXNG/searxng-upstream-source.zip',
+    'third_party/searxng/requirements-windows.lock.txt',
     'src/core/epiweave-tools.js',
     'src/core/knowledge-ingestion.js',
     'src/core/profile-memory.js',

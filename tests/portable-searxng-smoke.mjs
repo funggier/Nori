@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {once} from 'node:events';
+import {fileURLToPath} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+import {createApp} from '../src/server.js';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+const dataRoot=path.join(root,'Data');
+fs.mkdirSync(dataRoot,{recursive:true});
+const dataDir=fs.mkdtempSync(path.join(dataRoot,'SearXNG-smoke-'));
+const originalCwd=process.cwd();
+const originalPath=process.env.PATH;
+const windows=process.env.SystemRoot;
+process.chdir(windows);
+process.env.PATH=path.join(windows,'System32');
+const app=createApp({dataDir,enableAutomaticMemory:false});
+app.server.listen(0,'127.0.0.1');
+await once(app.server,'listening');
+const route='http://127.0.0.1:'+app.server.address().port+'/api/plugins/SearXNG';
+
+async function call(relative,body){
+  const reply=await fetch(route+relative,{
+    signal:AbortSignal.timeout(40000),
+    ...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+  });
+  const value=await reply.json();
+  assert.equal(reply.ok,true,JSON.stringify(value));
+  return value;
+}
+
+async function expectStopped(url){
+  for(let attempt=0;attempt<30;attempt++){
+    try{await fetch(url+'/config',{signal:AbortSignal.timeout(120)});}
+    catch{return;}
+    await delay(100);
+  }
+  assert.fail('SearXNG is still listening after its owner stopped it');
+}
+
+try{
+  const {settings,runtime}=await call('/settings');
+  assert.equal(settings.mode,'managed');
+  assert.deepEqual(settings.engines,['bing','brave','wikipedia']);
+  assert.equal(runtime.state,'stopped');
+  const {runtime:started}=await call('/runtime',{action:'start'});
+  assert.match(started.url,/^http:\/\/127\.0\.0\.1:\d+$/);
+  const config=await fetch(started.url+'/config',{signal:AbortSignal.timeout(5000)});
+  assert.equal(config.status,200);
+  const engines=(await config.json()).engines.map(engine=>engine.name);
+  for(const name of settings.engines) assert.ok(engines.includes(name),name+' did not register');
+  const result=await call('/test',{...settings,query:'SearXNG metasearch'});
+  assert.ok(result.count>0&&result.sources.length>0,JSON.stringify(result));
+  assert.ok(result.sources.every(source=>settings.engines.includes(source)));
+  await call('/runtime',{action:'stop'});
+  await expectStopped(started.url);
+  assert.equal((await call('/settings')).runtime.state,'stopped');
+  const runtimeDir=path.join(dataDir,'Plugins','SearXNG','Runtime');
+  assert.ok(fs.existsSync(path.join(runtimeDir,'Config','settings.yml')));
+  assert.ok(fs.existsSync(path.join(runtimeDir,'searxng.log')));
+  const {runtime:restarted}=await call('/runtime',{action:'start'});
+  assert.equal(restarted.state,'running');
+  await new Promise(resolve=>app.server.close(resolve));
+  await expectStopped(restarted.url);
+  console.log('PORTABLE_SEARXNG_PASS '+JSON.stringify({engines:settings.engines,results:result.count,
+    sources:result.sources,unavailable:result.unavailable,closedWithNori:true}));
+}finally{
+  if(app.server.listening) await new Promise(resolve=>app.server.close(resolve));
+  await app.autoRollover.close();
+  await app.memory.close();
+  process.chdir(originalCwd);
+  process.env.PATH=originalPath;
+  fs.rmSync(dataDir,{recursive:true,force:true,maxRetries:8,retryDelay:100});
+}
