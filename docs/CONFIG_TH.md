@@ -24,7 +24,8 @@
 
 | หมวด | ชื่อตัวแปร | ค่าเริ่มต้น / ค่าที่รองรับ | ผล / ลำดับความสำคัญ |
 |---|---|---|---|
-| Core | `NORI_HOST` | ค่าเริ่มต้น `127.0.0.1`; loopback หรือ private IPv4 เฉพาะเครื่อง เช่น `192.168.1.165` | เปิดรับคำขอบน IP ที่กำหนด; LAN ต้องมีรหัสผ่าน |\n| Core | `NORI_LAN_PASSWORD` | ไม่ตั้ง = Nori สร้างให้ใน `Data/Runtime/lan-password.txt` เมื่อเปิด LAN | บังคับรหัสผ่านสำหรับ LAN (ขั้นต่ำ 16 UTF-8 bytes); ชื่อผู้ใช้ `nori` |
+| Core | `NORI_HOST` | ค่าเริ่มต้น `127.0.0.1`; loopback หรือ private IPv4 เฉพาะเครื่อง เช่น `192.168.1.165` | เปิดรับคำขอบน IP ที่กำหนด; LAN ต้องมีรหัสผ่าน |
+| Core | `NORI_LAN_PASSWORD` | ไม่ตั้ง = Nori สร้างให้ใน `Data/Runtime/lan-password.txt` เมื่อเปิด LAN | บังคับรหัสผ่านสำหรับ LAN (ขั้นต่ำ 16 UTF-8 bytes); ชื่อผู้ใช้ `nori` |
 | Core | `NORI_PORT` | `8787`; จำนวนเต็ม 1–65535 | บังคับ Port ตอนเริ่ม |
 | Core | `NORI_DATA_DIR` | `Data` ภายในโฟลเดอร์ Nori | Override ตำแหน่ง Data; อย่าเลือกนอก Nori ถ้าต้องการ Portable |
 | Model | `NORI_OLLAMA_URL` | `http://127.0.0.1:11434` | **Fallback**; URL ใน Settings > Ollama ชนะ |
