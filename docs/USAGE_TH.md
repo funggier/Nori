@@ -15,18 +15,18 @@
 - OngoingUnderstanding SQLite per SessionGroup: ใช้ Revision ของต้นฉบับจริง แยกฐานข้อมูลรายกลุ่ม ใช้ต่อข้าม Session, เก็บ Global Memory แยก; มี Revision History และตรวจ hash chain ดู [ONGOING_UNDERSTANDING_TH.md](ONGOING_UNDERSTANDING_TH.md)
 - Skill-only Plugins อีก 5 ตัว: **ThinkingCNX, ThinkingAR, ThinkingEVO, MakePortableProgram, MakeModularProgram** พร้อมไฟล์อ้างอิง 23 ไฟล์ และสวิตช์ Enable/Disable ราย SessionGroup (ค่าเริ่มต้น Enabled)
 - Unified Plugin Discovery อ่าน `plugin.json` และ `skill.md`; **Local Computer Plugin** ใช้ MCP Tools ได้จริงทั้งจาก Chat Agent และหน้า Plugins โดยบังคับ Tool Permission ราย SessionGroup (Ask ก่อน หรือ Allow All ตามที่ผู้ใช้เลือก)
-- API แสดงช่องทาง AI อื่นเป็น unavailable อย่างชัดเจน (ไม่ได้จำลองว่ารองรับแล้ว)
+- **OpenRouter และ OpenCode** ตั้ง API key ได้ใน **Settings** แล้วเลือกผู้ให้บริการกับโมเดลจากหน้าแชท OpenCode แสดงโมเดลแชทที่บัญชีเรียกผ่าน API ได้
 
 ## วิธีเริ่ม
 
-1. **แพ็กเกจ Portable มี Node.js Runtime ในตัว** ไม่ต้องติดตั้งเพิ่ม; หากรันจาก Source ที่ยังไม่มี `Runtime/node.exe` ให้มี Node.js 22 ขึ้นไปบนเครื่องพัฒนา
-2. เปิด Ollama Server ให้รับคำขอที่ `http://127.0.0.1:11434` เช่นเปิด Ollama ตามวิธีใช้งานของเครื่องหรือใช้ `ollama serve`
-3. ตรวจว่ามีโมเดลด้วย `ollama list`. ถ้ายังไม่มี ให้ติดตั้งโมเดลผ่านคำสั่ง Ollama เช่น `ollama pull <model-name>` (เลือกเองตามทรัพยากร)
+1. **แพ็กเกจ Portable มี Node.js Runtime ในตัว** ไม่ต้องติดตั้งเพิ่ม; หากรันจาก Source ที่ยังไม่มี `Runtime/node.exe` ให้มี Node.js 24 ขึ้นไปบนเครื่องพัฒนา
+2. ถ้าใช้โมเดลในเครื่อง ให้เปิด Ollama Server ที่ `http://127.0.0.1:11434` เช่นเปิดตามวิธีใช้งานของเครื่องหรือใช้ `ollama serve`
+3. สำหรับ Ollama ให้ตรวจรายชื่อด้วย `ollama list` และติดตั้งโมเดลที่ต้องการด้วย `ollama pull <model-name>` สำหรับ OpenRouter หรือ OpenCode ให้ตั้ง API key ใน **Settings** หลังเปิด Nori
 4. ดับเบิลคลิก `Start-Nori.cmd` เพื่อเปิด Core เป็น Background; ใช้ `Status-Nori.cmd` และ `Stop-Nori.cmd` ตรวจสอบและหยุด Nori (ไม่หยุด Ollama)
 5. เปิด Browser ที่ `http://127.0.0.1:8787`
 6. กด **+** เพื่อสร้าง SessionGroup แล้วเลือก/สร้าง Session ภายในกลุ่ม เลือกโมเดลในช่อง Chat แล้วส่งข้อความ
 7. กด **Understanding** สำหรับ Goal และ Local Group Understanding; กด **Global Memory** เพื่อเพิ่มความชอบของผู้ใช้
-8. กด **↻** ในช่องแชทเพื่อเช็ก Ollama และรีเฟรชรายชื่อโมเดล
+8. กด **↻** ในช่องแชทเพื่อรีเฟรชรายชื่อโมเดลของผู้ให้บริการ
 
 **ข้อมูลของผู้ใช้**: `Data/Global/`, `Data/SessionGroups/<group-id>/Sessions/<session-id>/` และ `understanding.json`. `Data/` ไม่ถูกนำขึ้น GitHub โดย `.gitignore`.
 
@@ -87,7 +87,7 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 
 - **OngoingUnderstanding ที่เก็บใน Data/ ของ Nori เป็น Local MVP**; ยังไม่มีการเชื่อมต่อ MCP OngoingUnderstanding ภายนอกหรือซิงก์สองทางจริง
 - `/understanding/refresh` ใช้ Ollama สรุป Session ล่าสุดแบบ manual; ไม่ได้สร้าง durable autonomous handoff pipeline แบบอัตโนมัติ
-- มีทั้ง **Manual Tool Invocation และ Model-driven Tool Calling ใน Chat** พร้อม Permission ราย Group, Single-use Approval Ticket และ Trace แล้ว แต่ยังไม่มี Windows-level Sandbox, Agent autonomous task scheduling, cross-session handoff, OpenCode/OpenRouter/OpenAI/ChatGPT Web Adapters
+- มีทั้ง **Manual Tool Invocation และ Model-driven Tool Calling ใน Chat** พร้อม Permission ราย Group, Single-use Approval Ticket และ Trace แล้ว แต่ยังไม่มี Windows-level Sandbox, Agent autonomous task scheduling, cross-session handoff, OpenAI API โดยตรงและการเชื่อมบัญชี ChatGPT Web
 - Browser ปิดระหว่าง Response แล้ว Core จะทำงานต่อจนจบในกรณี Model Backend ยังทำงาน แต่ UI ยังไม่มี real-time reattach stream; กลับมาเปิดใหม่จะเห็นประวัติที่บันทึก
 - คิวรันงานขั้นสูง, สลับ Session ระหว่าง response, Context budget/Window manager, Stop/Resume ขั้นสูง, multi-user, LAN login และระบบลบ/เปลี่ยนชื่อกลุ่ม (group rename ทำได้ผ่าน Understanding) ยังไม่ครบ
 - **ไม่เปิด LAN** และไม่ควรตั้ง reverse proxy ให้เข้าถึงจากอินเทอร์เน็ตจนกว่าจะมีการยืนยันตัวตน/สิทธิ์

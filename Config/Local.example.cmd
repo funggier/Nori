@@ -15,7 +15,7 @@ rem set "NORI_OLLAMA_LOAD_TIMEOUT_MS=480000"
 rem OpenRouter API key. This is the fallback for Settings > OpenRouter.
 rem set "NORI_OPENROUTER_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 
-rem OpenCode Console workspace API key for Console and Go models.
+rem OpenCode Console workspace API key for Console, Go, and linked Workspace models.
 rem set "NORI_OPENCODE_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 
 rem Background memory timeout in ms: default 90000, range 10000 to 180000.

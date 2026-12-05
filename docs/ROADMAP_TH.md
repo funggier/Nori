@@ -61,7 +61,8 @@
 
 ## P3 — ขยายความสามารถเมื่อ P0/P1 เสถียร
 
-- [ ] เพิ่ม Model Provider แบบโมดูล โดยเริ่ม OpenAI API และ OpenRouter จากนั้นพิจารณา OpenCode Agent กับ OpenCode Model แยกกัน โดยไม่กระทบ Ollama และ Model Picker เดิม
+- [x] เพิ่ม OpenRouter และ OpenCode Console/Go เป็น Model Provider คู่กับ Ollama ใน v0.26.0
+- [ ] เพิ่ม OpenAI API โดยตรงและประเมินการเชื่อม OpenCode Agent แยกจาก Model Provider
 - [ ] เพิ่มวงจรจัดการ Plugin (ติดตั้ง/อัปเดต/Dependency/Version) เท่าที่การใช้งานจริงต้องการ พร้อมคง Skill/Tool Discovery และ Permission ต่อ Group
 - [ ] เพิ่มการกำหนดงบทรัพยากร การอนุมัติงานวิจัยนอกเป้าหมาย และการควบคุมขั้นสูงอื่น ๆ เมื่อการทำงานอัตโนมัติจำเป็นต้องใช้จริง ไม่สร้างระบบใหญ่ไว้ก่อน
 
@@ -128,7 +129,8 @@
 - [ ] Fine-grained memory provenance, policy and scope precedence for multiple model providers.
 
 ## M3 — Unified Plugins / Provider Expansion
-- [ ] Provider adapters for OpenAI API, OpenRouter, OpenCode (model/agent modes).
+- [x] Provider adapters for OpenRouter and OpenCode hosted models.
+- [ ] Direct OpenAI API adapter and OpenCode agent integration assessment.
 - [ ] Verify supported/authorized ChatGPT web sign-in integration (do not assume direct web-account API).
 - [ ] Install/update/enable/disable Plugins and resolve dependencies/capabilities.
 - [x] Local Computer (adapted copy of LConnect 1.3.2, MIT) MCP Tool invocation via manual UI, per-Group access and audit; 154 tools discovered and safe tool exercised.

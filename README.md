@@ -8,7 +8,7 @@ Use **Settings** in the sidebar to configure the Ollama address or enter an Open
 
 Hosted model providers receive the prompt, relevant Workspace context and any tool results passed to the selected model. Usage may incur charges. Ordinary hosted chat does not trigger a second model call for background summaries. You can select a separate model under Global Memory for automatic memory. Automatic context rollover uses Ollama runtime measurements. The API key is kept in the local Data directory and is not returned to the browser after saving. A fallback key may be configured in [Local.example.cmd](Config/Local.example.cmd).
 
-OpenCode lists Console models from its authenticated inference catalog. The Workspace catalog supplies entitled Go models and connected providers. Workspace connections use their OpenCode gateway and the Chat Completions or Responses protocol listed in the catalog. The connection test checks the key and model list without requesting generation. OpenCode app-only free models are shown under a separate heading and can be selected within the OpenCode app.
+OpenCode lists Console models from its authenticated inference catalog. The Workspace catalog supplies entitled Go models and connected providers. Workspace connections use their OpenCode gateway and the Chat Completions or Responses protocol listed in the catalog. The connection test checks the key and model list without requesting generation. The Nori model picker skips app-only free models that the OpenCode API cannot run.
 
 ## License
 
@@ -16,7 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.25.9 (Windows x64)
+## Status — 0.26.0 (Windows x64)
+
+- **v0.26.0** Adds OpenRouter and OpenCode alongside Ollama, with model selection in Chat and live provider settings. [Thai release notes](docs/RELEASE_NOTES_v0.26.0_TH.md).
 
 - **v0.25.9** Preserves chat messages when routing is blocked, supports read-only web continuation during pending review, and lets users dismiss an unverified Tool review. [Thai release notes](docs/RELEASE_NOTES_v0.25.9_TH.md).
 

@@ -55,6 +55,8 @@ try{
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium Task review smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-task-continuation-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium Ticket handoff smoke failed (exit $LASTEXITCODE)"}
+      & $node (Join-Path $relocated 'tests\live-openrouter-ui-smoke.js')
+      if($LASTEXITCODE -ne 0){throw "Relocated Chromium model provider smoke failed (exit $LASTEXITCODE)"}
     }finally{Pop-Location}
   }
   $data=Join-Path $relocated 'Data\Global\EpiWeave\epiweave.sqlite'
