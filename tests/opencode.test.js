@@ -9,6 +9,7 @@ import {createOpenCode} from '../src/core/opencode.js';
 
 const key='oc_sk_fixture';
 const catalogPath='/console/api/v1/models';
+const consoleCatalogPath='/inference/v1/models';
 const consolePath='/inference/openai/v1/chat/completions';
 const goPath='/inference/go/openai/v1/chat/completions';
 const sessionId='1a5df145-331d-4bd0-b1a2-643643429b78';
@@ -28,10 +29,11 @@ function fixture(complete){
     calls.push(call);
     if(call.headers.Authorization!=='Bearer '+key)
       return Response.json({error:{message:key}},{status:401});
+    if(call.path===consoleCatalogPath)return Response.json({data:[cloudRecord]});
     if(call.path===catalogPath){
       return Response.json({
         opencode:{models:{
-          'the-model':cloudRecord,
+          'workspace-only':{...cloudRecord,id:'workspace-only'},
           'free-model':{...cloudRecord,id:'free-model',cost:{text:{input:{price:0},output:{price:0}}}},
           'text-to-image':{...cloudRecord,id:'text-to-image',type:'image'}
         }},
@@ -61,13 +63,14 @@ test('OpenCode uses the authenticated chat catalog and routes identical model ID
   const options={sessionId,messages:[{role:'user',content:'Hello'}]};
   const models=await client.models();
   assert.deepEqual(models.map(({id,name})=>[id,name]),[['console/the-model','Console · Model'],['go/the-model','Go · Model']]);
-  assert.equal(calls.length,1);
+  assert.equal(calls.length,2);
   await assert.rejects(client.chat({...options,model:'console/free-model'}),{status:404});
+  await assert.rejects(client.chat({...options,model:'console/workspace-only'}),{status:404});
   const usage=[];
   assert.equal(await client.chat({...options,model:'console/the-model',onUsage:value=>usage.push(value)}),'Console answer');
   assert.equal(await client.chat({...options,model:'go/the-model'}),'Go answer');
   assert.deepEqual(usage,[{promptTokens:782,completionTokens:11}]);
-  assert.deepEqual(calls.map(call=>call.path),[catalogPath,consolePath,goPath]);
+  assert.deepEqual(calls.map(call=>call.path),[catalogPath,consoleCatalogPath,consolePath,goPath]);
 });
 
 test('OpenCode settings hide credentials and Go keeps one session ID across tool calls',async t=>{
@@ -114,7 +117,7 @@ test('OpenCode settings hide credentials and Go keeps one session ID across tool
   const service=JSON.parse(await api('/api/providers/opencode/test','POST'));
   assert.equal(service.online,true);
   assert.equal(service.modelCount,2);
-  assert.ok(calls.every(call=>call.path===catalogPath),'Connection test must not call a model');
+  assert.ok(calls.every(call=>[catalogPath,consoleCatalogPath].includes(call.path)),'Connection test must not call a model');
   const g=app.store.createGroup('OpenCode test'),s=app.store.createSession(g.id,'Chat');
   const route='/api/groups/'+g.id+'/sessions/'+s.id;
   const complete=await api(route+'/chat','POST',{
@@ -160,6 +163,7 @@ test('OpenCode lists connected Workspace models and uses their Responses and Cha
     assert.equal(options.headers.Authorization,'Bearer '+key);
     assert.equal(options.redirect,'error');
     if(target.pathname===catalogPath)return Response.json(workspace);
+    if(target.pathname===consoleCatalogPath)return Response.json({data:[]});
     const body=JSON.parse(options.body);
     calls.push({path:target.pathname,body});
     if(target.pathname===chatPath){

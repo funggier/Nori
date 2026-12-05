@@ -78,16 +78,26 @@ export function createOpenCode({apiKey,fetchImpl}={}){
 
   async function models({signal,refresh=false}={}){
     if(catalog&&Date.now()<expiresAt&&!refresh)return [...catalog.values()];
-    const payload=await request('/console/api/v1/models',{signal});
+    const [payload,inference]=await Promise.all([
+      request('/console/api/v1/models',{signal}),
+      request('/inference/v1/models',{signal}).catch(error=>({failure:error}))
+    ]);
+    signal?.throwIfAborted();
     if(!payload||typeof payload!=='object'||Array.isArray(payload))
       throw fail('OpenCode ส่งรายการโมเดลไม่ถูกต้อง');
+    // Use the authenticated inference catalog for pay-as-you-go availability.
+    const [consoleTier,goTier]=tiers;
+    const hasInferenceCatalog=Array.isArray(inference?.data);
+    const denied=[401,403].includes(inference?.failure?.status);
+    const consoleModels=hasInferenceCatalog?inference.data:denied?[]:payload[consoleTier.namespace]?.models;
     const builtin=new Set(tiers.map(tier=>tier.namespace));
     const entries=[
-      ...tiers.flatMap(tier=>fromCatalog(tier,payload[tier.namespace]?.models)),
+      ...fromCatalog(consoleTier,consoleModels),
+      ...fromCatalog(goTier,payload[goTier.namespace]?.models),
       ...Object.entries(payload).filter(([id])=>!builtin.has(id)).flatMap(([id,provider])=>workspaceCatalog(id,provider))
     ];
     catalog=new Map(entries.map(model=>[model.id,model]));
-    expiresAt=Date.now()+60000;
+    expiresAt=Date.now()+(hasInferenceCatalog?60000:5000);
     return [...catalog.values()];
   }
 

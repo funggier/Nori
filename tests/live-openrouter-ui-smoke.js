@@ -49,6 +49,10 @@ const openCodeKey='oc_sk_ui_fixture';
 const openCodeFetch=async(url,options)=>{
   assert.equal(options.headers.Authorization,'Bearer '+openCodeKey);
   const route=new URL(url).pathname;
+  if(route==='/inference/v1/models')return Response.json({data:[{
+    id:'console-chat',type:'chat',name:'Paid Model',limit:{context:65536},
+    capabilities:{tools:{supported:false}},recommended_api:'responses'
+  }]});
   if(route==='/console/api/v1/models')return Response.json({
     'opencode-go':{models:{'go-chat':{
       id:'go-chat',type:'chat',name:'Test Model',limit:{context:65536},capabilities:{tools:{supported:false}}
@@ -68,11 +72,12 @@ const openCodeFetch=async(url,options)=>{
       }})
     ].join('\n\n')+'\n\n');
   }
-  assert.equal(route,'/inference/go/openai/v1/chat/completions');
+  const go=route==='/inference/go/openai/v1/chat/completions';
+  assert.ok(go||route==='/inference/openai/v1/chat/completions');
   assert.match(options.headers['x-opencode-session'],/^ses_[a-f0-9]{32}$/);
-  assert.equal(JSON.parse(options.body).model,'go-chat');
+  assert.equal(JSON.parse(options.body).model,go?'go-chat':'console-chat');
   return new Response([
-    'data: '+JSON.stringify({choices:[{delta:{content:'Go UI answer'}}]}),
+    'data: '+JSON.stringify({choices:[{delta:{content:go?'Go UI answer':'Console UI answer'}}]}),
     'data: '+JSON.stringify({choices:[],usage}),
     'data: [DONE]'
   ].join('\n\n')+'\n\n');
@@ -154,7 +159,7 @@ try{
   await page.locator('#saveProviderConnection').click();
   await status.getByText('บันทึกการเชื่อมต่อแล้ว',{exact:true}).waitFor();
   await page.getByRole('button',{name:'ทดสอบการเชื่อมต่อ',exact:true}).click();
-  await status.getByText('เชื่อมต่อได้ · 2 โมเดล',{exact:true}).waitFor();
+  await status.getByText('เชื่อมต่อได้ · 3 โมเดล',{exact:true}).waitFor();
   await page.locator('#dialogClose').click();
   await provider.selectOption('opencode');
   await models.selectOption({label:'Go · Test Model'});
@@ -169,10 +174,15 @@ try{
   await page.locator('#messageInput').fill('Connect to the workspace model');
   await page.locator('#sendBtn').click();
   await page.getByText('Workspace UI answer',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor();
+  await models.selectOption({label:'Console · Paid Model'});
+  await page.locator('#messageInput').fill('Connect to the pay-as-you-go model');
+  await page.locator('#sendBtn').click();
+  await page.getByText('Console UI answer',{exact:true}).waitFor();
   assert.equal(await page.locator('html').evaluate(element=>getComputedStyle(element).colorScheme),'dark');
   assert.deepEqual(errors,[]);
   console.log('MODEL_PROVIDERS_UI_PASS '+JSON.stringify({
-    settings:true,liveEndpointChange:true,openRouter:true,openCodeGo:true,openCodeWorkspace:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
+    settings:true,liveEndpointChange:true,openRouter:true,openCodeConsole:true,openCodeGo:true,openCodeWorkspace:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
   }));
 }finally{
   if(context)await context.close().catch(()=>{});
