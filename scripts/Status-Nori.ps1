@@ -5,7 +5,21 @@ if($status.running){
   Write-Host "[Nori] Root: $NoriRoot"
   Write-Host "[Nori] URL: $($status.record.url)"
   try {
-    $response=Invoke-RestMethod -Uri ($status.record.url+'/api/health') -TimeoutSec 2
+    $headers=@{}
+    $uri=[Uri]$status.record.url
+    if($uri.Host -notin @('localhost','127.0.0.1','::1')){
+      $secret=$env:NORI_LAN_PASSWORD
+      if(!$secret){
+        $secretFile=Join-Path $NoriRuntime 'lan-password.txt'
+        if(Test-Path -LiteralPath $secretFile -PathType Leaf){
+          $secret=[IO.File]::ReadAllText($secretFile).TrimEnd([char[]]@([char]13,[char]10))
+        }
+      }
+      if(!$secret){throw 'LAN password is missing. Check Config/Local.cmd or Data/Runtime/lan-password.txt.'}
+      $basic='nori:'+$secret
+      $headers['Authorization']='Basic '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($basic))
+    }
+    $response=Invoke-RestMethod -Uri ($status.record.url+'/api/health') -Headers $headers -TimeoutSec 2 -UseBasicParsing
     if($response.ok -and [int]$response.processId -eq [int]$status.record.processId){Write-Host "[Nori] API: HEALTHY (version=$($response.version))"}
     else{Write-Warning '[Nori] API responded but not healthy'}
   } catch {Write-Warning "[Nori] API not reachable: $($_.Exception.Message)"}

@@ -44,6 +44,10 @@ try{
   & (Join-Path $relocated 'scripts\Assert-BundledChromium.ps1') -PortableRoot $relocated | Out-Null
   & $node (Join-Path $relocated 'tests\portable-bundled-browser-smoke.mjs') $relocated
   if($LASTEXITCODE -ne 0){throw 'Relocated bundled Chromium failed offline launch smoke'}
+  # Verify actual Windows LAN Start/Status/Stop with an automatically
+  # generated credential and unauthorized HTTP rejection after relocating.
+  & (Join-Path $relocated 'tests\live-lan-lifecycle-smoke.ps1')
+  if($LASTEXITCODE -ne 0){throw 'Relocated LAN lifecycle and authentication smoke failed'}
   $browser=Join-Path $relocated 'Runtime\Browsers'
   if(Test-Path -LiteralPath $browser){
     Push-Location -LiteralPath $relocated

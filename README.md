@@ -16,8 +16,11 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.27.0 (Windows x64)
+## Status — 0.27.2 (Windows x64)
 
+- **v0.27.2** Adds opt-in private LAN IP binding via `NORI_HOST`, required HTTP Basic password (auto-generated on first LAN launch), secure-by-default localhost fallback and status/lifecycle verification. HTTP Basic is unencrypted, so use trusted private LAN only. [Thai config guide](docs/CONFIG_TH.md).
+
+- **v0.27.1** Requires fully bundled Chromium and Headless Shell and documents all supported Config overrides. [Thai release notes](docs/RELEASE_NOTES_v0.27.1_TH.md).
 - **v0.27.0** Includes native Windows SearXNG in the Portable ZIP, with default multi-engine search and an option for an existing server. Workspace Plugin and Skill settings apply to live Chat. [Thai release notes](docs/RELEASE_NOTES_v0.27.0_TH.md).
 - **v0.26.0** Adds OpenRouter and OpenCode alongside Ollama, with model selection in Chat and live provider settings. [Thai release notes](docs/RELEASE_NOTES_v0.26.0_TH.md).
 
@@ -107,7 +110,7 @@ If using the development folder, Node.js 24+ is required **unless** you place `R
 
 The Plugin **runs inside Nori's own folder** via a child MCP stdio process. It does not use, change or depend on the original `T:\Space\Products\MCPTools\LConnect` at runtime. The original MIT license is preserved in `Plugins/LocalComputer/vendor/LICENSE`.
 
-**Security:** Loopback-only. No user authentication yet; Tool permissions and on-screen confirmations are not an OS security boundary or protection from malicious local programs. Some tools (Shell, Process, Browser, Services) can affect the whole Windows user account. **Never expose this MVP to LAN, a tunnel or the public internet.**
+**Security:** Loopback-only by default. Opt-in private LAN requires specific IPv4 binding and HTTP Basic authentication; never open the Agent to public Internet or port forward. HTTP Basic is **not encrypted**; use trusted private LAN only and TLS for other networks. Tool permissions are not an OS security boundary; Shell, Process, Browser and Services can affect the Windows account. See [Thai config guide](docs/CONFIG_TH.md).
 
 ## Durable Tasks — explicit continuity and safe recovery
 

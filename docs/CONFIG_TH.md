@@ -24,7 +24,7 @@
 
 | หมวด | ชื่อตัวแปร | ค่าเริ่มต้น / ค่าที่รองรับ | ผล / ลำดับความสำคัญ |
 |---|---|---|---|
-| Core | `NORI_HOST` | `127.0.0.1`; `localhost`, `127.0.0.1`, `::1` | บังคับ Host ที่เริ่มรับคำขอ ไม่รองรับ LAN |
+| Core | `NORI_HOST` | ค่าเริ่มต้น `127.0.0.1`; loopback หรือ private IPv4 เฉพาะเครื่อง เช่น `192.168.1.165` | เปิดรับคำขอบน IP ที่กำหนด; LAN ต้องมีรหัสผ่าน |\n| Core | `NORI_LAN_PASSWORD` | ไม่ตั้ง = Nori สร้างให้ใน `Data/Runtime/lan-password.txt` เมื่อเปิด LAN | บังคับรหัสผ่านสำหรับ LAN (ขั้นต่ำ 16 UTF-8 bytes); ชื่อผู้ใช้ `nori` |
 | Core | `NORI_PORT` | `8787`; จำนวนเต็ม 1–65535 | บังคับ Port ตอนเริ่ม |
 | Core | `NORI_DATA_DIR` | `Data` ภายในโฟลเดอร์ Nori | Override ตำแหน่ง Data; อย่าเลือกนอก Nori ถ้าต้องการ Portable |
 | Model | `NORI_OLLAMA_URL` | `http://127.0.0.1:11434` | **Fallback**; URL ใน Settings > Ollama ชนะ |
@@ -49,8 +49,7 @@
 ~~~cmd
 @echo off
 rem === Core ===
-set "NORI_HOST=127.0.0.1"
-set "NORI_PORT=8787"
+set "NORI_HOST=192.168.1.165"\nrem set "NORI_LAN_PASSWORD=REPLACE_WITH_YOUR_OWN_STRONG_PASSWORD"\nset "NORI_PORT=8787"
 set "NORI_DATA_DIR=%~dp0..\Data"
 
 rem === Models (Ollama / external API providers) ===
@@ -79,6 +78,26 @@ set "NORI_WEB_ALLOW_EXECUTABLE_DOWNLOADS=0"
 ~~~
 
 หมายเหตุ: Chromium revision `1255` เป็นตัวอย่างสำหรับแพ็กเกจปัจจุบัน อาจเปลี่ยนตาม Playwright รุ่นใหม่; **แนะนำไม่ตั้ง `NORI_WEB_BROWSER_EXECUTABLE`** เพื่อให้ระบบเลือกตัวที่บรรจุมาอัตโนมัติ. การระบุพาธไบนารีภายนอก `C:\...` หรือ `T:\...` คือการยอมสละ Relocatable เฉพาะส่วนนั้นโดยผู้ใช้เอง.
+
+## เปิด Nori จากอุปกรณ์อื่นใน LAN
+
+เมื่อใช้ Nori บนเครือข่ายส่วนตัวที่เชื่อถือได้ สามารถกำหนด IPv4 ของเครื่องที่รัน Nori ได้ เช่นเครื่องนี้ `192.168.1.165`:
+
+~~~cmd
+@echo off
+set "NORI_HOST=192.168.1.165"
+set "NORI_PORT=8787"
+rem set "NORI_LAN_PASSWORD=REPLACE_WITH_YOUR_OWN_STRONG_PASSWORD"
+~~~
+
+บันทึกใน **`Config\Local.cmd`** (ไม่ใช่ `Local.example.cmd`) ปิด Nori ด้วย `Stop-Nori.cmd` แล้วเปิดใหม่ด้วย `Start-Nori.cmd`. จากเครื่องอื่นเปิด `http://192.168.1.165:8787`. เบราว์เซอร์จะถามชื่อผู้ใช้ `nori` และรหัสผ่าน. ถ้าไม่ได้ตั้ง `NORI_LAN_PASSWORD` Nori จะสร้างรหัสผ่านแบบสุ่มครั้งแรกใน `Data\Runtime\lan-password.txt` และใช้ค่าเดิมเมื่อเริ่มครั้งต่อไป. เปิดไฟล์นี้ **บนเครื่องเจ้าของ Nori** เพื่ออ่านรหัสผ่าน; ห้ามแชร์เป็นสาธารณะ. ไฟล์นี้อยู่ใน `Data` ไม่ถูกรวมใน ZIP ที่แจก.
+
+- รองรับเฉพาะ IPv4 ภายใน `10.x.x.x`, `172.16–172.31.x.x` และ `192.168.x.x` ที่เป็น IP ของเครื่องที่รัน Nori; ไม่รองรับ `0.0.0.0`, Wildcard IPv6 หรือ Public IP เพื่อหลีกเลี่ยงการเปิด Agent ทั้งเครื่องโดยไม่ตั้งใจ.
+- **LAN HTTP Basic ไม่เข้ารหัส**: รหัสผ่าน ข้อความสนทนา และผลจากเครื่องมืออาจถูกดักรับบนเครือข่ายได้ แม้จะมี Login. ใช้เฉพาะเครือข่ายภายในที่เชื่อถือได้ ห้าม Port Forward, เปิดผ่าน Internet หรือ Public Wi-Fi; หากต้องการใช้จากเครือข่ายอื่นให้ใช้ HTTPS/TLS หรือ Tunnel ที่มีการยืนยันตัวตน.
+- ระบบ Firewall ของ Windows อาจขัดขวางเครื่องอื่นเข้าใช้งาน TCP 8787 แม้เข้าจากเครื่องเดียวกันสำเร็จ; ต้องกำหนด Allow เฉพาะเครือข่าย Private ที่จำเป็นด้วยตนเอง ไม่เปลี่ยนกฎ Firewall อัตโนมัติ.
+- หากคัดลอก `Data` ข้าม Windows User แล้วอ่านไฟล์รหัสผ่านไม่ได้เนื่องจาก ACL ของ Windows ให้เจ้าของโฟลเดอร์ลบเฉพาะ `Data\Runtime\lan-password.txt` เมื่อปิด Nori และเริ่มใหม่เพื่อสร้างรหัสผ่านใหม่ (ข้อมูล Session/Memory ไม่ถูกลบ).
+- `Status-Nori.cmd` ใช้รหัสผ่านจาก Config หรือไฟล์ที่สร้างเพื่อตรวจ Health; `Stop-Nori.cmd` ยังตรวจ Process Identity ก่อนสั่งปิดเหมือนเดิม.
+- อย่าใส่รหัสผ่านจริงลงใน `Local.example.cmd` หรือ GitHub และอย่าตั้ง `NORI_LAN_PASSWORD` สั้นกว่า 16 ไบต์.
 
 ## UI Settings และ Plugin Settings
 

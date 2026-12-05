@@ -27,6 +27,7 @@ import {createChatTickets} from './core/chat-tickets.js';
 import {automaticTaskGoal,taskForChat,taskOriginalRequest,tracksWorkEffect} from './core/automatic-chat-task.js';
 import {createWorkspaceKnowledge} from './core/workspace-knowledge.js';
 import {createProcessKnowledgeObserver} from './core/process-knowledge-observer.js';
+import {checkServerAccess,validateBindHost} from './core/lan-access.js';
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appVersion = JSON.parse(fs.readFileSync(path.join(projectDir, 'package.json'), 'utf8')).version;
@@ -106,7 +107,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
     !memory?.available()&&legacy.nextSteps.length?'Legacy next steps: '+legacy.nextSteps.join('; '):''
   ].filter(Boolean).join('\n\n');
 }
-export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, enableAutomaticMemory = true } = {}) {
+export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, enableAutomaticMemory = true, lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
   const store = createStore(dataDir);
   const models=createModelProviders({store,ollama:modelBackend,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch});
   const plugins = createPluginRegistry(pluginDir);
@@ -210,8 +211,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'");
     try {
-      const localHost = String(req.headers.host || '').replace(/:[0-9]+$/, '').toLowerCase();
-      if (!['127.0.0.1', 'localhost', '[::1]'].includes(localHost)) throw requestError('Localhost-only Host required',403);
+      checkServerAccess(req,res,server.address()?.address,lanPassword);
       const url = new URL(req.url, 'http://localhost');
       const route = url.pathname;
       if (route.startsWith('/api/')) {
@@ -1143,14 +1143,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';
   const port = Number(process.env.NORI_PORT || '8787');
-  if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
-    console.error('[Nori] Non-loopback binding is disabled until API authentication is implemented.');
-    process.exit(2);
-  }
+  try { validateBindHost(host,process.env.NORI_LAN_PASSWORD); }
+  catch(error){ console.error('[Nori]',error.message); process.exit(2); }
   const { server, ollama } = createApp();
   server.on('error', err => { console.error('[Nori]', err.message); process.exitCode = 1; });
   server.listen(port, host, () => {
     console.log('[Nori] Web UI: http://' + host + ':' + server.address().port);
+    if(host!=='localhost'&&host!=='127.0.0.1'&&host!=='::1')console.log('[Nori] Private LAN: browser username nori. Trusted LAN only; HTTP is not encrypted.');
     console.log('[Nori] Ollama: ' + ollama.base);
     console.log('[Nori] Data: ' + path.resolve(process.env.NORI_DATA_DIR || path.join(projectDir, 'Data')));
   });

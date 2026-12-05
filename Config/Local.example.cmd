@@ -11,9 +11,17 @@ rem These are ALL user-facing NORI_* environment settings in this version.
 rem Internal NORI_LAUNCH_* variables are managed by the process supervisor.
 
 rem --- Core / Settings: server, persistence ---
-rem Server accepts localhost only until API authentication is implemented.
-rem Default: 127.0.0.1; allowed: localhost, 127.0.0.1, ::1.
-rem set "NORI_HOST=127.0.0.1"
+rem Default: 127.0.0.1 (local only). To allow trusted LAN access,
+rem use this PC's private IPv4, e.g. 192.168.1.165.
+rem Private LAN addresses: 10.x.x.x, 172.16-31.x.x, 192.168.x.x.
+rem When LAN is enabled a login password is REQUIRED.
+rem Start-Nori.cmd auto-generates one under Data\Runtime\lan-password.txt
+rem if NORI_LAN_PASSWORD is not set. LAN username: nori.
+rem WARNING: HTTP Basic is not encrypted. Never expose to Internet/public WiFi.
+rem set "NORI_HOST=192.168.1.165"
+rem Optional: override generated password (at least 16 UTF-8 bytes).
+rem Store only in your PRIVATE Config\Local.cmd. Never ship it in a ZIP.
+rem set "NORI_LAN_PASSWORD=REPLACE_WITH_YOUR_OWN_STRONG_PASSWORD"
 rem Default port 8787; allowed integer 1..65535.
 rem set "NORI_PORT=8787"
 rem Default: app root\Data. This expands from the MOVED Config folder,

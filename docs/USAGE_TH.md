@@ -76,7 +76,7 @@
 ## การตั้งค่า
 
 ใช้ Environment variables:
-- `NORI_HOST=127.0.0.1` : รุ่นนี้อนุญาตเฉพาะ Loopback เพราะยังไม่มี Login/Authentication
+- `NORI_HOST=127.0.0.1` : ค่าเริ่มต้นเป็น Loopback; LAN ใช้ IP ภายใน เช่น `192.168.1.165` และต้องยืนยันด้วย `nori` + `NORI_LAN_PASSWORD` หรือรหัสผ่านสุ่มที่ `Data/Runtime/lan-password.txt` (ดู `CONFIG_TH.md`)
 - `NORI_PORT=8787`
 - `NORI_OLLAMA_URL=http://127.0.0.1:11434`
 - `NORI_DATA_DIR` : ชี้ที่เก็บข้อมูลแบบระบุเอง; หากไม่กำหนดใช้ `Data/` ภายในโฟลเดอร์ Nori
@@ -90,7 +90,7 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 - มีทั้ง **Manual Tool Invocation และ Model-driven Tool Calling ใน Chat** พร้อม Permission ราย Group, Single-use Approval Ticket และ Trace แล้ว แต่ยังไม่มี Windows-level Sandbox, Agent autonomous task scheduling, cross-session handoff, OpenAI API โดยตรงและการเชื่อมบัญชี ChatGPT Web
 - Browser ปิดระหว่าง Response แล้ว Core จะทำงานต่อจนจบในกรณี Model Backend ยังทำงาน แต่ UI ยังไม่มี real-time reattach stream; กลับมาเปิดใหม่จะเห็นประวัติที่บันทึก
 - คิวรันงานขั้นสูง, สลับ Session ระหว่าง response, Context budget/Window manager, Stop/Resume ขั้นสูง, multi-user, LAN login และระบบลบ/เปลี่ยนชื่อกลุ่ม (group rename ทำได้ผ่าน Understanding) ยังไม่ครบ
-- **ไม่เปิด LAN** และไม่ควรตั้ง reverse proxy ให้เข้าถึงจากอินเทอร์เน็ตจนกว่าจะมีการยืนยันตัวตน/สิทธิ์
+- **เปิด LAN ได้เมื่อระบุ Private IPv4 และมีรหัสผ่าน** แต่ HTTP Basic ไม่เข้ารหัส ห้ามเปิดผ่าน Internet หรือ Public Wi-Fi; ดู `CONFIG_TH.md`
 
 ## ตรวจสอบ
 
@@ -103,7 +103,7 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 - Build ด้วย `powershell -NoProfile -ExecutionPolicy Bypass -File .\\Build-Portable.ps1` จะแพ็ก Nori โดย **ไม่คัดลอก Data/ หรือข้อมูลลับของเครื่องต้นทาง**
 - คัดลอก `Config/Local.example.cmd` เป็น `Config/Local.cmd` เพื่อกำหนด URL, Port หรือ Data Path ของแต่ละเครื่อง; ใช้เส้นทางสัมพันธ์ได้
 - โหมด `Think: Auto / On / Off` ในช่อง Chat เป็นตัวเลือกของ Ollama ที่ Model บางรุ่นอาจไม่รองรับ; `NORI_OLLAMA_LOAD_TIMEOUT_MS` ค่าเริ่มต้น 240000 ms ใช้เพิ่ม/ลดเวลารอโหลดโมเดลขนาดใหญ่ได้
-- ช่วงนี้ Nori ยังไม่มี API Login จึงจำกัดการเปิดเว็บไว้ที่ Localhost; **อย่าเปิดผ่าน LAN/Internet** เพราะการยืนยันบนหน้าเว็บไม่ใช่ระบบ Authentication ที่ป้องกันโปรแกรมอื่นภายในเครื่อง
+- Nori รองรับ HTTP Basic Login สำหรับ LAN แบบ Private IPv4 ที่ตั้งค่าไว้โดยเฉพาะแล้ว; **HTTP ไม่เข้ารหัสและไม่ควรเปิดผ่าน Internet**. Plugin Permissions ไม่ใช่ตัวแทนการ Login; รายละเอียด `CONFIG_TH.md`
 
 ## Start / Stop / Status
 
