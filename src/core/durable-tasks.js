@@ -374,6 +374,7 @@ export function createDurableTasks({store}){
        :result==='interrupted'?'Chat stopped/interrupted; explicit resume required'
        :result==='error'?'Chat failed; review before another turn'
        :result==='round_limit'?'Model call limit reached; continue from the recorded Tool receipts'
+       :result==='tool_limit'?'Tool call limit reached; continue from the recorded Tool receipts'
        :result==='workflow_incomplete'?'Continue the next pending workflow stage'
         :'Chat turn complete; Task remains open until explicitly marked complete';
      task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:iso(),runId};

@@ -70,11 +70,22 @@ function enableControls() {
     !ready||!state.online||!modelAvailable||!ui.input.value.trim());
   $('workspaceMenu').disabled = !ready || !state.groupId || state.busy;
 }
-function createMessage(role, content='', model='', status='', trace=[], before=null) {
+function appendThinking(bubble,text,live=false){
+  let body=bubble.parentElement.querySelector('.modelThinkingText');
+  if(!body){
+    const panel=document.createElement('details');panel.className='modelThinking';panel.open=live;
+    const title=document.createElement('summary');title.textContent='ความคิดของโมเดล';
+    body=document.createElement('div');body.className='modelThinkingText';
+    panel.append(title,body);bubble.before(panel);
+  }
+  body.append(document.createTextNode(text));
+}
+function createMessage(role, content='', model='', status='', trace=[], before=null, thinking='') {
   const root = document.createElement('div'); root.className='message '+role+(status==='interrupted'?' interrupted':'');
   const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=content;
   const meta=document.createElement('div');meta.className='msgMeta'; meta.textContent=(role==='assistant'?('Nori'+(model?' · '+model:'')):'You')+(status==='interrupted'?' · Interrupted':'');
   root.append(bubble,meta);
+  if(role==='assistant'&&thinking)appendThinking(bubble,thinking);
   if(Array.isArray(trace)&&trace.length){
     const actions=document.createElement('div');actions.className='msgMeta';
     actions.textContent='Tools: '+trace.map(t=>t.toolName+' ('+t.status+')').join(' · ');
@@ -103,7 +114,7 @@ async function loadEarlierMessages(){
   if(state.groupId!==g||state.sessionId!==s||state.messagePage!==page)return;
   const anchor=ui.messages.firstElementChild;
   for(const item of batch.messages)
-   createMessage(item.role,item.content,item.model,item.status,item.agentTrace,anchor);
+   createMessage(item.role,item.content,item.model,item.status,item.agentTrace,anchor,item.thinking);
   page.cursor=batch.paging.nextCursor;
   page.hasMore=batch.paging.hasMore;
   // Hold the same visible line in place when older messages are prepended.
@@ -275,7 +286,7 @@ async function showSession() {
       if(!current())return;
       applyComposerPolicy(details.session);
       if(continuation?.message)createMessage('user',continuation.message.content);
-      for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace);
+      for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace,null,m.thinking);
       state.messagePage={cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore,loading:false};
       showOlderButton();
       if(history.messages.length||waiting.pending||continuation?.message){ui.empty.style.display='none';scrollBottom();}
@@ -797,6 +808,12 @@ function appendKnowledgeImportControls(container,gid,getAccess){
   container.append(noteImport,extract,contextControls,extractContext);
   extractContext.disabled=!state.sessionId;
 }
+function readWorkspaceLimit(field){
+  const limit=field.value===''?null:field.valueAsNumber;
+  if(!field.validity.valid||(limit!==null&&!Number.isSafeInteger(limit)))
+    throw new Error('เพดานต้องเป็นจำนวนเต็มบวก หรือเว้นว่างเพื่อไม่จำกัด');
+  return limit;
+}
 async function openGroupSettings(gid){
   const [{group},{workspace:policy,continuity:progress}]=await Promise.all([
     api('/api/groups/'+gid),api('/api/groups/'+gid+'/workspace')
@@ -828,6 +845,13 @@ async function openGroupSettings(gid){
       thinkSelect.value=policy.thinkMode||'auto';thinkPolicy.append(thinkSelect);
       const windowPolicy=input('Context Window (เว้นว่างเพื่อใช้ Ollama Runtime)',policy.contextWindow===null?'':String(policy.contextWindow));
       windowPolicy.el.id='groupWorkspaceWindow';windowPolicy.el.inputMode='numeric';
+      const roundsPolicy=input('จำนวนรอบ Agent สูงสุดต่อข้อความ',String(policy.agentRoundLimit??''));
+      roundsPolicy.el.id='groupWorkspaceAgentRoundLimit';
+      const toolCallsPolicy=input('จำนวนครั้งเรียกเครื่องมือสูงสุดต่อข้อความ',String(policy.agentToolCallLimit??''));
+      toolCallsPolicy.el.id='groupWorkspaceAgentToolCallLimit';
+      for(const field of [roundsPolicy.el,toolCallsPolicy.el]){
+        field.type='number';field.min='1';field.step='1';field.placeholder='เว้นว่าง = ไม่จำกัด';
+      }
       const continuity=document.createElement('p');continuity.className='hint';
       continuity.id='groupContinuitySummary';
       continuity.textContent='Group Continuity · Revision '+progress.revision+
@@ -843,13 +867,16 @@ async function openGroupSettings(gid){
       });
       const permissions=btn('Plugin Permissions · SessionGroup','secondary',()=>$('pluginsBtn').click());
       c.append(name.wrapper,goal.wrapper,groupRules.wrapper,modelPolicy.wrapper,
-        toolsPolicy,rolloverPolicy,thinkPolicy,windowPolicy.wrapper,continuity,inspectProgress,permissions,
+        toolsPolicy,rolloverPolicy,thinkPolicy,roundsPolicy.wrapper,toolCallsPolicy.wrapper,
+        windowPolicy.wrapper,continuity,inspectProgress,permissions,
         btn('ลบ SessionGroup','secondary destructiveAction',()=>confirmDeleteGroup(gid)));
   },async()=>{
     const desired={agentRules:$('groupAgentRules').value,
       model:$('groupWorkspaceModel').value.trim(),useTools:$('groupWorkspaceTools').checked,
       thinkMode:$('groupWorkspaceThink').value,
       contextWindow:$('groupWorkspaceWindow').value.trim()?Number($('groupWorkspaceWindow').value):null,
+      agentRoundLimit:readWorkspaceLimit($('groupWorkspaceAgentRoundLimit')),
+      agentToolCallLimit:readWorkspaceLimit($('groupWorkspaceAgentToolCallLimit')),
       autoRolloverEnabled:$('groupWorkspaceAutoRollover').checked};
     const changed=Object.entries(desired).some(([key,value])=>
       key==='autoRolloverEnabled'?value!==policy.autoRollover?.enabled:value!==policy[key]);
@@ -1803,6 +1830,7 @@ async function sendMessage(){
         renderSidebar();updateHeader();
       }
       if(type==='token'){bubble.textContent+=item.text||'';scrollBottom();}
+      if(type==='thinking'&&item.text){appendThinking(bubble,item.text,true);scrollBottom();}
       if(type==='agent_step'){showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
       if(type==='tool_proposed'){showAgentEvent('Nori เตรียมใช้: '+item.toolName+' · '+item.permission);}
       if(type==='tool_result'){showAgentEvent((item.success?'สำเร็จ: ':'ไม่สำเร็จ: ')+item.toolName+' · '+item.status);}

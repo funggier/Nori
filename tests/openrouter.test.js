@@ -44,7 +44,8 @@ test('OpenRouter normalizes SSE framing, usage and embedded provider errors',asy
     assert.equal(body.model,'vendor/chat');
     assert.equal(body.max_tokens,123);
     assert.equal(body.stream_options.include_usage,true);
-    const text=': keep-alive\r\n\r\n'+event({choices:[{delta:{content:'สวัสดี'}}]})+
+    const text=': keep-alive\r\n\r\n'+event({choices:[{delta:{reasoning:'พิจารณาคำถาม'}}]})+
+      event({choices:[{delta:{content:'สวัสดี'}}]})+
       (broken?event({error:{code:429,message:key}}):
         event({choices:[{finish_reason:'stop',delta:{content:'ครับ'}}]})+
         event({choices:[],usage})+'data: [DONE]\r\n\r\n');
@@ -53,12 +54,13 @@ test('OpenRouter normalizes SSE framing, usage and embedded provider errors',asy
     return new Response(new ReadableStream({start(c){for(const piece of pieces)c.enqueue(piece);c.close();}}));
   });
   const backend=createOpenRouter({apiKey:key,fetchImpl:openRouterFetch});
-  const delta=[],reports=[];
+  const delta=[],reports=[],thinking=[];
   const input={model:'vendor/chat',messages:[{role:'user',content:'ทดสอบ'}],numPredict:123,
-    onToken:value=>delta.push(value),onUsage:value=>reports.push(value)};
+    onToken:value=>delta.push(value),onThinking:value=>thinking.push(value),onUsage:value=>reports.push(value)};
   assert.deepEqual((await backend.models()).map(x=>x.id),['vendor/chat','vendor/text']);
   assert.equal(await backend.chat(input),'สวัสดีครับ');
   assert.deepEqual(delta,['สวัสดี','ครับ']);
+  assert.deepEqual(thinking,['พิจารณาคำถาม']);
   assert.deepEqual(reports,[{promptTokens:329,completionTokens:13}]);
   broken=true;
   await assert.rejects(backend.chat(input),e=>e.status===429&&!e.message.includes(key));

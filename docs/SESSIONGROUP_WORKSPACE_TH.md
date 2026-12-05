@@ -19,6 +19,12 @@
 
 สั่งงานและทำต่อจากแชทได้เลย Nori เชื่อมคำสั่งกับบันทึกเดิมของกลุ่มและแจ้งสถานะในแชท ดู [คู่มือทำงานต่อจากแชท](DURABLE_TASKS_TH.md)
 
+## เพดานรอบ Agent และการเรียกเครื่องมือต่อข้อความ
+
+เปิด **Workspace → ตั้งค่า Workspace** แล้วตั้ง **จำนวนรอบ Agent สูงสุดต่อข้อความ** กับ **จำนวนครั้งเรียกเครื่องมือสูงสุดต่อข้อความ** แยกกันได้ เช่น 50, 500 หรือ 10,000 ทั้งสองช่องเว้นว่างเป็นค่าเริ่มต้น ซึ่งหมายถึงไม่กำหนดเพดาน คุณกด **Stop** ที่แชทเพื่อหยุดรอบปัจจุบันได้
+
+ค่าเหล่านี้ใช้กับทุก Session ใน Workspace และมีผลตั้งแต่ข้อความถัดไป Nori จะแจ้งเพดานที่ถึงในแชทและเก็บจุดที่ค้างไว้ หากโมเดลตอบได้หลังเรียกเครื่องมือครบตามเพดาน ระบบส่งคำตอบได้ตามปกติ การค้นหา Plugin และอ่านข้อมูลเพื่อเลือกเครื่องมือไม่นับเป็นการเรียกเครื่องมือที่ต้องลงมือทำงาน
+
 ## ค่าเริ่มต้นของ Memory และคลังความรู้กลาง (4 ธันวาคม 2026)
 
 ตามการตั้งค่าที่ผู้ใช้อนุญาต **OngoingUnderstanding และ EpiWeave เปิดใช้งานและใช้ Allow All เป็นค่าเริ่มต้นสำหรับ SessionGroup** ทั้งที่สร้างใหม่และกลุ่มเก่าที่ไม่ได้กำหนดค่าเอง
@@ -134,7 +140,7 @@ Nori สามารถอ่านข้อมูล Group เก่าที�
 - `POST /api/chat/session` → เปิด Session สำหรับข้อความแรก รับ `model` และ `groupId` ถ้ามีกลุ่มที่เลือก เมื่อไม่มี Group จะเปิด Workspace เริ่มต้น หาก Client ยังแสดงหน้าเปล่าแต่มี Group แล้ว ให้เลือกกลุ่มก่อนส่ง
 - `GET /api/groups/{gid}/understanding/work-checkpoints` → ดูบันทึกงานอัตโนมัติและสถานะการเปิดใช้งานของกลุ่ม
 - `GET /api/groups/{gid}/workspace` → `{workspace,continuity}`
-- `PUT /api/groups/{gid}/workspace` → กำหนด `expectedRevision` และ `model,useTools,thinkMode,contextWindow,agentRules`
+- `PUT /api/groups/{gid}/workspace` → กำหนด `expectedRevision` และ `model,useTools,thinkMode,contextWindow,agentRoundLimit,agentToolCallLimit,agentRules` โดยสองเพดานรับ `null` เพื่อไม่จำกัด
 - การตั้งค่า Model/Thinking/Tools/Context จากหน้า Chat หรือ API Session เดิมจะซิงก์เป็น **ค่า Group** เพื่อรองรับ Client เก่า; การเปลี่ยน Session จึงไม่ทำให้ค่ากลับเป็นของแต่ละหน้าต่างอีก
 - `GET/PUT /api/groups/{gid}/sessions/{sid}/auto-rollover` ยังเข้ากันได้กับ Client เก่า แต่การกำหนดค่าเป็น **Group Policy** ร่วมกัน
 - การเปลี่ยน Group Policy ใช้ Revision กันการบันทึกจากหน้าเว็บที่ข้อมูลเก่า และปฏิเสธการเปลี่ยนระหว่าง Group มี Chat/Rollover ทำงานอยู่

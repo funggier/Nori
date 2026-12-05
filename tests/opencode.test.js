@@ -150,6 +150,7 @@ test('OpenCode lists connected Workspace models and uses their Responses and Cha
   const responsesPath='/inference/custom/conn_example/responses';
   const chatPath='/inference/custom/conn_example/chat/completions';
   const reasoning={id:'rs_1',type:'reasoning',summary:[],encrypted_content:'opaque-fixture'};
+  const summarized={...reasoning,summary:[{type:'summary_text',text:'Visible summary'}]};
   const calls=[];
   const workspace={
     openai:{models:{
@@ -183,8 +184,9 @@ test('OpenCode lists connected Workspace models and uses their Responses and Cha
     assert.equal(body.model,'gpt');
     assert.equal(body.store,false);
     if(body.stream){
-      const chunk=event({type:'response.output_text.delta',delta:'Workspace answer'});
-      return new Response(chunk+event({type:'response.completed',response:done([message('Workspace answer')])}));
+      const chunk=event({type:'response.reasoning_summary_text.delta',delta:'Visible summary'})+
+        event({type:'response.output_text.delta',delta:'Workspace answer'});
+      return new Response(chunk+event({type:'response.completed',response:done([summarized,message('Workspace answer')])}));
     }
     if(body.input.some(item=>item.type==='function_call_output')){
       assert.deepEqual(body.input.find(item=>item.type==='reasoning'),reasoning);
@@ -201,10 +203,11 @@ test('OpenCode lists connected Workspace models and uses their Responses and Cha
   const options={sessionId,messages:[{role:'user',content:'Hello'}]};
   assert.deepEqual((await client.models()).map(x=>x.id),['connected/openai/gpt','connected/openai/gpt-chat']);
   await assert.rejects(client.chat({...options,model:'connected/openai/external'}),{status:404});
-  const delta=[],usage=[];
+  const delta=[],usage=[],thinking=[];
   assert.equal(await client.chat({...options,model:'connected/openai/gpt',onToken:value=>delta.push(value),
-    onUsage:value=>usage.push(value)}),'Workspace answer');
+    onThinking:value=>thinking.push(value),onUsage:value=>usage.push(value)}),'Workspace answer');
   assert.deepEqual(delta,['Workspace answer']);
+  assert.deepEqual(thinking,['Visible summary']);
   assert.deepEqual(usage,[{promptTokens:25,completionTokens:4}]);
   const tools=[{type:'function',function:{name:'read',parameters:{type:'object'}}}];
   const request={...options,model:'connected/openai/gpt',returnMessage:true,tools};

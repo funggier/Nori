@@ -8,7 +8,7 @@ function toInput(message){
   return [{role:message.role,content:message.content||''}];
 }
 
-function complete(response,{onUsage,returnMessage,tools}){
+function complete(response,{onUsage,onThinking,returnMessage,tools}){
   if(response?.status!=='completed'||!Array.isArray(response.output))
     throw providerError('OpenCode ส่งคำตอบ Responses ไม่ครบ');
   const usage=response.usage;
@@ -23,10 +23,17 @@ function complete(response,{onUsage,returnMessage,tools}){
   }
   const content=response.output.filter(item=>item.type==='message').flatMap(item=>item.content||[])
     .map(item=>item.type==='output_text'?item.text:item.type==='refusal'?item.refusal:'').join('');
-  if(!returnMessage)return content;
+  const thinking=response.output.filter(item=>item.type==='reasoning'&&Array.isArray(item.summary))
+    .flatMap(item=>item.summary).filter(item=>item.type==='summary_text'&&typeof item.text==='string')
+    .map(item=>item.text).join('\n\n');
+  if(!returnMessage){
+    if(thinking)onThinking?.(thinking);
+    return content;
+  }
   const responseItems=response.output.filter(item=>item.type==='function_call'||item.type==='message'||
     (item.type==='reasoning'&&typeof item.encrypted_content==='string'));
   return {role:'assistant',content,
+    ...(thinking?{thinking}:{}),
     tool_calls:calls.map(call=>({id:call.call_id,type:'function',
       function:{name:call.name,arguments:call.arguments}})),
     ...(calls.length?{responseItems}:{})};
@@ -34,17 +41,22 @@ function complete(response,{onUsage,returnMessage,tools}){
 
 async function readResponsesStream(response,options){
   let output='';
+  let streamedThinking=false;
   for await(const data of readServerEvents(response,'OpenCode')){
     if(data==='[DONE]')break;
     const event=JSON.parse(data);
     if(['error','response.failed','response.incomplete'].includes(event.type))
       throw providerError('OpenCode หยุดส่งคำตอบก่อนจบ');
+    if(event.type==='response.reasoning_summary_text.delta'&&typeof event.delta==='string'&&event.delta){
+      streamedThinking=true;
+      options.onThinking?.(event.delta);
+    }
     if(['response.output_text.delta','response.refusal.delta'].includes(event.type)&&typeof event.delta==='string'){
       output+=event.delta;
       options.onToken?.(event.delta);
     }
     if(event.type==='response.completed'){
-      const answer=complete(event.response,options);
+      const answer=complete(event.response,{...options,onThinking:streamedThinking?undefined:options.onThinking});
       if(!output&&answer)options.onToken?.(answer);
       return output||answer;
     }

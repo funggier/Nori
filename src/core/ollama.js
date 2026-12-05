@@ -36,7 +36,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
         return Number.isInteger(length)&&length>=1024&&length<=1048576?length:null;
       }catch{return null;}
     },
-    async chat({ model, messages, onToken, onUsage, signal, stream = true, think, numPredict, numCtx, tools, returnMessage = false, format }) {
+    async chat({ model, messages, onToken, onThinking, onUsage, signal, stream = true, think, numPredict, numCtx, tools, returnMessage = false, format }) {
       if (!model) throw limitError('Select an Ollama model', 400);
       const controller = new AbortController();
       const cancel = () => controller.abort();
@@ -60,6 +60,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
         if (!stream) { const json = await res.json();
           if(Number.isInteger(json.prompt_eval_count)&&Number.isInteger(json.eval_count))
             onUsage?.({promptTokens:json.prompt_eval_count,completionTokens:json.eval_count});
+          if(typeof json.message?.thinking==='string'&&json.message.thinking)onThinking?.(json.message.thinking);
           return json.message?.content || '';
         }
         if (!res.body) throw limitError('Ollama did not return a response stream');
@@ -71,6 +72,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
           let item;
           try { item = JSON.parse(line); } catch { throw limitError('Malformed Ollama stream event'); }
           if (item.error) throw limitError('Ollama: ' + item.error);
+          if(typeof item.message?.thinking==='string'&&item.message.thinking)onThinking?.(item.message.thinking);
           const delta = item.message?.content ?? '';
           if (delta) { full += delta; onToken?.(delta); }
           if (item.done) {

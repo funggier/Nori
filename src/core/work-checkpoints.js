@@ -5,7 +5,7 @@ const name=value=>typeof value==='string'&&/^[\w.-]{1,100}$/.test(value)?value:'
 const actionStates=new Set(['awaiting_approval','dispatching','succeeded','denied','blocked','uncertain','dismissed']);
 const toolStates={success:'succeeded',unchanged:'succeeded',denied:'denied',blocked:'blocked',
  tool_error:'uncertain',uncertain:'uncertain'};
-const outcomes=new Set(['success','error','interrupted','round_limit','workflow_incomplete','tool_outcome_uncertain']);
+const outcomes=new Set(['success','error','interrupted','round_limit','tool_limit','workflow_incomplete','tool_outcome_uncertain']);
 const taskStates=new Set(['planned','running','paused','needs_review','completed','cancelled']);
 const stepStates=['pending','in_progress','blocked'];
 

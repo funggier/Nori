@@ -86,9 +86,12 @@ test('Ticket is persisted before routing, deduplicates requests and binds Stop t
  assert.equal(opened.app.store.deleteGroup(f.group.id).deleted,true);
 });
 
-test('Twelve model rounds pause without progress and do not mark the answer complete',async t=>{
+test('A Workspace round limit pauses exactly at the configured cap',async t=>{
  let calls=0;
  const f=await fixture(t,{chat:async()=>{calls++;return discover;}});
+ const workspace=f.app.store.getWorkspace(f.group.id);
+ assert.equal(workspace.agentRoundLimit,null);
+ f.app.store.updateWorkspace(f.group.id,{expectedRevision:workspace.revision,agentRoundLimit:12});
  const id=crypto.randomUUID(),url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
  const output=streamEvents(await (await post(url,{requestId:id,content:'Bounded discovery',model,useTools:true})).text());
  const pause=output.find(([key])=>key==='paused')?.[1];
@@ -98,6 +101,111 @@ test('Twelve model rounds pause without progress and do not mark the answer comp
  assert.equal((await get(f.groupUrl+'/chat/requests/'+id)).ticket.status,'paused');
  assert.equal(f.app.store.getCheckpoint(f.group.id,f.session.id).reason,'round_limit');
  assert.equal(calls,12);
+});
+
+test('Chat streams and saves provider thinking separately from the answer',async t=>{
+ const f=await fixture(t,{chat:async input=>{
+  assert.ok(input.messages.every(message=>!message.content.includes('Fixture reasoning')));
+  if(input.format==='json')return JSON.stringify({summary:'Fixture summary',nextSteps:[]});
+  if(input.returnMessage)return {content:'Agent answer',thinking:'Fixture reasoning for Agent',tool_calls:[]};
+  input.onThinking?.('Fixture reasoning');
+  input.onThinking?.(' for Chat');
+  input.onToken?.('Chat answer');
+  return 'Chat answer';
+ }});
+ const url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
+ for(const [useTools,thinkMode,expected] of [
+  [false,'on','Fixture reasoning for Chat'],
+  [true,'on','Fixture reasoning for Agent'],
+  [false,'off',undefined]
+ ]){
+  const requestId=crypto.randomUUID();
+  const response=await post(url,{requestId,content:'Show the answer',model,useTools,thinkMode});
+  const output=streamEvents(await response.text());
+  const thoughts=output.filter(([event])=>event==='thinking').map(([,data])=>data.text).join('');
+  assert.equal(thoughts,expected??'');
+  const {ticket}=await get(f.groupUrl+'/chat/requests/'+requestId);
+  assert.equal(ticket.assistant.thinking,expected);
+  assert.equal(ticket.assistant.content,useTools?'Agent answer':'Chat answer');
+ }
+});
+
+test('Unlimited Chat can exceed the previous model and Tool limits',async t=>{
+ const name='read_text_file',reads=[];
+ const read=draft('nori_use_tool',{pluginId:'LocalComputer',name,arguments:{path:'fixture.txt'}});
+ const rounds=[discover,draft('nori_read_skill',{pluginId:'LocalComputer'}),
+  draft('nori_find_tools',{pluginId:'LocalComputer',query:name}),...Array(22).fill(read)];
+ let calls=0;
+ const f=await fixture(t,{chat:async input=>{
+  if(input.format==='json')return JSON.stringify({summary:'Fixture readings',nextSteps:[]});
+  return rounds[calls++]||{content:'All reads finished.',tool_calls:[]};
+ },
+  adapter:{
+   async listLocalComputerTools(){return [{name,description:'Fixture read',inputSchema:{type:'object'},
+    metadata:{safety:'read-only'}}];},
+   async invokeLocalComputer(toolName,args){reads.push(args.path);return {isError:false,content:[{type:'text',text:'Fixture'}]};}
+  }});
+ assert.equal(f.app.store.getWorkspace(f.group.id).agentToolCallLimit,null);
+ f.app.store.setPluginAccess(f.group.id,'LocalComputer',true,0);
+ f.app.store.setPluginPermission(f.group.id,'LocalComputer','allow',1,true);
+ const response=await post(f.groupUrl+'/sessions/'+f.session.id+'/chat',{
+  requestId:crypto.randomUUID(),content:'Collect all fixture readings',model,useTools:true});
+ const output=streamEvents(await response.text());
+ assert.equal(output.filter(([event])=>event==='round_continued').length,2);
+ assert.equal(output.find(([event])=>event==='done')?.[1].assistant.content,'All reads finished.');
+ assert.equal(reads.length,22);
+ assert.equal(calls,26);
+});
+
+test('A Tool cap pauses before an extra Tool without requiring a round cap',async t=>{
+ const name='read_text_file',reads=[];
+ const read=draft('nori_use_tool',{pluginId:'LocalComputer',name,arguments:{path:'fixture.txt'}});
+ const rounds=[discover,draft('nori_read_skill',{pluginId:'LocalComputer'}),
+  draft('nori_find_tools',{pluginId:'LocalComputer',query:name}),read,read,read];
+ let calls=0;
+ const f=await fixture(t,{chat:async()=>rounds[calls++]||{content:'The third read should not happen.',tool_calls:[]},
+  adapter:{
+   async listLocalComputerTools(){return [{name,description:'Fixture read',inputSchema:{type:'object'},
+    metadata:{safety:'read-only'}}];},
+   async invokeLocalComputer(toolName,args){reads.push(args.path);return {isError:false,content:[{type:'text',text:'Fixture'}]};}
+  }});
+ const workspace=f.app.store.getWorkspace(f.group.id);
+ f.app.store.updateWorkspace(f.group.id,{expectedRevision:workspace.revision,agentToolCallLimit:2});
+ f.app.store.setPluginAccess(f.group.id,'LocalComputer',true,0);
+ f.app.store.setPluginPermission(f.group.id,'LocalComputer','allow',1,true);
+ const requestId=crypto.randomUUID();
+ const response=await post(f.groupUrl+'/sessions/'+f.session.id+'/chat',{
+  requestId,content:'Inspect these files',model,useTools:true});
+ const output=streamEvents(await response.text());
+ const pause=output.find(([event])=>event==='paused')?.[1];
+ assert.equal(pause?.reason,'tool_limit');
+ assert.match(pause.assistant.content,/2 ครั้ง/u);
+ assert.equal((await get(f.groupUrl+'/chat/requests/'+requestId)).ticket.status,'paused');
+ assert.equal(reads.length,2);
+ assert.equal(calls,6);
+});
+
+test('Stop cancels an unlimited Agent turn after more than twelve rounds',async t=>{
+ const reached=deferred(),release=deferred();
+ let calls=0;
+ t.after(()=>release.resolve());
+ const f=await fixture(t,{chat:async()=>{
+  if(++calls===25){reached.resolve();await release.promise;}
+  return discover;
+ }});
+ const requestId=crypto.randomUUID(),url=f.groupUrl+'/chat/requests/'+requestId;
+ const response=post(f.groupUrl+'/sessions/'+f.session.id+'/chat',{
+  requestId,content:'Keep working until Stop',model,useTools:true});
+ const completion=(await response).text();
+ try{
+  await Promise.race([reached.promise,completion.then(()=>{throw Error('Agent finished before Stop could be sent');})]);
+  const {ticket}=await get(url);
+  assert.equal(ticket.status,'running');
+  assert.equal((await (await post(url+'/stop',{attemptId:ticket.attemptId})).json()).stopped,true);
+ }finally{release.resolve();}
+ assert.doesNotMatch(await completion,/event: done/);
+ assert.equal((await get(url)).ticket.status,'cancelled');
+ assert.equal(calls,25);
 });
 
 test('Same Ticket and Session resume after a settled write and do not repeat its file target',async t=>{

@@ -46,3 +46,6 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
   #topbar .breadcrumbs #crumbSession,#topbar .breadcrumbs .slash{display:none}
   .workspaceActions{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+.modelThinking{max-width:100%;color:#aeb8c4;background:#22272e;border:1px solid #3a424c;border-radius:9px;font-size:13px;line-height:1.6}
+.modelThinking summary{cursor:pointer;padding:7px 10px}
+.modelThinkingText{padding:0 10px 8px;max-height:14rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}

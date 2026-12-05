@@ -12,9 +12,15 @@ process.env.PLAYWRIGHT_BROWSERS_PATH=path.join(root,'Runtime','Browsers');
 const require=createRequire(path.join(root,'Plugins','WebAccess','vendor','package.json'));
 const {chromium}=require('playwright-core');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-group-workspace-ui-'));
+const allowAnswer=Promise.withResolvers();
+const reasoning='เปรียบเทียบข้อมูลก่อนตอบ <literal>';
 const backend={base:'mock://workspace-ui',models:async()=>[{id:'mock',name:'Mock'}],
  chat:async(args)=>{
   if(args.format==='json')return JSON.stringify({summary:'Continue the Group project safely with its recorded goal.',nextSteps:['Review claims']});
+  if(args.think===true){
+   args.onThinking?.(reasoning);
+   await allowAnswer.promise;
+  }
   args.onToken?.('A normal response');return 'A normal response';
  }};
 const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(root,'Plugins'),
@@ -42,6 +48,10 @@ try{
  await page.locator('#groupWorkspaceAutoRollover').uncheck();
  await page.locator('#groupWorkspaceThink').selectOption('off');
  await page.locator('#groupWorkspaceModel').fill('mock');
+ assert.equal(await page.locator('#groupWorkspaceAgentRoundLimit').inputValue(),'');
+ assert.equal(await page.locator('#groupWorkspaceAgentToolCallLimit').inputValue(),'');
+ await page.locator('#groupWorkspaceAgentRoundLimit').fill('10000');
+ await page.locator('#groupWorkspaceAgentToolCallLimit').fill('20000');
  await page.locator('#groupWorkspaceWindow').fill('8192');
  await page.locator('#dialogSave').click();
  await page.waitForFunction(()=>!document.querySelector('#dialog').open,null,{timeout:8000});
@@ -52,11 +62,15 @@ try{
  assert.equal(policy.thinkMode,'off');
  assert.equal(policy.model,'mock');
  assert.equal(policy.contextWindow,8192);
+ assert.equal(policy.agentRoundLimit,10000);
+ assert.equal(policy.agentToolCallLimit,20000);
  for(const session of [s1,s2]){
   assert.equal(app.store.getSession(a.id,session.id).useTools,false);
   assert.equal(app.store.getSession(a.id,session.id).thinkMode,'off');
  }
  assert.equal(app.store.getWorkspace(b.id).agentRules,'');
+ assert.equal(app.store.getWorkspace(b.id).agentRoundLimit,null);
+ assert.equal(app.store.getWorkspace(b.id).agentToolCallLimit,null);
  app.store.setPluginAccess(a.id,'LocalComputer',true,0);
  app.store.setPluginPermission(a.id,'LocalComputer','allow',1,true);
  const message=app.store.addMessage(a.id,s1.id,'user','Keep working on Nori after deleting all Chats');
@@ -84,6 +98,29 @@ try{
  assert.match(await page.locator('#groupContinuitySummary').innerText(),/1 ช่วง/);
  assert.equal(await page.locator('#groupAgentRules').inputValue(),policy.agentRules);
  assert.equal(await page.locator('#groupWorkspaceAutoRollover').isChecked(),false);
+ assert.equal(await page.locator('#groupWorkspaceAgentRoundLimit').inputValue(),'10000');
+ assert.equal(await page.locator('#groupWorkspaceAgentToolCallLimit').inputValue(),'20000');
+ await page.locator('#groupWorkspaceAgentRoundLimit').clear();
+ await page.locator('#groupWorkspaceAgentToolCallLimit').clear();
+ await page.locator('#dialogSave').click();
+ await page.locator('#dialog').waitFor({state:'hidden'});
+ assert.equal(app.store.getWorkspace(a.id).agentRoundLimit,null);
+ assert.equal(app.store.getWorkspace(a.id).agentToolCallLimit,null);
+ await page.locator('#thinkMode').selectOption('on');
+ await page.locator('#messageInput').fill('Show separate model thinking');
+ await page.locator('#messageInput').press('Enter');
+ const thinkingPanel=page.locator('.modelThinking');
+ await thinkingPanel.getByText(reasoning,{exact:true}).waitFor();
+ assert.equal(await thinkingPanel.getAttribute('open'),'');
+ assert.equal(await page.getByText('A normal response',{exact:true}).count(),0);
+ allowAnswer.resolve();
+ await page.getByText('A normal response',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor();
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.locator('.groupTitle').filter({hasText:'Permanent A'}).click();
+ await thinkingPanel.locator('summary').click();
+ assert.equal(await thinkingPanel.locator('.modelThinkingText').innerText(),reasoning);
+ assert.equal(await page.locator('.message.assistant .bubble').last().innerText(),'A normal response');
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth}));
  assert.ok(mobile.width<=mobile.viewport+1,'mobile overflow');
@@ -92,6 +129,7 @@ try{
   allOldSessionsDeleted:true,freshSessionInherited:true,pluginAllowRetained:true,
   continuityRetained:true,isolation:true,mobile:true}));
 }finally{
+ allowAnswer.resolve();
  if(browser)await browser.close().catch(()=>{});
  if(app.server.listening)await new Promise(done=>app.server.close(done));
  await app.groupContinuity.close();await app.autoRollover.close();

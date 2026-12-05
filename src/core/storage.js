@@ -22,7 +22,8 @@ const httpError = (message, status = 400) => Object.assign(new Error(message), {
 const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true});
 const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow'});
 const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,thinkMode:'auto',
-  contextWindow:null,agentRules:'',autoRollover:{enabled:true,revision:0,thresholdPercent:85,model:''},
+  contextWindow:null,agentRoundLimit:null,agentToolCallLimit:null,agentRules:'',
+  autoRollover:{enabled:true,revision:0,thresholdPercent:85,model:''},
   updatedAt:now()});
 const ensurePolicy = p => ({...groupPolicyDefaults(),...p,
   autoRollover:{...groupPolicyDefaults().autoRollover,...p?.autoRollover}});
@@ -73,7 +74,7 @@ export function createStore(baseDir) {
     writeJson(file,policy);
     return policy;
   };
-  const policyFields=['model','thinkMode','useTools','contextWindow','agentRules'];
+  const policyFields=['model','thinkMode','useTools','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules'];
   const checkPolicyChanges=changes=>{
     const patch={};
     for(const key of policyFields){
@@ -92,6 +93,10 @@ export function createStore(baseDir) {
         if(value!==null&&(!Number.isInteger(value)||value<1024||value>262144))
           throw httpError('Group contextWindow must be null or 1024-262144');
         patch.contextWindow=value;
+      }else if(key==='agentRoundLimit'||key==='agentToolCallLimit'){
+        if(value!==null&&(!Number.isSafeInteger(value)||value<1))
+          throw httpError('Group '+key+' must be null or a positive safe integer');
+        patch[key]=value;
       }else if(key==='agentRules'){
         if(typeof value!=='string'||value.length>4000)throw httpError('Group rules must be 0-4000 characters');
         patch.agentRules=value.trim();

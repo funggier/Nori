@@ -51,13 +51,14 @@ const disabledSkill=id=>id+' is disabled in the current SessionGroup. Enable it 
 const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error('Agent stopped'),{name:'AbortError'})};
 const canObserve=(pluginId,name,risk)=>isReadOnlyAction(risk)&&
   !(pluginId==='WebAccess'&&name==='web_browser_close');
+const checkpointInterval=12;
 
 export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, searxngBroker, groupId, sessionId=null, memory, workspaceKnowledge,
   isPluginEnabled=()=>true,
   think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
-  beforeToolRound=null, onRoundLimit=null, onExecution=null, workflow=null, evidenceOnly=()=>false,
-  maxRounds=12, maxActions=5
+  beforeToolRound=null, onRoundCheckpoint=null, onExecution=null, workflow=null, evidenceOnly=()=>false,
+  maxRounds=12, maxActions=5, pauseAtActionLimit=false
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map();
   const brokers={LocalComputer:broker,CreativeApps:creativeBroker,WebAccess:webBroker,EpiWeave:epiweaveBroker,SearXNG:searxngBroker};
@@ -66,7 +67,12 @@ export async function runAgentTurn({
   let promptedForPending=false;
   const recentResults=[];
   const trace=[];
-  let roundLimit=maxRounds;
+  const actionLimitResult=()=>({
+    content:'พักงานเมื่อครบเพดานเรียกเครื่องมือ '+maxActions+' ครั้งตามที่ตั้งไว้ใน Workspace คุณพิมพ์ “ทำต่อ” หรือปรับเพดานได้',
+    trace,tooling,reason:'tool_limit'
+  });
+  let checkpointedTraceLength=0;
+  const roundLimit=maxRounds??Infinity;
   for(let round=0;round<roundLimit;round++){
     raiseIfAborted(signal);
     let usage=null;
@@ -88,6 +94,8 @@ export async function runAgentTurn({
       ...(Array.isArray(response.responseItems)?{responseItems:response.responseItems}:{})
     };
     transcript.push(assistant);
+    if(typeof response.thinking==='string'&&response.thinking)
+      onEvent('thinking',{text:assistant.thinking,round:round+1});
     if(!response.tool_calls.length){
       const pending=workflow?.current()?.stages.find(stage=>stage.status==='pending');
       if(pending&&!evidenceOnly()){
@@ -195,6 +203,8 @@ export async function runAgentTurn({
         else if(!memory?.enabled(groupId))result={error:'OngoingUnderstanding is disabled for this group'};
         else if(memoryWrites>=2)result={error:'Memory update limit reached for this user turn'};
         else{
+          if(pauseAtActionLimit&&actionCount>=maxActions)return actionLimitResult();
+          if(pauseAtActionLimit)actionCount++;
           memoryWrites++;
           const permission=memory.permission(groupId),accessRevision=memory.accessRevision(groupId);
           const approval={
@@ -280,7 +290,10 @@ export async function runAgentTurn({
       }else if(name==='nori_use_tool'){
         const pluginId=typeof args.pluginId==='string'?args.pluginId:'LocalComputer';
         const selected=Object.hasOwn(brokers,pluginId)?brokers[pluginId]:null;
-        if(actionCount>=maxActions)result={error:'Tool invocation limit reached for this user message'};
+        if(actionCount>=maxActions){
+          if(pauseAtActionLimit)return actionLimitResult();
+          result={error:'Tool invocation limit reached for this user message'};
+        }
         else if(!selected)result={error:'No executable broker for this Plugin'};
         else if(!inspected.has(pluginId))result={error:'Read '+pluginId+' skill.md first'};
         else if(!visibleTools.has(pluginId+':'+args.name))result={error:'Discover the requested tool with nori_find_tools before calling it'};
@@ -344,7 +357,7 @@ export async function runAgentTurn({
           }
         }
       }else result={error:'Unknown Nori tool; use available discovery tools only'};
-      if((beforeToolRound||onRoundLimit)&&result?.status==='success'&&result.actionId){
+      if((beforeToolRound||onRoundCheckpoint)&&result?.status==='success'&&result.actionId){
         recentResults.push({actionId:result.actionId,toolName:result.toolName,
           excerpt:limited(result.output,1100)});
         if(recentResults.length>2)recentResults.shift();
@@ -353,16 +366,18 @@ export async function runAgentTurn({
       transcript.push({role:'tool',tool_name:toolName,content:limited(reply(result),15000),
         ...(typeof call.id==='string'?{tool_call_id:call.id}:{})});
     }
-    if(onRoundLimit&&round+1===maxRounds&&actionCount<maxActions){
+    const roundsCompleted=round+1;
+    if(onRoundCheckpoint&&roundsCompleted<roundLimit&&roundsCompleted%checkpointInterval===0&&
+      trace.length>checkpointedTraceLength&&actionCount<maxActions){
       raiseIfAborted(signal);
-      const checkpoint=await onRoundLimit({usage,trace,recentResults});
+      const checkpoint=await onRoundCheckpoint({usage,trace,recentResults,roundsCompleted});
       raiseIfAborted(signal);
       if(checkpoint){
         transcript.splice(0,transcript.length,...checkpoint.messages);
-        roundLimit+=maxRounds;
+        checkpointedTraceLength=trace.length;
       }
     }
   }
-  return {content:'พักงานไว้เมื่อถึงขีดจำกัดรอบของโมเดล ตรวจจุดที่ค้างหรือสั่งทำต่อได้',
+  return {content:'พักงานเมื่อครบ '+roundLimit+' รอบตามที่ตั้งไว้ใน Workspace คุณพิมพ์ “ทำต่อ” หรือปรับจำนวนรอบได้',
     trace,tooling,reason:'round_limit'};
 }

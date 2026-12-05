@@ -35,6 +35,7 @@ const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=u
 const requestError = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const json = (res, code, value) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
 const evt = (res, event, payload) => { if (!res.writableEnded && !res.destroyed) res.write('event: ' + event + '\ndata: ' + JSON.stringify(payload) + '\n\n'); };
+const chatThinkingLimit=30000;
 async function payload(req, maxBytes = 250000) {
   let str = '';
   for await (const chunk of req) {
@@ -868,6 +869,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           }
           let bindingFailed=false;
           let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null;
+          let thinking='';
+          const recordThinking=(value,round)=>{
+            if(thinkMode==='off'||abort.signal.aborted||typeof value!=='string'||!value)return;
+            const delta=((round&&thinking?'\n\n':'')+value).slice(0,chatThinkingLimit-thinking.length);
+            if(!delta)return;
+            thinking+=delta;
+            evt(res,'thinking',{text:delta});
+          };
           const turnTools=[];
           try {
             store.updateSession(gid, sid, { model: selectedModel, thinkMode, useTools, status: 'running' });
@@ -963,7 +972,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             };
             try{
               if(toolsForTurn){
+                const {agentRoundLimit,agentToolCallLimit}=store.getWorkspace(gid);
                 const onEvent=(event,data)=>{
+                  if(event==='thinking'){recordThinking(data.text,data.round);return;}
                   if(event==='token'){
                     if(checkingEvidence)return;
                     entire+=data.text||'';
@@ -987,6 +998,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   groupId:gid,sessionId:sid,signal:abort.signal,memory:memory.available()?memory:null,workspaceKnowledge,
                   isPluginEnabled:p=>isPluginEnabled(p,store.getPluginAccess(gid)),
                   think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
+                  maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,
                   onUsage:usage=>{latestUsage=usage;},onEvent,
                   beforeToolRound:details=>checkingEvidence?null:continuation?.(details),
                   evidenceOnly:()=>checkingEvidence,
@@ -1015,13 +1027,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                       return workflow.stages;
                     }
                   },
-                  onRoundLimit:async details=>{
+                  onRoundCheckpoint:async details=>{
                     if(checkingEvidence)return null;
                     const boundary=await resumeChatRound({store,durable,memory,gid,sid,taskId,
                       runId:taskRun?.runId,userMessage,ticketId:ticket.id,signal:abort.signal,
                       canResume:()=>ownsAttempt()&&!pendingApprovals.has(key),...details});
                     if(boundary&&ownsAttempt()){
-                      updateTicket({checkpoint:{reason:'round_limit',sessionId:sid,userMessageId:userMessage.id,
+                      updateTicket({checkpoint:{reason:'round_checkpoint',sessionId:sid,userMessageId:userMessage.id,
                         receiptCount:boundary.receiptCount,understandingCheckpoint:boundary.checkpoint}});
                       evt(res,'round_continued',{ticketId:ticket.id,attemptId:ticket.attemptId,sessionId:sid});
                       return boundary;
@@ -1080,13 +1092,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 text=await models.chat({model:selectedModel,sessionId:sid,
                   messages:[{role:'system',content:prompt},...history],
                   signal:abort.signal,think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
-                  onUsage:usage=>{latestUsage=usage;},onToken:delta=>{entire+=delta;evt(res,'token',{text:delta});}});
+                  onUsage:usage=>{latestUsage=usage;},onThinking:recordThinking,
+                  onToken:delta=>{entire+=delta;evt(res,'token',{text:delta});}});
               }
             }finally{clearInterval(keepalive);}
             if(abort.signal.aborted)throw requestError('Stopped by user',409);
             taskAnswer=String(text??entire);
             assistant=store.addMessage(gid,sid,'assistant',taskAnswer,{provider:selectedProvider,model:selectedModel,
               status:checkingEvidence?'error':pauseReason?'paused':'complete',agentTrace,chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,
+              ...(thinking?{thinking}:{}),
               ...(taskId?{taskId}:{}),...(pauseReason?{pauseReason}:{})});
             if(latestUsage){
               store.recordContextUsage(gid,sid,{...latestUsage,model:selectedModel,messageId:assistant.id});
@@ -1113,6 +1127,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             turnOutcome=interrupted?'interrupted':checkingEvidence?'tool_outcome_uncertain':'error';
             assistant=store.addMessage(gid,sid,'assistant',(!interrupted&&checkingEvidence?uncertainToolNotice:entire)||(interrupted?'หยุดการตอบแล้ว':'['+providerLabel(selectedProvider)+' error: '+e.message+']'),
               {provider:selectedProvider,model:selectedModel,status:interrupted?'interrupted':'error',
+               ...(thinking?{thinking}:{}),
                chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
             store.updateSession(gid, sid, { status: interrupted ? 'idle' : 'error' });
             store.setCheckpoint(gid, sid, { status: interrupted ? 'interrupted' : 'error', error: interrupted ? 'Stopped by user' : e.message });
@@ -1126,9 +1141,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             let finalized=null;
             try{
               const outcome=task?.status==='needs_review'&&turnOutcome!=='interrupted'?'tool_outcome_uncertain':turnOutcome;
-              const status=({success:'completed',round_limit:'paused',workflow_incomplete:'paused',
+              const status=({success:'completed',round_limit:'paused',tool_limit:'paused',workflow_incomplete:'paused',
                 tool_outcome_uncertain:'failed',interrupted:'cancelled',error:'failed'})[outcome];
-              const reason=({success:null,round_limit:'round_limit',workflow_incomplete:'workflow_incomplete',
+              const reason=({success:null,round_limit:'round_limit',tool_limit:'tool_limit',workflow_incomplete:'workflow_incomplete',
                 tool_outcome_uncertain:'tool_outcome_uncertain',interrupted:'user_stop',error:'turn_error'})[outcome];
               finalized=chatTickets.finish(gid,ticket.id,ticket.attemptId,{status,reason,assistantId:assistant?.id??null,taskId,sessionId:sid,content:undefined});
             }catch(error){evt(res,'error',{error:'Could not persist the Chat Ticket: '+error.message});}
