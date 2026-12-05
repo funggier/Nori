@@ -56,6 +56,8 @@ try{
     try{
       & $node (Join-Path $relocated 'tests\live-automatic-task-knowledge-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium/Git smoke failed (exit $LASTEXITCODE)"}
+      & $node (Join-Path $relocated 'tests\live-group-workspace-ui-smoke.js')
+      if($LASTEXITCODE -ne 0){throw "Relocated Workspace limits and model Thinking smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-group-plugin-permissions-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium Plugin Mode smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-context-handoff-ui-smoke.js')
