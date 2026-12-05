@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
 async function api(url, method='GET', body) {
   const response = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : undefined, body: body ? JSON.stringify(body) : undefined});
@@ -69,7 +69,6 @@ function enableControls() {
   ui.send.disabled=state.stopPending||(state.busy?!state.chatStopUrl:
     !ready||!state.online||!modelAvailable||!ui.input.value.trim());
   $('workspaceMenu').disabled = !ready || !state.groupId || state.busy;
-  $('taskInChat').disabled = state.busy;
 }
 function createMessage(role, content='', model='', status='', trace=[], before=null) {
   const root = document.createElement('div'); root.className='message '+role+(status==='interrupted'?' interrupted':'');
@@ -261,8 +260,6 @@ async function showSession() {
   state.messagePage=null;showOlderButton();
   ui.messages.replaceChildren();
   ui.empty.style.display='flex';
-  if(state.taskId&&state.taskGroupId!==g){state.taskId=null;state.taskGroupId=null;}
-  updateTaskButton();
   try {
     if(!s){
       const policy=g?(await api('/api/groups/'+g+'/workspace')).workspace:{};
@@ -276,9 +273,6 @@ async function showSession() {
       const continuation=details.session.handoff?.provenance?.kind==='live_task_continuation'&&!history.paging?.hasMore?
         await api(base+'/continuation-source').catch(()=>null):null;
       if(!current())return;
-      if(!state.taskId&&details.session.handoff?.taskId&&details.session.handoff.provenance?.automaticTask!==true){
-        state.taskId=details.session.handoff.taskId;state.taskGroupId=g;updateTaskButton();
-      }
       applyComposerPolicy(details.session);
       if(continuation?.message)createMessage('user',continuation.message.content);
       for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace);
@@ -441,18 +435,13 @@ async function openHandoff(){
   const gid=state.groupId,sid=state.sessionId;
   try{
     const source=(await api('/api/groups/'+gid+'/sessions/'+sid)).session;
-    const selected=state.taskGroupId===gid?state.taskId:null;
-    const task=selected?(await api('/api/groups/'+gid+'/tasks/'+selected)).task:null;
     let rolloverDraft=null;
     openModal('ส่งต่อไป Session ใหม่',c=>{
       const expl=document.createElement('p');expl.className='hint';
-      expl.textContent='สร้าง Session ใหม่ที่ว่าง แต่ส่งต่อสรุปที่ผู้ใช้ตรวจทานและ Task Ledger เดิม (ถ้าเลือก) ไม่คัดลอกประวัติ Chat, Tool Results หรือการอนุมัติคำสั่งเดิม ไม่รัน Tool เอง';
+      expl.textContent='สร้าง Session ใหม่ที่ว่าง พร้อมสรุปที่คุณตรวจทาน การทำงานต่อให้สั่งในแชท';
       const title=input('ชื่อ Session ใหม่','ต่อจาก '+source.title);title.el.id='handoffTitle';title.el.maxLength=160;
-      const summary=input('สรุปบริบทสำหรับ Session ใหม่ (ผู้ใช้ตรวจแก้ไขก่อนยืนยัน)',task?.summary||'',true);
+      const summary=input('สรุปบริบทสำหรับ Session ใหม่ (ผู้ใช้ตรวจแก้ไขก่อนยืนยัน)','',true);
       summary.el.id='handoffSummary';summary.el.maxLength=4000;
-      const info=document.createElement('p');info.className='hint';
-      info.textContent=task?'Task ที่แนบ: '+task.goal+' · '+task.status+' · revision '+task.revision:
-        'ยังไม่ได้เลือก Durable Task: ต้องกรอกสรุปเพื่อส่งต่อ ถ้ามี Task ให้เลือกในแผง Tasks ก่อน';
       const draftStatus=document.createElement('div');draftStatus.className='hint';
       draftStatus.id='rolloverDraftStatus';
       draftStatus.textContent='ให้ Nori สร้างสรุปด้วย AI พร้อม Message IDs ต้นทาง แล้วตรวจแก้ไขก่อนยืนยันได้';
@@ -460,7 +449,7 @@ async function openHandoff(){
         makeDraft.disabled=true;makeDraft.textContent='Generating rollover summary...';
         try{
           const draft=(await api('/api/groups/'+gid+'/sessions/'+sid+'/rollover/preview','POST',{
-            model:ui.select.value||source.model,taskId:task?.id||null})).preview;
+            model:ui.select.value||source.model})).preview;
           rolloverDraft=draft;
           summary.el.value=draft.summary;
           draftStatus.textContent='Draft จาก '+draft.model+' · อ้างอิง '+draft.sourceMessageIds.length+
@@ -477,7 +466,7 @@ async function openHandoff(){
           draftStatus.textContent='สร้าง Draft ไม่สำเร็จ: '+e.message+' · ยังไม่เกิดการเปลี่ยน Session';}
         finally{makeDraft.disabled=false;makeDraft.textContent='Generate Rollover Draft';}
       });
-      c.append(expl,title.wrapper,summary.wrapper,info,makeDraft,draftStatus);
+      c.append(expl,title.wrapper,summary.wrapper,makeDraft,draftStatus);
     },async()=>{
       const result=rolloverDraft?
         await api('/api/groups/'+gid+'/sessions/'+sid+'/rollover/commit','POST',{
@@ -486,11 +475,9 @@ async function openHandoff(){
         }):
         await api('/api/groups/'+gid+'/sessions/'+sid+'/handoff','POST',{
           confirmed:true,expectedSourceUpdatedAt:source.updatedAt,
-          title:$('handoffTitle').value,summary:$('handoffSummary').value,
-          taskId:task?.id||null,expectedTaskRevision:task?.revision??null
+          title:$('handoffTitle').value,summary:$('handoffSummary').value
         });
       state.groupId=gid;state.sessionId=result.session.id;state.expanded.add(gid);
-      state.taskId=result.taskId||null;state.taskGroupId=result.taskId?gid:null;
       await refreshGroups({selectFirst:false});await showSession();closeSidebar();
       toast('สร้าง Session ใหม่และส่งต่อบริบทอย่างปลอดภัยแล้ว');
     },'ยืนยันและสร้าง Session');
@@ -509,7 +496,6 @@ function openGroupWorkspace(){
       ]],
       ['จัดการ Workspace',[
         ['ตั้งค่า Workspace','groupDetails',()=>openGroupSettings(gid)],
-        ['Tasks','durableTasks',openTasks],
         ['Plugins และสิทธิ์','workspacePlugins',()=>$('pluginsBtn').click()]
       ]]
     ];
@@ -1694,285 +1680,6 @@ function showApproval(gid,sid,pending){
   actions.append(deny,allow);card.append(heading,risk,args,actions);
   ui.messages.append(card);scrollBottom();return card;
 }
-// Durable Tasks are Group-scoped, intentionally NOT automatic background jobs.
-function updateTaskButton(){
-  const selected=state.taskId&&state.taskGroupId===state.groupId;
-  const button=$('taskInChat');
-  button.classList.toggle('hidden',!selected);
-  button.textContent=selected?'Task · '+state.taskId.slice(0,8):'';
-}
-async function showTaskPlanProposal(gid,tid,revision,button){
-  const model=ui.select.value;
-  if(!model)return toast('เลือก AI Model ในหน้า Chat ก่อน');
-  button.disabled=true;
-  button.textContent='กำลังขอแผนจาก '+model+' ...';
-  try{
-    const {proposal}=await api('/api/groups/'+gid+'/tasks/'+tid+'/plan-preview','POST',{
-      expectedRevision:revision,model
-    });
-    if(gid!==state.groupId)return;
-    openModal('ตรวจทานแผนที่ AI เสนอ',c=>{
-      const note=document.createElement('p');note.className='hint';
-      note.textContent='ข้อเสนอนี้ยังไม่ถูกบันทึกและไม่ได้สั่ง Tool ใด ๆ · เพิ่มเฉพาะขั้นตอนใหม่ โดยไม่ลบหรือเปลี่ยนสถานะขั้นตอนเดิม · แก้ไขก่อนอนุมัติได้';
-      c.append(note);
-      const origin=document.createElement('p');origin.className='hint';
-      origin.textContent='Model: '+proposal.model+' · ใช้ได้จนถึง '+escapeTime(proposal.expiresAt);
-      c.append(origin);
-      if(proposal.rationale){
-        const reasoning=document.createElement('p');reasoning.textContent='เหตุผลที่เสนอ: '+proposal.rationale;
-        c.append(reasoning);
-      }
-      if(proposal.risks?.length){
-        const caution=document.createElement('p');caution.textContent='ประเด็นที่ควรพิจารณา: '+proposal.risks.join(' · ');
-        c.append(caution);
-      }
-      const inputSteps=input('ขั้นตอนใหม่ที่อนุมัติ (หนึ่งบรรทัดต่อหนึ่งขั้นตอน)',proposal.steps.join('\n'),true);
-      inputSteps.el.id='proposedTaskSteps';inputSteps.el.rows=10;inputSteps.el.maxLength=13000;
-      c.append(inputSteps.wrapper);
-    },async()=>{
-      const steps=$('proposedTaskSteps').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-      await api('/api/groups/'+gid+'/tasks/'+tid+'/plan-apply','POST',{
-        token:proposal.token,expectedRevision:proposal.expectedRevision,steps,confirmed:true
-      });
-      toast('บันทึกแผนที่ตรวจทานแล้ว · ขั้นตอนเดิมยังอยู่');
-    },'อนุมัติและเพิ่มขั้นตอน');
-  }catch(e){toast(e.message)}
-  finally{button.disabled=false;button.textContent='ให้ AI เสนอขั้นตอนงาน';}
-}
-async function showTaskStepEvidence(gid,tid,stepId){
-  const {task}=await api('/api/groups/'+gid+'/tasks/'+tid);
-  if(gid!==state.groupId)return;
-  const step=task.steps.find(s=>s.id===stepId);
-  if(!step)return toast('ไม่พบขั้นตอนใน Task');
-  openModal('บันทึกผลการตรวจสอบ: '+step.title.slice(0,75),container=>{
-    const hint=document.createElement('p');hint.className='hint';
-    hint.textContent='การบันทึกนี้ต้องได้รับการยืนยันจากผู้ใช้ ไม่ใช่เพียงคำตอบของ AI หรือผล Tool ว่าสำเร็จ หากเลือก verified ต้องอธิบายหลักฐานจากการตรวจจริงอย่างน้อย 20 ตัวอักษร';
-    container.append(hint);
-    const statusLabel=document.createElement('label');
-    statusLabel.textContent='สถานะที่ต้องการบันทึก';
-    const status=document.createElement('select');
-    status.id='taskEvidenceStatus';
-    for(const [value,label] of [
-      ['pending','ยังไม่เริ่ม'],['in_progress','กำลังดำเนินการ'],
-      ['blocked','ติดปัญหา'],['skipped','ข้ามขั้นตอน'],['verified','ตรวจสอบและยืนยันแล้ว']]){
-      const option=document.createElement('option');option.value=value;option.textContent=label;status.append(option);
-    }
-    status.value=step.status;
-    statusLabel.append(status);container.append(statusLabel);
-    const note=input('เหตุผลและหลักฐานที่ผู้ใช้ตรวจแล้ว',step.verification?.evidenceNote||'',true);
-    note.el.id='taskEvidenceNote';note.el.rows=4;note.el.maxLength=2000;
-    container.append(note.wrapper);
-    const successes=task.actions.filter(a=>a.status==='succeeded').slice(-20);
-    const selected=[];
-    if(successes.length){
-      const heading=document.createElement('p');heading.className='hint';
-      heading.textContent='เชื่อม Tool Action ที่สำเร็จ (ไม่ถือว่าเป็นการตรวจผลสุดท้ายโดยอัตโนมัติ)';
-      container.append(heading);
-      for(const action of successes){
-        const label=document.createElement('label');
-        const check=document.createElement('input');check.type='checkbox';
-        check.checked=!!step.verification?.actionIds?.includes(action.id);
-        selected.push({id:action.id,check});
-        const desc=document.createElement('span');
-        desc.textContent=' '+action.pluginId+' / '+action.toolName+' · '+action.id.slice(0,8);
-        label.append(check,desc);container.append(label);
-      }
-    }
-    const save=btn('ยืนยันผลและบันทึกหลักฐาน','primary',async()=>{
-      save.disabled=true;
-      try{
-        await api('/api/groups/'+gid+'/tasks/'+tid+'/progress','POST',{
-          expectedRevision:task.revision,stepId:step.id,status:status.value,
-          note:note.el.value,actionIds:selected.filter(x=>x.check.checked).map(x=>x.id),
-          confirmed:true
-        });
-        await showTaskDetail(gid,tid);
-        toast('บันทึกผลการตรวจสอบพร้อมประวัติแล้ว');
-      }catch(e){toast(e.message)}
-      finally{save.disabled=false}
-    });
-    container.append(save);
-  });
-}
-async function showTaskDetail(gid,id){
-  const {task}=await api('/api/groups/'+gid+'/tasks/'+id);
-  if(gid!==state.groupId)return;
-  openModal('Task · '+task.goal.slice(0,85),container=>{
-    const intro=document.createElement('p');intro.className='hint';
-    intro.textContent='Status: '+task.status+' · Revision: '+task.revision+
-      ' · Actions: '+task.actions.length+
-      ' · การเลือก Task ไม่ได้สั่งงานเอง ต้องส่งข้อความ Chat เพื่อดำเนินงานต่อ';
-    container.append(intro);
-    const attach=btn('ใช้ Task นี้ในแชท','secondary',()=>{
-      state.taskId=task.id;state.taskGroupId=gid;updateTaskButton();
-      $('dialog').close();toast('เลือก Task แล้ว · ส่งข้อความ Chat เพื่อทำต่อ');
-    });
-    const detach=btn('ยกเลิกการผูก Task กับแชท','secondary',()=>{
-      if(state.taskId===task.id){state.taskId=null;state.taskGroupId=null;updateTaskButton();}
-      $('dialog').close();
-    });
-    container.append(attach,detach);
-    if(['planned','paused'].includes(task.status)){
-      const propose=btn('ให้ AI เสนอขั้นตอนงาน','secondary',()=>showTaskPlanProposal(gid,id,task.revision,propose));
-      propose.disabled=!state.online||!ui.select.value||state.busy;
-      propose.title='ใช้ AI Model ที่เลือกใน Chat เพื่อเสนอแผน โดยต้องตรวจทานและอนุมัติก่อนบันทึก';
-      container.append(propose);
-    }
-    const summary=input('Checkpoint / ข้อมูลสำหรับทำต่อใน Session ถัดไป',task.summary||'',true);
-    summary.el.rows=4;summary.el.maxLength=12000;
-    const steps=input('ขั้นตอน (หนึ่งบรรทัดต่อหนึ่งขั้นตอน)',(task.steps||[]).map(s=>s.title).join('\n'),true);
-    steps.el.rows=4;
-    const statuses=new Map();
-    for(const [index,step] of task.steps.entries()){
-      const row=document.createElement('label');row.textContent=step.title.slice(0,100)+' — สถานะ';
-      const select=document.createElement('select');
-      for(const [value,label] of [['pending','ยังไม่ทำ'],['in_progress','กำลังทำ'],['verified','ตรวจสอบสำเร็จ'],['blocked','ติดปัญหา'],['skipped','ข้าม']]){
-        const option=document.createElement('option');option.value=value;option.textContent=label;select.append(option);
-      }
-      select.value=step.status;statuses.set(index,select);
-      row.append(select);container.append(row);
-    }
-    const save=btn('บันทึก Checkpoint และขั้นตอน','secondary',async()=>{
-      try{
-        const titles=steps.el.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-        // Retain step statuses by title where possible.
-        const mapped=titles.map((title,index)=>({title,
-          status:statuses.get(index)?.value||task.steps.find(x=>x.title===title)?.status||'pending'}));
-        await api('/api/groups/'+gid+'/tasks/'+id,'PATCH',{
-          expectedRevision:task.revision,summary:summary.el.value,steps:mapped
-        });
-        await showTaskDetail(gid,id);toast('บันทึก Checkpoint แล้ว');
-      }catch(e){toast(e.message)}
-    });
-    container.append(summary.wrapper,steps.wrapper,save);
-    const evidenceTitle=document.createElement('h3');
-    evidenceTitle.textContent='ความคืบหน้าและหลักฐาน';
-    container.append(evidenceTitle);
-    const verified=task.steps.filter(s=>s.status==='verified').length;
-    const attested=task.steps.filter(s=>s.status==='verified'&&s.verification?.kind==='operator_attestation').length;
-    const progressHint=document.createElement('p');progressHint.className='hint';
-    progressHint.textContent='ทั้งหมด '+task.steps.length+' ขั้นตอน · verified '+verified+
-      ' · มีการยืนยันพร้อมหลักฐาน '+attested+' · ยังไม่มีหลักฐาน '+(verified-attested)+
-      ' · คำตอบ AI หรือ Tool success ไม่ถือเป็นหลักฐานที่ผู้ใช้ยืนยันแล้ว';
-    container.append(progressHint);
-    for(const step of task.steps){
-      const entry=document.createElement('div');entry.className='agentEvent';
-      const proof=step.verification?.kind==='operator_attestation'
-        ?' · ผู้ใช้ยืนยันพร้อมหลักฐาน'+(step.verification.actionIds?.length?' · อ้างอิง Tool '+step.verification.actionIds.length+' รายการ':'')
-        :step.status==='verified'?' · ยังไม่มีหลักฐานประกอบ':'';
-      const line=document.createElement('div');
-      line.textContent='#'+step.id+' '+step.title+' — '+step.status+proof;
-      entry.append(line);
-      if(step.verification?.evidenceNote){
-        const note=document.createElement('p');note.className='hint';
-        note.textContent='บันทึกตรวจสอบ: '+step.verification.evidenceNote;
-        entry.append(note);
-      }
-      if(['planned','paused'].includes(task.status)){
-        entry.append(btn('บันทึกสถานะพร้อมหลักฐาน','secondary',()=>showTaskStepEvidence(gid,id,step.id)));
-      }
-      container.append(entry);
-    }
-    if(task.progressEvents?.length){
-      const history=document.createElement('p');history.className='hint';
-      history.textContent='บันทึกการยืนยันความคืบหน้า: '+task.progressEvents.length+' รายการ (ดูย้อนหลังได้ใน Task API)';
-      container.append(history);
-    }
-    if(task.pauseReason){const warning=document.createElement('p');warning.className='hint';warning.textContent=task.pauseReason;container.append(warning);}
-    if(task.actions.length){
-      const title=document.createElement('h3');title.textContent='Tool Action Ledger';
-      container.append(title);
-      for(const action of task.actions.slice(-25)){
-        const row=document.createElement('div');row.className='agentEvent';
-        const status=action.status==='dismissed'?'เลิกรอตรวจ · ผลยังไม่ยืนยัน':action.status;
-        row.textContent=(action.pluginId||'')+' / '+action.toolName+' — '+status+' · '+action.id.slice(0,8);
-        container.append(row);
-        if(action.status==='uncertain'){
-          const reconcile=btn('ตรวจสอบผลและยืนยัน','secondary',()=>showTaskReconcile(gid,id,action.id));
-          container.append(reconcile);
-        }
-      }
-    }
-    if(!['running','needs_review'].includes(task.status)){
-      const statusTitle=document.createElement('p');statusTitle.className='hint';
-      statusTitle.textContent='การเปลี่ยนสถานะจะไม่สั่ง Tool หรือ AI ให้ทำงาน';
-      container.append(statusTitle);
-      for(const [value,label] of [['completed','ทำเครื่องหมายว่าเสร็จแล้ว'],['paused','พัก Task'],['cancelled','ปิด Task']]){
-        if(task.status===value)continue;
-        container.append(btn(label,'secondary',async()=>{
-          if(!window.confirm('ยืนยันการเปลี่ยนสถานะ Task เป็น '+value+' ?'))return;
-          try{await api('/api/groups/'+gid+'/tasks/'+id,'PATCH',{expectedRevision:task.revision,status:value,note:'User changed Task status in UI'});
-          if(['completed','cancelled'].includes(value)&&state.taskId===id){state.taskId=null;state.taskGroupId=null;updateTaskButton();}
-          await showTaskDetail(gid,id);
-          }catch(e){toast(e.message)}
-        }));
-      }
-    }
-  });
-}
-async function showTaskReconcile(gid,tid,actionId){
-  const {task}=await api('/api/groups/'+gid+'/tasks/'+tid);
-  const action=task.actions.find(a=>a.id===actionId);
-  if(!action||action.status!=='uncertain')return toast('Action ไม่อยู่ในสถานะต้องตรวจสอบ');
-  openModal('ตรวจสอบ Tool Action ที่ผลไม่แน่นอน',c=>{
-    const label=document.createElement('p');label.textContent=action.pluginId+' / '+action.toolName+
-      ' · ตรวจผลจริงก่อนยืนยัน Nori จะไม่สั่ง Tool นี้ซ้ำโดยอัตโนมัติ';
-    const outcome=document.createElement('select');outcome.id='taskReconcileOutcome';
-    for(const [id,name]of [['verified_succeeded','ตรวจแล้ว: สำเร็จ'],['verified_failed','ตรวจแล้ว: ไม่สำเร็จหรือเกิดผลบางส่วน'],['not_executed','ยืนยันว่าไม่ถูกดำเนินการ']]){
-      const option=document.createElement('option');option.value=id;option.textContent=name;outcome.append(option);
-    }
-    const note=input('หลักฐานหรือเหตุผล (อย่างน้อย 10 ตัวอักษรเมื่อยืนยันผล)','',true);
-    note.el.id='taskReconcileNote';note.el.maxLength=2000;
-    const dismiss=btn('ลบรายการที่ต้องตรวจ','secondary',async()=>{
-      const save=$('dialogSave');
-      if(save.disabled)return;
-      dismiss.disabled=true;save.disabled=true;
-      try{
-        await api('/api/groups/'+gid+'/tasks/'+tid+'/reconcile','POST',{
-          expectedRevision:task.revision,actionId,outcome:'dismissed',note:note.el.value.trim()
-        });
-        if(gid===state.groupId&&$('dialog').open&&c.contains(dismiss)){
-          await showTaskDetail(gid,tid);
-        }
-        toast('นำรายการออกจากสถานะรอตรวจแล้ว');
-      }catch(e){toast(e.message);}
-      finally{dismiss.disabled=false;save.disabled=false;}
-    },'เอาออกจากรายการรอตรวจ และเก็บประวัติไว้');
-    c.append(label,outcome,note.wrapper,dismiss);
-  },async()=>{
-    const outcome=$('taskReconcileOutcome').value,note=$('taskReconcileNote').value.trim();
-    await api('/api/groups/'+gid+'/tasks/'+tid+'/reconcile','POST',{expectedRevision:task.revision,actionId,outcome,note});
-    toast('บันทึกผลการตรวจสอบแล้ว');
-  },'บันทึกผลตรวจสอบ');
-}
-async function openTasks(){
-  if(!state.groupId)return;
-  const gid=state.groupId;
-  try{
-    const result=await api('/api/groups/'+gid+'/tasks');
-    openModal('Durable Tasks · SessionGroup',c=>{
-      const tip=document.createElement('p');tip.className='hint';
-      tip.textContent='Task ยังไม่ทำงานเอง สร้างหรือเลือก Task แล้วส่งข้อความ Chat เพื่อทำต่อได้ข้าม Session โดยไม่ Replay Tool เดิม';
-      c.append(tip);
-      for(const task of result.tasks){
-        const row=document.createElement('div');row.className='agentEvent';
-        row.append(btn(task.goal.slice(0,80)+' · '+task.status+(task.unresolved?' · ต้องตรวจสอบ':''),
-          'secondary',()=>showTaskDetail(gid,task.id)));
-        c.append(row);
-      }
-      const goal=input('สร้าง Task ใหม่ — เป้าหมาย','',true);goal.el.id='newTaskGoal';goal.el.rows=3;goal.el.maxLength=8000;
-      const steps=input('ขั้นตอนเริ่มต้น (ไม่บังคับ, หนึ่งบรรทัดต่อหนึ่งขั้นตอน)','',true);
-      steps.el.id='newTaskSteps';steps.el.rows=3;
-      c.append(goal.wrapper,steps.wrapper);
-    },async()=>{
-      const goal=$('newTaskGoal').value,steps=$('newTaskSteps').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-      const {task}=await api('/api/groups/'+gid+'/tasks','POST',{goal,steps,sessionId:state.sessionId||undefined});
-      state.taskId=task.id;state.taskGroupId=gid;updateTaskButton();
-      toast('สร้าง Task แล้ว · ส่งข้อความ Chat เพื่อเริ่มทำงาน');
-    },'สร้าง Task และเลือกใช้');
-  }catch(e){toast(e.message)}
-}
-$('taskInChat').onclick=openTasks;
 
 const runningChatKey='nori.runningChat';
 function rememberChat(gid,requestId){
@@ -1982,6 +1689,14 @@ function forgetChat(){
   try{sessionStorage.removeItem(runningChatKey);}catch{}
 }
 function chatRequestUrl(gid,requestId){return '/api/groups/'+gid+'/chat/requests/'+requestId;}
+function newChatRequestId(){
+  // getRandomValues is also available on an authenticated LAN HTTP origin.
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]&0x0f)|0x40;
+  bytes[8]=(bytes[8]&0x3f)|0x80;
+  const hex=Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
 async function waitForChatTicket(url,ticket){
   while(!ticket||['running','stopping'].includes(ticket.status)){
     if(ticket)await new Promise(resolve=>setTimeout(resolve,1100));
@@ -2039,15 +1754,14 @@ async function sendMessage(){
   }
   ui.empty.style.display='none';createMessage('user',content);const bubble=createMessage('assistant','',''+model);
   if(ui.input.value===draft)ui.input.value='';
-  const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat',requestId=crypto.randomUUID();
+  const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat',requestId=newChatRequestId();
   const ticketUrl=chatRequestUrl(gid,requestId);
   rememberChat(gid,requestId);
   state.chatAttemptId=null;
   state.chatStopUrl=ticketUrl+'/stop';
   enableControls();scrollBottom();
   try {
-    const taskId=state.taskGroupId===gid?state.taskId:null;
-    const response=await fetch(chatUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId,content,model,thinkMode,useTools,...(taskId?{taskId}:{})})});
+    const response=await fetch(chatUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId,content,model,thinkMode,useTools})});
     if(!response.ok){
       const error=await response.json();
       if(error.ticket?.userMessageId&&error.ticket?.assistantId){
@@ -2077,7 +1791,9 @@ async function sendMessage(){
       let item={};try{item=JSON.parse(data);}catch{return;}
       if(type==='start')state.chatAttemptId=item.attemptId;
       if(type==='round_continued')showAgentEvent('ทำต่อจากจุดที่บันทึกไว้');
-      if(type==='web_review')showAgentEvent('ทำต่อด้วยการอ่านเว็บ ผลเครื่องมือเดิมยังรอตรวจสอบ');
+      if(type==='checking_evidence')showAgentEvent('กำลังตรวจหลักฐานของคำสั่งก่อนหน้า');
+      if(type==='workflow_planned')showAgentEvent('แบ่งงานเป็น '+item.stageCount+' ช่วง');
+      if(type==='workflow_checkpoint')showAgentEvent('บันทึกความคืบหน้าช่วง '+item.stage+' จาก '+item.stageCount);
       if(type==='context_compacted')showAgentEvent('จัดบริบทใหม่ใน Session เดิม');
       if(type==='session_continued'){
         sid=state.sessionId=item.sessionId;
@@ -2094,7 +1810,7 @@ async function sendMessage(){
       if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();}
       if(type==='work_checkpoint_error')toast('บันทึกงานลง OngoingUnderstanding ไม่สำเร็จ');
       if(type==='error'){lastError=item.error||'เกิดข้อผิดพลาดจากผู้ให้บริการโมเดล';}
-      if(type==='done'||type==='paused'){
+      if(type==='done'||type==='paused'||type==='failed'){
         if(item.assistant?.content)bubble.textContent=item.assistant.content;
         finished=true;forgetChat();
       }
@@ -2112,7 +1828,6 @@ async function sendMessage(){
       const final=await waitForChatTicket(ticketUrl);
       sid=state.sessionId=final.sessionId;
       if(final.status==='failed'||final.status==='interrupted')toast(e.message);
-      if(final.status==='needs_review')toast('ตรวจผลเครื่องมือก่อนทำงานต่อ');
     }catch{
       toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';
     }

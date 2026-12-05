@@ -160,17 +160,18 @@ test('Restart reconciles saved results and unknown Tool effects without running 
  assert.equal(saved.status,'completed');
  assert.equal(saved.assistant.id,assistant.id);
  const review=(await get(opened.groupUrl+'/chat/requests/'+unknownId)).ticket;
- assert.equal(review.status,'needs_review');
+ assert.equal(review.status,'failed');
  assert.equal(review.reason,'tool_outcome_uncertain');
  assert.equal(opened.app.durable.get(f.group.id,task.id).actions.at(-1).status,'uncertain');
  assert.equal(calls,0);
 });
 
-test('An admitted resume stays in history with its review notice when Task routing is blocked',async t=>{
+test('An admitted resume reports an unresolved Tool effect in Chat without a Task screen',async t=>{
  let modelCalls=0;
  const latest='ทำต่อครับ';
  const f=await fixture(t,{chat:async input=>{
   modelCalls++;
+  if(!input.format)return {content:'No observation collected.',tool_calls:[]};
   const context=JSON.parse(input.messages.at(-1).content);
   assert.equal(context.newestMessage,latest);
   assert.ok(!context.sessionMessages.some(message=>message.text===latest));
@@ -187,24 +188,25 @@ test('An admitted resume stays in history with its review notice when Task routi
  const requestId=crypto.randomUUID();
  const intent={requestId,content:latest,model,useTools:true};
  const url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
- const blocked=await post(url,intent);
- assert.equal(blocked.status,409);
- const {ticket}=await blocked.json();
- assert.equal(ticket.status,'needs_review');
+ const response=await post(url,intent);
+ assert.equal(response.status,200);
+ const events=streamEvents(await response.text());
+ const {ticket}=events.find(([event])=>event==='failed')[1];
+ assert.equal(ticket.status,'failed');
  assert.equal(ticket.reason,'tool_outcome_uncertain');
  assert.equal(ticket.taskId,task.id);
  const {messages}=await get(f.groupUrl+'/sessions/'+f.session.id+'/messages');
  assert.deepEqual(messages.map(m=>m.id),[ticket.userMessageId,ticket.assistantId]);
  assert.equal(messages[0].content,latest);
- assert.equal(messages[1].status,'paused');
- assert.match(messages[1].content,/ตรวจผลเครื่องมือ/u);
+ assert.equal(messages[1].status,'error');
+ assert.match(messages[1].content,/ยังยืนยันผล/u);
  const duplicate=await (await post(url,intent)).json();
  assert.equal(duplicate.ticket.id,ticket.id);
- assert.equal(modelCalls,1);
+ assert.equal(modelCalls,2);
  assert.equal(f.app.durable.get(f.group.id,task.id).actions.length,1);
 });
 
-test('A WebAccess review can read public evidence while leaving the uncertain click untouched',async t=>{
+test('Chat can read public evidence while leaving the uncertain click untouched',async t=>{
  const reads=[],browserCalls=[],newest='ทำต่อครับ';
  const proposals=[
   draft('nori_find_plugins',{query:'web access'}),
@@ -245,14 +247,98 @@ test('A WebAccess review can read public evidence while leaving the uncertain cl
  const response=await post(f.groupUrl+'/sessions/'+session.id+'/chat',{requestId,content:newest,model,useTools:true});
  assert.equal(response.status,200);
  const events=streamEvents(await response.text());
- assert.ok(events.some(([name])=>name==='web_review'));
- assert.ok(events.some(([name])=>name==='done'));
+ assert.ok(events.some(([name])=>name==='checking_evidence'));
+ assert.ok(events.some(([name])=>name==='failed'));
  const {ticket}=await get(f.groupUrl+'/chat/requests/'+requestId);
- assert.equal(ticket.mode,'web_review');
- assert.match(ticket.assistant.content,/รอบนี้ตรวจข้อมูลแบบอ่านอย่างเดียว/u);
- assert.equal(ticket.status,'completed');
+ assert.equal(ticket.executionMode,'lookup');
+ assert.match(ticket.assistant.content,/พบข้อมูล.*\s+ยังยืนยันผล/su);
+ assert.equal(ticket.status,'failed');
  assert.equal(ticket.taskId,task.id);
  assert.deepEqual(reads,['https://example.com/fixture']);
  assert.deepEqual(browserCalls,[]);
  assert.deepEqual(app.durable.get(group.id,task.id),before);
+});
+
+
+test('An uncertain change fences subsequent writes but permits evidence in the same Chat turn',async t=>{
+ const effects=[],reads=[];
+ const sample=path.join(os.tmpdir(),'nori-uncertain-write.txt');
+ const other=path.join(os.tmpdir(),'nori-uncertain-other.txt');
+ const plan=[
+  discover,draft('nori_read_skill',{pluginId:'LocalComputer'}),
+  draft('nori_find_tools',{pluginId:'LocalComputer',query:''}),
+  tool(sample,'first write'),
+  tool(other,'blocked while the first is uncertain'),
+  draft('nori_use_tool',{pluginId:'LocalComputer',name:'read_text_file',arguments:{path:sample}}),
+  {content:'The file contents were observed.',tool_calls:[]}
+ ];
+ let step=0;
+ const f=await fixture(t,{chat:async()=>plan[step++],adapter:{
+  async listLocalComputerTools(){return [
+   {name:'write_file',description:'Fixture write',inputSchema:{type:'object'},metadata:{safety:'filesystem-write'}},
+   {name:'read_text_file',description:'Fixture read',inputSchema:{type:'object'},metadata:{safety:'read-only'}}
+  ];},
+  async invokeLocalComputer(name,args){
+   if(name==='write_file'){
+    effects.push(args.path);
+    return {isError:true,content:[{type:'text',text:'Fixture lost the receipt'}]};
+   }
+   reads.push(args.path);
+   return {isError:false,content:[{type:'text',text:'Observed state'}]};
+  }
+ }});
+ f.app.store.setPluginAccess(f.group.id,'LocalComputer',true,0);
+ f.app.store.setPluginPermission(f.group.id,'LocalComputer','allow',1,true);
+ const requestId=crypto.randomUUID(),url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
+ const output=streamEvents(await (await post(url,{requestId,content:'Write and inspect',model,useTools:true})).text());
+ const ticket=(await get(f.groupUrl+'/chat/requests/'+requestId)).ticket;
+ assert.ok(output.some(([name])=>name==='checking_evidence'));
+ assert.ok(output.some(([name])=>name==='failed'));
+ assert.equal(ticket.status,'failed');
+ assert.equal(ticket.executionMode,'action');
+ assert.deepEqual(effects,[sample]);
+ assert.deepEqual(reads,[sample]);
+ assert.match(ticket.assistant.content,/The file contents were observed/);
+ assert.equal(f.app.durable.get(f.group.id,ticket.taskId).actions.at(-1).status,'uncertain');
+});
+
+test('A staged Chat saves ordered checkpoints and follows the pending stage in a new request',async t=>{
+ const f=await fixture(t,{chat:async input=>{
+  if(input.format)return JSON.stringify({intent:'resume',taskLabel:'task_1'});
+  const user=input.messages.findLast(message=>message.role==='user').content;
+  const results=input.messages.filter(message=>message.role==='tool');
+  const checkpoint=(stage,summary)=>draft('nori_checkpoint_work_stage',{stage,summary});
+  if(user==='Continue work'){
+   assert.match(input.messages[0].content,/Gather requirements.*checkpointed/);
+   if(!results.length)return checkpoint(2,'Delivery scope documented');
+   return {content:'Both stages recorded.',tool_calls:[]};
+  }
+  if(!results.length)return draft('nori_plan_work',{stages:['Gather requirements','Document delivery scope']});
+  if(results.length===1)return checkpoint(2,'Incorrect ordering');
+  if(results.length===2){
+   assert.match(results.at(-1).content,/next pending stage/);
+   return checkpoint(1,'Requirements identified');
+  }
+  return {content:'Premature final answer',tool_calls:[]};
+ }});
+ const url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
+ const run=async content=>{
+  const response=await post(url,{requestId:crypto.randomUUID(),content,model,useTools:true});
+  assert.equal(response.status,200);
+  return streamEvents(await response.text());
+ };
+ const first=await run('Plan and document the delivery');
+ assert.ok(first.some(([event])=>event==='workflow_planned'));
+ const paused=first.find(([event])=>event==='paused')[1];
+ assert.equal(paused.ticket.reason,'workflow_incomplete');
+ assert.equal(paused.ticket.executionMode,'staged');
+ assert.equal(first.filter(([event])=>event==='workflow_checkpoint').length,1);
+ const persisted=f.app.durable.get(f.group.id,paused.ticket.taskId);
+ assert.deepEqual(persisted.workflow.stages.map(stage=>stage.status),['checkpointed','pending']);
+ const second=await run('Continue work');
+ const finished=second.find(([event])=>event==='done')[1];
+ assert.equal(finished.taskId,persisted.id);
+ assert.equal(f.app.durable.get(f.group.id,persisted.id).status,'completed');
+ assert.deepEqual(f.app.durable.get(f.group.id,persisted.id).workflow.stages.map(stage=>stage.summary),
+  ['Requirements identified','Delivery scope documented']);
 });

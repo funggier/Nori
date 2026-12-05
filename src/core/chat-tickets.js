@@ -5,6 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const error=(message,status=409)=>Object.assign(new Error(message),{status});
 const now=()=>new Date().toISOString();
+export const uncertainToolNotice='ยังยืนยันผลของคำสั่งก่อนหน้าไม่ได้ Nori เก็บจุดที่ค้างไว้แล้ว หากมีข้อมูลเพิ่ม บอก Nori ในแชทนี้ได้';
 
 export function createChatTickets({store,durable}){
  const recoveredGroups=new Set();
@@ -42,10 +43,17 @@ export function createChatTickets({store,durable}){
    try{answer=store.messages(gid,ticket.sessionId,20).find(message=>
     message.role==='assistant'&&message.chatTicketId===ticket.id&&message.chatAttemptId===ticket.attemptId&&
     ['complete','paused','interrupted','error'].includes(message.status));}catch(e){if(e.status!==404)throw e;}
-   if(task?.status==='needs_review'){
-    ticket.status='needs_review';ticket.reason='tool_outcome_uncertain';
-   }else if(ticket.status==='stopping'){
+   if(ticket.status==='stopping'){
     ticket.status='cancelled';ticket.reason='user_stop';
+   }else if(task?.status==='needs_review'){
+    ticket.status='failed';ticket.reason='tool_outcome_uncertain';
+    if(!answer&&ticket.userMessageId){
+     try{
+      answer=store.addMessage(gid,ticket.sessionId,'assistant',uncertainToolNotice,{
+       status:'error',pauseReason:ticket.reason,taskId:ticket.taskId,
+       chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
+     }catch(e){if(e.status!==404)throw e;}
+    }
    }else if(answer?.status==='complete'){
     ticket.status='completed';ticket.reason=null;
    }else if(answer?.status==='paused'){
@@ -109,7 +117,7 @@ export function createChatTickets({store,durable}){
    return withDatabase(gid,db=>{
     const id=crypto.randomUUID(),ts=now();
     const record={id,requestId:requestId.toLowerCase(),attemptId:crypto.randomUUID(),
-     sourceSessionId:sessionId,sessionId,taskId:null,status:'running',reason:null,
+     sourceSessionId:sessionId,sessionId,taskId:null,status:'running',reason:null,executionMode:'direct',
      content:input.content,fingerprint:fingerprint(input),createdAt:ts,updatedAt:ts};
     const inserted=db.prepare('INSERT INTO chat_tickets VALUES (?,?,?,?) ON CONFLICT(request_id) DO NOTHING')
      .run(record.id,record.requestId,record.status,JSON.stringify(record));

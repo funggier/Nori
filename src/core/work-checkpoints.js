@@ -5,7 +5,7 @@ const name=value=>typeof value==='string'&&/^[\w.-]{1,100}$/.test(value)?value:'
 const actionStates=new Set(['awaiting_approval','dispatching','succeeded','denied','blocked','uncertain','dismissed']);
 const toolStates={success:'succeeded',unchanged:'succeeded',denied:'denied',blocked:'blocked',
  tool_error:'uncertain',uncertain:'uncertain'};
-const outcomes=new Set(['success','error','interrupted','round_limit']);
+const outcomes=new Set(['success','error','interrupted','round_limit','workflow_incomplete','tool_outcome_uncertain']);
 const taskStates=new Set(['planned','running','paused','needs_review','completed','cancelled']);
 const stepStates=['pending','in_progress','blocked'];
 
@@ -27,7 +27,7 @@ function actionEvidence(actions){
 }
 export function toolCheckpointResult(event){
  if(!Object.hasOwn(toolStates,event.status))return null;
- return {toolName:name(event.toolName),status:toolStates[event.status],
+ return {toolName:name(event.toolName),status:event.readOnly&&event.status==='tool_error'?'blocked':toolStates[event.status],
   externalActionId:validId(event.actionId)?event.actionId:null};
 }
 export function workCheckpoint({task,sid,sourceSid,turnId,assistantId,outcome,tools=[]}){
@@ -45,9 +45,12 @@ export function workCheckpoint({task,sid,sourceSid,turnId,assistantId,outcome,to
   if(validId(sourceSid)&&sourceSid!==sid)refs.push('user-session:'+sourceSid);
   if(validId(turnId))refs.push('user-message:'+turnId);
   if(validId(assistantId))refs.push('assistant-message:'+assistantId);
+  const stages=task.workflow?.stages??[];
+  const workflow=stages.length?' Workflow stages checkpointed: '+
+   stages.filter(stage=>stage.status==='checkpointed').length+'/'+stages.length+'.':'';
   return {key:'task:'+task.id,sequence:task.revision,refs,
    claim:'Task '+task.id+' · '+status+' · '+pending+' open step(s), '+attested+
-    ' operator-attested, '+legacy+' legacy verified without attestation. '+actionEvidence(task.actions),
+    ' operator-attested, '+legacy+' legacy verified without attestation.'+workflow+' '+actionEvidence(task.actions),
    status:'observed'};
  }
  if(!validId(turnId)||!validId(sid)||!tools.length||!outcomes.has(outcome))return null;

@@ -74,11 +74,9 @@ try{
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(url,{waitUntil:'domcontentloaded'});
  await page.locator('#workspaceMenu').click();
- await page.locator('#durableTasks').click();
- await page.locator('#newTaskGoal').fill('Do two distinct fixture operations');
- await page.locator('#newTaskSteps').fill('First\nSecond');
- await page.locator('#dialogSave').click();
- await page.locator('#dialog').waitFor({state:'hidden'});
+ assert.equal(await page.locator('#durableTasks').count(),0);
+ assert.equal(await page.locator('#taskInChat').count(),0);
+ await page.locator('#dialogClose').click();
  await page.locator('#messageInput').fill(request);
  await page.locator('#messageInput').press('Enter');
  const approval=page.getByRole('button',{name:'อนุญาตครั้งนี้',exact:true});

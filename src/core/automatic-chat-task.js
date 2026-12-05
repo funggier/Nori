@@ -38,7 +38,6 @@ const taskRoutingPrompt=[
 
 export async function taskForChat({session,taskId,content,useTools,store,durable,groupId,modelBackend,model,signal,admittedMessageId}){
  if(taskId!==undefined&&taskId!==null&&taskId!=='')return {id:String(taskId)};
- if(session.handoff?.taskId&&session.handoff.provenance?.automaticTask!==true)return {id:session.handoff.taskId};
  if(!useTools)return null;
 
  const previous=session.automaticTaskId||session.handoff?.taskId;
@@ -72,21 +71,20 @@ export async function taskForChat({session,taskId,content,useTools,store,durable
  let decision;
  try{decision=JSON.parse(result);}catch{}
  const chooseTask=()=>routeError(open.length>1
-  ?'Workspace นี้มีหลายงานที่เปิดอยู่ กรุณาเลือก Task ที่ต้องการทำต่อ หรือระบุชื่อในแชท'
-  :'กรุณาเลือก Task ที่ต้องการทำต่อ หรือระบุงานให้ชัดเจนในแชท',409);
+  ?'Workspace นี้มีหลายงานที่เปิดอยู่ ระบุในแชทว่าต้องการทำงานไหนต่อ'
+  :'ระบุในแชทว่าต้องการทำงานไหนต่อ',409);
  if(decision?.intent==='reply')return null;
  if(decision?.intent==='uncertain')return {discussionOnly:true};
  if(decision?.intent!=='resume')
-  throw routeError('Nori ยังระบุเจตนาจากบริบทไม่ได้ กรุณาลองอีกครั้งหรือเลือก Task โดยตรง',502);
+  throw routeError('Nori ยังระบุเจตนาจากบริบทไม่ได้ ระบุในแชทว่าต้องการทำงานไหนต่อ',502);
  let candidate;
  if(decision.taskLabel==='unspecified'){
   if(open.length!==1)throw chooseTask();
   candidate=candidates[0];
  }else{
   candidate=candidates.find(item=>item.label===decision.taskLabel);
-  if(!candidate)throw routeError('Nori เลือก Task นอกเหนือจากรายการที่เปิดอยู่ กรุณาลองอีกครั้งหรือเลือก Task โดยตรง',502);
+  if(!candidate)throw routeError('Nori เลือก Task นอกเหนือจากรายการที่เปิดอยู่ ระบุในแชทว่าต้องการทำงานไหนต่อ',502);
  }
  const {id,revision}=candidate.task;
- if(id!==previous&&durable.get(groupId,id).source?.kind!=='chat-tool')throw chooseTask();
  return {id,revision};
 }

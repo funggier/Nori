@@ -27,6 +27,10 @@ export const DISCOVERY_TOOLS=[
   definition('nori_read_plugin_file','Read one additional reference or asset file from a discovered and inspected Plugin. The file path must exactly match a listed reference. This is documentation only, not execution.',
     {pluginId:{type:'string',description:'Exact Plugin ID already inspected with nori_read_skill'},
      path:{type:'string',description:'A path from that Plugin\'s references list such as references/validation.md'}},['pluginId','path']),
+  definition('nori_plan_work','For a multi-stage request, persist one ordered plan before effects. Use 2–8 distinct stage titles without secrets. Returns the existing plan on continuation.',
+    {stages:{type:'array',minItems:2,maxItems:8,items:{type:'string',maxLength:400}}},['stages']),
+  definition('nori_checkpoint_work_stage','Checkpoint the next stage after its work and checks are done. Describe the observed outcome without secrets. A checkpoint does not certify the outcome.',
+    {stage:{type:'integer',minimum:1,maximum:8},summary:{type:'string',maxLength:400}},['stage','summary']),
   definition('nori_find_tools','Search callable Tool metadata (name, description, JSON input schema) from an inspected Plugin. CreativeApps connects to editors; WebAccess reads web pages; SearXNG searches multiple engines; EpiWeave to the shared temporal knowledge graph. Discover and read its skill.md first. Metadata discovery does not grant execution.',
     {pluginId:{type:'string',description:'Exact Plugin ID: WebAccess, SearXNG, CreativeApps, EpiWeave or LocalComputer. Defaults to LocalComputer for backward compatibility.'},
      query:{type:'string',description:'Search tool purpose, e.g. searxng_search, web_search, web_read, web_browser, web_download, creative_set_program_location, list_directory.'}},['query']),
@@ -45,17 +49,21 @@ const limited=(s,max=12000)=>String(s??'').slice(0,max);
 const reply=(value)=>JSON.stringify(value);
 const disabledSkill=id=>id+' is disabled in the current SessionGroup. Enable it in Plugins for this Workspace.';
 const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error('Agent stopped'),{name:'AbortError'})};
+const canObserve=(pluginId,name,risk)=>isReadOnlyAction(risk)&&
+  !(pluginId==='WebAccess'&&name==='web_browser_close');
 
 export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, searxngBroker, groupId, sessionId=null, memory, workspaceKnowledge,
   isPluginEnabled=()=>true,
   think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
-  beforeToolRound=null, onRoundLimit=null, onExecution=null, maxRounds=12, maxActions=5
+  beforeToolRound=null, onRoundLimit=null, onExecution=null, workflow=null, evidenceOnly=()=>false,
+  maxRounds=12, maxActions=5
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map();
   const brokers={LocalComputer:broker,CreativeApps:creativeBroker,WebAccess:webBroker,EpiWeave:epiweaveBroker,SearXNG:searxngBroker};
   const transcript=[...messages];
   let actionCount=0, memoryWrites=0, tooling=false;
+  let promptedForPending=false;
   const recentResults=[];
   const trace=[];
   let roundLimit=maxRounds;
@@ -81,6 +89,20 @@ export async function runAgentTurn({
     };
     transcript.push(assistant);
     if(!response.tool_calls.length){
+      const pending=workflow?.current()?.stages.find(stage=>stage.status==='pending');
+      if(pending&&!evidenceOnly()){
+        if(!promptedForPending&&round+1<roundLimit){
+          promptedForPending=true;
+          const reminder='Continue the next saved stage before giving a final answer: '+JSON.stringify(pending)+
+            '. Work only within the original request and enabled permissions. Checkpoint it after its work and checks are complete.';
+          if(transcript[0]?.role==='system')
+            transcript[0]={...transcript[0],content:transcript[0].content+'\n\n'+reminder};
+          else transcript.unshift({role:'system',content:reminder});
+          continue;
+        }
+        return {content:'พักที่ช่วง '+pending.id+' · '+pending.title+' พิมพ์ “ทำต่อ” ในแชทนี้เพื่อเริ่มจากจุดที่บันทึกไว้',
+          trace,tooling,reason:'workflow_incomplete'};
+      }
       const answer=assistant.content|| (tooling?'Agent finished without a text response.':'No response from the model.');
       onEvent('token',{text:answer});
       return {content:answer,trace,tooling};
@@ -160,8 +182,16 @@ export async function runAgentTurn({
               observations:history.observations.length,processes:history.processes.length});
           }catch(error){result={error:limited(error.message,240),status:error.status||400};}
         }
+      }else if(name==='nori_plan_work'||name==='nori_checkpoint_work_stage'){
+        if(!workflow||evidenceOnly())result={error:'Workflow changes are unavailable while checking an uncertain outcome'};
+        else{
+          try{
+            result=name==='nori_plan_work'?workflow.plan(args.stages):workflow.checkpoint(args.stage,args.summary);
+          }catch(error){result={error:limited(error.message,350)};}
+        }
       }else if(name==='nori_record_understanding'){
-        if(!inspected.has('OngoingUnderstanding'))result={error:'Read OngoingUnderstanding skill.md before writing memory'};
+        if(evidenceOnly())result={error:'Only read-only tools are available while checking an uncertain outcome'};
+        else if(!inspected.has('OngoingUnderstanding'))result={error:'Read OngoingUnderstanding skill.md before writing memory'};
         else if(!memory?.enabled(groupId))result={error:'OngoingUnderstanding is disabled for this group'};
         else if(memoryWrites>=2)result={error:'Memory update limit reached for this user turn'};
         else{
@@ -240,10 +270,11 @@ export async function runAgentTurn({
           // catalog rather than pushing it into guessing a tool name.
           const fallback=['CreativeApps','WebAccess','EpiWeave','SearXNG'].includes(pluginId)&&matched.length===0;
           const tools=fallback?await selected.tools(groupId,''):matched;
-          const subset=tools.slice(0,12);
+          const available=evidenceOnly()?tools.filter(tool=>canObserve(pluginId,tool.name,tool.metadata?.safety)):tools;
+          const subset=available.slice(0,12);
           subset.forEach(t=>visibleTools.set(pluginId+':'+t.name,t));
           result={pluginId,tools:subset.map(t=>({name:t.name,description:limited(t.description,1400),inputSchema:t.inputSchema,risk:t.metadata?.safety})),
-            total:tools.length,queryFallback:fallback,notice:'Tool metadata is visible regardless of execution permission; actual invocation requires enabling this Plugin for the SessionGroup.'};
+            total:available.length,queryFallback:fallback,notice:'Tool metadata is visible regardless of execution permission; actual invocation requires enabling this Plugin for the SessionGroup.'};
           onEvent('agent_step',{step:'discover_tools',pluginId,query,count:subset.length});
         }
       }else if(name==='nori_use_tool'){
@@ -262,6 +293,8 @@ export async function runAgentTurn({
             // If journaling fails, fail closed: never dispatch a Tool.
             const action={pluginId,toolName:args.name,args:args.arguments,risk:approval.risk};
             readOnly=isReadOnlyAction(approval.risk);
+            if(evidenceOnly()&&!canObserve(pluginId,args.name,approval.risk))
+              throw new Error('Only read-only tools are available while checking an uncertain outcome');
             if(toolJournal)journalAction=await toolJournal.beforeAction(action);
             onEvent('tool_proposed',{plugin:approval.plugin,toolName:approval.toolName,risk:approval.risk,readOnly,
               permission:approval.permission,requiresConfirmation:approval.requiresConfirmation,
@@ -282,7 +315,7 @@ export async function runAgentTurn({
               dispatched=true;
               const execution=await selected.execute(groupId,approval.ticketId,approval.requiresConfirmation);
               if(journalAction)await toolJournal.actionState(journalAction.id,
-                execution.success?'succeeded':'uncertain',
+                execution.success?'succeeded':readOnly?'blocked':'uncertain',
                 {externalActionId:execution.actionId,
                  note:execution.success?'Broker reported success':'Broker reported tool error; partial effects may require review'});
               result={status:execution.success?'success':'tool_error',actionId:execution.actionId,
@@ -299,12 +332,12 @@ export async function runAgentTurn({
             if(!dispatched&&approval?.ticketId)selected.discard?.(groupId,approval.ticketId);
             if(journalAction){
               try{await toolJournal.actionState(journalAction.id,
-                dispatched?'uncertain':'blocked',
+                dispatched&&!readOnly?'uncertain':'blocked',
                 {note:dispatched?'Tool dispatch was attempted; external outcome cannot be assumed':'Tool was not dispatched: '+limited(error.message,220)});
               }catch{/* Preserve original error; write-ahead record still needs review on restart. */}
             }
             if(signal?.aborted)throw error;
-            const status=dispatched?'uncertain':'blocked';
+            const status=dispatched&&!readOnly?'uncertain':'blocked';
             result={error:limited(error.message,350),status};
             onEvent('tool_result',{toolName:limited(args.name,100),success:false,status,readOnly});
             trace.push({pluginId,toolName:limited(args.name,100),status,readOnly,journaled:!!journalAction});

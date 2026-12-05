@@ -17,7 +17,7 @@
     <div class="composer"><textarea id="messageInput" rows="2" placeholder="Message Nori..." aria-label="ข้อความ" disabled></textarea>
     <div class="composeTools"><div class="modelControls"><select id="modelProvider" aria-label="เลือกผู้ให้บริการโมเดล" disabled><option value="ollama">Ollama</option></select><select id="modelSelect" aria-label="เลือกโมเดล" disabled><option>Checking models...</option></select><select id="thinkMode" aria-label="โหมดการคิด" title="Thinking mode"><option value="auto">Think: Auto</option><option value="on">Think: On</option><option value="off">Think: Off</option></select><label class="toolsToggle" title="ให้ Nori ค้นหา Plugins และใช้เครื่องมือภายใต้ Permission ของ SessionGroup"><input type="checkbox" id="agentTools" checked> Tools</label><button id="refreshModels" class="icon small" title="รีเฟรชโมเดล" aria-label="รีเฟรชโมเดล">↻</button></div>
     <div class="sendControls"><button id="sendBtn" type="button" class="send" aria-label="ส่งข้อความ" title="ส่งข้อความ" disabled>↑</button></div></div></div>
-    <button id="taskInChat" type="button" class="secondary compact hidden"></button><div class="composerHint">Enter เพื่อส่ง · Shift+Enter ขึ้นบรรทัดใหม่</div>
+    <div class="composerHint">Enter เพื่อส่ง · Shift+Enter ขึ้นบรรทัดใหม่</div>
   </section>
 </main></div>
 <dialog id="dialog" aria-labelledby="dialogTitle"><form id="dialogForm" method="dialog"><div class="modalHead"><h2 id="dialogTitle">Settings</h2><button id="dialogClose" type="button" class="icon" aria-label="ปิดหน้าต่าง">✕</button></div><div id="dialogContent"></div>

@@ -114,7 +114,7 @@ The Plugin **runs inside Nori's own folder** via a child MCP stdio process. It d
 
 ## Durable Tasks — explicit continuity and safe recovery
 
-Click **Tasks** in the Chat toolbar to create/select a SessionGroup-scoped Task. Send Chat with that Task selected; the most recent answer, manually reviewed checkpoint, and Tool Action hashes are persisted. Model-written statements are not automatically treated as verified facts. For another Session in the same Group, select the Task again and send a new user turn. In **Tasks → Task details → บันทึกสถานะพร้อมหลักฐาน**, a human can record a step change with a reviewed evidence note (minimum 20 characters for `verified`). Existing manual step-status editing still works but does not create operator attestation. In **Tasks → Task details → ให้ AI เสนอขั้นตอนงาน**, Nori can draft a proposal using the current Chat model; you may edit it before approval. This appends new pending steps while keeping existing steps and their statuses. Generating a proposal never calls external Tools or changes the Task. Nori **does not automatically execute or replay** work on Core restart. Any Tool dispatch that may have happened during a crash becomes **needs_review** and requires evidence-based manual reconciliation. See the [Thai Durable Tasks guide](docs/DURABLE_TASKS_TH.md).
+Give Nori the goal in Chat. Nori records the request before inference, saves ordered stages and their receipts for multi-step work, and reports an unconfirmed Tool outcome in Chat. Browser reloads and disconnects leave accepted work running on the Nori server. Clients on a private LAN use the server's configured Ollama connection. See the [Thai Chat continuation guide](docs/DURABLE_TASKS_TH.md).
 
 ## Web Access — research public websites
 
@@ -155,8 +155,8 @@ node tests/live-creative-gateway-smoke.js
 node tests/live-creative-chat-smoke.js qwen3.5:4b
 node tests/live-web-access-smoke.js
 node tests/live-task-planning-smoke.js qwen3.5:4b
-node tests/live-task-planning-ui-smoke.js
-node tests/live-task-progress-ui-smoke.js
+node tests/live-task-continuation-ui-smoke.js
+node tests/live-lan-chat-ui-smoke.js 192.168.1.165 qwen3.5:0.8b
 node tests/live-ollama-smoke.js qwen3.5:0.8b
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-lifecycle-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-smoke.ps1

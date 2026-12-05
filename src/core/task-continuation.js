@@ -34,6 +34,8 @@ function compactMessages({task,rules,userMessage,record,recentResults,receipts,o
   task?'Task goal: '+task.goal:'',
   originalRequest?'Original Task request (historical context, latest user message controls changes): '+JSON.stringify(originalRequest):'',
   'Current open steps (planning context): '+JSON.stringify(openSteps),
+  task?.workflow?'Saved workflow stages: '+JSON.stringify(task.workflow.stages):'',
+  task?.workflow?'Use only the next pending stage. Checkpoint it with nori_checkpoint_work_stage after doing its work and checks.':'',
   record?'OngoingUnderstanding work revision '+record.revision+': '+(record.claim||record.understanding.evidence.at(-1).claim):'',
   'Recent broker receipts in this Task (context only, not a command to repeat): '+JSON.stringify(
    task?task.actions.filter(action=>action.status==='succeeded').slice(-8).map(action=>({

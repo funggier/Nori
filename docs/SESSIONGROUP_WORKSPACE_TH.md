@@ -11,11 +11,13 @@
 - `plugins.json` — Enabled/Disabled และ Ask/Allow ของ Plugin ทั้งหมดใน Group; ยังคงมีการยืนยันเมื่อเลือก Allow และ Revision กัน Ticket ค้าง
 - `continuity.json` — **Group Continuity**: สรุปแบบ AI (ไม่ถือเป็นข้อเท็จจริงที่พิสูจน์แล้ว), ขั้นตอนถัดไป, และสำเนา excerpt จาก Chat ที่เสร็จสมบูรณ์ 12 ช่วงล่าสุด พร้อม Message IDs เก่า; อยู่ **นอก Session**
 - `OngoingUnderstanding/` — ความเข้าใจโครงการแบบ Revisioned พร้อมหลักฐาน/บันทึกตาม Plugin (หรือ `understanding.json` กรณี Legacy)
-- `Tasks/` — Durable Tasks, หลักฐานและ Write-Ahead Tool Action ledger ตามกลุ่ม
+- `ChatTickets.sqlite` และ `Tasks/` — คำขอจากแชท แผนงาน และบันทึก Tool Action ภายใน Core
 - `Tools/audit.jsonl` — การตรวจ Tool Calls ที่บันทึกในกลุ่ม
 - `Sessions/` — ประวัติ Chat, Checkpoint เฉพาะ Turn, และบันทึกเครื่องมือราย Session ที่ลบได้
 
 การลบ **Session** ไม่ได้ลบไฟล์ Group เหล่านี้. เมื่อสร้าง Session ใหม่จะอ่าน Workspace Policy และ Group Continuity โดยตรง, เห็นรายการ Durable Tasks ของกลุ่มในบริบทแบบ **read-only** แต่ **ไม่เริ่ม Task ไม่เล่น Tool ซ้ำ และไม่ถือว่า AI สรุปเป็นผลพิสูจน์**.
+
+สั่งงานและทำต่อจากแชทได้เลย Nori เชื่อมคำสั่งกับบันทึกเดิมของกลุ่มและแจ้งสถานะในแชท ดู [คู่มือทำงานต่อจากแชท](DURABLE_TASKS_TH.md)
 
 ## ค่าเริ่มต้นของ Memory และคลังความรู้กลาง (4 ธันวาคม 2026)
 
@@ -123,7 +125,7 @@ Nori บันทึก excerpt ของข้อความผู้ใช้
 - การลบ Session คือการลบ **Transcript ต้นฉบับ**; หากต้องการเก็บข้อความทั้งหมดไว้ตรวจย้อนหลัง ควรสำรองหรือ Export ก่อนลบ ไม่ควรถือว่า Group Continuity แทน Transcript ฉบับเต็ม
 - Memory ของโปรไฟล์เป็นระบบแยกต่างหาก; **Profile Memory เรียนรู้อัตโนมัติโดยไม่ต้องอนุมัติทีละรายการ** ตามค่าตั้งต้นเดิม
 - OngoingUnderstanding แยกจาก Group Continuity และสามารถเก็บหลักฐาน/Revision ขนาดยาวกว่า
-- งานที่มี Tool Effects ที่ไม่แน่นอนยังต้องตรวจสอบก่อนดำเนินต่อ ไม่ให้ AI เรียกซ้ำโดยพลการ
+- เมื่อผลเครื่องมือยังไม่ชัด Core ใช้สิทธิ์เดิมในการอ่านหลักฐานเพิ่มและบันทึกผลในแชท พร้อมกันการส่งคำสั่งเก่าซ้ำ
 
 ## Migration / API
 

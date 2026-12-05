@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {createApp} from '../src/server.js';
-const runtime=path.resolve('Runtime/Browsers');
+import {uncertainToolNotice} from '../src/core/chat-tickets.js';
+const runtime=process.env.NORI_TEST_BROWSER_DIR||path.resolve('Runtime/Browsers');
 if(!fs.existsSync(runtime)){console.log('CONTEXT_HANDOFF_UI_SKIPPED browser runtime not installed');process.exit(0)}
 process.env.PLAYWRIGHT_BROWSERS_PATH=runtime;
 const require=createRequire(path.resolve('Plugins/WebAccess/vendor/package.json'));
@@ -13,6 +14,8 @@ let stopObserved=false,reloadCalls=0;
 const reloadAnswer=Promise.withResolvers();
 const model={base:'fake://',async models(){return[{id:'mock-model',name:'Mock Model'}]},
   async chat(input){
+    if(input.format?.properties?.intent)return JSON.stringify({intent:'resume',taskLabel:'task_1'});
+    if(input.returnMessage)return {content:'No additional observation in this fixture',tool_calls:[]};
     if(input.messages.at(-1)?.content==='Reload this response'){
       reloadCalls++;
       return reloadAnswer.promise;
@@ -56,22 +59,17 @@ try{
  await page.locator('#dialog').waitFor({state:'hidden'});
  if(app.store.getSession(gid,source.id).contextWindow!==8192)throw Error('Context budget not stored');
  await page.locator('#workspaceMenu').click();
- await page.locator('#durableTasks').click();
- await page.locator('#newTaskGoal').fill('Transfer task with evidence safely');
- await page.locator('#newTaskSteps').fill('Inspect source\nCheck outputs');
- await page.locator('#dialogSave').click();
- const t=app.durable.list(gid)[0];
- await page.locator('#workspaceMenu').click();
+ if(await page.locator('#durableTasks').count())throw Error('Task management is still visible');
  await page.locator('#handoffSession').click();
  await page.locator('#handoffSummary').fill('User confirmed goal and scope for next session');
  await page.locator('#dialogSave').click();
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent.includes('ต่อจาก'),null,{timeout:10000});
  const sessions=app.store.listSessions(gid);
  if(sessions.length!==prior.length+1)throw Error('Handoff must create exactly one new Session: '+JSON.stringify({before:prior.length,sessions:sessions.map(s=>({id:s.id,title:s.title})),toast:await page.locator('#toast').innerText(),crumb:await page.locator('#crumbSession').innerText()}));
- const target=sessions.find(s=>s.handoff?.taskId===t.id&&!prior.some(p=>p.id===s.id));
- if(!target||target.handoff?.taskId!==t.id)throw Error('Linked Task missing');
+ const target=sessions.find(s=>s.handoff?.sourceSessionId===source.id&&!prior.some(p=>p.id===s.id));
+ if(!target)throw Error('Handoff target missing');
  if(app.store.messages(gid,target.id).length)throw Error('Prior messages leaked into new Session');
- if(app.durable.get(gid,t.id).actions.length)throw Error('Handoff replayed Tool actions');
+ if(app.durable.list(gid).length)throw Error('A summary-only handoff created a work ledger');
  await page.locator('#agentTools').uncheck();
  await page.locator('#messageInput').fill('What is the task goal?');
  await page.locator('#sendBtn').click();
@@ -114,20 +112,20 @@ try{
  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  if(reloadCalls!==1)throw Error('Reload reissued the model call');
 
+ const t=app.durable.create(gid,{goal:'Confirm previous browser action',sessionId:target.id});
+ app.store.bindAutomaticTask(gid,target.id,t.id);
  const taskRun=app.durable.startTurn(gid,t.id,target.id);
  const action=app.durable.beforeAction(gid,t.id,taskRun.runId,
   {pluginId:'WebAccess',toolName:'web_browser_click',args:{selector:'.fixture'},risk:'website-interaction'});
  app.durable.actionState(gid,t.id,taskRun.runId,action.id,'dispatching');
  app.durable.actionState(gid,t.id,taskRun.runId,action.id,'uncertain');
  app.durable.finishTurn(gid,t.id,taskRun.runId,{result:'interrupted'});
- const reviewText='พักงานไว้ กรุณาเปิด Task เพื่อตรวจผลเครื่องมือก่อนทำงานต่อ';
+ const reviewText=uncertainToolNotice;
+ await page.locator('#agentTools').check();
  await page.locator('#messageInput').fill('ทำต่อครับ');
- const blockedResponse=page.waitForResponse(r=>r.url().endsWith('/'+target.id+'/chat')&&r.request().method()==='POST');
+ const recovery=page.waitForResponse(r=>r.url().endsWith('/'+target.id+'/chat')&&r.request().method()==='POST');
  await send.click();
- const rejected=await blockedResponse;
- const blocked=await rejected.json();
- if(rejected.status()!==409||blocked.ticket?.status!=='needs_review')
-   throw Error('Blocked resume had unexpected HTTP '+rejected.status()+' '+(blocked.ticket?.status||blocked.error));
+ if(!(await recovery).ok())throw Error('The evidence check did not start through Chat');
  await page.getByText(reviewText,{exact:true}).waitFor({timeout:15000});
  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  if(await page.locator('#messageInput').inputValue())throw Error('Recorded request was restored as an unsent draft');
@@ -141,9 +139,9 @@ try{
  if(mobile.docWidth>mobile.viewport+1)throw Error('Mobile UI horizontal document overflow '+JSON.stringify(mobile));
  if(errors.length)throw Error('Browser JavaScript errors: '+errors.join('; '));
  console.log('CONTEXT_HANDOFF_UI_REAL '+JSON.stringify({success:true,contextWindow:final.contextWindow,
-   sessionCount:sessions.length,linkedTask:t.id,priorMessagesCopied:0,
+   sessionCount:sessions.length,taskControlsRemoved:true,priorMessagesCopied:0,
    actionsReplayed:0,ollamaReportedPromptTokens:final.lastUsage.promptTokens,
-   stoppedFromSendButton:true,draftPreserved:true,sameSessionFollowUp:true,restoredTicketWithoutReplay:true,blockedResumeSurvivesReload:true}));
+   stoppedFromSendButton:true,draftPreserved:true,sameSessionFollowUp:true,restoredTicketWithoutReplay:true,evidenceOutcomeSurvivesReload:true}));
 }finally{
  reloadAnswer.resolve('Answer restored from the same Ticket');
  if(context)await context.close().catch(()=>{});

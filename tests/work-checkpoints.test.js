@@ -99,7 +99,7 @@ test('Core checkpoints Task receipts during work and on completion without savin
  activeGroup=null;
  toolError=true;
  assert.match((await req(otherRoot+'/sessions/'+other.id+'/chat','POST',{
-  model:'mock',content:'Try another tool'})).data,/event: done/);
+  model:'mock',content:'Try another tool'})).data,/event: failed/);
  const uncertain=extract((await app.memory.readWork(second.id)));
  assert.match(uncertain.claim,/succeeded=0.*uncertain=1/);
  assert.equal(invocations,2);
@@ -107,7 +107,7 @@ test('Core checkpoints Task receipts during work and on completion without savin
  app.store.setPluginAccess(second.id,'OngoingUnderstanding',false,revision);
  const frozen=(await app.memory.readWork(second.id)).hash;
  assert.match((await req(otherRoot+'/sessions/'+other.id+'/chat','POST',{
-  model:'mock',content:'Try while checkpoint logging is disabled'})).data,/event: done/);
+  model:'mock',content:'Try while checkpoint logging is disabled'})).data,/event: failed/);
  assert.equal((await app.memory.readWork(second.id)).hash,frozen);
  assert.equal((await req(otherRoot+'/understanding/work-checkpoints')).data.enabled,false);
  assert.equal(invocations,3);

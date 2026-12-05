@@ -38,7 +38,6 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .knowledgeImport[open] summary{margin-bottom:10px}
 #dialogContent input[type=checkbox]{width:auto;align-self:flex-start}
 .destructiveAction{color:#edbbb4}
-#taskInChat{margin-top:5px}
 .send.is-stop::before{content:"";width:15px;height:15px;border-radius:2px;background:currentColor}
 #modelSelect{min-width:0}
 @media(max-width:480px){.modelControls{flex-wrap:wrap}.modelControls select{min-height:34px}#modelSelect{max-width:calc(100% - 103px)}

@@ -85,10 +85,12 @@ export function createDurableTasks({store}){
      if(action.status==='dispatching'||action.status==='awaiting_approval'){
        // Approval is never usable after process restart. Dispatch may have
        // reached an external service before the Core crashed.
-       action.status=action.status==='dispatching'?'uncertain':'blocked';
+       const wasDispatching=action.status==='dispatching';
+       action.status=wasDispatching&&!isReadOnlyAction(action.risk)?'uncertain':'blocked';
        action.updatedAt=iso();
        action.note=action.status==='uncertain'
          ?'Core restarted during tool dispatch; external outcome is unknown. Inspect before continuing.'
+         :wasDispatching?'Core restarted before receiving a read-only Tool result.'
          :'Previous approval expired on Core restart. A new authorization is required.';
        dirty=true;
      }
@@ -277,6 +279,32 @@ export function createDurableTasks({store}){
      task.checkpoint={...task.checkpoint,updatedAt:iso(),roundContinuation:{actionIds,understandingCheckpoint}};
      return save(gid,task);
    },
+   planWorkflow(gid,tid,runId,titles){
+     const task=load(gid,tid);
+     if(task.status!=='running'||task.runId!==runId)throw fail('This turn does not own the work plan',409);
+     if(task.workflow)return shallow(task.workflow);
+     const stages=safeSteps(titles);
+     if(stages.length<2||stages.length>8)throw fail('A work plan needs two to eight ordered stages');
+     if(new Set(stages.map(stage=>stage.title)).size!==stages.length)throw fail('Stage titles must be distinct');
+     task.workflow={stages:stages.map(({id,title})=>({id,title,status:'pending'})),
+       actionOffset:task.actions.length};
+     return save(gid,task).workflow;
+   },
+   checkpointWorkflowStage(gid,tid,runId,stageId,summary){
+     const task=load(gid,tid);
+     if(task.status!=='running'||task.runId!==runId||unsettled(task))
+       throw fail('This turn cannot checkpoint a stage while an external outcome is unresolved',409);
+     const workflow=task.workflow;
+     const stage=workflow?.stages.find(item=>item.status==='pending');
+     if(!stage||stage.id!==stageId)throw fail('Only the next pending stage can be checkpointed',409);
+     stage.actionIds=task.actions.slice(workflow.actionOffset)
+       .filter(action=>action.status==='succeeded').map(action=>action.id);
+     stage.summary=summary;
+     stage.status='checkpointed';
+     stage.checkpointedAt=iso();
+     workflow.actionOffset=task.actions.length;
+     return save(gid,task).workflow;
+   },
    beforeAction(gid,tid,runId,{pluginId,toolName,args,risk='unknown'}={}){
      const task=load(gid,tid);
      if(task.status!=='running'||task.runId!==runId)throw fail('Task run no longer owns this Tool call',409);
@@ -338,12 +366,15 @@ export function createDurableTasks({store}){
        }
      }
      const uncertain=unsettled(task);
-     task.status=uncertain?'needs_review':'paused';
+     const finishedWorkflow=result==='success'&&task.workflow?.stages.every(stage=>stage.status==='checkpointed');
+     task.status=uncertain?'needs_review':finishedWorkflow?'completed':'paused';
      task.runningSessionId=null;task.runId=null;
-     task.pauseReason=uncertain?'Tool outcome unknown; review required'
+     task.pauseReason=uncertain?'Tool outcome remains unconfirmed'
+       :finishedWorkflow?null
        :result==='interrupted'?'Chat stopped/interrupted; explicit resume required'
        :result==='error'?'Chat failed; review before another turn'
        :result==='round_limit'?'Model call limit reached; continue from the recorded Tool receipts'
+       :result==='workflow_incomplete'?'Continue the next pending workflow stage'
         :'Chat turn complete; Task remains open until explicitly marked complete';
      task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:iso(),runId};
      task.lastAnswer=answer?truncate(answer,6000):null;

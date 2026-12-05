@@ -32,20 +32,18 @@ Nori แสดงตัวเลข 2 ประเภท **แยกจากก
 
 ## ส่งต่อ Session โดยไม่ Replay
 
-1. ก่อนส่งต่อ หากมีงานต่อเนื่องให้สร้าง/เลือก **Task** จากปุ่ม Tasks แล้วอัปเดต Checkpoint, Steps และ Evidence ให้ตรงตามที่ตรวจสอบจริง
-2. เลือก Session ต้นทางและกด **ส่งต่อ**
-3. อ่านชื่อ Session ปลายทางและทบทวนสรุปบริบทด้วยตนเอง (ไม่ใช่ AI summary ที่อ้างความถูกต้องอัตโนมัติ) ถ้ามี Task ที่เลือกไว้ จะเสนอ Summary ของ Task ให้ตรวจแก้; หากไม่มี Task ต้องกรอก Summary ด้วยตนเอง
-4. กด **ยืนยันและสร้าง Session**. ระบบสร้าง Session ใหม่ใน SessionGroup เดิม ให้โมเดล/Think/Tools/Context Target ตามต้นทาง และแนบ Task reference กับ Summary ที่ยืนยัน
-5. ส่ง Chat ใหม่เพื่อทำงานต่อ: Nori Core โหลด Summary, Task Goal/Steps/Checkpoint/Action Ledger ปัจจุบันของ Task ที่แนบเอง โดย **ไม่ใช้ประวัติ Messages เดิมเป็นบริบทอัตโนมัติ**
-6. Session ต้นทางและ Data/SessionGroup เดิมยังอยู่ แยกข้อความและตัวเลข Token Usage ของแต่ละ Session
+1. เลือก Session ต้นทางแล้วเปิด **ส่งต่อ** จาก Workspace
+2. กรอกสรุปบริบท หรือให้ Nori ร่างสรุปสำหรับตรวจทาน
+3. กด **ยืนยันและสร้าง Session** แล้วพิมพ์เป้าหมายหรือชื่องานที่ต้องการทำต่อในแชทใหม่
+4. Nori ใช้บันทึกใน SessionGroup เพื่อเชื่อมงานต่อเนื่องกับคำสั่งใหม่ การส่งต่ออัตโนมัติระหว่างทำงานจะพา Ticket และ Checkpoint ไปด้วย
 
 **ข้อกำหนดความปลอดภัย:**
 - ต้องมี `confirmed=true`, `expectedSourceUpdatedAt` และ `expectedTaskRevision` (ถ้าแนบ Task) เพื่อป้องกัน stale handoff
 - ต้องไม่มี Chat, Understanding Refresh หรือ AI Planning ที่รันอยู่ใน SessionGroup; ห้ามส่งต่อขณะรออนุมัติ Tool
-- Task ต้องอยู่ในสถานะ `planned` หรือ `paused` และไม่มี Action `uncertain` — ถ้า `needs_review` ต้อง reconcile ด้วยหลักฐานก่อน
+- เมื่อ Client เดิมแนบ Task ผ่าน API, Task ต้องอยู่ในสถานะ `planned` หรือ `paused` และไม่มี Action `uncertain` — ถ้า `needs_review` ต้อง reconcile ด้วยหลักฐานก่อน
 - ไม่ย้าย Pending Approval ticket, Run ID, Tool Calls, Messages หรือ Checkpoint ของ Session เก่า; ไม่รันคำสั่งเก่าซ้ำ
 - Task Ledger เดิมเป็น Group-scoped: Action Journal, operator-attested Evidence และการป้องกัน Tool call ซ้ำยังคงอยู่ ขณะ Chat ถัดไปใช้ Task เดิม
-- การยืนยันในเว็บเป็นการกระทำของผู้ใช้ผ่าน localhost; **ยังไม่มี Authentication หรือการยืนยันตัวตนแบบลายเซ็นดิจิทัล**
+- การยืนยันใช้สิทธิ์ของผู้ใช้ Nori ปัจจุบัน การเข้าใช้งานผ่าน LAN ใช้การยืนยันตัวตนของ Nori
 
 ## API
 
