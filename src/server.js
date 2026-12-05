@@ -25,6 +25,7 @@ import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/wor
 import {chatWorkProgress,planStages,readyWorkStages} from './core/work-plan.js';
 import {liveTaskContinuation,resumeChatRound} from './core/task-continuation.js';
 import {createChatTickets, uncertainToolNotice} from './core/chat-tickets.js';
+import {createChatSteering} from './core/chat-steering.js';
 import {automaticTaskGoal,taskForChat,taskOriginalRequest,tracksWorkEffect} from './core/automatic-chat-task.js';
 import {createWorkspaceKnowledge} from './core/workspace-knowledge.js';
 import {createProcessKnowledgeObserver} from './core/process-knowledge-observer.js';
@@ -749,7 +750,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if (match && req.method==='GET'){
           store.getSession(match[1],match[2]);
           const pending=pendingApprovals.get(match[1]+':'+match[2]);
-          return json(res,200,{pending:pending?{
+          const owner=active.get(match[1]+':'+match[2]);
+          const current=owner&&!owner.signal.aborted&&[...activeTickets.values()].find(chat=>chat.abort===owner);
+          return json(res,200,{activeChat:current?{requestId:current.requestId,attemptId:current.attemptId}:null,pending:pending?{
             ticketId:pending.ticketId,plugin:pending.plugin,toolName:pending.toolName,risk:pending.risk,
             arguments:pending.arguments,expiresAt:pending.expiresAt
           }:null});
@@ -766,6 +769,25 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/chat\/tickets\/([0-9a-f-]+)$/i);
         if(match&&req.method==='GET')return json(res,200,{ticket:chatTickets.get(match[1],match[2])});
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/chat\/requests\/([0-9a-f-]+)\/input$/i);
+        if(match&&req.method==='POST'){
+          const [,gid,requestId]=match;
+          const body=await payload(req);
+          const content=typeof body.content==='string'?body.content.trim():'';
+          if(!content||content.length>20000)throw requestError('Message length must be between 1 and 20000');
+          if(typeof body.inputId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.inputId))
+            throw requestError('Invalid Chat input ID');
+          const ticket=chatTickets.findRequest(gid,requestId);
+          if(!ticket)throw requestError('Chat Ticket not found',404);
+          const chat=activeTickets.get(ticket.id);
+          if(ticket.status!=='running'||!ticket.userMessageId||!chat||chat.abort.signal.aborted||
+            (body.attemptId&&body.attemptId!==ticket.attemptId))
+            throw requestError('รอบนี้สิ้นสุดแล้ว กดส่งอีกครั้งเพื่อเริ่มรอบใหม่',409);
+          const result=chat.steering.publish(body.inputId.toLowerCase(),content,()=>store.addMessage(
+            gid,ticket.sessionId,'user',content,{chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,chatInputId:body.inputId.toLowerCase()}));
+          if(!result.replayed)chat.notifyInput?.(result.message);
+          return json(res,result.replayed?200:202,result);
+        }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/chat\/requests\/([0-9a-f-]+)(\/stop)?$/i);
         if(match&&match[3]&&req.method==='POST'){
           const [,gid,requestId]=match;
@@ -828,7 +850,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             executionMode=mode;
           };
           const ownsAttempt=()=>activeTickets.get(ticket.id)?.abort===abort&&!abort.signal.aborted;
-          activeTickets.set(ticket.id,{requestId,attemptId:ticket.attemptId,abort});
+          const steering=createChatSteering();
+          const runningChat={requestId,attemptId:ticket.attemptId,abort,steering};
+          activeTickets.set(ticket.id,runningChat);
           autoMemory.chatStarted();
           active.set(key, abort); // Reserve the Group before model-based routing or execution.
           let taskId=null,taskRun=null,toolsForTurn=useTools,userMessage=null,checkingEvidence=false,modelLacksTools=false;
@@ -878,11 +902,16 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           }
           let bindingFailed=false;
           let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null;
-          let thinking='';
+          let thinking='',thinkingRound;
+          const resetDraft=()=>{
+            entire='';thinking='';thinkingRound=undefined;latestUsage=null;
+            evt(res,'draft_reset',{});
+          };
           const recordThinking=(value,round)=>{
             if(thinkMode==='off'||abort.signal.aborted||typeof value!=='string'||!value)return;
-            const delta=((round&&thinking?'\n\n':'')+value).slice(0,chatThinkingLimit-thinking.length);
+            const delta=((round!==undefined&&round!==thinkingRound&&thinking?'\n\n':'')+value).slice(0,chatThinkingLimit-thinking.length);
             if(!delta)return;
+            thinkingRound=round;
             thinking+=delta;
             evt(res,'thinking',{text:delta});
           };
@@ -895,10 +924,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             // common workspace policy so later Sessions use the same rules.
             store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,useTools:toolsForTurn});
             if(!userMessage)persistUserMessage();
-            const historyEntries=store.messages(gid,sid,40).filter(m=>['user','assistant'].includes(m.role)&&m.status!=='error');
+            const historyEntries=store.messages(gid,sid,40).filter(m=>['user','assistant'].includes(m.role)&&m.status!=='error'&&
+              !(m.chatInputId&&m.chatAttemptId===ticket.attemptId));
             const history=historyEntries.map(m=>({role:m.role,content:m.content}));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             evt(res,'start',{model:selectedModel,provider:selectedProvider,useTools:toolsForTurn,ticketId:ticket.id,attemptId:ticket.attemptId});
+            runningChat.notifyInput=message=>evt(res,'chat_input',{message});
             publishWork();
             let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins);
             if(checkingEvidence){
@@ -988,6 +1019,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 const {agentRoundLimit,agentToolCallLimit}=store.getWorkspace(gid);
                 const onEvent=(event,data)=>{
                   if(event==='thinking'){recordThinking(data.text,data.round);return;}
+                  if(event==='draft_reset'){resetDraft();return;}
                   if(event==='token'){
                     if(checkingEvidence)return;
                     entire+=data.text||'';
@@ -1012,7 +1044,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   isPluginEnabled:p=>isPluginEnabled(p,store.getPluginAccess(gid)),
                   think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,
-                  onUsage:usage=>{latestUsage=usage;},onEvent,
+                  onUsage:usage=>{latestUsage=usage;},onEvent,steering,
                   beforeToolRound:details=>checkingEvidence?null:continuation?.(details),
                   evidenceOnly:()=>checkingEvidence,
                   workflow:{
@@ -1099,11 +1131,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     store.setCheckpoint(gid,sid,{status:'pending_approval',toolName:approval.toolName,expiresAt:approval.expiresAt});
                     evt(res,'approval_required',{ticketId:approval.ticketId,plugin:approval.plugin||'Local Computer',toolName:approval.toolName,
                       risk:approval.risk,arguments:approval.arguments,expiresAt:approval.expiresAt});
-                    const allowed=await waitForApproval(gid,sid,approval,abort.signal);
+                    const decision=await steering.watch(abort.signal,signal=>waitForApproval(gid,sid,approval,signal));
                     store.updateSession(gid,sid,{status:'running'});
                     store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel});
-                    evt(res,'approval_resolved',{ticketId:approval.ticketId,approved:allowed});
-                    return allowed;
+                    evt(res,'approval_resolved',{ticketId:approval.ticketId,approved:decision.value===true,superseded:decision.changed});
+                    return decision.value===true;
                   }
                 });
                 text=result.content;agentTrace=result.trace;pauseReason=result.reason||null;
@@ -1114,11 +1146,17 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   text=observations&&text?text+'\n\n'+uncertainToolNotice:uncertainToolNotice;
                 }
               }else{
-                text=await models.chat({model:selectedModel,sessionId:sid,
-                  messages:[{role:'system',content:prompt},...history],
-                  signal:abort.signal,think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
-                  onUsage:usage=>{latestUsage=usage;},onThinking:recordThinking,
-                  onToken:delta=>{entire+=delta;evt(res,'token',{text:delta});}});
+                const messages=[{role:'system',content:prompt},...history];
+                for(;;){
+                  steering.appendTo(messages);
+                  const draft=await steering.watch(abort.signal,signal=>models.chat({model:selectedModel,sessionId:sid,messages,
+                    signal,think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
+                    onUsage:usage=>{if(!signal.aborted)latestUsage=usage;},
+                    onThinking:value=>{if(!signal.aborted)recordThinking(value);},
+                    onToken:delta=>{if(!signal.aborted){entire+=delta;evt(res,'token',{text:delta});}}}));
+                  if(!draft.changed){text=draft.value;break;}
+                  resetDraft();
+                }
               }
             }finally{clearInterval(keepalive);}
             if(abort.signal.aborted)throw requestError('Stopped by user',409);

@@ -1,3 +1,6 @@
+import http from 'node:http';
+import https from 'node:https';
+
 const limitError = (message, status = 502) => Object.assign(new Error(message), { status });
 
 export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.0.1:11434') {
@@ -36,63 +39,130 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
         return Number.isInteger(length)&&length>=1024&&length<=1048576?length:null;
       }catch{return null;}
     },
-    async chat({ model, messages, onToken, onThinking, onUsage, signal, stream = true, think, numPredict, numCtx, tools, returnMessage = false, format }) {
-      if (!model) throw limitError('Select an Ollama model', 400);
-      const controller = new AbortController();
-      const cancel = () => controller.abort();
-      signal?.addEventListener('abort', cancel, { once: true });
-      const handshakeTimeout = Math.min(600000, Math.max(30000, Number(process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS) || 240000));
-      const handshakeTimer = setTimeout(() => controller.abort(), handshakeTimeout);
-      try {
-        const res = await fetch(endpoint('/api/chat'), {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model, messages, stream: returnMessage ? false : stream, ...(format ? { format } : {}), ...(Array.isArray(tools) ? { tools } : {}), ...(typeof think === 'boolean' ? { think } : {}), options: { ...(Number.isInteger(numPredict) && numPredict > 0 ? { num_predict: numPredict } : {}), ...(Number.isInteger(numCtx) && numCtx >= 1024 ? { num_ctx: numCtx } : {}) } }), signal: controller.signal
-        });
-        clearTimeout(handshakeTimer);
-        if (!res.ok) throw limitError('Ollama HTTP ' + res.status + ': ' + (await res.text()).slice(0, 500));
-        if (returnMessage) {
-          const data=await res.json();
-          const message=data.message||{};
-          if(Number.isInteger(data.prompt_eval_count)&&Number.isInteger(data.eval_count))
-            onUsage?.({promptTokens:data.prompt_eval_count,completionTokens:data.eval_count});
-          return {role:'assistant',content:message.content||'',thinking:message.thinking||'',tool_calls:Array.isArray(message.tool_calls)?message.tool_calls:[]};
-        }
-        if (!stream) { const json = await res.json();
-          if(Number.isInteger(json.prompt_eval_count)&&Number.isInteger(json.eval_count))
-            onUsage?.({promptTokens:json.prompt_eval_count,completionTokens:json.eval_count});
-          if(typeof json.message?.thinking==='string'&&json.message.thinking)onThinking?.(json.message.thinking);
-          return json.message?.content || '';
-        }
-        if (!res.body) throw limitError('Ollama did not return a response stream');
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let pending = '', full = '', done = false;
-        const processLine = line => {
-          if (!line.trim()) return;
-          let item;
-          try { item = JSON.parse(line); } catch { throw limitError('Malformed Ollama stream event'); }
-          if (item.error) throw limitError('Ollama: ' + item.error);
-          if(typeof item.message?.thinking==='string'&&item.message.thinking)onThinking?.(item.message.thinking);
-          const delta = item.message?.content ?? '';
-          if (delta) { full += delta; onToken?.(delta); }
-          if (item.done) {
-            done = true;
-            if(Number.isInteger(item.prompt_eval_count)&&Number.isInteger(item.eval_count))
-              onUsage?.({promptTokens:item.prompt_eval_count,completionTokens:item.eval_count});
+    async chat({model,messages,onToken,onThinking,onUsage,signal,stream=true,think,numPredict,numCtx,tools,returnMessage=false,streamToolRounds=false,format}){
+      if(!model)throw limitError('Select an Ollama model',400);
+      const streaming=returnMessage?streamToolRounds:stream;
+      const body={model,messages,stream:streaming,...(format?{format}:{}),...(Array.isArray(tools)?{tools}:{}),
+        ...(typeof think==='boolean'?{think}:{}),options:{
+          ...(Number.isInteger(numPredict)&&numPredict>0?{num_predict:numPredict}:{}),
+          ...(Number.isInteger(numCtx)&&numCtx>=1024?{num_ctx:numCtx}:{})
+        }};
+      const configured=Number(process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS);
+      const timeout=Math.min(2147483647,Math.max(30000,Number.isFinite(configured)&&configured>0?Math.floor(configured):240000));
+      const response=await openChat(endpoint('/api/chat'),body,timeout,signal);
+      try{
+        if(response.statusCode<200||response.statusCode>=300){
+          let error='';
+          for await(const chunk of response){
+            error+=chunk;
+            if(error.length>=500)break;
           }
-        };
-        while (true) {
-          const { done: eof, value } = await reader.read();
-          if (eof) break;
-          pending += decoder.decode(value, { stream: true });
-          let idx;
-          while ((idx = pending.indexOf('\n')) >= 0) { const line = pending.slice(0, idx); pending = pending.slice(idx + 1); processLine(line); }
+          throw limitError('Ollama HTTP '+response.statusCode+': '+error.slice(0,500));
         }
-        pending += decoder.decode();
-        if (pending.trim()) processLine(pending);
-        if (!done) throw limitError('Ollama stream ended without a completion event');
-        return full;
-      } finally { clearTimeout(handshakeTimer); signal?.removeEventListener('abort', cancel); }
+        if(!streaming){
+          let raw='';
+          response.setEncoding('utf8');
+          for await(const chunk of response)raw+=chunk;
+          const data=parseChat(raw);
+          const message=data.message||{};
+          reportUsage(data,onUsage);
+          if(returnMessage)return assistantMessage(message);
+          if(typeof message.thinking==='string'&&message.thinking)onThinking?.(message.thinking);
+          return message.content||'';
+        }
+        return await readChatStream(response,{onToken,onThinking,onUsage,returnMessage});
+      }catch(error){
+        throw chatError(error,signal);
+      }finally{response.destroy();}
     }
   };
+}
+
+function chatError(error,signal){
+ if(signal?.aborted)return signal.reason??error;
+ if(error.status)return error;
+ const code=error.code??error.cause?.code;
+ return Object.assign(limitError('Ollama connection '+(code||'failed')+': '+error.message,503),{code,cause:error});
+}
+
+// Chat has its own configured idle timeout, including model load and initial
+// prompt evaluation, independent of the fetch client's default header timer.
+async function openChat(address,body,timeout,signal){
+ signal?.throwIfAborted();
+ const url=new URL(address);
+ const transport=url.protocol==='http:'?http:url.protocol==='https:'?https:null;
+ if(!transport)throw limitError('Ollama URL must use HTTP or HTTPS',400);
+ const payload=JSON.stringify(body);
+ try{
+  return await new Promise((resolve,reject)=>{
+   const request=transport.request(url,{method:'POST',signal,headers:{
+    'Content-Type':'application/json','Content-Length':Buffer.byteLength(payload),'Accept-Encoding':'identity'
+   }},resolve);
+   let timer;
+   const reset=()=>{
+    clearTimeout(timer);
+    timer=setTimeout(()=>request.destroy(idleTimeout(timeout)),timeout);
+    timer.unref?.();
+   };
+   request.on('response',response=>{
+    clearTimeout(timer);
+    response.setTimeout(timeout,()=>response.destroy(idleTimeout(timeout)));
+   });
+   request.on('error',error=>{clearTimeout(timer);reject(error);});
+   reset();
+   request.end(payload);
+  });
+ }catch(error){throw chatError(error,signal);}
+}
+function idleTimeout(timeout){
+ return Object.assign(limitError('Ollama ส่งข้อมูลไม่ทันภายใน '+Math.ceil(timeout/1000)+' วินาที (OLLAMA_IDLE_TIMEOUT)',504),
+  {code:'OLLAMA_IDLE_TIMEOUT'});
+}
+function parseChat(line){
+ let item;
+ try{item=JSON.parse(line);}
+ catch{throw limitError('Malformed Ollama chat response');}
+ if(!item||typeof item!=='object'||Array.isArray(item))throw limitError('Malformed Ollama chat response');
+ if(item.error)throw limitError('Ollama: '+String(item.error).slice(0,500));
+ return item;
+}
+function reportUsage(data,onUsage){
+ if(Number.isInteger(data.prompt_eval_count)&&Number.isInteger(data.eval_count))
+  onUsage?.({promptTokens:data.prompt_eval_count,completionTokens:data.eval_count});
+}
+function assistantMessage(message){
+ return {role:'assistant',content:message.content||'',thinking:message.thinking||'',
+  tool_calls:Array.isArray(message.tool_calls)?message.tool_calls:[]};
+}
+async function readChatStream(response,{onToken,onThinking,onUsage,returnMessage}){
+ const message=assistantMessage({});
+ let pending='',done=false;
+ const accept=line=>{
+  if(!line.trim())return;
+  const item=parseChat(line);
+  if(done)throw limitError('Ollama sent data after the completion event');
+  const data=item.message||{};
+  if(typeof data.thinking==='string'&&data.thinking){
+   if(returnMessage)message.thinking+=data.thinking;
+   onThinking?.(data.thinking);
+  }
+  if(typeof data.content==='string'&&data.content){
+   message.content+=data.content;
+   if(!returnMessage)onToken?.(data.content);
+  }
+  if(returnMessage&&Array.isArray(data.tool_calls))message.tool_calls.push(...data.tool_calls);
+  if(item.done===true){done=true;reportUsage(item,onUsage);}
+ };
+ response.setEncoding('utf8');
+ for await(const chunk of response){
+  pending+=chunk;
+  let newline;
+  while((newline=pending.indexOf('\n'))!==-1){
+   accept(pending.slice(0,newline));
+   pending=pending.slice(newline+1);
+  }
+ }
+ if(pending.trim())accept(pending);
+ if(!done)throw limitError('Ollama stream ended without a completion event');
+ return returnMessage?message:message.content;
 }

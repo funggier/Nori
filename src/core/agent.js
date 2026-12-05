@@ -70,7 +70,7 @@ export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, searxngBroker, groupId, sessionId=null, memory, workspaceKnowledge,
   isPluginEnabled=()=>true,
   think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
-  beforeToolRound=null, onRoundCheckpoint=null, onExecution=null, workflow=null, evidenceOnly=()=>false,
+  beforeToolRound=null, onRoundCheckpoint=null, onExecution=null, workflow=null, evidenceOnly=()=>false,steering=null,
   maxRounds=12, maxActions=5, pauseAtActionLimit=false
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map();
@@ -84,18 +84,33 @@ export async function runAgentTurn({
     content:'พักงานเมื่อครบเพดานเรียกเครื่องมือ '+maxActions+' ครั้งตามที่ตั้งไว้ใน Workspace คุณพิมพ์ “ทำต่อ” หรือปรับเพดานได้',
     trace,tooling,reason:'tool_limit'
   });
+  const assertCurrentInput=()=>{
+    if(steering?.pending)throw new Error('New user input superseded this tool proposal before dispatch.');
+  };
   let checkpointedTraceLength=0;
   const closedProcessSessions=new Set();
   const roundLimit=maxRounds??Infinity;
   for(let round=0;round<roundLimit;round++){
     raiseIfAborted(signal);
-    let usage=null;
-    const response=await modelBackend.chat({
-      model,messages:transcript,sessionId,stream:false,think,numPredict,numCtx,
+    steering?.appendTo(transcript);
+    let usage=null,streamedThinking=false;
+    const generate=modelSignal=>modelBackend.chat({
+      model,messages:transcript,sessionId,stream:false,streamToolRounds:true,think,numPredict,numCtx,
       onUsage:reported=>{usage=reported;onUsage(reported);},
-      tools:DISCOVERY_TOOLS,returnMessage:true,signal
+      onThinking:text=>{
+        if(modelSignal?.aborted||typeof text!=='string'||!text)return;
+        streamedThinking=true;
+        onEvent('thinking',{text,round:round+1});
+      },
+      tools:DISCOVERY_TOOLS,returnMessage:true,signal:modelSignal
     });
+    const draft=steering?await steering.watch(signal,generate):{value:await generate(signal)};
     raiseIfAborted(signal);
+    if(draft.changed){
+      if(streamedThinking)onEvent('draft_reset',{});
+      continue;
+    }
+    const response=draft.value;
     // The provider adapter must return a structured message so tool calls
     // cannot be inferred from arbitrary text (prompt injection protection).
     if(!response||typeof response!=='object'||!Array.isArray(response.tool_calls))
@@ -108,7 +123,7 @@ export async function runAgentTurn({
       ...(Array.isArray(response.responseItems)?{responseItems:response.responseItems}:{})
     };
     transcript.push(assistant);
-    if(typeof response.thinking==='string'&&response.thinking)
+    if(!streamedThinking&&typeof response.thinking==='string'&&response.thinking)
       onEvent('thinking',{text:assistant.thinking,round:round+1});
     if(!response.tool_calls.length){
       const [pending]=readyWorkStages(workflow?.current());
@@ -136,7 +151,7 @@ export async function runAgentTurn({
       raiseIfAborted(signal);
       if(continuation){
         sessionId=continuation.sessionId;
-        transcript.splice(0,transcript.length,...continuation.messages);
+        transcript.splice(0,transcript.length,...continuation.messages,...(steering?.messages()??[]));
         // Start from fresh instructions. The old, unexecuted model draft is discarded.
         continue;
       }
@@ -147,7 +162,8 @@ export async function runAgentTurn({
       const name=fn.name;
       const args=parseArgs(fn.arguments);
       let result;
-      if(!args)result={error:'Invalid tool arguments object'};
+      if(steering?.pending)result={status:'blocked',error:'New user input superseded this tool proposal before dispatch.'};
+      else if(!args)result={error:'Invalid tool arguments object'};
       else if(name==='nori_find_plugins'){
         const query=limited(args.query,120).toLowerCase();
         const matches=registry.discover(query);
@@ -236,8 +252,10 @@ export async function runAgentTurn({
           try{
             if(toolJournal)journalAction=await toolJournal.beforeAction({pluginId:'OngoingUnderstanding',
               toolName:'nori_record_understanding',args:approval.arguments,risk:approval.risk});
+            assertCurrentInput();
             const consent=approval.requiresConfirmation?await requestApproval(approval,signal):true;
             raiseIfAborted(signal);
+            assertCurrentInput();
             if(!consent){
               if(journalAction)await toolJournal.actionState(journalAction.id,'denied');
               result={error:'User declined the memory write. Do not retry this save without a new user request.',status:'denied'};
@@ -251,6 +269,7 @@ export async function runAgentTurn({
             }else{
               if(journalAction)await toolJournal.actionState(journalAction.id,'dispatching');
               raiseIfAborted(signal);
+              assertCurrentInput();
               dispatched=true;
               const record=await memory.note(groupId,{kind:args.kind,text:args.text,
                 expectedRevision:args.expectedRevision,source:'Conversation: user-reported'});
@@ -316,6 +335,7 @@ export async function runAgentTurn({
           let journalAction=null,dispatched=false,approval=null,readOnly=false;
           try{
             approval=await selected.prepare(groupId,args.name,args.arguments,{sessionId});
+            assertCurrentInput();
             // Write-ahead journal BEFORE approval or any external action.
             // If journaling fails, fail closed: never dispatch a Tool.
             const startedProcess=pluginId==='LocalComputer'&&args.name==='start_process';
@@ -325,11 +345,13 @@ export async function runAgentTurn({
             if(evidenceOnly()&&!canObserve(pluginId,args.name,approval.risk))
               throw new Error('Only read-only tools are available while checking an uncertain outcome');
             if(toolJournal)journalAction=await toolJournal.beforeAction(action);
+            assertCurrentInput();
             onEvent('tool_proposed',{plugin:approval.plugin,toolName:approval.toolName,risk:approval.risk,readOnly,
               permission:approval.permission,requiresConfirmation:approval.requiresConfirmation,
               ticketId:approval.ticketId,arguments:approval.arguments,expiresAt:approval.expiresAt});
             const allowed=approval.requiresConfirmation?await requestApproval(approval,signal):true;
             raiseIfAborted(signal);
+            assertCurrentInput();
             if(!allowed){
               selected.discard(groupId,approval.ticketId);
               if(journalAction)await toolJournal.actionState(journalAction.id,'denied');
@@ -341,6 +363,7 @@ export async function runAgentTurn({
                 journalAction=await toolJournal.onAuthorized(action);
               if(journalAction)await toolJournal.actionState(journalAction.id,'dispatching');
               raiseIfAborted(signal);
+              assertCurrentInput();
               dispatched=true;
               const execution=await selected.execute(groupId,approval.ticketId,approval.requiresConfirmation);
               const processStatus=pluginId==='LocalComputer'&&args.name==='session_status';
@@ -396,7 +419,7 @@ export async function runAgentTurn({
       const checkpoint=await onRoundCheckpoint({usage,trace,recentResults,roundsCompleted});
       raiseIfAborted(signal);
       if(checkpoint){
-        transcript.splice(0,transcript.length,...checkpoint.messages);
+        transcript.splice(0,transcript.length,...checkpoint.messages,...(steering?.messages()??[]));
         checkpointedTraceLength=trace.length;
       }
     }

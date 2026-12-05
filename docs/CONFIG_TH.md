@@ -29,7 +29,7 @@
 | Core | `NORI_PORT` | `8787`; จำนวนเต็ม 1–65535 | บังคับ Port ตอนเริ่ม |
 | Core | `NORI_DATA_DIR` | `Data` ภายในโฟลเดอร์ Nori | Override ตำแหน่ง Data; อย่าเลือกนอก Nori ถ้าต้องการ Portable |
 | Model | `NORI_OLLAMA_URL` | `http://127.0.0.1:11434` | **Fallback**; URL ใน Settings > Ollama ชนะ |
-| Model | `NORI_OLLAMA_LOAD_TIMEOUT_MS` | `240000`; จำกัด 30000–600000 ms | บังคับ Timeout สำหรับการรอ Model Response |
+| Model | `NORI_OLLAMA_LOAD_TIMEOUT_MS` | `240000`; 30000–2147483647 ms | เวลารอขณะ Ollama ยังไม่ส่งข้อมูล ก่อนหรือระหว่างสตรีม |
 | Model | `NORI_OPENROUTER_API_KEY` | ไม่ตั้ง | **Fallback** หากไม่มี Key ใน Settings |
 | Model | `NORI_OPENCODE_API_KEY` | ไม่ตั้ง | **Fallback** หากไม่มี Key ใน Settings |
 | Memory | `NORI_AUTOMEMORY_TIMEOUT_MS` | `90000`; จำกัด 10000–180000 ms | บังคับ Timeout ของ Background Memory |

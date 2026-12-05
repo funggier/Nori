@@ -609,3 +609,135 @@ test('A managed process can be opened again in a later chat only after a confirm
  assert.deepEqual(calls,['start_process','session_status','start_process']);
  assert.equal(f.app.durable.list(f.group.id).length,1);
 });
+
+test('Live chat input is saved once and replaces an obsolete answer on the same ticket',async t=>{
+ const entered=deferred(),revised=deferred(),finish=deferred();
+ t.after(()=>finish.resolve());
+ let cancelled=false;
+ const f=await fixture(t,{chat:async input=>{
+  const user=input.messages.findLast(message=>message.role==='user').content;
+  if(user==='Original request'){
+   input.onToken('Obsolete answer');
+   input.onThinking('Obsolete thinking');
+   entered.resolve();
+   return new Promise(resolve=>input.signal.addEventListener('abort',()=>{cancelled=true;resolve('Stale answer');},{once:true}));
+  }
+  assert.equal(user,'Updated request');
+  assert.equal(input.messages.filter(message=>message.content==='Updated request').length,1);
+  revised.resolve();
+  await finish.promise;
+  input.onToken('Revised answer');
+  return 'Revised answer';
+ }});
+ const url=f.groupUrl+'/sessions/'+f.session.id+'/chat',requestId=crypto.randomUUID(),inputId=crypto.randomUUID();
+ const response=post(url,{requestId,content:'Original request',model,useTools:false,thinkMode:'on'});
+ await entered.promise;
+ const base=f.groupUrl+'/chat/requests/'+requestId;
+ const active=(await get(base)).ticket;
+ const found=await get(url+'/pending');
+ assert.equal(found.activeChat.requestId,requestId);
+ const body={inputId,content:'Updated request',attemptId:active.attemptId};
+ assert.equal((await post(base+'/input',{...body,attemptId:crypto.randomUUID()})).status,409);
+ const accepted=await post(base+'/input',body);
+ assert.equal(accepted.status,202);
+ const {message}=await accepted.json();
+ await revised.promise;
+ const again=await post(base+'/input',body);
+ assert.equal(again.status,200);
+ assert.equal((await again.json()).message.id,message.id);
+ assert.equal((await post(base+'/input',{...body,content:'Different text'})).status,409);
+ finish.resolve();
+ const events=streamEvents(await (await response).text());
+ assert.equal(cancelled,true);
+ assert.ok(events.some(([event])=>event==='draft_reset'));
+ assert.equal(events.filter(([event])=>event==='chat_input').length,1);
+ const {ticket}=await get(base);
+ assert.equal(ticket.status,'completed');
+ assert.equal(ticket.assistant.content,'Revised answer');
+ assert.equal(ticket.assistant.thinking,undefined);
+ assert.deepEqual(f.app.store.messages(f.group.id,f.session.id).map(item=>item.content),[
+  'Original request','Updated request','Revised answer']);
+ assert.equal((await post(base+'/input',{...body,inputId:crypto.randomUUID()})).status,409);
+});
+
+test('Live input revokes a waiting approval and preserves the original agent ticket',async t=>{
+ let actions=0;
+ const f=await fixture(t,{
+  adapter:{
+   async listLocalComputerTools(){return[{name:'write_file',description:'Write a fixture file',inputSchema:{type:'object'},
+    metadata:{safety:'file-mutation'}}]},
+   async invokeLocalComputer(){actions++;return {content:[{type:'text',text:'written'}]};}
+  },
+  chat:async input=>{
+   const user=input.messages.findLast(item=>item.role==='user').content;
+   if(user==='Keep the file untouched'){
+    assert.match(input.messages.filter(item=>item.role==='tool').at(-1).content,/superseded/);
+    return {content:'File left untouched',tool_calls:[]};
+   }
+   const count=input.messages.filter(item=>item.role==='tool').length;
+   return [discover,draft('nori_read_skill',{pluginId:'LocalComputer'}),
+    draft('nori_find_tools',{pluginId:'LocalComputer',query:'write_file'}),
+    tool('fixture.txt','obsolete')][count]||{content:'Unexpected draft',tool_calls:[]};
+  }
+ });
+ f.app.store.setPluginAccess(f.group.id,'LocalComputer',true,0);
+ const requestId=crypto.randomUUID(),url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
+ const pending=post(url,{requestId,content:'Write the file',model,useTools:true});
+ let approval;
+ for(let i=0;i<80&&!approval;i++){
+  approval=(await get(url+'/pending')).pending;
+  if(!approval)await new Promise(resolve=>setTimeout(resolve,15));
+ }
+ assert.ok(approval);
+ const target=f.groupUrl+'/chat/requests/'+requestId;
+ const {ticket}=await get(target);
+ assert.equal((await post(target+'/input',{
+  inputId:crypto.randomUUID(),attemptId:ticket.attemptId,content:'Keep the file untouched'})).status,202);
+ const events=streamEvents(await (await pending).text());
+ assert.ok(events.some(([name,result])=>name==='approval_resolved'&&result.superseded));
+ assert.equal((await post(url+'/approve',{ticketId:approval.ticketId,approved:true})).status,404);
+ assert.equal(actions,0);
+ const final=(await get(target)).ticket;
+ assert.equal(final.id,ticket.id);
+ assert.equal(final.assistant.content,'File left untouched');
+});
+
+test('A dispatched tool settles once and queued chat input replaces later proposals in the batch',async t=>{
+ const entered=deferred(),finish=deferred(),calls=[];
+ t.after(()=>finish.resolve());
+ const f=await fixture(t,{
+  adapter:{
+   async listLocalComputerTools(){return[{name:'write_file',description:'Write a fixture file',inputSchema:{type:'object'},
+    metadata:{safety:'file-mutation'}}]},
+   async invokeLocalComputer(name,args){
+    calls.push(args.path);entered.resolve();await finish.promise;
+    return {content:[{type:'text',text:'first effect settled'}]};
+   }
+  },
+  chat:async input=>{
+   const results=input.messages.filter(item=>item.role==='tool');
+   if(input.messages.findLast(item=>item.role==='user').content==='Skip the second file'){
+    assert.match(results.at(-2).content,/first effect settled/);
+    assert.match(results.at(-1).content,/superseded/);
+    return {content:'Only the first effect completed',tool_calls:[]};
+   }
+   return [discover,draft('nori_read_skill',{pluginId:'LocalComputer'}),
+    draft('nori_find_tools',{pluginId:'LocalComputer',query:'write_file'}),
+    {tool_calls:[...tool('first.txt','keep').tool_calls,...tool('second.txt','skip').tool_calls]}][results.length]
+    ||{content:'Unexpected draft',tool_calls:[]};
+  }
+ });
+ f.app.store.setPluginAccess(f.group.id,'LocalComputer',true,0);
+ f.app.store.setPluginPermission(f.group.id,'LocalComputer','allow',1,true);
+ const requestId=crypto.randomUUID(),url=f.groupUrl+'/sessions/'+f.session.id+'/chat';
+ const response=post(url,{requestId,content:'Write two files',model,useTools:true});
+ await entered.promise;
+ const target=f.groupUrl+'/chat/requests/'+requestId;
+ const {ticket}=await get(target);
+ assert.equal((await post(target+'/input',{
+  inputId:crypto.randomUUID(),attemptId:ticket.attemptId,content:'Skip the second file'})).status,202);
+ finish.resolve();
+ await (await response).text();
+ assert.deepEqual(calls,['first.txt']);
+ assert.equal((await get(target)).ticket.assistant.content,'Only the first effect completed');
+});

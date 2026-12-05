@@ -33,8 +33,8 @@ rem --- Core / Settings > Ollama (the external model service) ---
 rem Default: http://127.0.0.1:11434. A saved Settings > Ollama URL wins.
 rem To use this fallback, clear the saved Ollama override in the UI.
 rem set "NORI_OLLAMA_URL=http://127.0.0.1:11434"
-rem Request timeout in milliseconds, default 240000, range 30000..600000.
-rem This directly overrides the model request timeout on the next launch.
+rem Ollama idle timeout in milliseconds, default 240000, range 30000..2147483647.
+rem Applies while waiting for the first response and during gaps in the response stream.
 rem set "NORI_OLLAMA_LOAD_TIMEOUT_MS=480000"
 
 rem --- Core / Settings > model providers (internet-native services) ---

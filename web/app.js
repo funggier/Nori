@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
 async function api(url, method='GET', body) {
   const response = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : undefined, body: body ? JSON.stringify(body) : undefined});
@@ -61,13 +61,15 @@ function enableControls() {
   tools.disabled=!ready||state.busy||selected?.toolsAvailable===false;
   tools.closest('label').title=selected?.toolsAvailable===false?'โมเดลนี้ไม่รองรับ Tools':
     'ให้ Nori ใช้เครื่องมือตามสิทธิ์ของ Workspace';
-  const label=state.busy?'หยุดการตอบ':'ส่งข้อความ';
-  ui.send.textContent=state.busy?'':'↑';
-  ui.send.classList.toggle('is-stop',state.busy);
+  const hasText=Boolean(ui.input.value.trim());
+  const stopping=state.busy&&!hasText;
+  const label=stopping?'หยุดการตอบ':state.busy?'ส่งข้อความระหว่างทำงาน':'ส่งข้อความ';
+  ui.send.textContent=stopping?'':'↑';
+  ui.send.classList.toggle('is-stop',stopping);
   ui.send.setAttribute('aria-label',label);
   ui.send.title=label;
-  ui.send.disabled=state.stopPending||(state.busy?!state.chatStopUrl:
-    !ready||!state.online||!modelAvailable||!ui.input.value.trim());
+  ui.send.disabled=state.stopPending||(stopping?!state.chatStopUrl:
+    !ready||!hasText||state.steeringPending||(state.busy?!state.chatStopUrl:!state.online||!modelAvailable));
   $('workspaceMenu').disabled = !ready || !state.groupId || state.busy;
 }
 function appendThinking(bubble,text,live=false){
@@ -326,6 +328,7 @@ async function showSession() {
       if(history.messages.length||waiting.pending||continuation?.message){ui.empty.style.display='none';scrollBottom();}
       if(details.session.status==='running')toast('Session กำลังประมวลผลที่ Core');
       if(waiting.pending)showApproval(g,s,waiting.pending);
+      if(waiting.activeChat&&!state.busy)void restoreChat({gid:g,requestId:waiting.activeChat.requestId});
     }
     state.viewReady=true;
   }catch(e){if(current())toast(e.message);}
@@ -1729,7 +1732,7 @@ async function stopChat(){
   }catch(e){toast(e.message);}
   finally{state.stopPending=false;enableControls();}
 }
-ui.send.onclick=()=>state.busy?stopChat():sendMessage();
+ui.send.onclick=()=>state.busy&&!ui.input.value.trim()?stopChat():sendMessage();
 function showAgentEvent(message){
   const item=document.createElement('div');item.className='agentEvent';item.textContent=message;
   ui.messages.append(item);scrollBottom();return item;
@@ -1782,10 +1785,12 @@ async function waitForChatTicket(url,ticket){
   forgetChat();
   return ticket;
 }
-async function restoreChat(){
-  let saved;
-  try{saved=JSON.parse(sessionStorage.getItem(runningChatKey));}catch{}
+async function restoreChat(selected){
+  if(state.busy)return;
+  let saved=selected;
+  if(!saved)try{saved=JSON.parse(sessionStorage.getItem(runningChatKey));}catch{}
   if(!saved||!state.groups.some(group=>group.id===saved.gid)||typeof saved.requestId!=='string')return;
+  rememberChat(saved.gid,saved.requestId);
   const url=chatRequestUrl(saved.gid,saved.requestId);
   state.busy=true;enableControls();
   try{
@@ -1805,8 +1810,39 @@ async function restoreChat(){
     state.busy=false;state.chatStopUrl=null;state.chatAttemptId=null;enableControls();
   }
 }
+function renderChatInput(message){
+  if(!message?.id||!message.content||ui.messages.querySelector('[data-chat-input="'+CSS.escape(message.id)+'"]'))return;
+  const active=state.activeBubble?.parentElement;
+  const bubble=createMessage('user',message.content,'','',[],active?.parentElement===ui.messages?active:null);
+  bubble.parentElement.dataset.chatInput=message.id;
+  ui.empty.style.display='none';
+  scrollBottom();
+}
+async function sendChatInput(){
+  if(!state.chatStopUrl||state.steeringPending)return;
+  const draft=ui.input.value,content=draft.trim();
+  if(!content)return;
+  const url=state.chatStopUrl.replace(/\/stop$/,'/input');
+  const existing=state.steeringDraft;
+  const inputId=existing?.url===url&&existing.content===content?existing.inputId:newChatRequestId();
+  state.steeringDraft={inputId,url,content};
+  state.steeringPending=true;enableControls();
+  try{
+    const result=await api(url,'POST',{inputId,content,attemptId:state.chatAttemptId});
+    if(state.busy)renderChatInput(result.message);
+    if(ui.input.value===draft)ui.input.value='';
+    state.steeringDraft=null;
+  }catch(error){
+    if(error.status===409){state.chatStopUrl=null;state.steeringDraft=null;}
+    toast(error.message);
+  }finally{
+    state.steeringPending=false;enableControls();ui.input.focus();
+  }
+}
 async function sendMessage(){
-  if(state.busy||state.stopPending||!state.viewReady||!state.online)return;
+  if(state.stopPending||!state.viewReady)return;
+  if(state.busy)return sendChatInput();
+  if(!state.online)return;
   const draft=ui.input.value,content=draft.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
   if(!content||!state.models.some(choice=>choice.id===model))return;
   let gid=state.groupId,sid=state.sessionId;
@@ -1827,6 +1863,7 @@ async function sendMessage(){
     }
   }
   ui.empty.style.display='none';createMessage('user',content);const bubble=createMessage('assistant','',''+model);
+  state.activeBubble=bubble;
   if(ui.input.value===draft)ui.input.value='';
   const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat',requestId=newChatRequestId();
   const ticketUrl=chatRequestUrl(gid,requestId);
@@ -1863,7 +1900,12 @@ async function sendMessage(){
       }
       if(!type)return;
       let item={};try{item=JSON.parse(data);}catch{return;}
-      if(type==='start')state.chatAttemptId=item.attemptId;
+      if(type==='start'){state.chatAttemptId=item.attemptId;enableControls();}
+      if(type==='chat_input')renderChatInput(item.message);
+      if(type==='draft_reset'){
+        bubble.textContent='';
+        bubble.parentElement?.querySelector('.modelThinking')?.remove();
+      }
       if(type==='round_continued')showAgentEvent('ทำต่อจากจุดที่บันทึกไว้');
       if(type==='checking_evidence')showAgentEvent('กำลังตรวจหลักฐานของคำสั่งก่อนหน้า');
       if(type==='work_progress'&&bubble.parentElement)renderWorkProgress(bubble.parentElement,item,bubble);
@@ -1909,7 +1951,7 @@ async function sendMessage(){
       toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';
     }
   }finally{
-    state.chatStopUrl=null;state.chatAttemptId=null;enableControls();
+    state.chatStopUrl=null;state.chatAttemptId=null;state.activeBubble=null;state.steeringDraft=null;enableControls();
     try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
     state.busy=false;enableControls();ui.input.focus();
     // The Core may still be creating the successor after the completed Chat

@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {createOllama} from '../src/core/ollama.js';
+
+async function fixture(t,respond){
+ const server=http.createServer(async(req,res)=>{
+  let body='';
+  for await(const chunk of req)body+=chunk;
+  await respond(JSON.parse(body),res);
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ return createOllama('http://127.0.0.1:'+server.address().port);
+}
+
+test('Ollama streams structured rounds and assembles thinking, content, ordered calls and usage',async t=>{
+ const call={function:{name:'inspect',arguments:{path:'ต้นไม้'}}};
+ const stream=[
+  {message:{thinking:'คิด',content:'คำ'}},
+  {message:{thinking:'ต่อ',tool_calls:[call]}},
+  {message:{content:'ตอบ',tool_calls:[call]}},
+  {done:true,prompt_eval_count:50,eval_count:9}
+ ].map(value=>JSON.stringify(value)).join('\n');
+ const body=Buffer.from(stream);
+ const split=body.indexOf(Buffer.from('คิด'))+1;
+ let streamed=false;
+ const adapter=await fixture(t,(request,res)=>{
+  streamed=request.stream;
+  res.writeHead(200,{'Content-Type':'application/x-ndjson'});
+  res.write(body.subarray(0,split));
+  setImmediate(()=>res.end(body.subarray(split)));
+ });
+ const thoughts=[],usage=[];
+ const result=await adapter.chat({model:'fixture',messages:[],returnMessage:true,streamToolRounds:true,
+  onThinking:event=>thoughts.push(event),onUsage:value=>usage.push(value)});
+ assert.equal(streamed,true);
+ assert.deepEqual(result,{role:'assistant',thinking:'คิดต่อ',content:'คำตอบ',tool_calls:[call,call]});
+ assert.deepEqual(thoughts,['คิด','ต่อ']);
+ assert.deepEqual(usage,[{promptTokens:50,completionTokens:9}]);
+});
+
+test('Ollama rejects partial tool rounds and preserves native error details',async t=>{
+ let calls=0;
+ const adapter=await fixture(t,(request,res)=>{
+  res.writeHead(200,{'Content-Type':'application/x-ndjson'});
+  res.write(JSON.stringify({message:{tool_calls:[{function:{name:'inspect',arguments:{}}}]}})+'\n');
+  if(calls++===0)res.end();else res.end(JSON.stringify({error:'runner stopped'}));
+ });
+ const request={model:'fixture',messages:[],returnMessage:true,streamToolRounds:true};
+ await assert.rejects(adapter.chat(request),/ended without a completion event/);
+ await assert.rejects(adapter.chat(request),/runner stopped/);
+});
+
+test('Ollama keeps structured routing nonstreaming and supports abort after response headers',async t=>{
+ const abort=new AbortController();
+ let requests=0,closed;
+ const done=new Promise(resolve=>{closed=resolve;});
+ const adapter=await fixture(t,(request,res)=>{
+  if(requests++===0){
+   assert.equal(request.stream,false);
+   res.end(JSON.stringify({message:{content:'{"intent":"resume"}'}}));
+   return;
+  }
+  res.once('close',closed);
+  res.writeHead(200,{'Content-Type':'application/x-ndjson'});
+  res.write(JSON.stringify({message:{thinking:'thinking'}})+'\n');
+ });
+ const options={model:'fixture',messages:[]};
+ assert.equal(await adapter.chat({...options,stream:false,format:'json'}),'{"intent":"resume"}');
+ await assert.rejects(adapter.chat({...options,signal:abort.signal,onThinking:()=>abort.abort()}),{name:'AbortError'});
+ await done;
+});
+
+test('Ollama honors an idle timeout longer than Node fetch defaults and reports its cause',async t=>{
+ const value=process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS;
+ process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS='3600000';
+ t.after(()=>{
+  if(value===undefined)delete process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS;
+  else process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS=value;
+ });
+ const adapter=await fixture(t,()=>{});
+ const setTimer=globalThis.setTimeout;
+ const timer=t.mock.method(globalThis,'setTimeout',(callback,delay,...args)=>
+  setTimer(callback,delay===3600000?30:delay,...args));
+ await assert.rejects(adapter.chat({model:'fixture',messages:[],returnMessage:true,streamToolRounds:true}),
+  {status:504,code:'OLLAMA_IDLE_TIMEOUT'});
+ assert.ok(timer.mock.calls.some(call=>call.arguments[1]===3600000));
+});

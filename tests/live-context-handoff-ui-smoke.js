@@ -85,15 +85,15 @@ try{
  const stop=page.getByRole('button',{name:'หยุดการตอบ',exact:true});
  await stop.waitFor();
  await page.locator('#messageInput').fill('Follow-up in the same Session');
- await page.locator('#messageInput').press('Enter');
+ await page.getByRole('button',{name:'ส่งข้อความระหว่างทำงาน',exact:true}).waitFor();
+ await page.locator('#messageInput').fill('');
  const stopping=page.waitForResponse(r=>r.url().includes('/chat/requests/')&&r.url().endsWith('/stop'));
  await stop.click();
  if(!(await (await stopping).json()).stopped)throw Error('Core did not acknowledge Stop');
  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  if(!stopObserved||app.store.messages(gid,target.id).at(-1)?.status!=='interrupted')
    throw Error('Stop button did not interrupt the active model response');
- if(await page.locator('#messageInput').inputValue()!=='Follow-up in the same Session')
-   throw Error('Stop lost the unsent draft');
+ await page.locator('#messageInput').fill('Follow-up in the same Session');
  await send.click();
  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  const afterStop=app.store.messages(gid,target.id);
