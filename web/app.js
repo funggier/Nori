@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, taskId:null, taskGroupId:null, models:[], providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
 async function api(url, method='GET', body) {
   const response = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : undefined, body: body ? JSON.stringify(body) : undefined});
@@ -45,15 +45,22 @@ $('openSidebar').onclick = () => $('sidebar').classList.add('visible');
 $('closeSidebar').onclick = () => $('sidebar').classList.remove('visible');
 function closeSidebar() { $('sidebar').classList.remove('visible'); }
 function escapeTime(value) { return value ? new Date(value).toLocaleString('th-TH', {dateStyle:'short', timeStyle:'short'}) : ''; }
+const providerName=id=>state.providers.find(item=>item.id===id)?.label||(id==='openrouter'?'OpenRouter':'Ollama');
 function enableControls() {
   const ready = state.viewReady;
-  const modelAvailable = state.models.some(model=>model.id===ui.select.value);
-  ui.input.disabled = !ready;
-  ui.select.disabled = !ready || !state.online || state.busy || !state.models.length;
-  $('thinkMode').disabled = !ready || state.busy;
-  $('agentTools').disabled = !ready || state.busy;
+  const selected=state.models.find(model=>model.id===ui.select.value);
+  const modelAvailable=!!selected;
+  ui.input.disabled=!ready;
+  $('modelProvider').disabled=!ready||state.busy||!state.providers.length;
+  ui.select.disabled=!ready||state.busy||!state.models.some(model=>model.provider===state.modelProvider);
+  $('thinkMode').disabled=!ready||state.busy||selected?.reasoningAvailable===false;
+  const tools=$('agentTools');
+  tools.disabled=!ready||state.busy||selected?.toolsAvailable===false;
+  tools.closest('label').title=selected?.toolsAvailable===false?'โมเดลนี้ไม่รองรับ Tools':
+    'ให้ Nori ใช้เครื่องมือตามสิทธิ์ของ Workspace';
   const label=state.busy?'หยุดการตอบ':'ส่งข้อความ';
-  ui.send.textContent=state.busy?'■':'↑';
+  ui.send.textContent=state.busy?'':'↑';
+  ui.send.classList.toggle('is-stop',state.busy);
   ui.send.setAttribute('aria-label',label);
   ui.send.title=label;
   ui.send.disabled=state.stopPending||(state.busy?!state.chatStopUrl:
@@ -156,12 +163,14 @@ function renderSidebar() {
 // Last invocation's input context; never a cumulative total of all messages.
 let contextViewKey='',contextRequestId=0;
 const contextNumber=value=>Number(value).toLocaleString('en-US');
+const contextWindowLabel=source=>({ollama_active_runtime:'ขนาดที่ Ollama โหลดจริง',
+ openrouter_model_catalog:'ขนาดตามรายการโมเดล OpenRouter',operator_requested:'ขนาดที่ตั้งไว้ใน Workspace'})[source];
 function renderContextUsage(usage){
  const control=$('contextUsage'),label=$('contextUsageText'),fill=$('contextUsageFill');
  control.classList.remove('near','over');
  if(!usage||!Number.isInteger(usage.promptTokens)||usage.promptTokens<0){
   label.textContent='Context —';fill.style.width='0%';
-  control.title='ยังไม่มี Prompt Tokens ที่ Ollama รายงานสำหรับโมเดลของ Session นี้';
+  control.title='ยังไม่มี Prompt Tokens ที่โมเดลรายงานสำหรับ Session นี้';
  }else{
   const hasWindow=Number.isInteger(usage.windowTokens)&&usage.windowTokens>=1024;
   const percent=hasWindow?usage.promptTokens/usage.windowTokens*100:null;
@@ -171,9 +180,9 @@ function renderContextUsage(usage){
   fill.style.width=hasWindow?Math.min(100,Math.max(0,percent))+'%':'0%';
   if(percent!==null&&percent>=100)control.classList.add('over');
   else if(percent!==null&&percent>=85)control.classList.add('near');
-  control.title='Prompt ของการเรียก Ollama ล่าสุด: '+contextNumber(usage.promptTokens)+' tokens'+
+  control.title='Prompt ล่าสุดจาก '+providerName(usage.provider||'ollama')+' · '+contextNumber(usage.promptTokens)+' tokens'+
    (hasWindow?' / Context '+contextNumber(usage.windowTokens)+' ('+
-     (usage.windowSource==='ollama_active_runtime'?'ขนาดที่ Ollama โหลดจริง':'ขนาดที่ตั้งไว้ใน Session')+')':' · ไม่ทราบขนาด Context')+
+     contextWindowLabel(usage.windowSource)+')':' · ไม่ทราบขนาด Context')+
    ' · ไม่ใช่ยอด Token สะสม';
  }
  control.setAttribute('aria-label',control.title+' · เปิดรายละเอียด Context');
@@ -209,17 +218,31 @@ async function selectSession(gid,sid) {
   state.groupId=gid;state.sessionId=sid;state.expanded.add(gid);
   renderSidebar();updateHeader();await showSession();closeSidebar();
 }
-function setComposerModel(preferred=''){
+function setComposerModel(preferred='',provider='ollama'){
+  const known=state.models.find(model=>model.id===preferred);
   state.preferredModel=preferred;
-  ui.select.querySelector('[data-unavailable]')?.remove();
-  if(!state.models.length)return;
-  if(preferred&&!state.models.some(model=>model.id===preferred)){
+  state.modelProvider=known?.provider||(preferred.startsWith('openrouter://')?'openrouter':provider);
+  $('modelProvider').value=state.modelProvider;
+  const available=state.models.filter(model=>model.provider===state.modelProvider);
+  const placeholder=document.createElement('option');
+  placeholder.value='';placeholder.disabled=true;
+  placeholder.textContent=available.length?'เลือกโมเดล':'ไม่มีโมเดลให้เลือก';
+  ui.select.replaceChildren(placeholder);
+  for(const model of available){
     const option=document.createElement('option');
-    option.value=preferred;option.textContent=preferred+' (unavailable)';
-    option.disabled=true;option.dataset.unavailable='';
+    option.value=model.id;option.textContent=model.name;
     ui.select.append(option);
   }
-  ui.select.value=preferred||state.models[0].id;
+  if(preferred&&!known){
+    const option=document.createElement('option');
+    option.value=preferred;option.textContent=preferred.replace(/^openrouter:\/\//,'')+' · ใช้งานไม่ได้';
+    option.disabled=true;ui.select.append(option);
+  }
+  ui.select.value=preferred||(state.modelProvider==='ollama'?available[0]?.id||'':'');
+  const connection=state.providers.find(item=>item.id===state.modelProvider),name=providerName(state.modelProvider);
+  $('connectionDot').className='dot '+(connection?.online?'online':'offline');
+  $('connectionText').textContent=connection?.online?name+' เชื่อมต่อแล้ว · '+connection.modelCount+' โมเดล':
+    name+' · '+(connection?.error||connection?.reason||'ยังไม่เชื่อมต่อ');
 }
 function applyComposerPolicy(policy={}){
   $('thinkMode').value=policy.thinkMode||'auto';
@@ -272,7 +295,7 @@ async function showSession() {
 async function newSession(groupId) {
   if(state.busy){toast('กรุณารอข้อความปัจจุบันก่อนสร้าง Session');return;}
   try {
-    const r=await api('/api/groups/'+groupId+'/sessions','POST',{title:'New Session',model:state.online?state.models[0]?.id||'':''});
+    const r=await api('/api/groups/'+groupId+'/sessions','POST',{title:'New Session',model:state.models.find(model=>model.provider==='ollama')?.id||''});
     state.groupId=groupId;state.sessionId=r.session.id;state.expanded.add(groupId);
     await refreshGroups({selectFirst:false});await showSession();closeSidebar();
   }catch(e){toast(e.message);}
@@ -343,20 +366,21 @@ async function openContextBudget(){
       api('/api/groups/'+gid+'/sessions/'+sid),
       api('/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover')
     ]);
-    const ctx=r.context;
+    const ctx=r.context,cloud=ctx.provider==='openrouter';
     openModal('Context Budget · '+details.session.title,c=>{
       const figures=document.createElement('p');figures.className='hint';
       figures.textContent='ประวัติที่ส่งล่าสุด '+ctx.historyMessageCount+' ข้อความ · ~'+ctx.estimatedPromptTokens.toLocaleString()+
         ' tokens (ประมาณจาก bytes ไม่ใช่ tokenizer)'+(ctx.configuredWindowTokens?' / เป้าหมาย '+ctx.configuredWindowTokens.toLocaleString():' / ไม่กำหนดขนาด Context ใน Nori');
       const real=document.createElement('p');real.className='hint';
       real.textContent=r.nativeUsage?
-        'Ollama ล่าสุด · Context '+contextNumber(r.nativeUsage.promptTokens)+
+        providerName(r.nativeUsage.provider||'ollama')+' ล่าสุด · Context '+contextNumber(r.nativeUsage.promptTokens)+
         (r.nativeUsage.windowTokens?' / '+contextNumber(r.nativeUsage.windowTokens)+' ('+r.nativeUsage.percent+'% · '+
-          (r.nativeUsage.windowSource==='ollama_active_runtime'?'หน้าต่างที่โหลดจริง':'หน้าต่างที่ตั้งไว้')+')':' tokens · ขนาดหน้าต่างยังไม่ทราบ')+
+          contextWindowLabel(r.nativeUsage.windowSource)+')':' tokens · ขนาดหน้าต่างยังไม่ทราบ')+
         ' · output '+contextNumber(r.nativeUsage.completionTokens)+' tokens · '+escapeTime(r.nativeUsage.at):
-        'ยังไม่มี Prompt Tokens ที่ Ollama รายงานสำหรับโมเดลของ Session นี้';
+        'ยังไม่มี Prompt Tokens ที่โมเดลรายงานสำหรับ Session นี้';
       const note=document.createElement('p');note.className='hint';
-      note.textContent='Nori ใช้จำนวน Tokens ที่ Ollama รายงานจริง การส่งต่อระหว่างรอบงานต้องผูก Task และมีหลักฐานเรียก Tool ครบ การส่งต่อหลังจบแชทใช้เงื่อนไขปลอดภัยเดิม';
+      note.textContent=cloud?'OpenRouter รายงานจำนวน tokens ของคำขอ ขนาด Context อ้างอิงรายการโมเดล':
+        'Nori ใช้จำนวน Tokens ที่ Ollama รายงานจริง การส่งต่อระหว่างรอบงานต้องผูก Task และมีหลักฐานเรียก Tool ครบ การส่งต่อหลังจบแชทใช้เงื่อนไขปลอดภัยเดิม';
       const limit=input('เป้าหมาย Context (tokens; เว้นว่าง = ใช้ค่า Ollama เดิม)',ctx.configuredWindowTokens??'');
       limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';limit.el.step='1024';
       const row=document.createElement('p');row.className='hint';
@@ -395,8 +419,11 @@ async function openContextBudget(){
         }catch(e){toast(e.message)}
         finally{toggleAuto.disabled=false}
       });
-      c.append(figures,real,limit.wrapper,row,note,recommend,rollover,autoLabel,toggleAuto);
-    },async()=>{
+      c.append(figures,real);
+      if(!cloud)c.append(limit.wrapper);
+      c.append(row,note,recommend,rollover);
+      if(!cloud)c.append(autoLabel,toggleAuto);
+    },cloud?null:async()=>{
       const raw=$('contextWindowInput').value.trim(),contextWindow=raw===''?null:Number(raw);
       await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{contextWindow});
       toast('บันทึกเป้าหมาย Context ของ Session แล้ว');
@@ -424,7 +451,7 @@ async function openHandoff(){
       const draftStatus=document.createElement('div');draftStatus.className='hint';
       draftStatus.id='rolloverDraftStatus';
       draftStatus.textContent='ให้ Nori สร้างสรุปด้วย AI พร้อม Message IDs ต้นทาง แล้วตรวจแก้ไขก่อนยืนยันได้';
-      const makeDraft=btn('Generate Rollover Draft (Ollama)','secondary',async()=>{
+      const makeDraft=btn('Generate Rollover Draft','secondary',async()=>{
         makeDraft.disabled=true;makeDraft.textContent='Generating rollover summary...';
         try{
           const draft=(await api('/api/groups/'+gid+'/sessions/'+sid+'/rollover/preview','POST',{
@@ -443,7 +470,7 @@ async function openHandoff(){
           toast('Rollover Draft พร้อมแหล่งอ้างอิงแล้ว; ยังไม่ได้สร้าง Session');
         }catch(e){rolloverDraft=null;toast(e.message);
           draftStatus.textContent='สร้าง Draft ไม่สำเร็จ: '+e.message+' · ยังไม่เกิดการเปลี่ยน Session';}
-        finally{makeDraft.disabled=false;makeDraft.textContent='Generate Rollover Draft (Ollama)';}
+        finally{makeDraft.disabled=false;makeDraft.textContent='Generate Rollover Draft';}
       });
       c.append(expl,title.wrapper,summary.wrapper,info,makeDraft,draftStatus);
     },async()=>{
@@ -643,7 +670,7 @@ function appendKnowledgeImportControls(container,gid,getAccess){
     if(state.groupId!==gid)return toast('เลือก Workspace นี้อีกครั้ง');
     if(!getAccess().enabled?.EpiWeave)return toast('ต้อง Enable EpiWeave ก่อน');
     const model=ui.select.value||state.models?.[0]?.id;
-    if(!model)return toast('เลือก Ollama Model ก่อน');
+    if(!model)return toast('เลือกโมเดลก่อน');
     const selectedSessionId=isContext?state.sessionId:null;
     if(isContext&&!selectedSessionId)return toast('กรุณาเลือก Session ที่ต้องการวิเคราะห์');
     const maxMessages=Number(contextMax.value),offset=Number(contextOffset.value);
@@ -652,8 +679,8 @@ function appendKnowledgeImportControls(container,gid,getAccess){
       !Number.isInteger(offset)||offset<0||offset>100000))
       return toast('จำนวนข้อความหรือค่าข้ามข้อความไม่ถูกต้อง');
     const question=isContext?
-      'ให้ Ollama อ่านข้อความใน Session ที่เลือก (ประเภท '+contextRoles.selectedOptions[0].textContent+', '+maxMessages+' ข้อความ, ข้ามล่าสุด '+offset+' ข้อความ จากประวัติ Session ทั้งหมด) เพื่อเสนอ Knowledge Claims หรือไม่? คำตอบ AI อาจผิดหรือมีลิงก์อ้างอิงที่ไม่ได้ตรวจสอบ จะไม่บันทึกจนกว่าจะตรวจและยืนยัน':
-      'ให้ Ollama วิเคราะห์ Evidence / Decisions / Requirements จาก OngoingUnderstanding ของ SessionGroup นี้ เพื่อเสนอ Knowledge Claims หรือไม่? ขั้นนี้ยังไม่บันทึกความรู้';
+      'ให้โมเดลอ่านข้อความใน Session ที่เลือก (ประเภท '+contextRoles.selectedOptions[0].textContent+', '+maxMessages+' ข้อความ, ข้ามล่าสุด '+offset+' ข้อความ จากประวัติ Session ทั้งหมด) เพื่อเสนอ Knowledge Claims หรือไม่? คำตอบ AI อาจผิดหรือมีลิงก์อ้างอิงที่ไม่ได้ตรวจสอบ จะไม่บันทึกจนกว่าจะตรวจและยืนยัน':
+      'ให้โมเดลวิเคราะห์ Evidence / Decisions / Requirements จาก OngoingUnderstanding ของ SessionGroup นี้ เพื่อเสนอ Knowledge Claims หรือไม่? ขั้นนี้ยังไม่บันทึกความรู้';
     if(!window.confirm(question))return;
     extract.disabled=true;
     extractContext.disabled=true;
@@ -775,7 +802,7 @@ function appendKnowledgeImportControls(container,gid,getAccess){
   contextOffsetLabel.append(contextOffset);
   contextControls.append(contextRolesLabel,contextMaxLabel,contextOffsetLabel);
   const noteImport=document.createElement('div');noteImport.className='hint';
-  noteImport.textContent='เลือก OngoingUnderstanding หรือ Session Context (ผู้ใช้ / AI / ทั้งสอง) → Ollama สร้าง Preview → ตรวจข้อความต้นฉบับ, Provider/Model, ลิงก์อ้างอิงและข้อมูลเดิม → ติ๊กเฉพาะ Claim ที่อนุมัติ ไม่มีการนำเข้าอัตโนมัติ';
+  noteImport.textContent='เลือก OngoingUnderstanding หรือ Session Context (ผู้ใช้ / AI / ทั้งสอง) → โมเดลสร้าง Preview → ตรวจข้อความต้นฉบับ, Provider/Model, ลิงก์อ้างอิงและข้อมูลเดิม → ติ๊กเฉพาะ Claim ที่อนุมัติ ไม่มีการนำเข้าอัตโนมัติ';
   container.append(noteImport,extract,contextControls,extractContext);
   extractContext.disabled=!state.sessionId;
 }
@@ -860,15 +887,15 @@ async function openGroupUnderstanding(gid){
         for(const item of items){const li=document.createElement('li');li.textContent=item;list.append(li);}
         c.append(title,list);
       }
-      const auto=btn('สรุปจาก Session ปัจจุบันด้วย Ollama','secondary',async()=>{
+      const auto=btn('สรุปจาก Session ปัจจุบันด้วยโมเดล','secondary',async()=>{
         const model=ui.select.value;
-        if(!model)return toast('เลือกโมเดล Ollama ก่อน');
+        if(!model)return toast('เลือกโมเดลก่อน');
         auto.disabled=true;auto.textContent='กำลังสรุป…';
         try{
           await api('/api/groups/'+gid+'/understanding/refresh','POST',{sessionId:sid,model});
           await openGroupUnderstanding(gid);
         }catch(e){toast(e.message);}
-        finally{auto.disabled=false;auto.textContent='สรุปจาก Session ปัจจุบันด้วย Ollama';}
+        finally{auto.disabled=false;auto.textContent='สรุปจาก Session ปัจจุบันด้วยโมเดล';}
       });
       if(sid)c.append(auto);
       const revisions=btn('Revision History','secondary',async()=>{
@@ -1067,7 +1094,7 @@ async function openProfileMemory(scope,gid=null,fromWorkspace=scope==='group'){
     const autoModelLabel=document.createElement('label');
     autoModelLabel.textContent='Automatic Memory extraction model (optional)';
     const autoModel=document.createElement('select');autoModel.id='auto_memory_model';
-    const choices=[{id:'',name:'Use the model chosen in Chat'},...state.models];
+    const choices=[{id:'',name:'Use the Ollama model chosen in Chat'},...state.models];
     if(auto.model&&!choices.some(x=>x.id===auto.model))choices.push({id:auto.model,name:auto.model+' (configured)'});
     for(const choice of choices){
       const option=document.createElement('option');option.value=choice.id;option.textContent=choice.name;
@@ -1141,6 +1168,86 @@ async function openProfileMemory(scope,gid=null,fromWorkspace=scope==='group'){
   });
 }
 $('globalMemory').onclick=()=>openProfileMemory('global').catch(e=>toast(e.message));
+async function openSettings(){
+  const {settings}=await api('/api/providers/settings');
+  openModal('Settings',content=>{
+    const choices=document.createElement('div');choices.className='workspaceActions';
+    for(const provider of settings.providers){
+      choices.append(btn(provider.label,'secondary',()=>openProviderSettings(provider.id).catch(e=>toast(e.message))));
+    }
+    content.append(choices);
+  });
+}
+$('settingsBtn').onclick=()=>openSettings().catch(e=>toast(e.message));
+
+async function openProviderSettings(provider){
+  let {settings}=await api('/api/providers/settings');
+  const cloud=provider==='openrouter';
+  openModal('Settings · '+providerName(provider),content=>{
+    content.append(btn('‹ Settings','secondary compact dialogBack',()=>openSettings().catch(e=>toast(e.message))));
+    const field=input(cloud?'API key':'URL ของ Ollama',cloud?'':settings.ollama.url);
+    field.el.id='providerConnectionValue';
+    field.el.type=cloud?'password':'url';
+    field.el.maxLength=cloud?512:500;
+    field.el.autocomplete=cloud?'new-password':'off';
+    if(cloud)field.el.placeholder='ใส่คีย์ใหม่เพื่อบันทึก';
+    const hint=document.createElement('p');hint.className='hint';
+    const status=document.createElement('p');status.className='hint';status.setAttribute('role','status');
+    function showSavedState(){
+      if(cloud){
+        hint.textContent=settings.openrouter.configured?
+          (settings.openrouter.source==='environment'?'ใช้ API key จาก Config':'บันทึก API key ไว้ใน Nori แล้ว'):
+          'OpenRouter ยังไม่มี API key';
+        clear.disabled=!settings.openrouter.configured;
+        reset.disabled=settings.openrouter.source==='environment'||
+          (!settings.openrouter.configured&&!settings.openrouter.environmentConfigured);
+      }else hint.textContent='ใช้กับโมเดล Ollama ใน Nori ทุก Workspace';
+    }
+    const controls=document.createElement('div');controls.className='workspaceActions';
+    let locked=false;
+    async function perform(action){
+      if(locked)return;
+      locked=true;
+      for(const control of controls.children)control.disabled=true;
+      field.el.disabled=true;
+      try{await action();}
+      catch(e){status.textContent=e.message;}
+      finally{
+        locked=false;
+        field.el.disabled=false;
+        for(const control of controls.children)control.disabled=false;
+        showSavedState();
+      }
+    }
+    function save(payload){
+      return perform(async()=>{
+        ({settings}=await api('/api/providers/settings','PUT',{expectedRevision:settings.revision,provider,...payload}));
+        field.el.value=cloud?'':settings.ollama.url;
+        status.textContent='บันทึกการเชื่อมต่อแล้ว';
+        await refreshModels();
+      });
+    }
+    const primary=btn('บันทึก','primary',()=>{
+      const value=field.el.value.trim();
+      if(!value){status.textContent=cloud?'ใส่ API key ก่อนบันทึก':'ใส่ URL ของ Ollama ก่อนบันทึก';return;}
+      return save(cloud?{apiKey:value}:{url:value});
+    });
+    primary.id='saveProviderConnection';
+    const test=btn('ทดสอบการเชื่อมต่อ','secondary',()=>perform(async()=>{
+      status.textContent='กำลังทดสอบการเชื่อมต่อที่บันทึกไว้…';
+      const result=await api('/api/providers/'+provider+'/test','POST');
+      status.textContent=result.online?'เชื่อมต่อได้ · '+result.modelCount+' โมเดล':
+        result.error||result.reason||'ยังไม่เชื่อมต่อ';
+      await refreshModels();
+    }));
+    const reset=btn('ใช้ค่าจาก Config','secondary',()=>save(cloud?{apiKey:null}:{url:null}));
+    const clear=btn('ล้าง API key','secondary',()=>save({apiKey:''}));
+    controls.append(primary,test,reset);
+    if(cloud)controls.append(clear);
+    showSavedState();
+    content.append(field.wrapper,hint,controls,status);
+  });
+}
 async function openLocalComputerTools(gid){
   try {
     const [r,permissionInfo]=await Promise.all([
@@ -1494,25 +1601,43 @@ $('pluginsBtn').onclick=async()=>{
     });
   }catch(e){toast(e.message);}
 };
-async function refreshModels(){
-  $('connectionText').textContent='กำลังตรวจ Ollama...';
+let catalogRequest=0;
+async function refreshModels({refresh=false}={}){
+  const request=++catalogRequest;
+  $('connectionText').textContent='กำลังตรวจการเชื่อมต่อ…';
   ui.select.disabled=true;
-  try {
-    const r=await api('/api/models');
-    state.models=r.models||[];state.online=!!r.online;
-    ui.select.replaceChildren();
-    if(state.models.length)for(const m of state.models){const o=document.createElement('option');o.value=m.id;o.textContent=m.name;ui.select.append(o);}
-    else {const o=document.createElement('option');o.textContent=state.online?'ไม่มีโมเดล · ติดตั้งผ่าน Ollama ก่อน':'Ollama Offline';o.value='';ui.select.append(o);}
-    $('connectionDot').className='dot '+(state.online?'online':'offline');
-    $('connectionText').textContent=state.online?'Ollama connected · '+state.models.length+' models':'Ollama offline · '+(r.error||'ตรวจสอบ Ollama server');
-    setComposerModel(state.preferredModel);
-  }catch(e){state.online=false;state.models=[];ui.select.replaceChildren();$('connectionDot').className='dot offline';$('connectionText').textContent=e.message;}
+  try{
+    const result=await api('/api/models'+(refresh?'?refresh=1':''));
+    if(request!==catalogRequest)return;
+    state.models=result.models||[];
+    state.providers=result.providers||[];
+    state.online=!!result.online;
+    const menu=$('modelProvider');
+    menu.replaceChildren();
+    for(const provider of state.providers){
+      const option=document.createElement('option');
+      option.value=provider.id;option.textContent=provider.label;
+      menu.append(option);
+    }
+    setComposerModel(state.preferredModel,state.modelProvider);
+  }catch(e){
+    if(request!==catalogRequest)return;
+    state.online=false;state.models=[];
+    setComposerModel(state.preferredModel,state.modelProvider);
+    $('connectionText').textContent=e.message;
+  }
   enableControls();
 }
-$('refreshModels').onclick=()=>refreshModels();
+$('refreshModels').onclick=()=>refreshModels({refresh:true});
+$('modelProvider').onchange=()=>{
+  setComposerModel('',$('modelProvider').value);
+  renderContextUsage(null);
+  enableControls();
+};
 ui.select.onchange=async()=>{
   if(!ui.select.value)return;
   state.preferredModel=ui.select.value;
+  enableControls();
   if(!state.sessionId)return;
   try{const gid=state.groupId,sid=state.sessionId;await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{model:ui.select.value});await refreshContextUsage(gid,sid);}
   catch(e){toast(e.message);}

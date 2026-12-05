@@ -2,16 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {createProfileMemory} from './profile-memory.js';
+import {providerForModel} from './model-providers.js';
 import {tailMessages,pageMessages as readMessagePage,messageById as readMessageById,contextWindow as readContextWindow,reverseMessages} from './message-pages.js';
 
 const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i.test(id);
 const now = () => new Date().toISOString();
 const clean = (value, max = 400) => String(value ?? '').trim().slice(0, max);
 const readJson = (file, fallback = null) => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback;
-const writeJson = (file, data) => {
+const writeJson = (file, data, options='utf8') => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.' + crypto.randomUUID() + '.tmp';
-  try { fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8'); fs.renameSync(tmp, file); }
+  try { fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', options); fs.renameSync(tmp, file); }
   finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
 };
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -36,6 +37,7 @@ export function createStore(baseDir) {
   fs.mkdirSync(groupsDir, { recursive: true });
   fs.mkdirSync(globalDir, { recursive: true });
   const globalPath = path.join(globalDir, 'memory.json');
+  const providerSettingsPath = path.join(globalDir, 'model-providers.json');
   if (!fs.existsSync(globalPath)) writeJson(globalPath, { revision: 0, preferences: '', notes: '', updatedAt: now() });
   const groupPath = id => {
     if (!validId(id)) throw httpError('Invalid group ID');
@@ -116,6 +118,10 @@ export function createStore(baseDir) {
   }
   const api = {
     baseDir: data,
+    readModelProviderSettings(){return readJson(providerSettingsPath,{revision:0});},
+    writeModelProviderSettings(settings){
+      writeJson(providerSettingsPath,settings,{encoding:'utf8',mode:0o600,flag:'wx'});
+    },
     listGroups() {
       return fs.readdirSync(groupsDir, { withFileTypes: true }).filter(x => x.isDirectory())
         .map(x => readJson(path.join(groupsDir, x.name, 'group.json'))).filter(Boolean)
@@ -223,7 +229,7 @@ export function createStore(baseDir) {
       const dir = path.join(groupPath(gid), 'Sessions'),policy=policyFor(gid);
       return fs.readdirSync(dir, { withFileTypes: true }).filter(x => x.isDirectory())
         .map(x => readJson(path.join(dir, x.name, 'session.json'))).filter(Boolean)
-        .map(s=>({...s,model:policy.model||s.model,
+        .map(s=>({...s,model:policy.model||s.model,provider:providerForModel(policy.model||s.model),
           useTools:policy.useTools,thinkMode:policy.thinkMode,
           contextWindow:policy.contextWindow,autoRollover:policy.autoRollover}))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -232,7 +238,8 @@ export function createStore(baseDir) {
       const policy=policyFor(gid);
       const id = crypto.randomUUID(), dir = path.join(groupPath(gid), 'Sessions', id);
       fs.mkdirSync(dir, { recursive: true });
-      const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider: 'ollama', model: policy.model||clean(model,200), thinkMode: policy.thinkMode, useTools: policy.useTools,
+      const selected=policy.model||clean(model,200);
+      const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider:providerForModel(selected), model:selected, thinkMode: policy.thinkMode, useTools: policy.useTools,
         contextWindow:policy.contextWindow,lastUsage:null,autoRollover:policy.autoRollover,
         createdAt:now(),updatedAt:after?new Date(Math.max(Date.now(),Date.parse(after)+1)).toISOString():now(),
         status,...(handoff?{handoff}:{}) };
@@ -244,7 +251,7 @@ export function createStore(baseDir) {
     },
     getSession(gid, sid) {
       const s=readJson(path.join(sessionPath(gid,sid),'session.json')),p=policyFor(gid);
-      return {...s,model:p.model||s.model,useTools:p.useTools,thinkMode:p.thinkMode,
+      return {...s,model:p.model||s.model,provider:providerForModel(p.model||s.model),useTools:p.useTools,thinkMode:p.thinkMode,
         contextWindow:p.contextWindow,autoRollover:p.autoRollover};
     },
     // An explicit, user-approved handoff creates a clean Session. It does NOT
@@ -273,10 +280,10 @@ export function createStore(baseDir) {
     recordContextUsage(gid,sid,usage) {
       if(!usage||!Number.isInteger(usage.promptTokens)||usage.promptTokens<0||
         !Number.isInteger(usage.completionTokens)||usage.completionTokens<0)
-        throw httpError('Invalid Ollama context usage');
+        throw httpError('Invalid model context usage');
       const file=path.join(sessionPath(gid,sid),'session.json'),s=readJson(file);
       s.lastUsage={promptTokens:usage.promptTokens,completionTokens:usage.completionTokens,
-        model:clean(usage.model,200),at:now(),source:'ollama_native',
+        model:clean(usage.model,200),at:now(),source:providerForModel(usage.model)+'_native',
         ...(validId(usage.messageId)?{messageId:usage.messageId}:{})};
       s.updatedAt=now();writeJson(file,s);
       return s.lastUsage;
@@ -298,7 +305,10 @@ export function createStore(baseDir) {
     updateSession(gid, sid, changes) {
       const f = path.join(sessionPath(gid, sid), 'session.json');
       const s = readJson(f);
-      if ('model' in changes) s.model = clean(changes.model, 200);
+      if ('model' in changes) {
+        s.model=clean(changes.model,200);
+        s.provider=providerForModel(s.model);
+      }
       if ('contextWindow' in changes) {
         const value=changes.contextWindow;
         if(value!==null && (!Number.isInteger(value)||value<1024||value>262144))

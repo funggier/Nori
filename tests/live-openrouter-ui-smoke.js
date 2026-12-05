@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+import {createApp} from '../src/server.js';
+
+const runtime=path.resolve('Runtime/Browsers');
+if(!fs.existsSync(runtime)){console.log('OPENROUTER_UI_SKIPPED browser runtime not installed');process.exit(0);}
+process.env.PLAYWRIGHT_BROWSERS_PATH=runtime;
+const require=createRequire(path.resolve('Plugins/WebAccess/vendor/package.json'));
+const {chromium}=require('playwright-core');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-or-ui-'));
+const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const local=http.createServer((req,res)=>{
+  assert.equal(req.url,'/api/tags');
+  res.setHeader('Content-Type','application/json');
+  res.end(JSON.stringify({models:[{name:'changed-local-model'}]}));
+});
+const key='ui-fixture-openrouter-key';
+const model={base:'mock://ollama',models:async()=>[{id:'initial-local',name:'Local Model'}]};
+const usage={prompt_tokens:42,completion_tokens:5};
+let stopped=false,generation=0;
+const openRouterFetch=async(url,options)=>{
+  assert.equal(options.headers.Authorization,'Bearer '+key);
+  const pathname=new URL(url).pathname;
+  if(pathname.endsWith('/key'))return Response.json({data:{}});
+  if(pathname.endsWith('/models'))return Response.json({data:[{
+    id:'vendor/chat',name:'Cloud UI Model',context_length:32000,supported_parameters:[]
+  }]});
+  assert.equal(pathname,'/api/v1/chat/completions');
+  const body=JSON.parse(options.body);
+  assert.equal(body.model,'vendor/chat');
+  assert.equal(body.tools,undefined);
+  generation++;
+  if(generation===1)return new Response([
+    'data: '+JSON.stringify({choices:[{delta:{content:'Cloud UI answer'}}]}),
+    'data: '+JSON.stringify({choices:[],usage}),
+    'data: [DONE]'
+  ].join('\n\n')+'\n\n');
+  await new Promise((resolve,reject)=>{
+    const abort=()=>{stopped=true;reject(options.signal.reason);};
+    if(options.signal.aborted)abort();
+    else options.signal.addEventListener('abort',abort,{once:true});
+  });
+};
+const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model,
+  openRouterKey:'',openRouterFetch});
+const group=app.store.createGroup('Provider UI');
+app.store.createSession(group.id,'Provider chat');
+let context;
+try{
+  await Promise.all([listen(app.server),listen(local)]);
+  const address='http://127.0.0.1:'+app.server.address().port;
+  const ollamaUrl='http://127.0.0.1:'+local.address().port;
+  context=await chromium.launchPersistentContext(path.join(dir,'BrowserProfile'),{
+    headless:true,serviceWorkers:'block',acceptDownloads:false,args:['--no-first-run','--disable-extensions'],
+    viewport:{width:1060,height:800}
+  });
+  const page=context.pages()[0]||await context.newPage(),errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(address,{waitUntil:'domcontentloaded'});
+  const provider=page.locator('#modelProvider'),models=page.locator('#modelSelect');
+  await page.waitForFunction(()=>document.querySelector('#modelProvider')?.options.length===2);
+  assert.equal(await provider.inputValue(),'ollama');
+  await page.locator('#settingsBtn').click();
+  await page.getByRole('button',{name:'Ollama',exact:true}).click();
+  await page.locator('#providerConnectionValue').fill(ollamaUrl);
+  await page.locator('#saveProviderConnection').click();
+  const status=page.locator('#dialogContent [role=status]');
+  await status.getByText('บันทึกการเชื่อมต่อแล้ว',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'ทดสอบการเชื่อมต่อ',exact:true}).click();
+  await status.getByText('เชื่อมต่อได้ · 1 โมเดล',{exact:true}).waitFor();
+  const data=await page.request.get(address+'/api/models');
+  assert.equal((await data.json()).models[0].id,'changed-local-model');
+  await page.getByRole('button',{name:'‹ Settings',exact:true}).click();
+  await page.getByRole('button',{name:'OpenRouter',exact:true}).click();
+  const value=page.locator('#providerConnectionValue');
+  assert.equal(await value.getAttribute('type'),'password');
+  await value.fill(key);
+  await page.locator('#saveProviderConnection').click();
+  await status.getByText('บันทึกการเชื่อมต่อแล้ว',{exact:true}).waitFor();
+  assert.equal(await value.inputValue(),'');
+  await page.getByRole('button',{name:'ทดสอบการเชื่อมต่อ',exact:true}).click();
+  await status.getByText('เชื่อมต่อได้ · 1 โมเดล',{exact:true}).waitFor();
+  await page.locator('#dialogClose').click();
+
+  await provider.selectOption('openrouter');
+  assert.equal(await models.inputValue(),'');
+  await models.selectOption('openrouter://vendor/chat');
+  assert.equal(await page.locator('#agentTools').isDisabled(),true);
+  await page.locator('#messageInput').fill('Connect to the cloud model');
+  await page.locator('#sendBtn').click();
+  await page.getByText('Cloud UI answer',{exact:true}).waitFor();
+  await page.locator('#contextUsageText').getByText(/Context 42/).waitFor();
+  await page.setViewportSize({width:412,height:740});
+  assert.equal(await provider.isVisible(),true);
+  await page.locator('#messageInput').fill('Exercise the stop button');
+  await page.locator('#sendBtn').click();
+  const stop=page.getByRole('button',{name:'หยุดการตอบ',exact:true});
+  await stop.waitFor();
+  const icon=await stop.evaluate(button=>{
+    const grid=getComputedStyle(button),square=getComputedStyle(button,'::before');
+    return {place:grid.placeItems,shape:square.width+'x'+square.height,content:button.textContent};
+  });
+  assert.deepEqual(icon,{place:'center',shape:'15pxx15px',content:''});
+  const deadline=Date.now()+10000;
+  while(generation<2&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25));
+  assert.equal(generation,2);
+  await stop.click();
+  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor();
+  assert.equal(stopped,true);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='openrouter://vendor/chat');
+  assert.equal(await provider.inputValue(),'openrouter');
+  assert.equal(await page.locator('html').evaluate(element=>getComputedStyle(element).colorScheme),'dark');
+  assert.deepEqual(errors,[]);
+  console.log('OPENROUTER_UI_PASS '+JSON.stringify({
+    settings:true,liveEndpointChange:true,cloudModel:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
+  }));
+}finally{
+  if(context)await context.close().catch(()=>{});
+  await Promise.all([app.server,local].map(server=>new Promise(resolve=>server.close(resolve))));
+  await app.memory.close();
+  fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:120});
+}

@@ -8,14 +8,16 @@ const result=(code,eligible=false,extra={})=>({eligible,reason:code,...extra});
 export function nativeContextUsage(session,activeWindowTokens=null){
  const usage=session?.lastUsage;
  if(!Number.isInteger(usage?.promptTokens)||usage.promptTokens<0||
-  usage.source!=='ollama_native'||usage.model!==session?.model)return null;
+  !['ollama_native','openrouter_native'].includes(usage.source)||usage.model!==session?.model)return null;
+ const cloud=usage.source==='openrouter_native';
  const active=Number.isInteger(activeWindowTokens)&&activeWindowTokens>=1024?activeWindowTokens:null;
 
- const configured=Number.isInteger(session.contextWindow)&&session.contextWindow>=1024?session.contextWindow:null;
+ const configured=!cloud&&Number.isInteger(session.contextWindow)&&session.contextWindow>=1024?session.contextWindow:null;
  const windowTokens=active??configured;
  return {promptTokens:usage.promptTokens,completionTokens:usage.completionTokens,
   model:usage.model,at:usage.at,windowTokens:windowTokens??null,
-  windowSource:active?'ollama_active_runtime':configured?'operator_requested':null,
+  ...(cloud?{provider:'openrouter'}:{}),
+  windowSource:active?(cloud?'openrouter_model_catalog':'ollama_active_runtime'):configured?'operator_requested':null,
   percent:windowTokens?Number((usage.promptTokens/windowTokens*100).toFixed(1)):null};
 }
 

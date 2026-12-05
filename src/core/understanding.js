@@ -123,8 +123,8 @@ export function createUnderstandingManager({store,pluginDir}){
     const snapshot={...prev,current_state:summary,decisions,next_steps,evidence};
     await save(groupId,{
       expectedRevision:current.revision,understanding:snapshot,
-      changeReason:payload.source==='ollama'?'Ollama synthesized group understanding':'Edited SessionGroup understanding in Nori',
-      sourceRefs:payload.source==='ollama'?['ollama:session-summary']:['nori:manual-edit']
+      changeReason:['ollama','openrouter'].includes(payload.source)?'Model synthesized group understanding':'Edited SessionGroup understanding in Nori',
+      sourceRefs:['ollama','openrouter'].includes(payload.source)?[payload.source+':session-summary']:['nori:manual-edit']
     });
     return view(groupId);
   }

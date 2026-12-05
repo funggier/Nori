@@ -73,7 +73,8 @@ export async function runAgentTurn({
     const assistant={
       role:'assistant', content:limited(response.content,30000),
       ...(response.tool_calls.length?{tool_calls:response.tool_calls}:{}),
-      ...(response.thinking?{thinking:limited(response.thinking,30000)}:{})
+      ...(response.thinking?{thinking:limited(response.thinking,30000)}:{}),
+      ...(Array.isArray(response.reasoningDetails)?{reasoningDetails:response.reasoningDetails}:{})
     };
     transcript.push(assistant);
     if(!response.tool_calls.length){
@@ -316,7 +317,8 @@ export async function runAgentTurn({
         if(recentResults.length>2)recentResults.shift();
       }
       const toolName=typeof name==='string'?name:'invalid';
-      transcript.push({role:'tool',tool_name:toolName,content:limited(reply(result),15000)});
+      transcript.push({role:'tool',tool_name:toolName,content:limited(reply(result),15000),
+        ...(typeof call.id==='string'?{tool_call_id:call.id}:{})});
     }
     if(onRoundLimit&&round+1===maxRounds&&actionCount<maxActions){
       raiseIfAborted(signal);

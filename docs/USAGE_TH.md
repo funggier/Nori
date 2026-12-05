@@ -52,6 +52,8 @@
 ## API ที่มีในรุ่นนี้
 
 - `GET /api/health`, `GET /api/models`, `GET /api/providers`
+- `GET /api/providers/settings` อ่านค่าการเชื่อมต่อแบบซ่อนคีย์ และ `PUT /api/providers/settings` บันทึกค่าที่เปลี่ยน
+- `POST /api/providers/:provider/test` ทดสอบการเชื่อมต่อที่บันทึกไว้
 - `GET/POST /api/groups`; `GET/PATCH /api/groups/:groupId`
 - `GET/POST /api/groups/:groupId/sessions`; `GET/PATCH /api/groups/:groupId/sessions/:sessionId`
 - `GET /api/groups/:groupId/sessions/:sessionId/messages`
