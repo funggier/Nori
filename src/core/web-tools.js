@@ -76,24 +76,32 @@ function extFor(contentType,requested,url){
 const blockedExecutable=new Set(['.exe','.msi','.msp','.bat','.cmd','.ps1','.vbs','.js','.jse','.wsf','.scr','.com','.lnk','.dll']);
 export function createWebToolBroker({
   store,pluginDir,env=process.env,searchImpl=searchWeb,fetchImpl=safeHttpGet,
-  browserAdapter,htmlExtractor
+  browserAdapter,htmlExtractor,pluginId='WebAccess',searxngSettings
 }={}){
   const vendor=path.join(pluginDir,'WebAccess','vendor');
+  const searchOnly=pluginId==='SearXNG';
+  const webSearchTool=tools.find(tool=>tool.name==='web_search');
+  const {provider:unusedProvider,...searchQueryFields}=webSearchTool.inputSchema.properties;
+  const catalog=searchOnly?[{...webSearchTool,name:'searxng_search',
+    description:'Search public web pages using the Workspace SearXNG Plugin and the operator-selected engines. Returns URLs, snippets and contributing sources.',
+    inputSchema:{...webSearchTool.inputSchema,properties:searchQueryFields}}]:tools;
+  const needsApproval=name=>searchOnly||!readable.has(name);
+  const pluginLabel=searchOnly?'SearXNG':'Web Access';
   let htmlLoader=null,browserLoader=null;
   const pending=new Map();
-  function installed(){return fs.existsSync(path.join(pluginDir,'WebAccess','plugin.json'))}
+  function installed(){return fs.existsSync(path.join(pluginDir,pluginId,'plugin.json'))}
   function access(gid){return store.getPluginAccess(gid)}
   function enabled(gid){
-    if(!installed())throw error('Web Access Plugin is not installed',404);
-    if(access(gid).enabled?.WebAccess!==true)throw error('Web Access is disabled for this SessionGroup',403);
+    if(!installed())throw error(pluginLabel+' Plugin is not installed',404);
+    if(access(gid).enabled?.[pluginId]!==true)throw error(pluginLabel+' is disabled for this SessionGroup',403);
   }
-  function permission(gid){return access(gid).permissions?.WebAccess==='allow'?'allow':'ask'}
+  function permission(gid){return access(gid).permissions?.[pluginId]==='allow'?'allow':'ask'}
   function audit(gid,{actionId,name,risk,status,permission:mode,startedAt}){
     const dir=path.join(store.baseDir,'SessionGroups',gid,'Tools');
     fs.mkdirSync(dir,{recursive:true});
     // Never write search queries, raw URLs, page content or passwords to audit logs.
     fs.appendFileSync(path.join(dir,'audit.jsonl'),JSON.stringify({
-      actionId,pluginId:'WebAccess',toolName:name,risk,status,permission:mode,
+      actionId,pluginId,toolName:name,risk,status,permission:mode,
       startedAt,finishedAt:new Date().toISOString()
     })+'\n','utf8');
   }
@@ -150,28 +158,38 @@ export function createWebToolBroker({
   function prune(){
     const time=Date.now();for(const [id,t] of pending)if(t.expiresAt<time)pending.delete(id);
   }
+  const runSearxng=async(args,settings,signal)=>{
+    const options=await searxngSettings.searchOptions(settings);
+    if(signal?.aborted)throw signal.reason;
+    return searchImpl({...args,...options,env,signal,get:fetchImpl});
+  };
   return{
     providers:()=>availableSearchProviders(env),
+    async testSearxng(body){
+      if(!installed())throw error(pluginLabel+' Plugin is not installed',404);
+      const data=await runSearxng({query:'SearXNG metasearch',language:'en',limit:10},searxngSettings.validate(body));
+      return {count:data.count,sources:data.sources||[],unavailable:data.unavailable||[]};
+    },
     async tools(gid,query=''){
       access(gid);
-      if(!installed())throw error('Web Access Plugin is not installed',404);
+      if(!installed())throw error(pluginLabel+' Plugin is not installed',404);
       const tokens=String(query).toLowerCase().trim().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-      return tools.filter(t=>tokens.every(word=>searchable(t).includes(word)));
+      return catalog.filter(t=>tokens.every(word=>searchable(t).includes(word)));
     },
     async prepare(gid,name,args={}){
       enabled(gid);prune();
-      const tool=tools.find(x=>x.name===name);
+      const tool=catalog.find(x=>x.name===name);
       if(!tool)throw error('Web Access tool not found',404);
       if(!args||typeof args!=='object'||Array.isArray(args)||JSON.stringify(args).length>10000)
         throw error('Invalid Web Access arguments');
       const required=tool.inputSchema.required||[];
       if(required.some(k=>!(k in args)))throw error('Missing required Web Access tool arguments');
       const current=access(gid),ticketId=crypto.randomUUID();
-      const isRead=readable.has(name);
-      const confirm=!isRead&&permission(gid)!=='allow';
+      const confirm=needsApproval(name)&&permission(gid)!=='allow';
       const risk=tool.metadata.safety;
-      pending.set(ticketId,{gid,name,args:JSON.parse(JSON.stringify(args)),revision:current.revision,expiresAt:Date.now()+110000});
-      return{ticketId,plugin:'Web Access',toolName:name,arguments:args,risk,
+      const searchRevision=searchOnly?searxngSettings.read().revision:null;
+      pending.set(ticketId,{gid,name,args:JSON.parse(JSON.stringify(args)),revision:current.revision,searchRevision,expiresAt:Date.now()+110000});
+      return{ticketId,plugin:pluginLabel,toolName:name,arguments:args,risk,
         permission:permission(gid),requiresConfirmation:confirm,
         expiresAt:new Date(Date.now()+110000).toISOString()};
     },
@@ -180,15 +198,21 @@ export function createWebToolBroker({
       const ticket=pending.get(ticketId);
       if(!ticket||ticket.gid!==gid)throw error('Web Access approval expired or invalid',404);
       if(access(gid).revision!==ticket.revision)throw error('Plugin permissions changed; retry the request',409);
-      if(!readable.has(ticket.name)&&permission(gid)!=='allow'&&confirmed!==true)
-        throw error('Web Access action needs confirmation',403);
+      if(needsApproval(ticket.name)&&permission(gid)!=='allow'&&confirmed!==true)
+        throw error(pluginLabel+' action needs confirmation',403);
+      const searchSettings=searchOnly?searxngSettings.read():undefined;
+      if(searchOnly&&searchSettings.revision!==ticket.searchRevision){
+        pending.delete(ticketId);
+        throw error('SearXNG settings changed; prepare a new search',409);
+      }
       pending.delete(ticketId);
       const actionId=crypto.randomUUID(),startedAt=new Date().toISOString();
       let status='failed';
       try{
         const {name,args}=ticket;
         let data;
-        if(name==='web_search')data=await searchImpl({...args,env,signal,get:fetchImpl});
+        if(name==='searxng_search')data=await runSearxng(args,searchSettings,signal);
+        else if(name==='web_search')data=await searchImpl({...args,env,signal,get:fetchImpl});
         else if(name==='web_read')data=await read(args.url,signal);
         else if(name==='web_download')data=await download(args,signal);
         else{
@@ -202,9 +226,9 @@ export function createWebToolBroker({
         status='success';
         const result={isError:false,structuredContent:data,
           content:[{type:'text',text:limited(JSON.stringify(data),29000)}]};
-        return{actionId,pluginId:'WebAccess',toolName:name,success:true,result};
+        return{actionId,pluginId,toolName:name,success:true,result};
       }catch(e){status='error';throw e}
-      finally{audit(gid,{actionId,name:ticket.name,risk:tools.find(t=>t.name===ticket.name).metadata.safety,
+      finally{audit(gid,{actionId,name:ticket.name,risk:catalog.find(t=>t.name===ticket.name).metadata.safety,
         status,permission:permission(gid),startedAt})}
     },
     discard(gid,ticketId){if(pending.get(ticketId)?.gid===gid)pending.delete(ticketId)},

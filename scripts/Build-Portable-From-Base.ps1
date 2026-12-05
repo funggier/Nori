@@ -59,6 +59,7 @@ foreach($folder in @('src','web','docs','scripts','tests')){
 $plugin=Join-Path $stage 'Plugins\EpiWeave'
 if(Test-Path -LiteralPath $plugin){Remove-Item -LiteralPath $plugin -Recurse -Force}
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\EpiWeave') -Destination $plugin -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $root 'Plugins\SearXNG') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Config') | Out-Null
 foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Config\Local.example.cmd','Config\README.md')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
@@ -134,6 +135,8 @@ try {
     'Config/Local.example.cmd',
     'Config/README.md',
     'Plugins/EpiWeave/Reset-Data.cmd',
+    'Plugins/SearXNG/plugin.json',
+    'Plugins/SearXNG/skill.md',
     'src/core/epiweave-tools.js',
     'src/core/knowledge-ingestion.js',
     'src/core/profile-memory.js',

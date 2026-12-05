@@ -39,6 +39,7 @@ export function createStore(baseDir) {
   fs.mkdirSync(globalDir, { recursive: true });
   const globalPath = path.join(globalDir, 'memory.json');
   const providerSettingsPath = path.join(globalDir, 'model-providers.json');
+  const searxngSettingsPath=path.join(data,'Plugins','SearXNG','settings.json');
   if (!fs.existsSync(globalPath)) writeJson(globalPath, { revision: 0, preferences: '', notes: '', updatedAt: now() });
   const groupPath = id => {
     if (!validId(id)) throw httpError('Invalid group ID');
@@ -119,6 +120,8 @@ export function createStore(baseDir) {
   }
   const api = {
     baseDir: data,
+    readSearxngSettings(){return readJson(searxngSettingsPath,{revision:0});},
+    writeSearxngSettings(settings){writeJson(searxngSettingsPath,settings,{encoding:'utf8',mode:0o600,flag:'wx'});},
     readModelProviderSettings(){return readJson(providerSettingsPath,{revision:0});},
     writeModelProviderSettings(settings){
       writeJson(providerSettingsPath,settings,{encoding:'utf8',mode:0o600,flag:'wx'});

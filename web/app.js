@@ -1327,6 +1327,73 @@ async function openLocalComputerTools(gid){
     });
   }catch(e){toast(e.message);}
 }
+async function openSearxngSettings(){
+  const base='/api/plugins/SearXNG';
+  const {settings,runtime}=await api(base+'/settings');
+  let read;
+  openModal('SearXNG · ตั้งค่าการค้นหา',content=>{
+    const status=document.createElement('div');status.className='hint';
+    status.setAttribute('role','status');
+    const note=document.createElement('div');note.className='hint';
+    note.textContent='ค่าค้นหาใช้ร่วมกันใน Nori เครื่องนี้ ส่วนสิทธิ์เรียกค้นเลือกได้ในแต่ละ Workspace';
+    const modeLabel=document.createElement('label');modeLabel.textContent='เชื่อมต่อ';
+    const mode=document.createElement('select');mode.id='searxngMode';
+    mode.style.width='100%';mode.style.maxWidth='none';
+    for(const [value,name] of [['managed','SearXNG ของ Nori'],['custom','SearXNG ของตัวเอง']]){
+      const option=document.createElement('option');option.value=value;option.textContent=name;mode.append(option);
+    }
+    mode.value=settings.mode;modeLabel.append(mode);
+    const url=input('URL ของ SearXNG',settings.url);url.el.id='searxngURL';
+    url.el.placeholder='http://127.0.0.1:8080 หรือ https://search.example.com';
+    const engines=input('แหล่งค้นหา คั่นด้วยจุลภาค',settings.engines.join(', '));engines.el.id='searxngEngines';
+    read=()=>({mode:mode.value,url:url.el.value,
+      engines:engines.el.value.split(',').map(engine=>engine.trim()).filter(Boolean)});
+    let health=runtime,busy=false;
+    const actions=document.createElement('div');actions.className='workspaceActions';
+    const lifecycle=btn('','secondary',async()=>{
+      const stopping=health.state==='running';
+      await run(async()=>{
+        ({runtime:health}=await api(base+'/runtime','POST',{action:stopping?'stop':'start'}));
+        status.textContent=stopping?'หยุด SearXNG ของ Nori แล้ว':'SearXNG ของ Nori ทำงานที่ '+health.url;
+      },stopping?'กำลังหยุด SearXNG…':'กำลังเริ่ม SearXNG…');
+    });
+    const test=btn('ทดสอบการค้นหา','secondary',async()=>{
+      await run(async()=>{
+        const {count,sources,unavailable}=await api(base+'/test','POST',read());
+        try{({runtime:health}=await api(base+'/settings'));}catch{}
+        status.textContent='ผลค้น '+count+' รายการ'+(sources.length?' · ได้ผลจาก '+sources.join(', '):'')+
+          (unavailable.length?' · แหล่งที่ยังไม่ตอบ: '+unavailable.map(engine=>engine.name).join(', '):'');
+      },'กำลังทดสอบ SearXNG…');
+    });
+    const refresh=()=>{
+      url.el.disabled=busy||mode.value!=='custom';
+      const managed=mode.value==='managed';
+      lifecycle.hidden=!managed;
+      lifecycle.disabled=busy||['starting','stopping'].includes(health.state);
+      lifecycle.textContent=health.state==='running'?'หยุด SearXNG ของ Nori':'เริ่ม SearXNG ของ Nori';
+      mode.disabled=engines.el.disabled=test.disabled=busy;
+      if(content.contains(mode))$('dialogSave').disabled=busy;
+    };
+    const showMode=()=>{
+      status.textContent=mode.value==='custom'?'ใช้ API JSON ของเซิร์ฟเวอร์ที่คุณตั้งไว้':
+        health.state==='running'?'SearXNG ของ Nori ทำงานที่ '+health.url:
+        health.reason||'Nori จะเริ่ม SearXNG ผ่าน Docker Desktop เมื่อเริ่มค้นหรือกดเริ่ม';
+      refresh();
+    };
+    async function run(action,message){
+      busy=true;status.textContent=message;refresh();
+      try{await action();}catch(error){status.textContent=error.message;}
+      finally{busy=false;refresh();}
+    }
+    mode.onchange=showMode;
+    actions.append(lifecycle,test);content.append(note,modeLabel,url.wrapper,engines.wrapper,actions,status);
+    showMode();
+  },async()=>{
+    await api(base+'/settings','PUT',{...read(),expectedRevision:settings.revision});
+    toast('บันทึกการตั้งค่า SearXNG แล้ว');
+  });
+}
+
 $('pluginsBtn').onclick=async()=>{
   try {
     const gid=state.groupId;
@@ -1375,6 +1442,7 @@ $('pluginsBtn').onclick=async()=>{
         const description={
           LocalComputer:'เครื่องมืออาจเข้าถึงข้อมูลและเปลี่ยนระบบ Windows ได้จริง รวม Shell, Process และ Git',
           CreativeApps:'เครื่องมืออาจเชื่อมต่อโปรแกรม ตั้งค่า และเปลี่ยนแปลงโปรเจกต์สร้างสรรค์',
+          SearXNG:'คำค้นจะถูกส่งให้ SearXNG และแหล่งค้นหาที่เลือกไว้',
           WebAccess:'คำค้นหาและคำขอจะถูกส่งออกไปยังบริการภายนอก เครื่องมืออาจคลิก กรอกฟอร์ม หรือดาวน์โหลดได้',
           OngoingUnderstanding:'Nori สามารถบันทึกความจำของ SessionGroup นี้ได้',
           EpiWeave:'Nori สามารถใช้คลังความรู้ส่วนกลางที่เปิดให้ SessionGroup อื่นเข้าถึงได้'
@@ -1505,6 +1573,9 @@ $('pluginsBtn').onclick=async()=>{
             }catch(e){toast(e.message);}
           });
           box.append(inspect);
+        }
+        if(p.id==='SearXNG'){
+          box.append(btn('ตั้งค่าการค้นหา SearXNG','secondary',()=>openSearxngSettings().catch(e=>toast(e.message))));
         }
         if(p.id==='WebAccess'){
           const hint=document.createElement('div');hint.className='hint';

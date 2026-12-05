@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import {createApp} from '../src/server.js';
+import {safeHttpGet} from '../src/core/web-security.js';
+
+const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
+const close=server=>new Promise(resolve=>server.close(resolve));
+
+test('SearXNG defaults to managed multi-engine search and respects the saved custom endpoint and Workspace permission',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-searxng-'));
+  const calls=[];
+  const fixture=name=>http.createServer((req,res)=>{
+    const url=new URL(req.url,'http://127.0.0.1');
+    calls.push({name,engines:url.searchParams.get('engines'),query:url.searchParams.get('q')});
+    assert.equal(url.pathname,'/search');
+    assert.equal(url.searchParams.get('format'),'json');
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({results:[{title:'Sources',url:'https://example.com/docs',content:'Public docs',engines:['bing','brave']}],
+      unresponsive_engines:[['google','access denied']]}));
+  });
+  const managed=fixture('managed'),custom=fixture('custom');
+  const ownURL=await listen(managed),customURL=await listen(custom);
+  let starts=0;
+  const callsInChat=[
+    ['nori_find_plugins',{query:'SearXNG'}],
+    ['nori_read_skill',{pluginId:'SearXNG'}],
+    ['nori_find_tools',{pluginId:'SearXNG',query:'searxng_search'}],
+    ['nori_use_tool',{pluginId:'SearXNG',name:'searxng_search',arguments:{query:'search from the chat'}}]
+  ];
+  const modelBackend={base:'mock://searxng',models:async()=>[{id:'fixture',name:'Fixture'}],async chat({messages}){
+    const responses=messages.filter(message=>message.role==='tool');
+    const next=callsInChat[responses.length];
+    if(next)return {content:'',tool_calls:[{function:{name:next[0],arguments:next[1]}}]};
+    const outcome=JSON.parse(responses.at(-1).content);
+    assert.equal(outcome.status,'success');
+    assert.match(outcome.output,/https:\/\/example\.com\/docs/);
+    return {content:'Search verified by SearXNG.',tool_calls:[]};
+  }};
+  const app=createApp({dataDir:dir,modelBackend,enableAutomaticMemory:false,searxngRuntime:{
+    status:async()=>({state:'stopped'}),start:async()=>{starts++;return {state:'running',url:ownURL}}
+  }});
+  try{
+    const address=await listen(app.server);
+    const route='/api/plugins/SearXNG';
+    const request=(page,method='GET',body)=>fetch(address+page,{method,
+      ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+    const initial=(await (await request(route+'/settings')).json()).settings;
+    assert.equal(initial.mode,'managed');
+    assert.deepEqual(initial.engines,['bing','brave','wikipedia']);
+    const testResult=await request(route+'/test','POST',initial);
+    assert.equal(testResult.status,200);
+    assert.deepEqual((await testResult.json()).sources,['bing','brave']);
+    assert.equal(starts,1);
+    assert.equal(calls.at(-1).engines,initial.engines.join(','));
+    const a=app.store.createGroup('SearXNG on'),b=app.store.createGroup('SearXNG off');
+    const plugin=id=>'/api/groups/'+id+'/plugins/SearXNG';
+    const toolBody={toolName:'searxng_search',arguments:{query:'test sources',limit:4}};
+    assert.equal((await request(plugin(a.id)+'/prepare','POST',toolBody)).status,403);
+    assert.equal((await request(plugin(a.id)+'/mode','PUT',{mode:'ask',expectedRevision:0})).status,200);
+    const ticket=async()=> (await (await request(plugin(a.id)+'/prepare','POST',toolBody)).json()).approval;
+    const first=await ticket();
+    assert.equal(first.requiresConfirmation,true);
+    assert.equal((await request(plugin(a.id)+'/execute','POST',{ticketId:first.ticketId,confirmed:false})).status,403);
+    const customSettings={mode:'custom',url:customURL.replace('127.0.0.1','localhost'),engines:['brave','bing'],expectedRevision:0};
+    assert.equal((await request(route+'/settings','PUT',customSettings)).status,200);
+    assert.equal((await request(route+'/settings','PUT',customSettings)).status,409);
+    assert.equal((await request(plugin(a.id)+'/execute','POST',{ticketId:first.ticketId,confirmed:true})).status,409);
+    const next=await ticket();
+    const execution=await request(plugin(a.id)+'/execute','POST',{ticketId:next.ticketId,confirmed:true});
+    assert.equal(execution.status,200);
+    const captured=(await execution.json()).execution.result.structuredContent;
+    assert.deepEqual(captured.results[0].sources,['bing','brave']);
+    assert.deepEqual(captured.unavailable,[{name:'google',reason:'access denied'}]);
+    assert.deepEqual(calls.at(-1),{name:'custom',engines:'brave,bing',query:'test sources'});
+    assert.equal(starts,1);
+    assert.equal((await request(plugin(b.id)+'/prepare','POST',toolBody)).status,403);
+    assert.equal((await request(route+'/settings','PUT',{...customSettings,url:'http://192.168.1.1',expectedRevision:1})).status,403);
+    assert.equal((await request(plugin(a.id)+'/mode','PUT',{mode:'allow',expectedRevision:1,acknowledgedRisk:true})).status,200);
+    const chat=app.store.createSession(a.id,'Search Chat','fixture');
+    const reply=await request('/api/groups/'+a.id+'/sessions/'+chat.id+'/chat','POST',{
+      content:'Search public sources with SearXNG',model:'fixture',useTools:true
+    });
+    assert.equal(reply.status,200);
+    assert.match(await reply.text(),/Search verified by SearXNG\./);
+    assert.deepEqual(calls.at(-1),{name:'custom',engines:'brave,bing',query:'search from the chat'});
+  }finally{
+    if(app.server.listening)await close(app.server);
+    await app.autoRollover.close();
+    await app.memory.close();
+    await Promise.all([close(managed),close(custom)]);
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100});
+  }
+});
+
+test('A configured SearXNG loopback origin supports a dynamic port without granting other loopback destinations',async()=>{
+  const visited=[];
+  const configured='http://127.0.0.1:12345';
+  const other='http://127.0.0.1:12346';
+  const requestImpl=async url=>{
+    visited.push(url.href);
+    return url.pathname==='/search'
+      ?{status:302,headers:{location:other+'/secret'},body:Buffer.alloc(0)}
+      :{status:200,headers:{},body:Buffer.from('unexpected')};
+  };
+  await assert.rejects(()=>safeHttpGet(configured+'/search',{requestImpl}),error=>error.status===403);
+  await assert.rejects(()=>safeHttpGet(configured+'/search',{requestImpl,allowLocalOrigin:configured}),error=>error.status===403);
+  assert.deepEqual(visited,[configured+'/search']);
+});

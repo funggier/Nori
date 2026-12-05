@@ -61,14 +61,15 @@ const suspiciousHost=(host)=>{
   host.endsWith('.local')||host.endsWith('.internal')||host.endsWith('.home.arpa')||
   host.endsWith('.test')||host.endsWith('.invalid')||host.endsWith('.onion');
 };
-export function parsePublicURL(value){
+export function parsePublicURL(value,{allowLocalOrigin=null}={}){
   let u;
   try{u=new URL(value)}catch{throw failure('Invalid URL',400)}
   if(!['http:','https:'].includes(u.protocol))throw failure('Only HTTP(S) public URLs are allowed',400);
   if(u.username||u.password)throw failure('Credential-bearing URLs are blocked',403);
   if(!u.hostname||suspiciousHost(u.hostname.toLowerCase()))throw failure('Local/private hostnames are blocked',403);
   if(u.hash)u.hash='';
-  if(u.port&&!['80','443','8080','8443'].includes(u.port))throw failure('This URL port is not allowed',403);
+  const configuredLoopback=u.origin===allowLocalOrigin&&['127.0.0.1','[::1]'].includes(u.hostname);
+  if(!configuredLoopback&&u.port&&!['80','443','8080','8443'].includes(u.port))throw failure('This URL port is not allowed',403);
   if(u.hostname.length>253||u.href.length>4096)throw failure('URL too long',400);
   return u;
 }
@@ -135,7 +136,7 @@ export async function safeHttpGet(address,{
   maxBytes=MAX_HTML_BYTES,timeoutMs=16000,accept,extraHeaders={},
   allowLocalOrigin=null
 }={}){
-  let current=parsePublicURL(address);
+  let current=parsePublicURL(address,{allowLocalOrigin});
   const redirects=[];
   for(let index=0;index<=MAX_REDIRECTS;index++){
     // The exception exists only for an explicitly configured local search
@@ -150,7 +151,7 @@ export async function safeHttpGet(address,{
       if(index===MAX_REDIRECTS)throw failure('Too many redirects',508);
       const target=new URL(response.headers.location,current);
       // Each redirect is independently parsed and resolved through guarded DNS.
-      current=parsePublicURL(target.href);
+      current=parsePublicURL(target.href,{allowLocalOrigin});
       redirects.push(current.href);
       continue;
     }

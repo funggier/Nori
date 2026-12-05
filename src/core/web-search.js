@@ -5,7 +5,8 @@ const text=(x,max=1000)=>String(x??'').replace(/[\u0000-\u001f\s]+/g,' ').trim()
 const validResult=(item)=>item&&typeof item.url==='string'&&/^https?:\/\//i.test(item.url);
 const trimItems=(items,limit)=>items.filter(validResult).slice(0,limit).map(x=>({
   title:text(x.title||x.url,220),url:x.url,snippet:text(x.snippet,1100),
-  ...(x.published?{published:text(x.published,100)}:{})
+  ...(x.published?{published:text(x.published,100)}:{}),
+  ...(x.sources?.length?{sources:x.sources}:{})
 }));
 function safeResultURL(link){
   try{return parsePublicURL(link).href}catch{return null}
@@ -17,7 +18,7 @@ export function availableSearchProviders(env=process.env){
     {id:'brave',name:'Brave Search API (general web)',configured:!!env.NORI_BRAVE_SEARCH_API_KEY,scope:'Requires user-provided API key'}
   ];
 }
-export async function searchWeb({query,provider,language='th',limit=6,env=process.env,get=safeHttpGet,signal}){
+export async function searchWeb({query,provider,language='th',limit=6,env=process.env,get=safeHttpGet,signal,searxngURL,engines}){
   if(typeof query!=='string'||query.trim().length<2||query.length>400)throw err('Search query must have 2–400 characters');
   const count=Math.min(10,Math.max(1,Number(limit)||6));
   const selected=provider||env.NORI_WEB_SEARCH_PROVIDER||(
@@ -33,8 +34,9 @@ export async function searchWeb({query,provider,language='th',limit=6,env=proces
     url.searchParams.set('srlimit',String(count));
     url.searchParams.set('format','json');
   }else if(selected==='searxng'){
-    if(!env.NORI_SEARXNG_URL)throw err('SearXNG is not configured; set NORI_SEARXNG_URL',503);
-    url=new URL(env.NORI_SEARXNG_URL);
+    const endpoint=searxngURL||env.NORI_SEARXNG_URL;
+    if(!endpoint)throw err('SearXNG is not configured',503);
+    url=new URL(endpoint);
     if(!['http:','https:'].includes(url.protocol))throw err('SearXNG must use HTTP(S)');
     if(url.username||url.password)throw err('SearXNG URL credentials are not accepted',403);
     // The endpoint is configured by the Nori operator, not by the model.
@@ -44,6 +46,7 @@ export async function searchWeb({query,provider,language='th',limit=6,env=proces
     url.searchParams.set('q',query);
     url.searchParams.set('format','json');
     url.searchParams.set('language',language);
+    if(engines?.length)url.searchParams.set('engines',engines.join(','));
   }else if(selected==='brave'){
     if(!env.NORI_BRAVE_SEARCH_API_KEY)throw err('Brave Search API key is not configured',503);
     url=new URL('https://api.search.brave.com/res/v1/web/search');
@@ -74,16 +77,22 @@ export async function searchWeb({query,provider,language='th',limit=6,env=proces
     }));
   }else if(selected==='searxng'){
     items=(parsed.results||[]).map(x=>({title:x.title,url:x.url,
-      snippet:x.content||x.snippet,published:x.publishedDate}));
+      snippet:x.content||x.snippet,published:x.publishedDate,
+      sources:[...new Set((Array.isArray(x.engines)?x.engines:[x.engine]).map(name=>text(name,50)).filter(Boolean))].slice(0,12)}));
   }else items=(parsed.web?.results||[]).map(x=>({
     title:x.title,url:x.url,snippet:x.description,published:x.page_age
   }));
   items=items.map(x=>({...x,url:safeResultURL(x.url)})).filter(x=>x.url);
+  const results=trimItems(items,count);
+  const sources=[...new Set(items.flatMap(item=>item.sources||[]))].slice(0,24);
+  const unavailable=Array.isArray(parsed.unresponsive_engines)?parsed.unresponsive_engines
+    .filter(x=>Array.isArray(x)&&typeof x[0]==='string').map(x=>({name:text(x[0],50),reason:text(x[1],120)})).slice(0,24):[];
   return{
     query,provider:selected,
     scope:selected==='wikipedia'?'wikipedia-articles':'general-web',
     count:Math.min(items.length,count),
-    results:trimItems(items,count),
+    results,
+    ...(selected==='searxng'?{sources,unavailable}:{}),
     note:selected==='wikipedia'
       ?'Wikipedia article search only. This does not search the entire web. Set SearXNG or Brave to enable general-web results.'
       :'Results are leads, not independently verified facts. Read original pages before citing them.'
