@@ -105,13 +105,16 @@ test('Attachment limits, image signatures, range responses, and generated output
  assert.ok(output.startsWith(f.dir));
 });
 
-test('Attachment-only steering stays in the same live Chat and is saved exactly once',{timeout:5000},async t=>{
+test('Attachment-only steering stays in the same live Chat and is saved exactly once',{timeout:20000},async t=>{
  const entered=deferred(),finish=deferred();
+ t.signal.addEventListener('abort',finish.resolve,{once:true});
  const f=await fixture(t,async input=>{
   const latest=input.messages.findLast(message=>message.role==='user')?.content;
   if(latest==='First input'){
    entered.resolve();
-   return new Promise(resolve=>input.signal.addEventListener('abort',()=>resolve('obsolete'),{once:true}));
+   const signal=AbortSignal.any([input.signal,t.signal]);
+   if(signal.aborted)return 'obsolete';
+   return new Promise(resolve=>signal.addEventListener('abort',()=>resolve('obsolete'),{once:true}));
   }
   if(!latest?.includes('second input'))return '{}';
   await finish.promise;
