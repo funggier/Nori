@@ -299,13 +299,24 @@ function applyComposerPolicy(policy={}){
   $('agentTools').checked=policy.useTools!==false;
   setComposerModel(policy.model);
 }
-async function showSession() {
-  const g=state.groupId,s=state.sessionId;
-  const current=()=>g===state.groupId&&s===state.sessionId;
-  state.viewReady=false;enableControls();
+let transcriptView=null,sessionLoad=0;
+function clearTranscript(){
   state.messagePage=null;showOlderButton();
   ui.messages.replaceChildren();
   ui.empty.style.display='flex';
+}
+function showTranscriptFor(groupId,sessionId){
+  if(transcriptView?.groupId===groupId&&transcriptView.sessionId===sessionId)return transcriptView;
+  clearTranscript();
+  transcriptView={groupId,sessionId,ready:false};
+  return transcriptView;
+}
+async function showSession() {
+  const g=state.groupId,s=state.sessionId;
+  const load=++sessionLoad;
+  const current=()=>load===sessionLoad&&g===state.groupId&&s===state.sessionId;
+  const view=showTranscriptFor(g,s);
+  state.viewReady=false;enableControls();
   try {
     if(!s){
       const policy=g?(await api('/api/groups/'+g+'/workspace')).workspace:{};
@@ -320,6 +331,7 @@ async function showSession() {
         await api(base+'/continuation-source').catch(()=>null):null;
       if(!current())return;
       applyComposerPolicy(details.session);
+      clearTranscript();
       if(continuation?.message)createMessage('user',continuation.message.content);
       for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace,null,m.thinking,m.workProgress);
       renderWorkProgress(ui.messages,details.activeWork);
@@ -330,9 +342,10 @@ async function showSession() {
       if(waiting.pending)showApproval(g,s,waiting.pending);
       if(waiting.activeChat&&!state.busy)void restoreChat({gid:g,requestId:waiting.activeChat.requestId});
     }
-    state.viewReady=true;
-  }catch(e){if(current())toast(e.message);}
-  finally{
+    view.ready=state.viewReady=true;
+  }catch(e){
+    if(current()){state.viewReady=view.ready;toast(e.message);}
+  }finally{
    if(current()){
     enableControls();
     if(s)refreshContextUsage(g,s).catch(()=>{if(current())renderContextUsage(null);});
@@ -1862,6 +1875,8 @@ async function sendMessage(){
       return;
     }
   }
+  const view=showTranscriptFor(gid,sid);
+  view.ready=true;
   ui.empty.style.display='none';createMessage('user',content);const bubble=createMessage('assistant','',''+model);
   state.activeBubble=bubble;
   if(ui.input.value===draft)ui.input.value='';
@@ -1914,6 +1929,7 @@ async function sendMessage(){
       if(type==='context_compacted')showAgentEvent('จัดบริบทใหม่ใน Session เดิม');
       if(type==='session_continued'){
         sid=state.sessionId=item.sessionId;
+        view.sessionId=sid;
         const sessions=state.sessionLists.get(gid)||[];
         if(!sessions.some(session=>session.id===sid))
           state.sessionLists.set(gid,[{id:sid,title:item.title},...sessions]);

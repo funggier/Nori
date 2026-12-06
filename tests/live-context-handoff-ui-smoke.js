@@ -93,13 +93,21 @@ try{
  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  if(!stopObserved||app.store.messages(gid,target.id).at(-1)?.status!=='interrupted')
    throw Error('Stop button did not interrupt the active model response');
+ const historyFailure='Temporary history request failure';
+ await page.route(new RegExp('/sessions/'+target.id+'/messages\\?limit=80$'),route=>
+  route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:historyFailure})}),{times:1});
  await page.locator('#messageInput').fill('Follow-up in the same Session');
  await send.click();
+ await page.locator('#toast').getByText(historyFailure,{exact:true}).waitFor();
  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  const afterStop=app.store.messages(gid,target.id);
  const follows=afterStop.filter(message=>message.role==='user'&&message.content==='Follow-up in the same Session');
  if(follows.length!==1||afterStop.at(-1)?.status!=='complete'||app.store.listSessions(gid).length!==sessions.length)
    throw Error('The composer must send the next message once in the same Session after Stop');
+ await page.getByText('Follow-up in the same Session',{exact:true}).waitFor({timeout:5000});
+ await page.getByText(afterStop.at(-1).content,{exact:true}).last().waitFor({timeout:5000});
+ if(!await page.locator('#messageInput').isEnabled())
+   throw Error('A failed history reload disabled the current transcript');
 
  const reloadAdmitted=page.waitForResponse(r=>r.url().endsWith('/'+target.id+'/chat')&&r.request().method()==='POST');
  await page.locator('#messageInput').fill('Reload this response');
