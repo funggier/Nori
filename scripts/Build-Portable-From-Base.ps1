@@ -37,7 +37,7 @@ New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 $sourceFolders=@('src','web','docs','scripts','tests')
 # Source-owned directories come from the checkout so deleted files cannot
 # survive an upgrade of the base archive.
-$excluded=@('Runtime\SearXNG')+$sourceFolders | ForEach-Object {Join-Path $base $_}
+$excluded=@('Runtime\SearXNG','Runtime\Attachments','third_party\attachments')+$sourceFolders | ForEach-Object {Join-Path $base $_}
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS /XD @excluded | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
 # Windows robocopy can return successfully while browser resource subdirectories
@@ -99,6 +99,11 @@ foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','pac
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
 }
 Copy-Item -LiteralPath (Join-Path $root 'third_party\searxng') -Destination (Join-Path $stage 'third_party') -Recurse -Force
+$attachmentSources=Join-Path $stage 'third_party\attachments'
+New-Item -ItemType Directory -Path $attachmentSources -Force | Out-Null
+foreach($file in @('package.json','package-lock.json','monaco-entry.mjs','bundle-assets.mjs','NOTICE.md')){
+  Copy-Item -LiteralPath (Join-Path $root ('third_party\attachments\'+$file)) -Destination $attachmentSources
+}
 $stagedData=Join-Path $stage 'Data'
 New-Item -ItemType Directory -Force -Path $stagedData | Out-Null
 $unsafeData=@(Get-ChildItem -LiteralPath $stagedData -File -Force -Recurse | Where-Object {$_.Name -ne '.gitkeep'})
@@ -132,6 +137,10 @@ $requiredRelease=@(
   'src\core\workspace-knowledge.js',
   'src\core\process-knowledge-observer.js',
   'src\core\lan-access.js',
+  'src\core\attachment-content.js',
+  'src\core\attachment-content-worker.js',
+  'src\core\attachment-office.js',
+  'scripts\Build-Attachments-Runtime.ps1',
   'tests\lan-access.test.js',
   'tests\live-lan-lifecycle-smoke.ps1',
   'tests\live-lan-chat-ui-smoke.js',
@@ -163,6 +172,7 @@ foreach($file in $requiredRelease){
   if(-not(Test-Path -LiteralPath (Join-Path $stage $file))){throw "Staged release component missing: $file"}
 }
 & (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\SearXNG')
+& (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Attachments') -BuildNode $runtime
 & $runtime (Join-Path $stage 'tests\portable-bundled-browser-smoke.mjs') $stage
 if($LASTEXITCODE -ne 0){throw 'Staged bundled Chromium failed launch smoke test'}
 $privateData=@(Get-ChildItem -LiteralPath $stagedData -File -Recurse -Force | Where-Object {$_.Name -ne '.gitkeep'})
@@ -180,6 +190,20 @@ try {
   $entries=@($archive.Entries | ForEach-Object {$_.FullName.Replace([char]92,'/')})
   foreach($name in @(
     'Runtime/node.exe',
+    'Runtime/Attachments/web/monaco/editor.js',
+    'Runtime/Attachments/web/monaco/editor.css',
+    'Runtime/Attachments/web/monaco/editor.worker.js',
+    'Runtime/Attachments/web/monaco/json.worker.js',
+    'Runtime/Attachments/web/monaco/ts.worker.js',
+    'Runtime/Attachments/web/pdfjs/build/pdf.mjs',
+    'Runtime/Attachments/web/pdfjs/build/pdf.worker.mjs',
+    'Runtime/Attachments/node_modules/pdfjs-dist/legacy/build/pdf.mjs',
+    'Runtime/Attachments/node_modules/libheif-js/wasm-bundle.js',
+    'third_party/attachments/package-lock.json',
+    'scripts/Build-Attachments-Runtime.ps1',
+    'src/core/attachment-content.js',
+    'src/core/attachment-content-worker.js',
+    'src/core/attachment-office.js',
     'Config/Local.example.cmd',
     'Config/README.md',
     'Plugins/EpiWeave/Reset-Data.cmd',

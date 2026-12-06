@@ -37,6 +37,11 @@ rem Ollama idle timeout in milliseconds, default 240000, range 30000..2147483647
 rem Applies while waiting for the first response and during gaps in the response stream.
 rem set "NORI_OLLAMA_LOAD_TIMEOUT_MS=480000"
 
+rem --- Core: chat attachments ---
+rem Per-file upload limit in bytes. Default: 104857600 (100 MiB).
+rem Supported range: 1024 to 1073741824. A message can attach up to 16 files.
+rem set "NORI_ATTACHMENT_MAX_BYTES=104857600"
+
 rem --- Core / Settings > model providers (internet-native services) ---
 rem Keys are fallbacks; saved Settings credentials take precedence.
 rem Never include real secrets in a release or commit Config\Local.cmd.

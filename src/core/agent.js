@@ -6,6 +6,15 @@ import {CreativeLocationRejected} from './creative-tools.js';
 const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
 });
+const attachmentTools=[
+  definition('nori_output_folder','Get a private output folder for this chat. Use an authorized tool to create actual image, document or audio files here, then call nori_publish_attachment with their names.',{}),
+  definition('nori_publish_attachment','Attach a real file from this chat output folder to the answer. Pass only the filename, including its extension.',
+    {name:{type:'string',description:'Existing file name in the current Chat output folder'}},['name']),
+  definition('nori_create_text_attachment','Create and attach a text document or code file in this chat, e.g. Markdown, CSV, JSON or SVG.',
+    {name:{type:'string'},content:{type:'string',description:'Complete UTF-8 file contents'}},['name','content']),
+  definition('nori_read_attachment','Read a bounded slice of a document or code file attached in this conversation.',
+    {id:{type:'string'},offset:{type:'integer',minimum:0},query:{type:'string',description:'Find the first occurrence of this text from offset, then return the surrounding text.'}},['id'])
+];
 export const DISCOVERY_TOOLS=[
   definition('nori_find_plugins','Search installed Plugin summaries by topic or capability. Read-only; does not require permission.',
     {query:{type:'string',description:'Relevant keywords, e.g. file, git, local computer. Empty for an overview.'}}),
@@ -71,11 +80,12 @@ export async function runAgentTurn({
   isPluginEnabled=()=>true,
   think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, onRoundCheckpoint=null, onExecution=null, workflow=null, evidenceOnly=()=>false,steering=null,
-  maxRounds=12, maxActions=5, pauseAtActionLimit=false
+  maxRounds=12, maxActions=5, pauseAtActionLimit=false, chatAttachments=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map();
   const brokers={LocalComputer:broker,CreativeApps:creativeBroker,WebAccess:webBroker,EpiWeave:epiweaveBroker,SearXNG:searxngBroker};
   const transcript=[...messages];
+  const toolDefinitions=chatAttachments?[...DISCOVERY_TOOLS,...attachmentTools]:DISCOVERY_TOOLS;
   let actionCount=0, memoryWrites=0, tooling=false;
   let promptedForPending=false;
   const recentResults=[];
@@ -102,7 +112,7 @@ export async function runAgentTurn({
         streamedThinking=true;
         onEvent('thinking',{text,round:round+1});
       },
-      tools:DISCOVERY_TOOLS,returnMessage:true,signal:modelSignal
+      tools:toolDefinitions,returnMessage:true,signal:modelSignal
     });
     const draft=steering?await steering.watch(signal,generate):{value:await generate(signal)};
     raiseIfAborted(signal);
@@ -219,6 +229,21 @@ export async function runAgentTurn({
             onEvent('agent_step',{step:'read_workspace_knowledge',
               observations:history.observations.length,processes:history.processes.length});
           }catch(error){result={error:limited(error.message,240),status:error.status||400};}
+        }
+      }else if(chatAttachments&&attachmentTools.some(tool=>tool.function.name===name)){
+        if(evidenceOnly()&&name!=='nori_read_attachment')result={error:'Only read-only tools are available while checking an uncertain outcome'};
+        else{
+          try{
+            if(name==='nori_read_attachment')result=await chatAttachments.read(args,transcript);
+            else{
+              if(actionCount>=maxActions)return actionLimitResult();
+              assertCurrentInput();
+              actionCount++;
+              if(name==='nori_output_folder')result=chatAttachments.folder();
+              else if(name==='nori_publish_attachment')result=await chatAttachments.publish(args.name);
+              else result=await chatAttachments.createText(args.name,args.content);
+            }
+          }catch(error){result={error:limited(error.message,350)};}
         }
       }else if(['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(name)){
         if(!workflow||evidenceOnly())result={error:'Workflow changes are unavailable while checking an uncertain outcome'};

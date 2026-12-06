@@ -171,6 +171,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-
 ## Documentation
 
 - [คู่มือใช้งานภาษาไทย](docs/USAGE_TH.md)
+- [ไฟล์แนบ พรีวิว และไฟล์จาก AI](docs/CHAT_ATTACHMENTS_TH.md)
 - [Start / Stop / Status](docs/LIFECYCLE_TH.md)
 - [Local Computer Plugin](docs/LOCAL_COMPUTER_PLUGIN_TH.md)
 - [AI Tool Calling in Chat](docs/AGENT_TOOL_CALLING_TH.md)

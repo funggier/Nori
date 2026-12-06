@@ -68,6 +68,7 @@ $actualNodeVersion = (& $NodeExe --version).Trim()
 if ($actualNodeVersion -ne $licensedNodeVersion) { throw "Bundled Node.js version $actualNodeVersion differs from licensed version $licensedNodeVersion. Update third_party/nodejs/LICENSE from the official matching Node.js tag and the VERSION file before building." }
 Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $runtimeDir 'LICENSE-Node.js.txt') -Force
 & (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $runtimeDir 'SearXNG')
+& (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $runtimeDir 'Attachments') -BuildNode (Join-Path $runtimeDir 'node.exe')
 $browserDir = Join-Path $root 'Runtime\Browsers'
 if(-not(Test-Path -LiteralPath $browserDir)){
   throw 'Missing bundled Chromium: install it inside Nori Runtime/Browsers before building the complete portable package.'

@@ -117,6 +117,10 @@ export function createModelProviders({
       const {id,adapter,name}=adapterFor(model);
       return id==='ollama'?null:await adapter.modelInfo(name,options);
     },
+    visionAvailable(model,signal){
+      const {id,adapter,name}=adapterFor(model);
+      return id==='ollama'?adapter.visionAvailable?.(name,signal)??false:false;
+    },
     activeContextWindow(model){
       return providerForModel(model)==='ollama'?adapters.ollama.activeContextWindow?.(model):null;
     },

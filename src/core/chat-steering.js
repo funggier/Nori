@@ -6,16 +6,20 @@ const liveInputGuidance=[
  'Continue within the original tool permissions.'
 ].join(' ');
 
+const modelInput=message=>({role:'user',content:message.content,...(message.attachments?.length?{attachments:message.attachments}:{})});
+
 export function createChatSteering(){
  const entries=new Map();
  const listeners=new Set();
  let applied=0;
  return {
   get pending(){return entries.size>applied;},
-  publish(inputId,content,persist){
+  publish(inputId,content,persist,attachmentIds=[]){
    const existing=entries.get(inputId);
    if(existing){
-    if(existing.content!==content)throw Object.assign(new Error('Chat input ID is already in use'),{status:409});
+    const priorIds=existing.attachments?.map(item=>item.id)??[];
+    if(existing.content!==content||priorIds.length!==attachmentIds.length||priorIds.some((id,index)=>id!==attachmentIds[index]))
+     throw Object.assign(new Error('Chat input ID is already in use'),{status:409});
     return {message:existing,replayed:true};
    }
    const message=persist();
@@ -30,11 +34,11 @@ export function createChatSteering(){
    const system=transcript[0];
    if(applied&&system?.role==='system'&&!system.content.includes(liveInputGuidance))
     transcript[0]={...system,content:system.content+'\n\n'+liveInputGuidance};
-   for(const message of pending)transcript.push({role:'user',content:message.content});
+   for(const message of pending)transcript.push(modelInput(message));
    return pending;
   },
   messages(){
-   return [...entries.values()].slice(0,applied).map(message=>({role:'user',content:message.content}));
+   return [...entries.values()].slice(0,applied).map(modelInput);
   },
   async watch(signal,run){
    signal?.throwIfAborted();

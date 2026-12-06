@@ -100,8 +100,10 @@ export function createChatTickets({store,durable}){
    return save(db,{...ticket,...patch,updatedAt:now()});
   });
  }
- function fingerprint({content,model,thinkMode,useTools,maxTokens,taskId}){
-  return crypto.createHash('sha256').update(JSON.stringify([content,model,thinkMode,useTools,maxTokens,taskId])).digest('hex');
+ function fingerprint({content,model,thinkMode,useTools,maxTokens,taskId,attachmentIds}){
+  const parts=[content,model,thinkMode,useTools,maxTokens,taskId];
+  if(attachmentIds?.length)parts.push(attachmentIds);
+  return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
  }
  function findRequest(db,gid,requestId,input){
   const existing=read(db,'request_id',requestId);

@@ -420,6 +420,15 @@ export function createStore(baseDir) {
       return tailMessages(path.join(sessionPath(gid,sid),'messages.jsonl'),
        Math.min(Math.max(Number.isInteger(limit)?limit:200,1),500));
     },
+    attachmentReferenced(gid,id){
+      for(const session of this.listSessions(gid)){
+        const file=path.join(sessionPath(gid,session.id),'messages.jsonl');
+        if(!fs.existsSync(file))continue;
+        for(const message of reverseMessages(file))
+          if(message.attachments?.some(item=>item.id===id))return true;
+      }
+      return false;
+    },
     messagePage(gid,sid,options={}){
       return readMessagePage(path.join(sessionPath(gid,sid),'messages.jsonl'),options);
     },

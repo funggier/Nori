@@ -30,6 +30,7 @@
 | Core | `NORI_DATA_DIR` | `Data` ภายในโฟลเดอร์ Nori | Override ตำแหน่ง Data; อย่าเลือกนอก Nori ถ้าต้องการ Portable |
 | Model | `NORI_OLLAMA_URL` | `http://127.0.0.1:11434` | **Fallback**; URL ใน Settings > Ollama ชนะ |
 | Model | `NORI_OLLAMA_LOAD_TIMEOUT_MS` | `240000`; 30000–2147483647 ms | เวลารอขณะ Ollama ยังไม่ส่งข้อมูล ก่อนหรือระหว่างสตรีม |
+| Core | `NORI_ATTACHMENT_MAX_BYTES` | `104857600`; 1024–1073741824 ไบต์ | ขนาดสูงสุดต่อไฟล์แนบใน Chat อ่านเพิ่มใน [คู่มือไฟล์แนบ](CHAT_ATTACHMENTS_TH.md) |
 | Model | `NORI_OPENROUTER_API_KEY` | ไม่ตั้ง | **Fallback** หากไม่มี Key ใน Settings |
 | Model | `NORI_OPENCODE_API_KEY` | ไม่ตั้ง | **Fallback** หากไม่มี Key ใน Settings |
 | Memory | `NORI_AUTOMEMORY_TIMEOUT_MS` | `90000`; จำกัด 10000–180000 ms | บังคับ Timeout ของ Background Memory |
@@ -56,6 +57,7 @@ set "NORI_DATA_DIR=%~dp0..\Data"
 rem === Models (Ollama / external API providers) ===
 set "NORI_OLLAMA_URL=http://127.0.0.1:11434"
 set "NORI_OLLAMA_LOAD_TIMEOUT_MS=480000"
+set "NORI_ATTACHMENT_MAX_BYTES=104857600"
 rem set "NORI_OPENROUTER_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 rem set "NORI_OPENCODE_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 

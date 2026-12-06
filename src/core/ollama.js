@@ -27,6 +27,16 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
       const out = await res.json();
       return (out.models || []).map(m => ({ id: m.name, name: m.name, size: m.size ?? null, details: m.details || {} }));
     },
+    async visionAvailable(model,signal){
+      try{
+        const response=await request('/api/show',{model},6000,signal);
+        const result=await response.json();
+        return Array.isArray(result.capabilities)&&result.capabilities.includes('vision');
+      }catch(error){
+        signal?.throwIfAborted();
+        return false;
+      }
+    },
     // Runtime-resolved window of the *currently loaded* model. Unlike a model
     // card's advertised max context, /api/ps reports the actual allocation.
     async activeContextWindow(model) {

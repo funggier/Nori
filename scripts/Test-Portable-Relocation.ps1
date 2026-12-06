@@ -32,7 +32,7 @@ try{
     & $node (Join-Path $relocated ('tests\'+$script)) $relocated
     if($LASTEXITCODE -ne 0){throw "Portable acceptance test failed: $script (exit $LASTEXITCODE)"}
   }
-  $taskSuites=@('chat-tickets.test.js','ollama-stream.test.js','durable-tasks.test.js','work-checkpoints.test.js','live-task-continuation.test.js','automatic-chat-task.test.js','workspace-process-knowledge.test.js','process-knowledge-observer.test.js','workspace-knowledge-query.test.js') |
+  $taskSuites=@('chat-attachments.test.js','chat-tickets.test.js','ollama-stream.test.js','durable-tasks.test.js','work-checkpoints.test.js','live-task-continuation.test.js','automatic-chat-task.test.js','workspace-process-knowledge.test.js','process-knowledge-observer.test.js','workspace-knowledge-query.test.js') |
     ForEach-Object {Join-Path $relocated ('tests\'+$_)}
   & $node --test @taskSuites
   if($LASTEXITCODE -ne 0){throw "Relocated Task and Git Knowledge tests failed (exit $LASTEXITCODE)"}
@@ -60,6 +60,11 @@ try{
       if($LASTEXITCODE -ne 0){throw "Relocated Workspace limits and model Thinking smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-group-plugin-permissions-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium Plugin Mode smoke failed (exit $LASTEXITCODE)"}
+      $attachmentResult=& $node (Join-Path $relocated 'tests\live-chat-attachment-ui-smoke.js')
+      if($LASTEXITCODE -ne 0 -or ($attachmentResult -join "`n") -notmatch 'localViewers=true'){
+        throw 'Relocated Chromium attachment, Monaco and PDF smoke failed'
+      }
+      $attachmentResult | Write-Output
       & $node (Join-Path $relocated 'tests\live-context-handoff-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium Ticket reconnect smoke failed (exit $LASTEXITCODE)"}
       if($LanSmokeHost){

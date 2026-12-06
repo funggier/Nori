@@ -1,6 +1,14 @@
+import {createAttachmentComposer,disposeAttachmentViews,renderCodeBlocks,renderMessageAttachments} from './attachment-ui.js';
+
 const $ = id => document.getElementById(id);
 const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
+const fileDraft=createAttachmentComposer({
+  picker:$('attachmentPicker'),trigger:$('attachFiles'),composer:$('composer'),input:ui.input,list:$('composerAttachments'),
+  canChange:()=>state.viewReady&&!state.stopPending&&!state.steeringPending&&(!state.busy||!!state.chatStopUrl),
+  onChange:enableControls,onError:toast
+});
+const hasChatInput=()=>Boolean(ui.input.value.trim())||fileDraft.hasFiles;
 async function api(url, method='GET', body) {
   const response = await fetch(url, {method, headers: body ? {'Content-Type':'application/json'} : undefined, body: body ? JSON.stringify(body) : undefined});
   let data = {};
@@ -61,15 +69,17 @@ function enableControls() {
   tools.disabled=!ready||state.busy||selected?.toolsAvailable===false;
   tools.closest('label').title=selected?.toolsAvailable===false?'โมเดลนี้ไม่รองรับ Tools':
     'ให้ Nori ใช้เครื่องมือตามสิทธิ์ของ Workspace';
-  const hasText=Boolean(ui.input.value.trim());
-  const stopping=state.busy&&!hasText;
+  fileDraft.setScope(state.groupId,state.sessionId);
+  fileDraft.render();
+  const hasInput=hasChatInput();
+  const stopping=state.busy&&!hasInput;
   const label=stopping?'หยุดการตอบ':state.busy?'ส่งข้อความระหว่างทำงาน':'ส่งข้อความ';
   ui.send.textContent=stopping?'':'↑';
   ui.send.classList.toggle('is-stop',stopping);
   ui.send.setAttribute('aria-label',label);
   ui.send.title=label;
   ui.send.disabled=state.stopPending||(stopping?!state.chatStopUrl:
-    !ready||!hasText||state.steeringPending||(state.busy?!state.chatStopUrl:!state.online||!modelAvailable));
+    !ready||!hasInput||state.steeringPending||(state.busy?!state.chatStopUrl:!state.online||!modelAvailable));
   $('workspaceMenu').disabled = !ready || !state.groupId || state.busy;
 }
 function appendThinking(bubble,text,live=false){
@@ -114,13 +124,17 @@ function renderWorkProgress(container,progress,before=null){
     panel.append(reason);
   }
 }
-function createMessage(role, content='', model='', status='', trace=[], before=null, thinking='', workProgress=null) {
+function createMessage(role, content='', model='', status='', trace=[], before=null, thinking='', workProgress=null, attachments=[]) {
   const root = document.createElement('div'); root.className='message '+role+(status==='interrupted'?' interrupted':'');
   const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=content;
   const meta=document.createElement('div');meta.className='msgMeta'; meta.textContent=(role==='assistant'?('Nori'+(model?' · '+model:'')):'You')+(status==='interrupted'?' · Interrupted':'');
   root.append(bubble,meta);
   if(role==='assistant'&&thinking)appendThinking(bubble,thinking);
-  if(role==='assistant')renderWorkProgress(root,workProgress,bubble);
+  if(role==='assistant'){
+    renderWorkProgress(root,workProgress,bubble);
+    renderCodeBlocks(bubble,content);
+  }
+  renderMessageAttachments(bubble,attachments,state.groupId,state.sessionId);
   if(Array.isArray(trace)&&trace.length){
     const actions=document.createElement('div');actions.className='msgMeta';
     actions.textContent='Tools: '+trace.map(t=>t.toolName+' ('+t.status+')').join(' · ');
@@ -149,7 +163,7 @@ async function loadEarlierMessages(){
   if(state.groupId!==g||state.sessionId!==s||state.messagePage!==page)return;
   const anchor=ui.messages.firstElementChild;
   for(const item of batch.messages)
-   createMessage(item.role,item.content,item.model,item.status,item.agentTrace,anchor,item.thinking,item.workProgress);
+   createMessage(item.role,item.content,item.model,item.status,item.agentTrace,anchor,item.thinking,item.workProgress,item.attachments);
   page.cursor=batch.paging.nextCursor;
   page.hasMore=batch.paging.hasMore;
   // Hold the same visible line in place when older messages are prepended.
@@ -302,6 +316,7 @@ function applyComposerPolicy(policy={}){
 let transcriptView=null,sessionLoad=0;
 function clearTranscript(){
   state.messagePage=null;showOlderButton();
+  disposeAttachmentViews(ui.messages);
   ui.messages.replaceChildren();
   ui.empty.style.display='flex';
 }
@@ -332,8 +347,8 @@ async function showSession() {
       if(!current())return;
       applyComposerPolicy(details.session);
       clearTranscript();
-      if(continuation?.message)createMessage('user',continuation.message.content);
-      for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace,null,m.thinking,m.workProgress);
+      if(continuation?.message)createMessage('user',continuation.message.content,'','',[],null,'',null,continuation.message.attachments);
+      for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace,null,m.thinking,m.workProgress,m.attachments);
       renderWorkProgress(ui.messages,details.activeWork);
       state.messagePage={cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore,loading:false};
       showOlderButton();
@@ -385,7 +400,7 @@ function confirmDeleteSession(gid,sid){
   const session=(state.sessionLists.get(gid)||[]).find(s=>s.id===sid);
   if(!session)return toast('ไม่พบ Session ที่ต้องการลบ');
   showDeletePrompt({title:'ลบ Session',confirmText:session.title,buttonLabel:'ลบ Session ถาวร',
-    description:'การลบ Session จะลบ Transcript, Tool Event Journal และ Checkpoint ของ Session นี้อย่างถาวร แต่ Workspace Policy, Plugin Permissions, Durable Tasks, OngoingUnderstanding และ Group Continuity ที่บันทึกไว้ใน SessionGroup จะยังอยู่ ข้อความบางส่วนที่บันทึกเป็น Group Continuity อาจยังคงอยู่แม้ลบ Session แล้ว จึงไม่ใช่การลบข้อความทุกสำเนา',
+    description:'การลบ Session จะลบข้อความ ไฟล์แนบ Tool Event Journal และ Checkpoint ของ Session นี้อย่างถาวร แต่ Workspace Policy, Plugin Permissions, Durable Tasks, OngoingUnderstanding และ Group Continuity ที่บันทึกไว้ใน SessionGroup จะยังอยู่ ข้อความบางส่วนที่บันทึกเป็น Group Continuity อาจยังคงอยู่แม้ลบ Session แล้ว จึงไม่ใช่การลบข้อความทุกสำเนา',
     action:async title=>{
       await api('/api/groups/'+gid+'/sessions/'+sid,'DELETE',{confirmTitle:title,permanent:true});
       if(state.groupId===gid&&state.sessionId===sid)state.sessionId=null;
@@ -399,7 +414,7 @@ function confirmDeleteGroup(gid){
   if(!group)return toast('ไม่พบ SessionGroup ที่ต้องการลบ');
   const n=(state.sessionLists.get(gid)||[]).length;
   showDeletePrompt({title:'ลบ SessionGroup',confirmText:group.name,buttonLabel:'ลบทั้ง SessionGroup ถาวร',
-    description:'การลบนี้จะลบ SessionGroup “'+group.name+'” พร้อม Sessions จำนวน '+n+' รายการ ข้อความ Checkpoint การตั้งค่า Plugin และฐานข้อมูล SQLite OngoingUnderstanding ของกลุ่มนี้ทั้งหมด แต่ไม่ลบ Global Memory หรือ SessionGroup อื่น การลบไม่สามารถย้อนกลับจากหน้าเว็บได้',
+    description:'การลบนี้จะลบ SessionGroup “'+group.name+'” พร้อม Sessions จำนวน '+n+' รายการ ข้อความ ไฟล์แนบ Checkpoint การตั้งค่า Plugin และฐานข้อมูล SQLite OngoingUnderstanding ของกลุ่มนี้ทั้งหมด แต่ไม่ลบ Global Memory หรือ SessionGroup อื่น การลบไม่สามารถย้อนกลับจากหน้าเว็บได้',
     action:async name=>{
       await api('/api/groups/'+gid,'DELETE',{confirmName:name,permanent:true});
       state.expanded.delete(gid);
@@ -1745,7 +1760,7 @@ async function stopChat(){
   }catch(e){toast(e.message);}
   finally{state.stopPending=false;enableControls();}
 }
-ui.send.onclick=()=>state.busy&&!ui.input.value.trim()?stopChat():sendMessage();
+ui.send.onclick=()=>state.busy&&!hasChatInput()?stopChat():sendMessage();
 function showAgentEvent(message){
   const item=document.createElement('div');item.className='agentEvent';item.textContent=message;
   ui.messages.append(item);scrollBottom();return item;
@@ -1824,26 +1839,34 @@ async function restoreChat(selected){
   }
 }
 function renderChatInput(message){
-  if(!message?.id||!message.content||ui.messages.querySelector('[data-chat-input="'+CSS.escape(message.id)+'"]'))return;
+  if(!message?.id||(!message.content&&!message.attachments?.length)||
+    ui.messages.querySelector('[data-chat-input="'+CSS.escape(message.id)+'"]'))return;
   const active=state.activeBubble?.parentElement;
-  const bubble=createMessage('user',message.content,'','',[],active?.parentElement===ui.messages?active:null);
+  const before=active?.parentElement===ui.messages?active:null;
+  const bubble=createMessage('user',message.content,'','',[],before,'',null,message.attachments);
   bubble.parentElement.dataset.chatInput=message.id;
   ui.empty.style.display='none';
   scrollBottom();
 }
 async function sendChatInput(){
   if(!state.chatStopUrl||state.steeringPending)return;
-  const draft=ui.input.value,content=draft.trim();
-  if(!content)return;
+  const draft=ui.input.value,content=draft.trim(),picked=fileDraft.snapshot();
+  if(!content&&!picked.length)return;
   const url=state.chatStopUrl.replace(/\/stop$/,'/input');
-  const existing=state.steeringDraft;
-  const inputId=existing?.url===url&&existing.content===content?existing.inputId:newChatRequestId();
-  state.steeringDraft={inputId,url,content};
+  const gid=state.groupId,sid=state.sessionId;
   state.steeringPending=true;enableControls();
   try{
-    const result=await api(url,'POST',{inputId,content,attemptId:state.chatAttemptId});
+    const staged=await fileDraft.upload(gid,sid,picked);
+    if(state.chatStopUrl?.replace(/\/stop$/,'/input')!==url)throw new Error('รอบนี้จบแล้ว กดส่งเพื่อเริ่มข้อความใหม่');
+    const attachmentIds=staged.map(item=>item.id);
+    const existing=state.steeringDraft,key=attachmentIds.join(',');
+    const inputId=existing?.url===url&&existing.content===content&&existing.key===key?existing.inputId:newChatRequestId();
+    state.steeringDraft={inputId,url,content,key};
+    const result=await api(url,'POST',{inputId,content,attemptId:state.chatAttemptId,attachmentIds,
+      ...(attachmentIds.length?{attachmentSessionId:sid}:{})});
     if(state.busy)renderChatInput(result.message);
     if(ui.input.value===draft)ui.input.value='';
+    fileDraft.consume(picked);
     state.steeringDraft=null;
   }catch(error){
     if(error.status===409){state.chatStopUrl=null;state.steeringDraft=null;}
@@ -1852,18 +1875,26 @@ async function sendChatInput(){
     state.steeringPending=false;enableControls();ui.input.focus();
   }
 }
+function renderAssistantAnswer(bubble,assistant,gid,sid){
+  if(!assistant)return;
+  if(typeof assistant.content==='string')renderCodeBlocks(bubble,assistant.content);
+  renderMessageAttachments(bubble,assistant.attachments,gid,sid);
+  if(bubble.parentElement)renderWorkProgress(bubble.parentElement,assistant.workProgress,bubble);
+}
 async function sendMessage(){
   if(state.stopPending||!state.viewReady)return;
   if(state.busy)return sendChatInput();
   if(!state.online)return;
   const draft=ui.input.value,content=draft.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
-  if(!content||!state.models.some(choice=>choice.id===model))return;
+  const picked=fileDraft.snapshot();
+  if((!content&&!picked.length)||!state.models.some(choice=>choice.id===model))return;
   let gid=state.groupId,sid=state.sessionId;
   state.busy=true;enableControls();
   if(!sid){
     try{
       const {group,session}=await api('/api/chat/session','POST',{groupId:gid,model});
       gid=state.groupId=group.id;sid=state.sessionId=session.id;
+      fileDraft.setScope(gid,sid,{carry:true});
       const sessions=state.sessionLists.get(gid)||[];
       if(!state.groups.some(item=>item.id===gid))state.groups.push(group);
       if(!sessions.some(item=>item.id===sid))state.sessionLists.set(gid,[session,...sessions]);
@@ -1875,22 +1906,31 @@ async function sendMessage(){
       return;
     }
   }
+  let attachments;
+  try{attachments=await fileDraft.upload(gid,sid,picked);}
+  catch(error){
+    state.busy=false;enableControls();toast(error.message);ui.input.focus();return;
+  }
   const view=showTranscriptFor(gid,sid);
   view.ready=true;
-  ui.empty.style.display='none';createMessage('user',content);const bubble=createMessage('assistant','',''+model);
+  ui.empty.style.display='none';
+  createMessage('user',content,'','',[],null,'',null,attachments);
+  const bubble=createMessage('assistant','',''+model);
   state.activeBubble=bubble;
   if(ui.input.value===draft)ui.input.value='';
   const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat',requestId=newChatRequestId();
   const ticketUrl=chatRequestUrl(gid,requestId);
+  const attachmentIds=attachments.map(item=>item.id);
   rememberChat(gid,requestId);
   state.chatAttemptId=null;
   state.chatStopUrl=ticketUrl+'/stop';
   enableControls();scrollBottom();
   try {
-    const response=await fetch(chatUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId,content,model,thinkMode,useTools})});
+    const response=await fetch(chatUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId,content,model,thinkMode,useTools,attachmentIds})});
     if(!response.ok){
       const error=await response.json();
       if(error.ticket?.userMessageId&&error.ticket?.assistantId){
+        fileDraft.consume(picked);
         forgetChat();
         sid=state.sessionId=error.ticket.sessionId;
         return;
@@ -1899,9 +1939,11 @@ async function sendMessage(){
       if(response.status<500)forgetChat();
       throw new Error(error.error||'Chat failed');
     }
+    fileDraft.consume(picked);
     if(response.headers.get('Content-Type')?.includes('application/json')){
       const final=await waitForChatTicket(ticketUrl,(await response.json()).ticket);
       sid=state.sessionId=final.sessionId;
+      renderAssistantAnswer(bubble,final.assistant,gid,sid);
       return;
     }
     if(!response.body)throw new Error('Streaming is unavailable');
@@ -1917,6 +1959,10 @@ async function sendMessage(){
       let item={};try{item=JSON.parse(data);}catch{return;}
       if(type==='start'){state.chatAttemptId=item.attemptId;enableControls();}
       if(type==='chat_input')renderChatInput(item.message);
+      if(type==='attachment'){
+        const files=item.attachment?[item.attachment]:item.attachments;
+        renderMessageAttachments(bubble,files,gid,sid,{append:true});scrollBottom();
+      }
       if(type==='draft_reset'){
         bubble.textContent='';
         bubble.parentElement?.querySelector('.modelThinking')?.remove();
@@ -1930,6 +1976,7 @@ async function sendMessage(){
       if(type==='session_continued'){
         sid=state.sessionId=item.sessionId;
         view.sessionId=sid;
+        fileDraft.setScope(gid,sid,{carry:true});
         const sessions=state.sessionLists.get(gid)||[];
         if(!sessions.some(session=>session.id===sid))
           state.sessionLists.set(gid,[{id:sid,title:item.title},...sessions]);
@@ -1945,8 +1992,7 @@ async function sendMessage(){
       if(type==='work_checkpoint_error')toast('บันทึกงานลง OngoingUnderstanding ไม่สำเร็จ');
       if(type==='error'){lastError=item.error||'เกิดข้อผิดพลาดจากผู้ให้บริการโมเดล';}
       if(type==='done'||type==='paused'||type==='failed'){
-        if(item.assistant?.content)bubble.textContent=item.assistant.content;
-        if(bubble.parentElement)renderWorkProgress(bubble.parentElement,item.assistant?.workProgress,bubble);
+        renderAssistantAnswer(bubble,item.assistant,gid,sid);
         finished=true;forgetChat();
       }
     };
@@ -1962,8 +2008,11 @@ async function sendMessage(){
     try{
       const final=await waitForChatTicket(ticketUrl);
       sid=state.sessionId=final.sessionId;
+      if(final.userMessageId)fileDraft.consume(picked);
+      renderAssistantAnswer(bubble,final.assistant,gid,sid);
       if(final.status==='failed'||final.status==='interrupted')toast(e.message);
     }catch{
+      if(!ui.input.value)ui.input.value=draft;
       toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';
     }
   }finally{
