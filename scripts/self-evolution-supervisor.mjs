@@ -7,6 +7,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
+import {experimentalUpgradeIpcKind} from '../src/core/upgrade-ipc.js';
 
 const slotName=/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 const sleep=n=>new Promise(r=>setTimeout(r,n));
@@ -52,6 +53,30 @@ function probeHealth({port,expectedRoot,expectedPid,timeoutMs=700}){
  });
 }
 function ended(child){return child.exitCode!==null||child.signalCode!==null}
+function sendUpgradeCommand(child,action,timeoutMs=3500){
+ return new Promise((resolve,reject)=>{
+  if(!child?.connected||ended(child))return reject(new Error('Core has no live private Manager IPC; refusing to switch'));
+  const requestId=crypto.randomUUID();
+  let done=false;
+  const finish=(error,value)=>{
+   if(done)return;done=true;clearTimeout(timer);
+   child.off('message',onMessage);child.off('exit',onExit);child.off('error',onExit);
+   if(error)reject(error);else resolve(value);
+  };
+  const onMessage=message=>{
+   if(message?.kind!==experimentalUpgradeIpcKind||!message.reply||
+      message.requestId!==requestId||message.action!==action)return;
+   if(message.ok!==true)finish(new Error('Core '+action+' rejected: '+String(message.error||'unknown')));
+   else finish(null,message.result);
+  };
+  const onExit=()=>finish(new Error('Core exited during '+action));
+  const timer=setTimeout(()=>finish(new Error('Core '+action+' timed out without IPC confirmation')),timeoutMs+500);
+  child.on('message',onMessage);child.once('exit',onExit);child.once('error',onExit);
+  try{child.send({kind:experimentalUpgradeIpcKind,requestId,action,
+    ...(action==='drain'?{timeoutMs}:{} )},error=>{if(error)finish(error)})}
+  catch(error){finish(error)}
+ });
+}
 async function stopOwned(child){
  if(!child||ended(child))return;
  const exited=new Promise(resolve=>{
@@ -66,7 +91,7 @@ async function stopOwned(child){
  }
  if(!ended(child))throw new Error('Child remains alive after stop; switching is unsafe');
 }
-export function createSlotSupervisor({root,port,node=process.execPath,startupTimeoutMs=5000}={}){
+export function createSlotSupervisor({root,port,node=process.execPath,startupTimeoutMs=5000,drainTimeoutMs=3500}={}){
  if(typeof root!=='string'||!path.isAbsolute(root))throw new Error('Explicit absolute isolated root required');
  root=path.resolve(root);
  if(!fs.statSync(path.join(root,'Manager','experimental-manager.marker'),{throwIfNoEntry:false})?.isFile())
@@ -141,12 +166,12 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
  async function run(name){
   const folder=validate(name);
   if(child&&!ended(child))throw new Error('A Core process is already managed');
-  const env={...process.env,NORI_HOST:'127.0.0.1',NORI_PORT:String(port),
+  const env={...process.env,NORI_LAUNCH_SELF_EVO_EXPERIMENTAL:'1',NORI_HOST:'127.0.0.1',NORI_PORT:String(port),
    NORI_DATA_DIR:data,
    // Candidate process does not inherit broad host access during the test.
    NORI_TRUSTED_AGENT:'0',NORI_LOCAL_COMPUTER_FULL_ACCESS:'false'};
   const next=spawn(node,[path.join(folder,'src','server.js')],{
-   cwd:folder,env,windowsHide:true,stdio:['ignore','ignore','pipe']});
+   cwd:folder,env,windowsHide:true,stdio:['ignore','ignore','pipe','ipc']});
   let error=null;
   next.once('error',e=>{error=e});
   let stderr='';
@@ -189,7 +214,23 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
    throw new Error('Supervisor state and owned process disagree');
   if(name===currentSlot)throw new Error('Candidate is already active');
   validate(name,{verification:true});
-  save({...before,phase:'switching',pendingSlot:name,activePid:child.pid});
+  // The old Core must confirm that it fenced new mutation requests and all
+  // tracked work settled. If it cannot, do not terminate it or start B.
+  let readiness;
+  try{
+   readiness=await sendUpgradeCommand(child,'drain',drainTimeoutMs);
+   if(readiness?.drained!==true||readiness?.idle!==true||
+      readiness?.totalBusy!==0)throw new Error('Core still has pending or uncertain work');
+  }catch(error){
+   // Do not leave the active Core paused when the candidate is refused.
+   try{await sendUpgradeCommand(child,'resume',drainTimeoutMs)}catch{}
+   throw new Error('Promotion deferred; Core drain unconfirmed: '+error.message);
+  }
+  try{save({...before,phase:'switching',pendingSlot:name,activePid:child.pid});}
+  catch(error){
+   try{await sendUpgradeCommand(child,'resume',drainTimeoutMs)}catch{}
+   throw error;
+  }
   const previous=currentSlot;
   await stopOwned(child);
   child=null;currentSlot=null;

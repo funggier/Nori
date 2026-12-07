@@ -15,7 +15,7 @@
 
 ## ข้อจำกัดสำคัญ — ยังไม่ใช่ Production
 1. Controller เป็น **ไลบรารีใน Process ที่เรียก** ยังไม่มี Service/Supervisor ถาวรที่จัดการ Process ต่อได้หากตัว Manager เองขัดข้อง
-2. การหยุด Process ในต้นแบบเป็นการหยุด Child โดยตรง ไม่ได้เชื่อมระบบ Drain/Checkpoint ของ Nori จึง **ห้าม** นำไปสลับ Nori ที่ผู้ใช้ทำงานอยู่
+2. ต้นแบบล่าสุดเชื่อม Core Quiesce ผ่าน Node IPC และไม่หยุด Core เดิมเมื่อการ Drain ไม่ยืนยัน แต่ยังไม่มี Safe Checkpoint ของ External Tool, Transactional SQLite Snapshot หรือ Data Migration จึง **ห้าม** นำไปสลับ Nori ที่ผู้ใช้ทำงานอยู่
 3. สถานะ `switching` หลัง Manager crash จะคงความไม่แน่ชัดและปฏิเสธการเริ่มอัตโนมัติ ไม่ควรสันนิษฐานว่า Runtime ก่อนหน้าได้หยุดแล้ว
 4. ยังไม่มี Snapshot ฐานข้อมูลที่สอดคล้อง, transactional migration, rollback schema, process ownership หลัง restart, การพิสูจน์ตัวตนคำขอสลับ, หรือไฟล์ Release Manifest ที่ลงลายเซ็น
 5. Health Check ผ่าน ≠ การทดสอบ Agent/MCP/Ollama/Browser ครบ ระบบต้องทดสอบ End-to-End ก่อนประกาศว่า Promotion สำเร็จจริง
@@ -53,4 +53,21 @@
 4. ยังไม่รองรับ resume Agent Task หลังสลับ Runtime; Tool ที่อาจมี Side Effect ต้องยืนยันสถานะจริงก่อนดำเนินการต่อ ห้าม Replay แบบสุ่ม
 5. ยังไม่ได้ทดสอบ Build Portable เต็ม, Runtime Migration, Windows Service recovery และ Release/Live deployment
 
-แผนลำดับถัดไป: ทำ Manager Watchdog/Lease Recovery ที่ตรวจ Process Identity จาก OS, Quiesce/Drain กับ Core, Data Migration Version และ Integrity, แล้วจึง Full Portable E2E ก่อนสลับระบบจริง
+แผนลำดับถัดไป: ทำ Manager Watchdog/Lease Recovery ที่ตรวจ Process Identity จาก OS, Durable Tool Outcome/Checkpoint และ Data Migration Version พร้อม SQLite Integrity, แล้วจึง Full Portable E2E ก่อนสลับระบบจริง
+
+## P3 — Core Quiesce และ Parent-Child IPC (8 ธันวาคม 2026)
+
+- `src/core/upgrade-quiesce.js` เปิดสถานะ `accepting → draining` โดยปิดรับ API mutation ใหม่ **ก่อน** เริ่มอ่าน Body/ทำ Side Effect. คำสั่ง Stop ที่ใช้ยกเลิกแชทที่กำลังทำงานยังสามารถส่งผ่านได้ และคำขอที่ถูกปฏิเสธตอบ HTTP 503 / Retry-After
+- ติดตาม mutation request ที่รับไว้, Agent Chat, Chat Ticket, Approval pending, Model planning, Memory Worker, Automatic Rollover และ Group Continuity. สถานะ `drained=true` แปลว่าไม่มีงานที่ระบบติดตามอยู่ในขณะตรวจ ไม่ใช่หลักฐานว่า External Tool สิ้นสุดหรือ Data พร้อม Snapshot
+- `src/core/upgrade-ipc.js` เปิด Private IPC **เฉพาะเมื่อ Core ถูก Manager เรียกเป็น Child พร้อม internal launch flag**. ไม่มี Public HTTP Endpoint สำหรับเริ่มอัปเกรดหรือควบคุมการสลับ Nori
+- `scripts/self-evolution-supervisor.mjs` ขอ Drain จาก Core ตัวเก่าผ่าน Node IPC แล้วรอคำตอบ. หากไม่ตอบ/Timeout/รายงานว่ายังมีงานค้าง จะไม่หยุด Core เดิมและไม่สลับไป Candidate และพยายามคืนสถานะรับงานของ Core เดิม
+- ทดสอบทั้ง Supervisor ที่มี Child จำลอง และ **สำเนา Nori Core จริงสองชุด**: เริ่มชุด A, ยืนยัน Root+PID, ขอ Quiesce ผ่าน IPC, สลับไป B, ยืนยัน Root+PID ของ B โดยใช้ Data ทดสอบแยกจากเครื่องที่ใช้งานจริง
+- ทดสอบปฏิเสธกรณี Core ไม่ส่งคำตอบ หรือรายงาน Busy และยังสามารถเรียกงานเดิมต่อได้
+
+### ความเสี่ยงที่ยังไม่ได้ปิด
+- ไม่มี Global Quiesce ที่ครอบคลุมทุก Background Observer, OS-managed external process และ Side Effect ของ Tool; `snapshotCertified=false` กับ `productionSwitchCertified=false` ถูกกำหนดโดยตั้งใจ
+- ยังไม่มีฐานข้อมูล SQLite WAL-consistent Snapshot/Migration ที่ตรวจสอบข้ามฐานข้อมูลและ JSONL พร้อมกัน
+- Manager ยังไม่สามารถกู้คืนสถานะอัตโนมัติหลัง Process crash / Windows reboot และยังไม่ได้ตรวจ ACL ของ Windows named pipe/token สำหรับ Production
+- ยังไม่ได้ทดสอบ Full-Portable Relocation, โยก SessionGroup พร้อม Durable Ticket ที่กำลังทำงาน, หรืออัปเกรดตัว Portable จริง
+
+รายการทดสอบเพิ่ม: `tests/upgrade-quiesce.test.js`, `tests/upgrade-ipc.test.js`, `tests/self-evolution-real-core.test.js`, และกรณีไม่ตอบ Drain / Busy ใน `tests/self-evolution-supervisor.test.js`.

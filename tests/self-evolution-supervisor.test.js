@@ -21,6 +21,12 @@ const server=http.createServer((req,res)=>{
  res.writeHead(404);res.end();
 });
 server.listen(port,'127.0.0.1');
+process.on('message',m=>{
+ if(m?.kind!=='nori:self-evolution:experimental'||m.reply)return;
+ if(m.action==='drain'||m.action==='resume'||m.action==='status')
+  process.send({kind:m.kind,reply:true,requestId:m.requestId,action:m.action,ok:true,
+   result:m.action==='drain'?{drained:true,idle:true,totalBusy:0}:{phase:'accepting'}});
+});
 `;
 
 async function availablePort(){
@@ -74,6 +80,50 @@ test('isolated A/B supervisor starts, promotes, health-checks and rolls back fai
   await manager.stop();
   assert.equal(manager.getState().phase,'stopped');
   assert.equal(manager.getActiveProcess(),null);
+ }finally{
+  await manager.stop().catch(()=>{});
+  fs.rmSync(root,{recursive:true,force:true});
+ }
+});
+
+test('Supervisor never stops active Core when drain handshake is absent',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-no-drain-'));
+ const port=await availablePort();
+ fs.mkdirSync(path.join(root,'Manager'),{recursive:true});
+ fs.writeFileSync(path.join(root,'Manager','experimental-manager.marker'),'TEST ONLY');
+ const manager=createSlotSupervisor({root,port,startupTimeoutMs:1600,drainTimeoutMs:120});
+ try{
+  const noReply=fixture.slice(0,fixture.indexOf("process.on('message',m=>"));
+  assert.ok(noReply.includes('server.listen'));
+  makeSlot(root,'Old',noReply,true);
+  makeSlot(root,'New',fixture,true);
+  const started=await manager.start('Old');
+  await assert.rejects(()=>manager.switchTo('New'),/Promotion deferred; Core drain unconfirmed/);
+  assert.equal(manager.getState().phase,'active');
+  assert.equal(manager.getState().activeSlot,'Old');
+  assert.equal(manager.getActiveProcess()?.pid,started.pid);
+  assert.equal(fs.existsSync(path.join(root,'Manager','controller.lock')),true);
+ }finally{
+  await manager.stop().catch(()=>{});
+  fs.rmSync(root,{recursive:true,force:true});
+ }
+});
+
+test('Supervisor refuses promotion when Core reports outstanding work',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-busy-drain-'));
+ const port=await availablePort();
+ fs.mkdirSync(path.join(root,'Manager'),{recursive:true});
+ fs.writeFileSync(path.join(root,'Manager','experimental-manager.marker'),'TEST ONLY');
+ const manager=createSlotSupervisor({root,port,startupTimeoutMs:1600,drainTimeoutMs:300});
+ try{
+  const busyFixture=fixture.replace('drained:true,idle:true,totalBusy:0','drained:false,idle:false,totalBusy:1');
+  makeSlot(root,'Busy',busyFixture,true);
+  makeSlot(root,'Next',fixture,true);
+  const first=await manager.start('Busy');
+  await assert.rejects(()=>manager.switchTo('Next'),/Core still has pending or uncertain work/);
+  assert.equal(manager.getActiveProcess()?.pid,first.pid);
+  assert.equal(manager.getState().activeSlot,'Busy');
+  assert.equal(manager.getState().phase,'active');
  }finally{
   await manager.stop().catch(()=>{});
   fs.rmSync(root,{recursive:true,force:true});

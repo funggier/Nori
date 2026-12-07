@@ -22,6 +22,8 @@ test('SelfEvolution plugin and scripts are included by both portable build paths
   'Plugins\\SelfEvolution','Plugins/SelfEvolution/plugin.json',
   'scripts/self-evolution.mjs','scripts/self-evolution-supervisor.mjs',
   'scripts/self-evolution-manager.mjs','scripts/self-evolution-backup.mjs',
+  'src/core/upgrade-quiesce.js','src/core/upgrade-ipc.js',
+  'tests/upgrade-quiesce.test.js','tests/upgrade-ipc.test.js','tests/self-evolution-real-core.test.js',
   'docs/SELF_EVOLUTION_SUPERVISOR_TH.md']){
   assert.ok(overlay.includes(item),'Missing portable overlay entry: '+item);
  }

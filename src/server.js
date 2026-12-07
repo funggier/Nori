@@ -31,6 +31,8 @@ import {automaticTaskGoal,taskForChat,taskOriginalRequest,tracksWorkEffect} from
 import {createWorkspaceKnowledge} from './core/workspace-knowledge.js';
 import {createProcessKnowledgeObserver} from './core/process-knowledge-observer.js';
 import {checkServerAccess,validateBindHost} from './core/lan-access.js';
+import {createUpgradeQuiesce} from './core/upgrade-quiesce.js';
+import {attachExperimentalUpgradeIpc} from './core/upgrade-ipc.js';
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appVersion = JSON.parse(fs.readFileSync(path.join(projectDir, 'package.json'), 'utf8')).version;
@@ -153,14 +155,29 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const durable=createDurableTasks({store});
   const chatTickets=createChatTickets({store,durable});
   const activeTickets=new Map();
-  const groupContinuity=createGroupContinuityRefiner({store,modelBackend:models});
+  const groupContinuity=createGroupContinuityRefiner({store,modelBackend:models,isPaused:()=>upgradeQuiesce.isDraining()});
   const active = new Map();
-  const autoMemory=createAutoMemory({store,modelBackend:models,isChatBusy:()=>active.size>0});
+  // Core-only primitive. No production self-upgrade HTTP endpoint is exposed.
+  const upgradeQuiesce=createUpgradeQuiesce({getBusy:()=>({
+    chatTurns:activeTickets.size,groupReservations:active.size,
+    approvalWaiters:pendingApprovals.size,summaries:summaryBusy.size,
+    plans:planningBusy.size,groupDeletions:deletingGroups.size,
+    autoMemory:autoMemory.isBusy()?1:0,
+    autoRollover:autoRollover.isBusy()?1:0,
+    continuity:groupContinuity.isBusy()?1:0
+  })});
+  const autoMemory=createAutoMemory({store,modelBackend:models,isChatBusy:()=>active.size>0||upgradeQuiesce.isDraining()});
   const pendingApprovals = new Map();
   const summaryBusy = new Set();
   const planningBusy = new Set();
   const planPreviews = new Map(); // Ephemeral, single-use, scoped to Group + Task.
   const deletingGroups = new Set();
+  const upgradeControl={
+    begin(){const result=upgradeQuiesce.begin();autoMemory.chatStarted();return result},
+    resume(){const result=upgradeQuiesce.resume();autoMemory.chatFinished();return result},
+    status:()=>upgradeQuiesce.status(),
+    waitIdle:options=>upgradeQuiesce.waitIdle(options)
+  };
   const canSaveWork=gid=>!deletingGroups.has(gid)&&memory.available()&&memory.enabled(gid);
   async function saveWork(gid,details){
     try{
@@ -174,7 +191,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     }
   }
   const safeRollover=createSafeRollover({store,modelBackend:models,durable,
-    isBusy:gid=>summaryBusy.has(gid)||deletingGroups.has(gid)||
+    isBusy:gid=>upgradeQuiesce.isDraining()||summaryBusy.has(gid)||deletingGroups.has(gid)||
       [...active.keys()].some(k=>k.startsWith(gid+':'))||
       [...planningBusy].some(k=>k.startsWith(gid+':'))||
       [...pendingApprovals.keys()].some(k=>k.startsWith(gid+':'))});
@@ -233,6 +250,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const host=req.headers.host;
           if (origin && new URL(origin).host !== host) throw requestError('Cross-origin API mutations are not allowed',403);
           if (req.headers['sec-fetch-site']==='cross-site') throw requestError('Cross-site requests are not allowed',403);
+          // Gate all mutating API requests before parsing their bodies or performing
+          // asynchronous writes. Only Stop is admitted during drain to cancel an
+          // existing Chat turn; rejected actions are never dispatched.
+          const stopRoute=/^\/api\/groups\/[0-9a-f-]+\/(?:chat\/requests\/[0-9a-f-]+\/stop|sessions\/[0-9a-f-]+\/chat\/stop)$/i.test(route);
+          if(!upgradeQuiesce.admitMutation(res,{allowDuringDrain:stopRoute})){
+            res.setHeader('Retry-After','2');
+            throw requestError('Nori is draining for a Runtime handoff; new changes are temporarily paused',503);
+          }
         }
         if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: appVersion, processId: process.pid, instanceRoot: projectDir, api: true, ollama: models.base || 'backend-adapter' });
         if(req.method==='GET'&&route==='/api/models')
@@ -1355,14 +1380,17 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     webTools.close().catch(()=>{});Promise.resolve(searxngSettings.close()).catch(()=>{});epiweaveBroker.close().catch(()=>{});workspaceKnowledge.close();chatTickets.close();
     Promise.allSettled([recoveryWork,autoRollover.close()]).then(()=>memory.close()).catch(()=>{});
   });
-  return { server, store, ollama:models, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity };
+  return { server, store, ollama:models, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity, upgradeControl };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';
   const port = Number(process.env.NORI_PORT || '8787');
   try { validateBindHost(host,process.env.NORI_LAN_PASSWORD); }
   catch(error){ console.error('[Nori]',error.message); process.exit(2); }
-  const { server, ollama } = createApp();
+  const { server, ollama, upgradeControl } = createApp();
+  // Only a directly spawning experimental Manager with a private Node IPC
+  // channel can request drain/resume. There is no HTTP upgrade endpoint.
+  attachExperimentalUpgradeIpc({control:upgradeControl});
   server.on('error', err => { console.error('[Nori]', err.message); process.exitCode = 1; });
   server.listen(port, host, () => {
     console.log('[Nori] Web UI: http://' + host + ':' + server.address().port);

@@ -134,6 +134,6 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,save
   jobs.add(job);
   return true;
  }
- return {eligibility,status,afterChat,isBusy:gid=>busyGroups.has(gid),
+ return {eligibility,status,afterChat,isBusy:gid=>gid?busyGroups.has(gid):jobs.size>0,
   close:()=>Promise.allSettled([...jobs])};
 }

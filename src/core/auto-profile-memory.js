@@ -256,5 +256,6 @@ export function createAutoMemory({store,modelBackend,isChatBusy=()=>false}){
   }while(worker||scheduled||wakeRequested);
  }
  async function close(){closed=true;currentAbort?.abort();await idle();}
- return {enqueue,getSettings,updateSettings,status,retryFailed,chatStarted,chatFinished,resume,idle,close};
+ return {enqueue,getSettings,updateSettings,status,retryFailed,chatStarted,chatFinished,resume,idle,close,
+  isBusy:()=>Boolean(worker||scheduled||wakeRequested)};
 }

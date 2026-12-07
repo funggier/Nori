@@ -13,7 +13,13 @@ const server=http.createServer((req,res)=>{
  res.end(JSON.stringify({ok:true,instanceRoot:process.cwd(),processId:process.pid}));
  }else{res.writeHead(404);res.end()}
 });
-server.listen(Number(process.env.NORI_PORT),'127.0.0.1');`;
+server.listen(Number(process.env.NORI_PORT),'127.0.0.1');
+process.on('message',m=>{
+ if(m?.kind!=='nori:self-evolution:experimental'||m.reply)return;
+ if(m.action==='drain'||m.action==='resume'||m.action==='status')
+  process.send({kind:m.kind,reply:true,requestId:m.requestId,action:m.action,ok:true,
+   result:m.action==='drain'?{drained:true,idle:true,totalBusy:0}:{phase:'accepting'}});
+});`;
 async function port(){
  const server=net.createServer();
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
