@@ -1,14 +1,14 @@
 # Nori Self-Evolution — แผนพัฒนาและบันทึกการตรวจสอบ
 
-อัปเดต: 2026-12-07 | ฐานก่อนเริ่ม: Nori v0.31.0, branch main, commit 545dc2e0e23d3ae4eb795e665233d1bf192e882e (working tree clean)
-เจ้าของเป้าหมาย: ผู้ใช้ผ่านบทสนทนา | สถานะ: เริ่มพัฒนาระยะ P1
+อัปเดตสถานะ: 2026-12-08 | ฐานก่อนเริ่ม: Nori v0.31.0, branch main, commit 545dc2e0e23d3ae4eb795e665233d1bf192e882e (working tree clean)
+เจ้าของเป้าหมาย: ผู้ใช้ผ่านบทสนทนา | สถานะ: P1-P2 ผ่านการทดสอบพื้นฐาน, P3 ทำงานกับสำเนาจริงในสภาพแวดล้อมทดลอง, P4 ยังพัฒนาต่อ
 
 ## สถานะงานจริงล่าสุด — 8 ธันวาคม 2026
 - P1: ตั้งค่า Trusted Agent ผ่าน `NORI_TRUSTED_AGENT=1` และ Full Machine Access ผ่าน `NORI_LOCAL_COMPUTER_FULL_ACCESS`; คงค่า opt-out ระดับ SessionGroup ได้และตรวจสิทธิ์ Windows จริงด้วย Unit Test
 - P2: สร้างสำเนาซอร์สใน `Development/SelfEvolution/` โดยไม่ยกข้อมูลจริงหรือ Credential; ชุดสำเนาจริง `nori-p2-fixed-20261207` ผ่าน Syntax และ Automated Tests ที่เลือก 7/7
 - P3: ทดสอบ Manager Process + Local IPC Token + Controller Lock, Offline Snapshot SHA-256, และ **Core Quiesce ผ่าน private parent-child IPC**; ทดสอบ A→B กับสำเนา Nori Core จริงพร้อมตรวจ PID/Root สำเร็จในพื้นที่ทดลองแล้ว. Supervisor ปฏิเสธการสลับเมื่อ Core ยังมีงานค้างหรือไม่ตอบ Drain. ยัง **ไม่ใช่ระบบสลับ Nori Portable ที่ใช้งานจริง**; ยังขาด Global Tool Reconciliation, WAL-consistent Snapshot/Migration และ Manager Watchdog หลัง Crash
 - P4: เพิ่ม Skill และ Agent Prompt สำหรับการสั่งงาน/การอนุมัติผ่านบทสนทนา; ยังต้องทดสอบ Intent/Delegation เป็นระบบ และเพิ่ม Tool Creation ให้ใช้จริง
-- ทดสอบล่าสุด: `npm test` 216/216 ผ่าน (Exit Code 0), พร้อมทดสอบ Developer Copy และ A/B Prototype แยก; การ Build Portable เต็มและ Deployment ยังไม่อยู่ในผลทดสอบนี้
+- ทดสอบล่าสุด: `npm test` 229/229 ผ่าน (Exit Code 0), รวม Parent-Child IPC, Core Quiesce, การปฏิเสธเมื่อ Drain ไม่สำเร็จ และสลับ **สำเนา Nori Core จริงสองชุด**; การ Build Portable เต็มและ Live Deployment ยังไม่อยู่ในผลทดสอบนี้
 - เพิ่ม Test helper สำหรับ TCP Port ช่วงที่ Node.js Fetch ใช้ได้ เพราะ Windows เครื่องทดสอบตั้ง Dynamic Port Range จาก 1024 และพอร์ตบางหมายเลขถูก Fetch บล็อก
 - ขั้นตอนถัดไป: เพิ่ม Manager Watchdog และ recovery หลัง OS reboot, ตรวจ OS process identity/IPC ACL, Tool outcome reconciliation สำหรับคำสั่งที่มี Side Effect, SQLite/WAL transactional snapshot/rollback, versioned migration, Full Portable E2E และ retry-safe continuation ก่อน live promotion
 
