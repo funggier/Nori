@@ -17,10 +17,14 @@ const writeJson = (file, data, options='utf8') => {
   finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
 };
 const httpError = (message, status = 400) => Object.assign(new Error(message), { status });
-// User-approved defaults: local OngoingUnderstanding and shared EpiWeave
-// knowledge are enabled with Allow All. Explicit per-Group opt-outs always win.
-const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true});
-const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow'});
+// Explicit local operator opt-in. Per-Group choices (including opt-outs) win.
+// A trusted Agent can use host/editor/web tools without per-call UI approval;
+// this does NOT grant Windows privileges or make external content an instruction.
+const trustedAgent=process.env.NORI_TRUSTED_AGENT==='1';
+const trustedTools=trustedAgent?{LocalComputer:true,CreativeApps:true,WebAccess:true}:{};
+const trustedPermissions=trustedAgent?{LocalComputer:'allow',CreativeApps:'allow',WebAccess:'allow'}:{};
+const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true,...trustedTools});
+const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow',...trustedPermissions});
 const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,thinkMode:'auto',
   contextWindow:null,agentRoundLimit:null,agentToolCallLimit:null,agentRules:'',
   autoRollover:{enabled:true,revision:0,thresholdPercent:85,model:''},

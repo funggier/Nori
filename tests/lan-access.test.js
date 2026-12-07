@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createApp} from '../src/server.js';
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import {isPrivateLanHost,validateBindHost,checkServerAccess} from '../src/core/lan-access.js';
 
 const pass='a-very-long-private-password-for-nori';
@@ -47,8 +48,8 @@ test('Real HTTP LAN login gates UI, health, API writes and same-origin protectio
   try{
     // The test only runs a live LAN bind on an actual configured interface.
     const host=process.env.NORI_LAN_SMOKE_HOST||'127.0.0.1';
-    await new Promise((ok,fail)=>app.server.listen(0,host,(err)=>err?fail(err):ok()));
-    const base='http://'+host+':'+app.server.address().port;
+    const assignedPort=await listenFetchSafe(app.server,host);
+    const base='http://'+host+':'+assignedPort;
     if(isPrivateLanHost(host)){
       const req=(url,options={})=>fetch(base+url,options);
       for(const url of ['/','/app.js','/api/health','/api/groups']){

@@ -1,0 +1,171 @@
+// Nori Self-Evolution P3 experimental A/B supervisor.
+// A single controller owns child processes and is explicitly isolated from
+// the production launcher. Do not use for live upgrades until crash recovery,
+// data-migration rollback, authentication and quiescing are fully integrated.
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import {spawn} from 'node:child_process';
+
+const slotName=/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
+const sleep=n=>new Promise(r=>setTimeout(r,n));
+const stamp=()=>new Date().toISOString();
+function writeJsonAtomic(filename,body){
+ fs.mkdirSync(path.dirname(filename),{recursive:true});
+ const temporary=filename+'.'+crypto.randomUUID()+'.tmp';
+ try{
+  fs.writeFileSync(temporary,JSON.stringify(body,null,2)+'\n',{encoding:'utf8',flag:'wx'});
+  fs.renameSync(temporary,filename);
+ }finally{fs.rmSync(temporary,{force:true})}
+}
+function readJson(filename){return JSON.parse(fs.readFileSync(filename,'utf8'))}
+function inRoot(parent,child){return child.startsWith(parent+path.sep)}
+function safeSlot(root,name){
+ if(typeof name!=='string'||!slotName.test(name))throw new Error('Invalid slot ID');
+ const target=path.resolve(root,'Slots',name);
+ if(!inRoot(path.resolve(root,'Slots'),target))throw new Error('Slot outside root');
+ if(fs.existsSync(target)&&fs.lstatSync(target).isSymbolicLink())throw new Error('Slot cannot be a symlink');
+ return target;
+}
+function probeHealth({port,expectedRoot,expectedPid,timeoutMs=700}){
+ return new Promise(resolve=>{
+  let finished=false;
+  const done=value=>{if(finished)return;finished=true;clearTimeout(timeout);req.destroy();resolve(value)};
+  const req=http.request({hostname:'127.0.0.1',port,path:'/api/health',method:'GET',timeout:timeoutMs},res=>{
+   let body='';
+   res.setEncoding('utf8');
+   res.on('data',part=>{body+=part;if(body.length>8192)done(false)});
+   res.on('end',()=>{
+    if(finished)return;
+    try{
+     const parsed=JSON.parse(body);
+     const sameRoot=path.resolve(parsed.instanceRoot||'')===path.resolve(expectedRoot);
+     done(res.statusCode===200&&parsed.ok===true&&sameRoot&&Number(parsed.processId)===expectedPid);
+    }catch{done(false)}
+   });
+  });
+  const timeout=setTimeout(()=>done(false),timeoutMs+100);
+  req.on('error',()=>done(false));
+  req.on('timeout',()=>done(false));
+  req.end();
+ });
+}
+function ended(child){return child.exitCode!==null||child.signalCode!==null}
+async function stopOwned(child){
+ if(!child||ended(child))return;
+ const exited=new Promise(resolve=>{
+  child.once('exit',resolve);
+  child.once('error',resolve);
+ });
+ child.kill(); // experimental; production requires graceful checkpoint + drain
+ await Promise.race([exited,sleep(3000)]);
+ if(!ended(child)){
+  try{child.kill('SIGKILL')}catch{}
+  await Promise.race([exited,sleep(2000)]);
+ }
+ if(!ended(child))throw new Error('Child remains alive after stop; switching is unsafe');
+}
+export function createSlotSupervisor({root,port,node=process.execPath,startupTimeoutMs=5000}={}){
+ if(typeof root!=='string'||!path.isAbsolute(root))throw new Error('Explicit absolute isolated root required');
+ root=path.resolve(root);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('Invalid test port');
+ const slots=path.join(root,'Slots'),data=path.join(root,'Data'),manifestFile=path.join(root,'Manager','state.json');
+ fs.mkdirSync(slots,{recursive:true});
+ fs.mkdirSync(data,{recursive:true});
+ fs.mkdirSync(path.dirname(manifestFile),{recursive:true});
+ if(!fs.existsSync(manifestFile)){
+  writeJsonAtomic(manifestFile,{schema:1,generation:0,activeSlot:null,previousSlot:null,
+   phase:'stopped',updatedAt:stamp(),lastFailure:null});
+ }
+ let child=null,currentSlot=null;
+ function getState(){
+  const state=readJson(manifestFile);
+  if(state.schema!==1)throw new Error('Unknown state schema');
+  return state;
+ }
+ function save(state){writeJsonAtomic(manifestFile,{...state,updatedAt:stamp()})}
+ function validate(name,{verification=false}={}){
+  const folder=safeSlot(root,name);
+  if(!fs.statSync(folder,{throwIfNoEntry:false})?.isDirectory())throw new Error('Slot does not exist');
+  if(!fs.statSync(path.join(folder,'src','server.js'),{throwIfNoEntry:false})?.isFile())
+   throw new Error('Slot requires src/server.js');
+  if(verification){
+   const receipt=path.join(folder,'Verification','last-result.json');
+   if(!fs.existsSync(receipt)||readJson(receipt).success!==true)
+    throw new Error('Candidate has no successful Verification receipt');
+  }
+  return folder;
+ }
+ async function run(name){
+  const folder=validate(name);
+  if(child&&!ended(child))throw new Error('A Core process is already managed');
+  const env={...process.env,NORI_HOST:'127.0.0.1',NORI_PORT:String(port),
+   NORI_DATA_DIR:data,
+   // Candidate process does not inherit broad host access during the test.
+   NORI_TRUSTED_AGENT:'0',NORI_LOCAL_COMPUTER_FULL_ACCESS:'false'};
+  const next=spawn(node,[path.join(folder,'src','server.js')],{
+   cwd:folder,env,windowsHide:true,stdio:['ignore','ignore','pipe']});
+  let error=null;
+  next.once('error',e=>{error=e});
+  let stderr='';
+  next.stderr?.on('data',part=>{stderr=(stderr+part.toString()).slice(-3000)});
+  const start=Date.now();
+  while(Date.now()-start<startupTimeoutMs){
+   if(error||ended(next))break;
+   if(await probeHealth({port,expectedRoot:folder,expectedPid:next.pid,timeoutMs:350})){
+    child=next;currentSlot=name;return {slot:name,pid:next.pid,folder};
+   }
+   await sleep(65);
+  }
+  await stopOwned(next);
+  throw new Error('Candidate health check failed: '+String(error?.message||stderr||'timeout').slice(-300));
+ }
+ async function start(name){
+  if(child&&!ended(child))throw new Error('Controller already running a slot');
+  const state=getState();
+  if(state.phase==='switching')throw new Error('Unresolved prior transition; inspect before restarting');
+  const started=await run(name);
+  save({...state,generation:state.generation+1,activeSlot:name,phase:'active'});
+  return started;
+ }
+ async function switchTo(name){
+  if(!child||ended(child)||!currentSlot)throw new Error('Start an active slot first');
+  const before=getState();
+  if(before.phase!=='active'||before.activeSlot!==currentSlot)
+   throw new Error('Supervisor state and owned process disagree');
+  if(name===currentSlot)throw new Error('Candidate is already active');
+  validate(name,{verification:true});
+  save({...before,phase:'switching',pendingSlot:name});
+  const previous=currentSlot;
+  await stopOwned(child);
+  child=null;currentSlot=null;
+  try{
+   const started=await run(name);
+   save({...before,generation:before.generation+1,activeSlot:name,previousSlot:previous,
+    phase:'active',pendingSlot:null,lastFailure:null});
+   return {promoted:true,previous,...started};
+  }catch(failure){
+   const message=String(failure.message||failure);
+   try{
+    const restored=await run(previous);
+    save({...before,generation:before.generation+1,activeSlot:previous,previousSlot:before.previousSlot,
+      phase:'active',pendingSlot:null,lastFailure:{at:stamp(),candidate:name,error:message,rolledBack:true}});
+    return {promoted:false,rolledBack:true,reason:message,restored};
+   }catch(rollbackFailure){
+    save({...before,generation:before.generation+1,activeSlot:null,phase:'failed',
+      pendingSlot:null,lastFailure:{at:stamp(),candidate:name,error:message,
+      rollbackError:String(rollbackFailure.message||rollbackFailure),rolledBack:false}});
+    throw new Error('Candidate and rollback failed: '+message+' / '+rollbackFailure.message);
+   }
+  }
+ }
+ async function stop(){
+  if(child)await stopOwned(child);
+  child=null;currentSlot=null;
+  const state=getState();
+  save({...state,phase:'stopped'});
+ }
+ return{getState,start,switchTo,stop,slotPath:name=>safeSlot(root,name),dataRoot:data,
+  getActiveProcess:()=>child&&!ended(child)?{pid:child.pid,slot:currentSlot}:null};
+}

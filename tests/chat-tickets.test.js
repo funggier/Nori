@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createApp} from '../src/server.js';
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 
 const post=(url,body)=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
 const get=async(url)=>(await fetch(url)).json();
@@ -14,7 +15,7 @@ const tool=(target,content)=>draft('nori_use_tool',{pluginId:'LocalComputer',nam
 const discover=draft('nori_find_plugins',{query:'local computer'});
 const model='mock';
 async function start(app){
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server,'127.0.0.1');
  return 'http://127.0.0.1:'+app.server.address().port;
 }
 async function stop(app){

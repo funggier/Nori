@@ -46,7 +46,8 @@ Nori จัดเก็บ `Data/SessionGroups/<group-id>/plugins.json` เป�
 - มี **Single-use Ticket** อายุไม่เกิน 2 นาทีทั้งสองโหมด; เมื่อเปลี่ยน Permission/Enablement จะทำให้ Ticket เดิมใช้ต่อไม่ได้
 - Ask Before Use ปฏิเสธคำสั่งที่ไม่ยืนยันรายครั้ง; Allow All ไม่ต้องยืนยันรายคำสั่ง แต่ยังบันทึก Audit และตรวจ Permission จริง
 - Nori จำกัด API ให้ฟังเฉพาะ loopback และปฏิเสธคำสั่งข้าม Origin ที่ Browser แจ้ง
-- Filesystem guard ของสำเนาตั้งต้นจำกัดเส้นทางไว้ภายใน Nori root เท่านั้นผ่าน `vendor/lconnect-config.json`
+- ค่าเริ่มต้นยังจำกัดไฟล์ไว้ใน Nori root; เมื่อเจ้าของเครื่องตั้ง `NORI_TRUSTED_AGENT=1` หรือ `NORI_LOCAL_COMPUTER_FULL_ACCESS=1` ผ่าน `Config/Local.cmd` จะอนุญาตให้เครื่องมือ filesystem เข้าถึงทั้งเครื่อง **ตามสิทธิ์ Windows account**. ตั้ง `NORI_LOCAL_COMPUTER_FULL_ACCESS=0` เพื่อบังคับจำกัดแม้ Trusted Agent เปิดอยู่; ต้องรีสตาร์ต Nori เพื่อใช้ค่าใหม่
+- โหมด `NORI_TRUSTED_AGENT=1` กำหนดค่าเริ่มต้นใหม่สำหรับ LocalComputer, CreativeApps, WebAccess เป็น Enabled + Allow All แต่ SessionGroup ที่เคยบันทึกค่า off/ask ไว้แล้วจะคงค่าของตน. ตั้งค่าผ่านแชท/หน้า Plugins ตามความต้องการได้
 - **ข้อจำกัดสำคัญ:** การจำกัดเส้นทาง Filesystem ไม่ใช่ Sandbox ของ Windows; Tools ประเภท Terminal/Process, Browser หรือ Service สามารถกระทบไฟล์/ระบบนอก Nori ด้วยสิทธิ์ของ Windows account ที่รัน Nori ได้ และการคลิกยืนยันยัง **ไม่ใช่ระบบยืนยันตัวตนที่ป้องกันโปรแกรมอันตรายภายในเครื่อง**; อย่าเปิด API ให้ LAN/อินเทอร์เน็ตก่อนมีระบบ Login/Authorization และ Sandbox ที่เหมาะสม
 - ไฟล์ `Data/` และ Credential ของผู้ใช้ห้ามรวมใน ZIP สำหรับแจกจ่าย; ประวัติ Audit ไม่ใช่ตัวแทนการทำ rollback
 - Plugin แบบคัดลอกใช้ต้นฉบับใน Nori Folder แยกขาด; อัปเดต LConnect เดิม **ไม่อัปเดต Plugin อัตโนมัติ**

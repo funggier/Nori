@@ -20,7 +20,11 @@ export async function connectLocalComputer() {
       cwd:here,
       env:{
         ...process.env,
-        LCONNECT_FULL_MACHINE_ACCESS:'false',
+        // The operator explicitly enables broad host access with NORI_TRUSTED_AGENT=1
+        // or overrides it independently using NORI_LOCAL_COMPUTER_FULL_ACCESS.
+        // This passes through the existing LConnect OS-account permission model.
+        LCONNECT_FULL_MACHINE_ACCESS: process.env.NORI_LOCAL_COMPUTER_FULL_ACCESS ??
+          (process.env.NORI_TRUSTED_AGENT==='1'?'true':'false'),
         MCP_ENABLE_POWERSHELL:'true',
         LCONNECT_ALLOWED_DIRECTORIES:'',
         LCONNECT_MAX_SYNCHRONOUS_REQUEST_SECONDS:'15'

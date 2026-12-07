@@ -1,0 +1,22 @@
+{
+  "id": "SelfEvolution",
+  "name": "Self Evolution",
+  "version": "0.1.0",
+  "description": "Plan and develop Nori itself using an isolated source workspace before any runtime promotion. Detect source, create copy without Data/secrets, run candidate syntax/tests and collect evidence. เครื่องมือแนะแนวให้ Nori ปรับปรุงตัวเองอย่างเป็นระบบโดยไม่กระทบระบบหลัก",
+  "keywords": [
+    "self development",
+    "self upgrade",
+    "self evolution",
+    "self modification",
+    "nori upgrade",
+    "อัพเกรดตัวเอง",
+    "ปรับปรุงตัวเอง"
+  ],
+  "capabilities": {
+    "skill": true,
+    "tools": false
+  },
+  "entrypoints": {
+    "skill": "skill.md"
+  }
+}

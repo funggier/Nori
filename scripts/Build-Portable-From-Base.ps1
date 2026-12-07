@@ -94,6 +94,7 @@ $plugin=Join-Path $stage 'Plugins\EpiWeave'
 if(Test-Path -LiteralPath $plugin){Remove-Item -LiteralPath $plugin -Recurse -Force}
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\EpiWeave') -Destination $plugin -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SearXNG') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $root 'Plugins\SelfEvolution') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Config') | Out-Null
 foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Config\Local.example.cmd','Config\README.md')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
@@ -122,6 +123,12 @@ if($licenseHash -ne (Get-FileHash -LiteralPath (Join-Path $stage 'Runtime\LICENS
 }
 $requiredRelease=@(
   'Plugins\EpiWeave\Reset-Data.cmd',
+  'Plugins\SelfEvolution\plugin.json',
+  'Plugins\SelfEvolution\skill.md',
+  'scripts\self-evolution.mjs',
+  'scripts\self-evolution-supervisor.mjs',
+  'docs\SELF_EVOLUTION_PLAN_TH.md',
+  'docs\SELF_EVOLUTION_SUPERVISOR_TH.md',
   'Plugins\EpiWeave\vendor\mcp.mjs',
   'src\core\epiweave-tools.js',
   'src\core\knowledge-ingestion.js',
@@ -207,6 +214,12 @@ try {
     'Config/Local.example.cmd',
     'Config/README.md',
     'Plugins/EpiWeave/Reset-Data.cmd',
+    'Plugins/SelfEvolution/plugin.json',
+    'Plugins/SelfEvolution/skill.md',
+    'scripts/self-evolution.mjs',
+    'scripts/self-evolution-supervisor.mjs',
+    'docs/SELF_EVOLUTION_PLAN_TH.md',
+    'docs/SELF_EVOLUTION_SUPERVISOR_TH.md',
     'Plugins/SearXNG/plugin.json',
     'Plugins/SearXNG/skill.md',
     'Runtime/SearXNG/Python/python.exe',

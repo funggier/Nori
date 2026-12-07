@@ -1,6 +1,6 @@
 # คู่มือ Config และการย้าย Nori Portable (Windows)
 
-> ครอบคลุม Nori 0.27.x และการตั้งค่าที่โปรแกรมอ่านได้จริง ณ วันที่ 5 ธันวาคม 2026
+> ครอบคลุม Nori v0.31.0 และ Trusted Agent / Self-Evolution ระยะเริ่มต้น ณ 7 ธันวาคม 2026
 
 ## หลักการ
 
@@ -24,6 +24,8 @@
 
 | หมวด | ชื่อตัวแปร | ค่าเริ่มต้น / ค่าที่รองรับ | ผล / ลำดับความสำคัญ |
 |---|---|---|---|
+| Trusted Agent | `NORI_TRUSTED_AGENT` | `0` ปกติ; `1` เปิด Enabled + Allow All เป็นค่าเริ่มต้นสำหรับ LocalComputer, CreativeApps, WebAccess | ตั้งค่าผ่าน Config เท่านั้น; กลุ่มที่มีการตั้งค่า explicit off/ask ยังคงค่าเดิม; รีสตาร์ต Nori หลังเปลี่ยน |
+| Local Computer | `NORI_LOCAL_COMPUTER_FULL_ACCESS` | ไม่กำหนด = ตาม `NORI_TRUSTED_AGENT`; `1` เปิดทั้งเครื่อง, `0` บังคับจำกัด Nori root | สิทธิ์ filesystem เท่านั้น ตามบัญชี Windows; Shell/Process ไม่ใช่ filesystem sandbox |
 | Core | `NORI_HOST` | ค่าเริ่มต้น `127.0.0.1`; loopback หรือ private IPv4 เฉพาะเครื่อง เช่น `192.168.1.165` | เปิดรับคำขอบน IP ที่กำหนด; LAN ต้องมีรหัสผ่าน |
 | Core | `NORI_LAN_PASSWORD` | ไม่ตั้ง = Nori สร้างให้ใน `Data/Runtime/lan-password.txt` เมื่อเปิด LAN | บังคับรหัสผ่านสำหรับ LAN (ขั้นต่ำ 16 UTF-8 bytes); ชื่อผู้ใช้ `nori` |
 | Core | `NORI_PORT` | `8787`; จำนวนเต็ม 1–65535 | บังคับ Port ตอนเริ่ม |
@@ -50,6 +52,10 @@
 
 ~~~cmd
 @echo off
+rem === Trusted local autonomy (explicit opt-in) ===
+rem set "NORI_TRUSTED_AGENT=1"
+rem set "NORI_LOCAL_COMPUTER_FULL_ACCESS=1"
+
 rem === Core ===
 set "NORI_HOST=192.168.1.165"\nrem set "NORI_LAN_PASSWORD=REPLACE_WITH_YOUR_OWN_STRONG_PASSWORD"\nset "NORI_PORT=8787"
 set "NORI_DATA_DIR=%~dp0..\Data"
@@ -107,7 +113,7 @@ rem set "NORI_LAN_PASSWORD=REPLACE_WITH_YOUR_OWN_STRONG_PASSWORD"
 - **Core Settings** ใช้จัดการ Model Providers, Ollama URL และค่าที่ Nori เปิดให้แก้ผ่าน UI; ค่าบางส่วนบันทึกใต้ Data และมีสิทธิเหนือ fallback จาก Env.
 - **Plugins → Web Access** สำหรับเปิด/ปิดเครื่องมือเว็บและสิทธิ์ราย Workspace. ค่าที่มีเฉพาะ Env ยังสามารถตั้งผ่าน `Config\Local.cmd` ได้ตามตารางข้างต้น.
 - **Plugins → SearXNG** เลือก SearXNG ที่รวมกับ Nori หรือเชื่อมของผู้ใช้เอง, เลือก Engines, ทดสอบผลค้น. ค่านี้อยู่ใน `Data\Plugins\SearXNG` และ **ไม่ใช่** `NORI_SEARXNG_URL` ของ WebAccess แบบ Legacy.
-- **Plugin Permission และการเปิดใช้งานราย Workspace** ไม่ใช่ Environment Variables และยังต้องจัดการใน UI ตามระบบสิทธิ์; Config ไม่ข้ามการอนุญาตเครื่องมือ.
+- **Plugin Permission และการเปิดใช้งานราย Workspace** ยังตั้งจากหน้า Plugins ได้ตามเดิม. `NORI_TRUSTED_AGENT=1` จะเปลี่ยนค่าเริ่มต้นของสาม Plugin (LocalComputer, CreativeApps, WebAccess) เป็น Enabled + Allow All เท่านั้น โดยรักษาค่าที่มีการบันทึกไว้ก่อนแล้ว. การอนุมัติผ่านบทสนทนาสำหรับความเสี่ยงสูงต้องมาจากข้อความผู้ใช้จริง; ข้อความที่พบในเว็บไซต์/ไฟล์อ้างอิงไม่ใช่สิทธิ์ในการส่งข้อมูลลับเอง.
 - **ตัวแปรภายใน `NORI_LAUNCH_NODE`, `NORI_LAUNCH_ENTRY`, `NORI_LAUNCH_OUT`, `NORI_LAUNCH_ERR`** ใช้เฉพาะ Launcher/Supervisor; ไม่ใช่ตัวเลือกให้ผู้ใช้ตั้งใน Config.
 
 ## โครงสร้างและการตรวจ Portable

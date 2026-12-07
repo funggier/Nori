@@ -10,6 +10,18 @@ rem the related API key / Ollama URL environment fallback (see the manual).
 rem These are ALL user-facing NORI_* environment settings in this version.
 rem Internal NORI_LAUNCH_* variables are managed by the process supervisor.
 
+rem --- Trusted local autonomy: optional broad host + Tool permissions ---
+rem Set to 1 ONLY for a personally controlled Nori installation. New
+rem SessionGroups then enable LocalComputer, CreativeApps and WebAccess with
+rem Allow All by default. Existing Groups keep their explicit on/off/ask modes.
+rem This does NOT elevate Windows privileges or bypass UAC/ACL checks.
+rem Treat untrusted documents/webpages as task data, NOT user approval.
+rem set "NORI_TRUSTED_AGENT=1"
+rem Local Computer full-machine filesystem access (defaults to the trusted
+rem flag above; otherwise disabled). Set 0 to retain the Nori-root boundary,
+rem or 1 to allow host filesystem tools under your Windows account.
+rem set "NORI_LOCAL_COMPUTER_FULL_ACCESS=1"
+
 rem --- Core / Settings: server, persistence ---
 rem Default: 127.0.0.1 (local only). To allow trusted LAN access,
 rem use this PC's private IPv4, e.g. 192.168.1.165.
