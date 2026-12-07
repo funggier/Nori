@@ -131,14 +131,23 @@ test('Chat streams and saves provider thinking separately from the answer',async
  }
 });
 
-test('Unlimited Chat can exceed the previous model and Tool limits',async t=>{
+test('Unlimited Chat processes a batch above four Tool calls and continues through later rounds',async t=>{
  const name='read_text_file',reads=[];
  const read=draft('nori_use_tool',{pluginId:'LocalComputer',name,arguments:{path:'fixture.txt'}});
+ const batchPaths=Array.from({length:8},(_item,index)=>'fixture-'+index+'.txt');
+ const batch=batchPaths.map((filename,index)=>({
+  id:'read-'+index,function:{name:'nori_use_tool',arguments:{pluginId:'LocalComputer',name,arguments:{path:filename}}}
+ }));
  const rounds=[discover,draft('nori_read_skill',{pluginId:'LocalComputer'}),
-  draft('nori_find_tools',{pluginId:'LocalComputer',query:name}),...Array(22).fill(read)];
+  draft('nori_find_tools',{pluginId:'LocalComputer',query:name}),{tool_calls:batch},...Array(22).fill(read)];
  let calls=0;
  const f=await fixture(t,{chat:async input=>{
   if(input.format==='json')return JSON.stringify({summary:'Fixture readings',nextSteps:[]});
+  if(calls===4){
+   const reported=input.messages.filter(message=>message.tool_call_id);
+   assert.deepEqual(reported.map(message=>message.tool_call_id),batch.map(call=>call.id));
+   assert.ok(reported.every(message=>JSON.parse(message.content).status==='success'));
+  }
   return rounds[calls++]||{content:'All reads finished.',tool_calls:[]};
  },
   adapter:{
@@ -154,15 +163,15 @@ test('Unlimited Chat can exceed the previous model and Tool limits',async t=>{
  const output=streamEvents(await response.text());
  assert.equal(output.filter(([event])=>event==='round_continued').length,2);
  assert.equal(output.find(([event])=>event==='done')?.[1].assistant.content,'All reads finished.');
- assert.equal(reads.length,22);
- assert.equal(calls,26);
+ assert.deepEqual(reads,[...batchPaths,...Array(22).fill('fixture.txt')]);
+ assert.equal(calls,27);
 });
 
-test('A Tool cap pauses before an extra Tool without requiring a round cap',async t=>{
+test('A configured Tool cap pauses before an extra execution within a proposed batch',async t=>{
  const name='read_text_file',reads=[];
  const read=draft('nori_use_tool',{pluginId:'LocalComputer',name,arguments:{path:'fixture.txt'}});
  const rounds=[discover,draft('nori_read_skill',{pluginId:'LocalComputer'}),
-  draft('nori_find_tools',{pluginId:'LocalComputer',query:name}),read,read,read];
+  draft('nori_find_tools',{pluginId:'LocalComputer',query:name}),{tool_calls:Array(6).fill(read.tool_calls[0])}];
  let calls=0;
  const f=await fixture(t,{chat:async()=>rounds[calls++]||{content:'The third read should not happen.',tool_calls:[]},
   adapter:{
@@ -183,7 +192,7 @@ test('A Tool cap pauses before an extra Tool without requiring a round cap',asyn
  assert.match(pause.assistant.content,/2 ครั้ง/u);
  assert.equal((await get(f.groupUrl+'/chat/requests/'+requestId)).ticket.status,'paused');
  assert.equal(reads.length,2);
- assert.equal(calls,6);
+ assert.equal(calls,4);
 });
 
 test('Stop cancels an unlimited Agent turn after more than twelve rounds',async t=>{

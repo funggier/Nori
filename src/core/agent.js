@@ -80,18 +80,19 @@ export async function runAgentTurn({
   isPluginEnabled=()=>true,
   think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, onRoundCheckpoint=null, onExecution=null, workflow=null, evidenceOnly=()=>false,steering=null,
-  maxRounds=12, maxActions=5, pauseAtActionLimit=false, chatAttachments=null
+  maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map();
   const brokers={LocalComputer:broker,CreativeApps:creativeBroker,WebAccess:webBroker,EpiWeave:epiweaveBroker,SearXNG:searxngBroker};
   const transcript=[...messages];
   const toolDefinitions=chatAttachments?[...DISCOVERY_TOOLS,...attachmentTools]:DISCOVERY_TOOLS;
-  let actionCount=0, memoryWrites=0, tooling=false;
+  const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
+  let actionCount=0,tooling=false;
   let promptedForPending=false;
   const recentResults=[];
   const trace=[];
   const actionLimitResult=()=>({
-    content:'พักงานเมื่อครบเพดานเรียกเครื่องมือ '+maxActions+' ครั้งตามที่ตั้งไว้ใน Workspace คุณพิมพ์ “ทำต่อ” หรือปรับเพดานได้',
+    content:'พักงานเมื่อครบเพดานเรียกเครื่องมือ '+actionLimit+' ครั้งตามที่ตั้งไว้ใน Workspace คุณพิมพ์ “ทำต่อ” หรือปรับเพดานได้',
     trace,tooling,reason:'tool_limit'
   });
   const assertCurrentInput=()=>{
@@ -99,7 +100,6 @@ export async function runAgentTurn({
   };
   let checkpointedTraceLength=0;
   const closedProcessSessions=new Set();
-  const roundLimit=maxRounds??Infinity;
   for(let round=0;round<roundLimit;round++){
     raiseIfAborted(signal);
     steering?.appendTo(transcript);
@@ -155,8 +155,7 @@ export async function runAgentTurn({
       return {content:answer,trace,tooling};
     }
     tooling=true;
-    if(response.tool_calls.length>4)throw new Error('Model requested too many tools in one round');
-    if(beforeToolRound&&usage&&trace.length&&round+1<roundLimit&&actionCount<maxActions){
+    if(beforeToolRound&&usage&&trace.length&&round+1<roundLimit&&actionCount<actionLimit){
       const continuation=await beforeToolRound({usage,trace,recentResults});
       raiseIfAborted(signal);
       if(continuation){
@@ -236,7 +235,7 @@ export async function runAgentTurn({
           try{
             if(name==='nori_read_attachment')result=await chatAttachments.read(args,transcript);
             else{
-              if(actionCount>=maxActions)return actionLimitResult();
+              if(actionCount>=actionLimit)return actionLimitResult();
               assertCurrentInput();
               actionCount++;
               if(name==='nori_output_folder')result=chatAttachments.folder();
@@ -258,11 +257,9 @@ export async function runAgentTurn({
         if(evidenceOnly())result={error:'Only read-only tools are available while checking an uncertain outcome'};
         else if(!inspected.has('OngoingUnderstanding'))result={error:'Read OngoingUnderstanding skill.md before writing memory'};
         else if(!memory?.enabled(groupId))result={error:'OngoingUnderstanding is disabled for this group'};
-        else if(memoryWrites>=2)result={error:'Memory update limit reached for this user turn'};
         else{
-          if(pauseAtActionLimit&&actionCount>=maxActions)return actionLimitResult();
+          if(pauseAtActionLimit&&actionCount>=actionLimit)return actionLimitResult();
           if(pauseAtActionLimit)actionCount++;
-          memoryWrites++;
           const permission=memory.permission(groupId),accessRevision=memory.accessRevision(groupId);
           const approval={
             plugin:'Ongoing Understanding',ticketId:crypto.randomUUID(),
@@ -348,7 +345,7 @@ export async function runAgentTurn({
       }else if(name==='nori_use_tool'){
         const pluginId=typeof args.pluginId==='string'?args.pluginId:'LocalComputer';
         const selected=Object.hasOwn(brokers,pluginId)?brokers[pluginId]:null;
-        if(actionCount>=maxActions){
+        if(actionCount>=actionLimit){
           if(pauseAtActionLimit)return actionLimitResult();
           result={error:'Tool invocation limit reached for this user message'};
         }
@@ -439,7 +436,7 @@ export async function runAgentTurn({
     }
     const roundsCompleted=round+1;
     if(onRoundCheckpoint&&roundsCompleted<roundLimit&&roundsCompleted%checkpointInterval===0&&
-      trace.length>checkpointedTraceLength&&actionCount<maxActions){
+      trace.length>checkpointedTraceLength&&actionCount<actionLimit){
       raiseIfAborted(signal);
       const checkpoint=await onRoundCheckpoint({usage,trace,recentResults,roundsCompleted});
       raiseIfAborted(signal);

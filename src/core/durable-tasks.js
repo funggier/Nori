@@ -344,7 +344,6 @@ export function createDurableTasks({store}){
    beforeAction(gid,tid,runId,{pluginId,toolName,args,risk='unknown',closedProcessSessions}={}){
      const task=load(gid,tid);
      if(task.status!=='running'||task.runId!==runId)throw fail('Task run no longer owns this Tool call',409);
-     if(task.actions.length>=500)throw fail('Task Tool Action limit (500) reached',429);
      const digest=hashArgs(args??{}),canonicalDigest=hashArgs(canonicalArgs(args??{}));
       const fileTargetSha256=fileWriteTargetHash(pluginId,toolName,args);
       // A model must not rewrite a file already written in this same Run's

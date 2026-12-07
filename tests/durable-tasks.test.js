@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -65,6 +66,31 @@ test('Write-ahead Tool Action journal contains only hashes and no secrets, and a
    const result=c.tasks.get(c.a.id,t.id);
    assert.equal(result.actions[0].status,'succeeded');
    assert.equal(result.status,'paused');
+ }finally{c.cleanup()}
+});
+test('Existing Tasks can log more than 500 Tool actions and still reject a duplicate write',()=>{
+ const c=setup();
+ try{
+   const task=c.tasks.create(c.a.id,{goal:'Continue a Task with a long Tool history'});
+   const {runId}=c.tasks.startTurn(c.a.id,task.id,c.s1.id);
+   const call={pluginId:'LocalComputer',toolName:'write_file',args:{path:'fixture.txt'},risk:'file-write'};
+   const prior=c.tasks.beforeAction(c.a.id,task.id,runId,call);
+   c.tasks.actionState(c.a.id,task.id,runId,prior.id,'dispatching');
+   c.tasks.actionState(c.a.id,task.id,runId,prior.id,'succeeded');
+   const fixture=c.tasks.get(c.a.id,task.id);
+   for(let index=1;index<500;index++){
+     fixture.actions.push({...fixture.actions[0],id:crypto.randomUUID(),toolName:'read_text_file',risk:'read-only'});
+   }
+   const filename=path.join(c.store.baseDir,'SessionGroups',c.a.id,'Tasks',task.id,'task.json');
+   fs.writeFileSync(filename,JSON.stringify(fixture));
+   assert.throws(()=>c.tasks.beforeAction(c.a.id,task.id,runId,call),/already succeeded/);
+   const next=c.tasks.beforeAction(c.a.id,task.id,runId,{...call,args:{path:'remaining.txt'}});
+   c.tasks.actionState(c.a.id,task.id,runId,next.id,'dispatching');
+   c.tasks.actionState(c.a.id,task.id,runId,next.id,'succeeded');
+   c.tasks.finishTurn(c.a.id,task.id,runId,{result:'success'});
+   const latest=c.tasks.get(c.a.id,task.id);
+   assert.equal(latest.actions.length,501);
+   assert.equal(latest.actions.at(-1).status,'succeeded');
  }finally{c.cleanup()}
 });
 test('Crash after external tool dispatch is uncertain and blocks new turns until evidence-based reconciliation',()=>{

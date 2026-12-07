@@ -162,5 +162,20 @@ test('AI Nori Memory tools discover per-group Plugin then read and save user-gro
      registry,broker:{},groupId:allowed.id,memory,isPluginEnabled:()=>true});
    assert.equal((await memory.read(allowed.id)).revision,1,'Allow All must work without per-note confirmation');
    assert.equal(useAll.trace.at(-1).status,'success');
+
+   const notes=['Use a portable folder','Store reports in the Workspace','Keep a decision history'];
+   const batch=[
+     ...calls.slice(0,2),
+     ...notes.map((text,index)=>call('nori_record_understanding',{kind:'decision',text,expectedRevision:index+1}))
+   ];
+   const multipleNotes={async chat({messages}){
+     const count=messages.filter(message=>message.role==='tool').length;
+     return !count?response(batch):{content:'Saved all notes.',tool_calls:[]};
+   }};
+   const saved=await runAgentTurn({modelBackend:multipleNotes,model:'mock:model',
+     messages:[{role:'user',content:'Remember these decisions: '+notes.join(', ')}],
+     registry,broker:{},groupId:allowed.id,memory,isPluginEnabled:()=>true});
+   assert.equal(saved.trace.filter(action=>action.toolName==='nori_record_understanding'&&action.status==='success').length,3);
+   assert.equal((await memory.read(allowed.id)).revision,4);
  }finally{await memory.close();fs.rmSync(dir,{recursive:true,force:true})}
 });
