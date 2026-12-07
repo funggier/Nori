@@ -6,11 +6,11 @@
 ## สถานะงานจริงล่าสุด — 8 ธันวาคม 2026
 - P1: ตั้งค่า Trusted Agent ผ่าน `NORI_TRUSTED_AGENT=1` และ Full Machine Access ผ่าน `NORI_LOCAL_COMPUTER_FULL_ACCESS`; คงค่า opt-out ระดับ SessionGroup ได้และตรวจสิทธิ์ Windows จริงด้วย Unit Test
 - P2: สร้างสำเนาซอร์สใน `Development/SelfEvolution/` โดยไม่ยกข้อมูลจริงหรือ Credential; ชุดสำเนาจริง `nori-p2-fixed-20261207` ผ่าน Syntax และ Automated Tests ที่เลือก 7/7
-- P3: ทดลอง A/B Child Supervisor ใน Test Sandbox และทดสอบ Health Check, การสลับ, rollback ของ Candidate ที่ล้มเหลว ผ่านแล้ว; ยัง **ไม่ใช่ระบบสลับ Nori Portable ที่ใช้งานจริง**
+- P3: ทดลอง A/B Child Supervisor + แยก Manager Process และ Local IPC แบบ Token + Controller Lock + Inspection เมื่อสถานะค้าง + Offline Data Snapshot พร้อม SHA-256/Restore ไปยังพื้นที่ทดสอบ ผ่าน Tests แล้ว แต่ยัง **ไม่ใช่ระบบสลับ Nori Portable ที่ใช้งานจริง**; ยังไม่มี Quiesce/Migration/Watchdog หลัง Manager crash
 - P4: เพิ่ม Skill และ Agent Prompt สำหรับการสั่งงาน/การอนุมัติผ่านบทสนทนา; ยังต้องทดสอบ Intent/Delegation เป็นระบบ และเพิ่ม Tool Creation ให้ใช้จริง
 - ทดสอบล่าสุด: `npm test` 216/216 ผ่าน (Exit Code 0), พร้อมทดสอบ Developer Copy และ A/B Prototype แยก; การ Build Portable เต็มและ Deployment ยังไม่อยู่ในผลทดสอบนี้
 - เพิ่ม Test helper สำหรับ TCP Port ช่วงที่ Node.js Fetch ใช้ได้ เพราะ Windows เครื่องทดสอบตั้ง Dynamic Port Range จาก 1024 และพอร์ตบางหมายเลขถูก Fetch บล็อก
-- ขั้นตอนถัดไป: ออกแบบ Supervisor Process ถาวร, IPC, Data snapshot/rollback, in-flight Tool checkpoint, crash recovery และ Active Runtime lease ก่อนอนุญาต live promotion
+- ขั้นตอนถัดไป: เพิ่ม Manager watchdog และ recovery หลัง OS reboot, ตรวจ OS process identity/IPC ACL, Quiesce/Drain Tool Calls, transactional SQLite snapshot/rollback, versioned migration, Full Portable E2E และ retry-safe continuation ก่อน live promotion
 
 ## เป้าหมาย
 Nori เป็น Autonomous Agent แบบ model-agnostic ที่ใช้ Local Computer / Creative Apps / WebAccess / MCP ได้ตามสิทธิ์ของบัญชี Windows และปรับปรุงซอร์ส, Plugin, Script, GUI, Runtime ของตัวเองได้ โดยไม่ต้องบังคับกระบวนการอนุมัติแบบฟอร์ม ผู้ใช้สั่ง/พัก/หยุด/ยืนยันผ่านแชทธรรมชาติได้ รวมถึงมอบหมายรายละเอียดงานผ่านไฟล์ที่ผู้ใช้ระบุ เช่น "ทำตามเอกสารนี้เลย"

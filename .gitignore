@@ -5,6 +5,10 @@ Runtime/
 runtime/
 # Self-Evolution generated copies are never committed or packaged.
 Development/SelfEvolution/
+Development/RestoreVerification/
+# Local Self-Evolution snapshots and Manager IPC tokens are private state.
+Backups/
+Manager/
 dist/
 # The copied VGate compiled Gateway is intentional source for Nori Creative Apps.
 !Plugins/CreativeApps/vendor/dist/

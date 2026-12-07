@@ -37,7 +37,7 @@ New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 $sourceFolders=@('src','web','docs','scripts','tests')
 # Source-owned directories come from the checkout so deleted files cannot
 # survive an upgrade of the base archive.
-$excluded=@('Runtime\SearXNG','Runtime\Attachments','third_party\attachments')+$sourceFolders | ForEach-Object {Join-Path $base $_}
+$excluded=@('Data','Backups','Manager','Development','Runtime\SearXNG','Runtime\Attachments','third_party\attachments')+$sourceFolders | ForEach-Object {Join-Path $base $_}
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS /XD @excluded | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
 # Windows robocopy can return successfully while browser resource subdirectories
@@ -105,6 +105,9 @@ New-Item -ItemType Directory -Path $attachmentSources -Force | Out-Null
 foreach($file in @('package.json','package-lock.json','monaco-entry.mjs','bundle-assets.mjs','NOTICE.md')){
   Copy-Item -LiteralPath (Join-Path $root ('third_party\attachments\'+$file)) -Destination $attachmentSources
 }
+foreach($private in @('Backups','Manager','Development')){
+  if(Test-Path -LiteralPath (Join-Path $stage $private)){throw "Staged package contains private Self-Evolution state: $private"}
+}
 $stagedData=Join-Path $stage 'Data'
 New-Item -ItemType Directory -Force -Path $stagedData | Out-Null
 $unsafeData=@(Get-ChildItem -LiteralPath $stagedData -File -Force -Recurse | Where-Object {$_.Name -ne '.gitkeep'})
@@ -127,6 +130,8 @@ $requiredRelease=@(
   'Plugins\SelfEvolution\skill.md',
   'scripts\self-evolution.mjs',
   'scripts\self-evolution-supervisor.mjs',
+  'scripts\self-evolution-manager.mjs',
+  'scripts\self-evolution-backup.mjs',
   'docs\SELF_EVOLUTION_PLAN_TH.md',
   'docs\SELF_EVOLUTION_SUPERVISOR_TH.md',
   'Plugins\EpiWeave\vendor\mcp.mjs',
@@ -218,6 +223,8 @@ try {
     'Plugins/SelfEvolution/skill.md',
     'scripts/self-evolution.mjs',
     'scripts/self-evolution-supervisor.mjs',
+    'scripts/self-evolution-manager.mjs',
+    'scripts/self-evolution-backup.mjs',
     'docs/SELF_EVOLUTION_PLAN_TH.md',
     'docs/SELF_EVOLUTION_SUPERVISOR_TH.md',
     'Plugins/SearXNG/plugin.json',
@@ -277,6 +284,7 @@ try {
   })
   if($foundPrivate.Count){throw 'Archive contains nonempty persistent user Data'}
   $secrets=@($entries|Where-Object {
+    $_ -match '^Nori-Portable-Windows-x64/(?:Backups|Manager|Development)/' -or
     $_ -eq 'Nori-Portable-Windows-x64/Config/Local.cmd' -or
     $_ -eq 'Nori-Portable-Windows-x64/.env' -or
     $_ -eq 'Nori-Portable-Windows-x64/credentials.json'

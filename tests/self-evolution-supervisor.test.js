@@ -43,6 +43,9 @@ function makeSlot(root,name,server,success=true){
 test('isolated A/B supervisor starts, promotes, health-checks and rolls back failed candidate without copying shared Data',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-slot-supervisor-'));
  const port=await availablePort();
+ assert.throws(()=>createSlotSupervisor({root,port,startupTimeoutMs:1600}),/unmarked root/);
+ fs.mkdirSync(path.join(root,'Manager'),{recursive:true});
+ fs.writeFileSync(path.join(root,'Manager','experimental-manager.marker'),'TEST ONLY');
  const manager=createSlotSupervisor({root,port,startupTimeoutMs:1600});
  try{
   makeSlot(root,'A',fixture,true);

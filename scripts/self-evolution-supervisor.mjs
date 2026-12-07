@@ -69,8 +69,12 @@ async function stopOwned(child){
 export function createSlotSupervisor({root,port,node=process.execPath,startupTimeoutMs=5000}={}){
  if(typeof root!=='string'||!path.isAbsolute(root))throw new Error('Explicit absolute isolated root required');
  root=path.resolve(root);
+ if(!fs.statSync(path.join(root,'Manager','experimental-manager.marker'),{throwIfNoEntry:false})?.isFile())
+  throw new Error('Experimental Supervisor refuses an unmarked root; production Core must not be controlled by this prototype');
  if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('Invalid test port');
  const slots=path.join(root,'Slots'),data=path.join(root,'Data'),manifestFile=path.join(root,'Manager','state.json');
+ const leaseDir=path.join(root,'Manager','controller.lock');
+ const leaseFile=path.join(leaseDir,'owner.json');
  fs.mkdirSync(slots,{recursive:true});
  fs.mkdirSync(data,{recursive:true});
  fs.mkdirSync(path.dirname(manifestFile),{recursive:true});
@@ -78,7 +82,44 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
   writeJsonAtomic(manifestFile,{schema:1,generation:0,activeSlot:null,previousSlot:null,
    phase:'stopped',updatedAt:stamp(),lastFailure:null});
  }
- let child=null,currentSlot=null;
+ let child=null,currentSlot=null,leaseToken=null;
+ function acquireLease(){
+  if(leaseToken)throw new Error('Controller already owns the lease');
+  try{fs.mkdirSync(leaseDir)}catch(error){
+   if(error.code==='EEXIST')throw new Error('Another controller lease exists; inspect rather than taking over a possibly live Core');
+   throw error;
+  }
+  const id=crypto.randomUUID();
+  try{
+   writeJsonAtomic(leaseFile,{schema:1,token:id,controllerPid:process.pid,createdAt:stamp()});
+   leaseToken=id;
+  }catch(error){fs.rmSync(leaseDir,{recursive:true,force:true});throw error}
+ }
+ function requireLease(){
+  if(!leaseToken||!fs.existsSync(leaseFile))throw new Error('This controller does not own the active lease');
+  const actual=readJson(leaseFile);
+  if(actual.schema!==1||actual.token!==leaseToken||actual.controllerPid!==process.pid)
+   throw new Error('Controller lease identity changed; refusing to modify Core');
+ }
+ function releaseLease(){
+  if(!leaseToken)return;
+  requireLease();
+  fs.rmSync(leaseDir,{recursive:true,force:true});
+  leaseToken=null;
+ }
+ function inspectRecovery(){
+  const state=getState();
+  let lock=null;
+  if(fs.existsSync(leaseDir)){
+   try{
+    const record=readJson(leaseFile);
+    lock={present:true,controllerPid:record.controllerPid,createdAt:record.createdAt};
+   }catch{lock={present:true,unreadable:true}}
+  }
+  return {state,controllerLock:lock,hasOwnedChild:!!child&&!ended(child),
+   requiresReconciliation:state.phase!=='stopped'||!!lock,
+   note:state.phase==='stopped'&&!lock?'No active controller recorded':'No automatic takeover or Tool replay; inspect OS process identity and pending side effects before reconciliation'};
+ }
  function getState(){
   const state=readJson(manifestFile);
   if(state.schema!==1)throw new Error('Unknown state schema');
@@ -124,36 +165,52 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
  async function start(name){
   if(child&&!ended(child))throw new Error('Controller already running a slot');
   const state=getState();
-  if(state.phase==='switching')throw new Error('Unresolved prior transition; inspect before restarting');
-  const started=await run(name);
-  save({...state,generation:state.generation+1,activeSlot:name,phase:'active'});
-  return started;
+  if(state.phase!=='stopped')throw new Error('Saved state is not stopped; inspect before any restart');
+  validate(name);
+  acquireLease();
+  try{
+   const started=await run(name);
+   save({...state,generation:state.generation+1,activeSlot:name,phase:'active',activePid:started.pid});
+   return started;
+  }catch(error){
+   // If persisting the active state failed after the child was healthy,
+   // NEVER release the lease while an untracked Core is still alive.
+   if(child&&!ended(child))await stopOwned(child);
+   child=null;currentSlot=null;
+   releaseLease();
+   throw error;
+  }
  }
  async function switchTo(name){
+  requireLease();
   if(!child||ended(child)||!currentSlot)throw new Error('Start an active slot first');
   const before=getState();
   if(before.phase!=='active'||before.activeSlot!==currentSlot)
    throw new Error('Supervisor state and owned process disagree');
   if(name===currentSlot)throw new Error('Candidate is already active');
   validate(name,{verification:true});
-  save({...before,phase:'switching',pendingSlot:name});
+  save({...before,phase:'switching',pendingSlot:name,activePid:child.pid});
   const previous=currentSlot;
   await stopOwned(child);
   child=null;currentSlot=null;
   try{
    const started=await run(name);
    save({...before,generation:before.generation+1,activeSlot:name,previousSlot:previous,
-    phase:'active',pendingSlot:null,lastFailure:null});
+    phase:'active',activePid:started.pid,pendingSlot:null,lastFailure:null});
    return {promoted:true,previous,...started};
   }catch(failure){
    const message=String(failure.message||failure);
+   // A candidate may already be running when persisting its promotion fails.
+   // Stop it before re-launching the previous slot; keep the lease if stop fails.
+   if(child&&currentSlot===name&&!ended(child))await stopOwned(child);
+   child=null;currentSlot=null;
    try{
     const restored=await run(previous);
     save({...before,generation:before.generation+1,activeSlot:previous,previousSlot:before.previousSlot,
-      phase:'active',pendingSlot:null,lastFailure:{at:stamp(),candidate:name,error:message,rolledBack:true}});
+      phase:'active',activePid:restored.pid,pendingSlot:null,lastFailure:{at:stamp(),candidate:name,error:message,rolledBack:true}});
     return {promoted:false,rolledBack:true,reason:message,restored};
    }catch(rollbackFailure){
-    save({...before,generation:before.generation+1,activeSlot:null,phase:'failed',
+    save({...before,generation:before.generation+1,activeSlot:null,activePid:null,phase:'failed',
       pendingSlot:null,lastFailure:{at:stamp(),candidate:name,error:message,
       rollbackError:String(rollbackFailure.message||rollbackFailure),rolledBack:false}});
     throw new Error('Candidate and rollback failed: '+message+' / '+rollbackFailure.message);
@@ -161,11 +218,14 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
   }
  }
  async function stop(){
+  if(!leaseToken)return; // Never clear the state of another controller.
+  requireLease();
   if(child)await stopOwned(child);
   child=null;currentSlot=null;
   const state=getState();
-  save({...state,phase:'stopped'});
+  save({...state,activeSlot:null,activePid:null,pendingSlot:null,phase:'stopped'});
+  releaseLease();
  }
- return{getState,start,switchTo,stop,slotPath:name=>safeSlot(root,name),dataRoot:data,
+ return{getState,inspectRecovery,start,switchTo,stop,slotPath:name=>safeSlot(root,name),dataRoot:data,
   getActiveProcess:()=>child&&!ended(child)?{pid:child.pid,slot:currentSlot}:null};
 }

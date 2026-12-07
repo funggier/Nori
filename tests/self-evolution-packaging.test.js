@@ -21,7 +21,13 @@ test('SelfEvolution plugin and scripts are included by both portable build paths
  for(const item of [
   'Plugins\\SelfEvolution','Plugins/SelfEvolution/plugin.json',
   'scripts/self-evolution.mjs','scripts/self-evolution-supervisor.mjs',
+  'scripts/self-evolution-manager.mjs','scripts/self-evolution-backup.mjs',
   'docs/SELF_EVOLUTION_SUPERVISOR_TH.md']){
   assert.ok(overlay.includes(item),'Missing portable overlay entry: '+item);
  }
+ for(const privateName of ['Backups','Manager','Development']){
+  assert.ok(overlay.includes("'"+privateName+"'"),'Overlay builder must exclude private state: '+privateName);
+  assert.ok(file('.gitignore').includes(privateName+'/'),'Git must ignore private runtime state: '+privateName);
+ }
+ assert.match(overlay,/Staged package contains private Self-Evolution state/);
 });

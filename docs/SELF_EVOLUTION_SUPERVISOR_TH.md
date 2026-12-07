@@ -37,3 +37,20 @@
 - `npm test` สำหรับ Regression Suite ทั้งระบบ
 
 อ้างอิงแผนหลัก `docs/SELF_EVOLUTION_PLAN_TH.md`.
+## ความคืบหน้า P3 เพิ่มเติม — 8 ธันวาคม 2026
+- **Controller lease:** `scripts/self-evolution-supervisor.mjs` ใช้ `Manager/controller.lock/` แบบสร้าง Directory แย่งกันไม่ได้ พร้อม Token เจ้าของภายใน. Controller อื่นที่ไม่มี Lease ไม่สามารถล้าง State หรือหยุด Core เจ้าของเดิมได้
+- **Crash-safe inspection (fail closed):** `inspectRecovery()` อ่าน State + เจ้าของ Lock ที่บันทึกไว้ แต่ **ไม่เข้ายึด Runtime อัตโนมัติ** และไม่สมมติว่า PID ที่มีใน JSON ยังเป็น Process เดิม; หาก State ค้าง / Lock หลงเหลือต้องตรวจ Process จริงและ Tool ที่อาจทำงานค้างก่อนแก้สถานะ
+- **Experimental process Manager:** `scripts/self-evolution-manager.mjs` ทำงานคนละ Process กับ Core และรับเฉพาะ `status`, `start`, `promote`, `stop-core` ผ่าน Local IPC (Windows named pipe/Unix socket) และ Random Token ภายในโฟลเดอร์ Manager. คำสั่งถูก serialize ไม่แข่งกัน
+- **Offline Data backup:** `scripts/self-evolution-backup.mjs` สำเนา Data **เฉพาะตอน Manager หยุดและไม่มี Controller Lock** ไป `Backups/SelfEvolution/<id>/` พร้อมไฟล์ manifest SHA-256/ขนาด/รายชื่อครบทุกไฟล์ ตรวจความเปลี่ยนแปลงระหว่างคัดลอก แล้ว Restore เพื่อพิสูจน์ข้อมูลใน `Development/RestoreVerification/<id>/` เท่านั้น. Backup สามารถมี Credential จริง จึงต้องเก็บเป็นข้อมูลส่วนตัว
+- **บังคับพื้นที่ทดลอง:** Manager, Supervisor และ Backup ในระยะนี้ปฏิเสธ Root ที่ไม่มี `Manager/experimental-manager.marker` อย่างชัดเจน ห้ามนำมาชี้ไปที่โฟลเดอร์ Portable ที่กำลังใช้งาน
+- **Portable privacy:** ปรับ `.gitignore` และ Builder แบบ Overlay ไม่ให้นำ `Manager/`, `Backups/`, `Development/` เข้า Git/ZIP รวมถึงตรวจป้องกันใน staging และ archive
+- **การทดสอบ:** `node --test tests/self-evolution*.test.js` ผ่าน 9/9; ครอบคลุม Manager คนละ Process, IPC Token, A/B, failed candidate rollback, stale lock, failed snapshot integrity และการทดลอง Restore สำเนา
+
+### ข้อจำกัดสำคัญที่ยังเหลือ
+1. Manager ที่ทำงานแยก Core ยังไม่ใช่ Windows service/watchdog ที่กลับมาทำงานเองหลัง Manager crash หรือ OS reboot; stale lock จะหยุดการ takeover อัตโนมัติ (ปลอดภัยกว่าการรัน Tool ซ้ำ แต่ยังไม่ใช่ Recovery สมบูรณ์)
+2. การยืนยันตัวตน IPC ของต้นแบบอาศัย Token ในโฟลเดอร์ Manager; **ยังไม่ได้พิสูจน์ว่า Windows ACL ป้องกันการอ่าน Token จากบัญชีอื่น** จึงห้ามถือว่าเป็น Secure Production IPC
+3. Offline Snapshot ไม่เหมาะกับ Data ที่กำลังเขียน หรือ SQLite WAL ขณะ Live; ยังต้องทำ checkpoint/drain, freeze write, process-level Data lease, transactional snapshot และ Migration Gate
+4. ยังไม่รองรับ resume Agent Task หลังสลับ Runtime; Tool ที่อาจมี Side Effect ต้องยืนยันสถานะจริงก่อนดำเนินการต่อ ห้าม Replay แบบสุ่ม
+5. ยังไม่ได้ทดสอบ Build Portable เต็ม, Runtime Migration, Windows Service recovery และ Release/Live deployment
+
+แผนลำดับถัดไป: ทำ Manager Watchdog/Lease Recovery ที่ตรวจ Process Identity จาก OS, Quiesce/Drain กับ Core, Data Migration Version และ Integrity, แล้วจึง Full Portable E2E ก่อนสลับระบบจริง
