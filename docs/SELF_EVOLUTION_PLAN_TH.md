@@ -6,7 +6,7 @@
 ## สถานะงานจริงล่าสุด — 8 ธันวาคม 2026
 - P1: ตั้งค่า Trusted Agent ผ่าน `NORI_TRUSTED_AGENT=1` และ Full Machine Access ผ่าน `NORI_LOCAL_COMPUTER_FULL_ACCESS`; คงค่า opt-out ระดับ SessionGroup ได้และตรวจสิทธิ์ Windows จริงด้วย Unit Test
 - P2: สร้างสำเนาซอร์สใน `Development/SelfEvolution/` โดยไม่ยกข้อมูลจริงหรือ Credential; ชุดสำเนาจริง `nori-p2-fixed-20261207` ผ่าน Syntax และ Automated Tests ที่เลือก 7/7
-- P3: ทดสอบ Core A→B ผ่าน private IPC บนสำเนาจริง Supervisor คง Core เดิมเมื่อ Task มีผล Tool ที่ค้างยืนยัน รวมถึงรายการที่เคยปิดการตรวจโดยยังไม่ยืนยัน เมื่อยืนยันผลผ่าน API เดิมแล้วจึงสลับได้ Offline Snapshot แบบใหม่รวม committed SQLite WAL pages ตรวจ Integrity และ Schema metadata แล้ว Restore ไปยังสำเนาทดสอบ
+- P3: ทดสอบ Core A→B ผ่าน private IPC บนสำเนาจริง Supervisor คง Core เดิมเมื่อ Task มีผล Tool ที่ค้างยืนยัน รวมถึงรายการที่เคยปิดการตรวจโดยยังไม่ยืนยัน เมื่อยืนยันผลผ่าน API เดิมแล้วจึงสลับได้ Offline Snapshot รวม committed SQLite WAL pages ตรวจ Integrity และ Schema metadata ต้นแบบ Supervisor เก็บ Data ต้นฉบับไว้จน Candidate ผ่าน Health Check และทดสอบ Rollback หลัง Candidate เปลี่ยน SQLite Schema แล้วล้มเหลว
 - P4: เพิ่ม Skill และ Agent Prompt สำหรับการสั่งงาน/การอนุมัติผ่านบทสนทนา; ยังต้องทดสอบ Intent/Delegation เป็นระบบ และเพิ่ม Tool Creation ให้ใช้จริง
 - ทดสอบล่าสุดบน Windows 10: `npm test` ผ่าน 233/233 (Exit Code 0) ครอบคลุมการสลับ Core A→B หลังยืนยันผล Tool และการกู้ธุรกรรม SQLite จาก WAL ในสำเนาทดสอบ การ Build Portable เต็มและ Live Deployment ยังไม่ได้ทดสอบ
 - เพิ่ม Test helper สำหรับ TCP Port ช่วงที่ Node.js Fetch ใช้ได้ เพราะ Windows เครื่องทดสอบตั้ง Dynamic Port Range จาก 1024 และพอร์ตบางหมายเลขถูก Fetch บล็อก

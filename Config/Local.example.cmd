@@ -72,8 +72,10 @@ rem Allowed: wikipedia, searxng, brave. If unset: configured SearXNG URL,
 rem then configured Brave API key, otherwise Wikipedia article search.
 rem set "NORI_WEB_SEARCH_PROVIDER=searxng"
 rem External/self-hosted SearXNG JSON API endpoint (no credentials in URL).
-rem The Nori-bundled SearXNG Plugin is instead configured via its own UI.
 rem set "NORI_SEARXNG_URL=http://127.0.0.1:8080"
+rem Bundled SearXNG listening port on 127.0.0.1. Blank or 0 chooses automatically.
+rem If the chosen port cannot be bound, the managed service reports an error.
+rem set "NORI_SEARXNG_PORT=8080"
 rem set "NORI_BRAVE_SEARCH_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 
 rem --- Plugin / WebAccess: Chromium or optional browser engines ---

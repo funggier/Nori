@@ -8,6 +8,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {experimentalUpgradeIpcKind} from '../src/core/upgrade-ipc.js';
+import {stageOfflineData} from './self-evolution-backup.mjs';
 
 const slotName=/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 const sleep=n=>new Promise(r=>setTimeout(r,n));
@@ -78,7 +79,7 @@ function sendUpgradeCommand(child,action,timeoutMs=3500){
  });
 }
 async function stopOwned(child){
- if(!child||ended(child))return;
+ if(!child?.pid||ended(child))return;
  const exited=new Promise(resolve=>{
   child.once('exit',resolve);
   child.once('error',resolve);
@@ -91,9 +92,41 @@ async function stopOwned(child){
  }
  if(!ended(child))throw new Error('Child remains alive after stop; switching is unsafe');
 }
+function prepareHandoff(directory,data){
+ const original=path.join(directory,'OriginalData'),candidate=path.join(directory,'CandidateData');
+ let originalMoved=false,candidateActive=false;
+ return {
+  async stage(){
+   fs.mkdirSync(directory);
+   await stageOfflineData({source:data,copied:candidate,staging:directory});
+  },
+  activate(){
+   fs.renameSync(data,original);
+   originalMoved=true;
+   fs.renameSync(candidate,data);
+   candidateActive=true;
+  },
+  restore(){
+   if(!originalMoved)return;
+   if(candidateActive){
+    fs.renameSync(data,path.join(directory,'RejectedData'));
+    candidateActive=false;
+   }
+   fs.renameSync(original,data);
+   originalMoved=false;
+  },
+  cleanup(){
+   try{fs.rmSync(directory,{recursive:true,force:true,maxRetries:3,retryDelay:40});return null;}
+   catch{return path.basename(directory);}
+  }
+ };
+}
 export function createSlotSupervisor({root,port,node=process.execPath,startupTimeoutMs=5000,drainTimeoutMs=3500}={}){
  if(typeof root!=='string'||!path.isAbsolute(root))throw new Error('Explicit absolute isolated root required');
  root=path.resolve(root);
+ if(fs.lstatSync(root,{throwIfNoEntry:false})?.isSymbolicLink()||
+    fs.lstatSync(path.join(root,'Manager'),{throwIfNoEntry:false})?.isSymbolicLink())
+  throw new Error('Experimental Supervisor does not support linked roots');
  if(!fs.statSync(path.join(root,'Manager','experimental-manager.marker'),{throwIfNoEntry:false})?.isFile())
   throw new Error('Experimental Supervisor refuses an unmarked root; production Core must not be controlled by this prototype');
  if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('Invalid test port');
@@ -107,7 +140,7 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
   writeJsonAtomic(manifestFile,{schema:1,generation:0,activeSlot:null,previousSlot:null,
    phase:'stopped',updatedAt:stamp(),lastFailure:null});
  }
- let child=null,currentSlot=null,leaseToken=null;
+ let child=null,currentSlot=null,leaseToken=null,operating=false;
  function acquireLease(){
   if(leaseToken)throw new Error('Controller already owns the lease');
   try{fs.mkdirSync(leaseDir)}catch(error){
@@ -172,6 +205,8 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
    NORI_TRUSTED_AGENT:'0',NORI_LOCAL_COMPUTER_FULL_ACCESS:'false'};
   const next=spawn(node,[path.join(folder,'src','server.js')],{
    cwd:folder,env,windowsHide:true,stdio:['ignore','ignore','pipe','ipc']});
+  child=next;
+  currentSlot=name;
   let error=null;
   next.once('error',e=>{error=e});
   let stderr='';
@@ -180,7 +215,7 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
   while(Date.now()-start<startupTimeoutMs){
    if(error||ended(next))break;
    if(await probeHealth({port,expectedRoot:folder,expectedPid:next.pid,timeoutMs:350})){
-    child=next;currentSlot=name;return {slot:name,pid:next.pid,folder};
+    return {slot:name,pid:next.pid,folder};
    }
    await sleep(65);
   }
@@ -228,7 +263,10 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
    try{await sendUpgradeCommand(child,'resume',drainTimeoutMs)}catch{}
    throw new Error('Promotion deferred; Core drain unconfirmed: '+error.message);
   }
-  try{save({...before,phase:'switching',pendingSlot:name,activePid:child.pid});}
+  // Record the recovery location before stopping the old Core or moving Data.
+  const handoffId='Handoff-'+crypto.randomUUID();
+  const handoff=prepareHandoff(path.join(root,'Manager',handoffId),data);
+  try{save({...before,phase:'switching',pendingSlot:name,activePid:child.pid,handoffId});}
   catch(error){
    try{await sendUpgradeCommand(child,'resume',drainTimeoutMs)}catch{}
    throw error;
@@ -237,25 +275,35 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
   await stopOwned(child);
   child=null;currentSlot=null;
   try{
+   await handoff.stage();
+   requireLease();
+   handoff.activate();
    const started=await run(name);
    save({...before,generation:before.generation+1,activeSlot:name,previousSlot:previous,
-    phase:'active',activePid:started.pid,pendingSlot:null,lastFailure:null});
-   return {promoted:true,previous,...started};
+    phase:'active',activePid:started.pid,pendingSlot:null,handoffId:null,lastFailure:null});
+   return {promoted:true,previous,...started,retainedHandoff:handoff.cleanup()};
   }catch(failure){
    const message=String(failure.message||failure);
    // A candidate may already be running when persisting its promotion fails.
    // Stop it before re-launching the previous slot; keep the lease if stop fails.
-   if(child&&currentSlot===name&&!ended(child))await stopOwned(child);
+   if(child&&currentSlot===name)await stopOwned(child);
    child=null;currentSlot=null;
+   let dataRestored=false;
    try{
+    requireLease();
+    handoff.restore();
+    dataRestored=true;
     const restored=await run(previous);
     save({...before,generation:before.generation+1,activeSlot:previous,previousSlot:before.previousSlot,
-      phase:'active',activePid:restored.pid,pendingSlot:null,lastFailure:{at:stamp(),candidate:name,error:message,rolledBack:true}});
-    return {promoted:false,rolledBack:true,reason:message,restored};
+      phase:'active',activePid:restored.pid,pendingSlot:null,handoffId:null,
+      lastFailure:{at:stamp(),candidate:name,error:message,rolledBack:true}});
+    return {promoted:false,rolledBack:true,reason:message,restored,retainedHandoff:handoff.cleanup()};
    }catch(rollbackFailure){
+    if(child)await stopOwned(child);
+    child=null;currentSlot=null;
     save({...before,generation:before.generation+1,activeSlot:null,activePid:null,phase:'failed',
-      pendingSlot:null,lastFailure:{at:stamp(),candidate:name,error:message,
-      rollbackError:String(rollbackFailure.message||rollbackFailure),rolledBack:false}});
+      pendingSlot:null,handoffId,lastFailure:{at:stamp(),candidate:name,error:message,
+      rollbackError:String(rollbackFailure.message||rollbackFailure),dataRestoreFailed:!dataRestored,rolledBack:false}});
     throw new Error('Candidate and rollback failed: '+message+' / '+rollbackFailure.message);
    }
   }
@@ -266,9 +314,17 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
   if(child)await stopOwned(child);
   child=null;currentSlot=null;
   const state=getState();
+  if(state.handoffId)throw new Error('Incomplete Data handoff; inspect Manager/'+state.handoffId+' before restarting');
   save({...state,activeSlot:null,activePid:null,pendingSlot:null,phase:'stopped'});
   releaseLease();
  }
- return{getState,inspectRecovery,start,switchTo,stop,slotPath:name=>safeSlot(root,name),dataRoot:data,
+ const exclusive=operation=>async(...args)=>{
+  if(operating)throw new Error('Supervisor operation already in progress');
+  operating=true;
+  try{return await operation(...args);}
+  finally{operating=false;}
+ };
+ return{getState,inspectRecovery,start:exclusive(start),switchTo:exclusive(switchTo),
+  stop:exclusive(stop),slotPath:name=>safeSlot(root,name),dataRoot:data,
   getActiveProcess:()=>child&&!ended(child)?{pid:child.pid,slot:currentSlot}:null};
 }

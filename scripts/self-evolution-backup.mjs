@@ -155,9 +155,23 @@ export async function snapshotOfflineData({root,id}){
  try{return await snapshotUnderLease(root,id);}
  finally{release();}
 }
+// Call only while the experimental controller owns the lease and its Core is stopped.
+export async function stageOfflineData({source,copied,staging}){
+ if(!existsDirectory(source)||fs.lstatSync(source).isSymbolicLink())
+  throw new Error('Nori Data must be a real directory');
+ const filesBefore=safeTree(source);
+ fs.cpSync(source,copied,{recursive:true,force:false,errorOnExist:true,
+  filter:from=>!fs.lstatSync(from).isSymbolicLink()});
+ if(!fileListEqual(filesBefore,safeTree(copied)))
+  throw new Error('Data changed while preparing offline copy');
+ const databases=await makeStandaloneDatabases(copied,filesBefore,staging);
+ const files=safeTree(copied);
+ if(!fileListEqual(filesBefore,safeTree(source)))throw new Error('Source Data changed during offline copy');
+ if(files.some(entry=>sqliteSidecar.test(entry.path)))throw new Error('Offline copy contains an unexpected SQLite sidecar');
+ return {files,databases};
+}
 async function snapshotUnderLease(root,id){
  const source=path.join(root,'Data');
- if(!existsDirectory(source)||fs.lstatSync(source).isSymbolicLink())throw new Error('Nori Data must be a real directory');
  for(const parent of [path.join(root,'Backups'),path.join(root,'Backups','SelfEvolution')]){
   if(fs.lstatSync(parent,{throwIfNoEntry:false})?.isSymbolicLink())throw new Error('Snapshot path cannot traverse a directory link');
  }
@@ -169,19 +183,11 @@ async function snapshotUnderLease(root,id){
  const pending=path.join(backupBase,'.pending-'+crypto.randomUUID());
  fs.mkdirSync(pending);
  try{
-  const filesBefore=safeTree(source);
-  const copied=path.join(pending,'Data');
-  fs.cpSync(source,copied,{recursive:true,force:false,errorOnExist:true,
-    filter:from=>!fs.lstatSync(from).isSymbolicLink()});
-  if(!fileListEqual(filesBefore,safeTree(copied)))throw new Error('Data changed during offline snapshot; refusing partial backup');
-  const databases=await makeStandaloneDatabases(copied,filesBefore,pending);
-  const filesAfter=safeTree(copied);
-  if(!fileListEqual(filesBefore,safeTree(source)))throw new Error('Data was modified during offline snapshot');
+  const {files,databases}=await stageOfflineData({source,copied:path.join(pending,'Data'),staging:pending});
   stateIsStopped(root);
   const manifest={schema:2,kind:'nori-offline-data-snapshot',id,createdAt:new Date().toISOString(),
-   files:filesAfter,databases,bytes:filesAfter.reduce((a,f)=>a+f.size,0),
+   files,databases,bytes:files.reduce((a,f)=>a+f.size,0),
    constraints:'Offline test-only; restore to isolated verification copies only'};
-  if(filesAfter.some(entry=>sqliteSidecar.test(entry.path)))throw new Error('Snapshot contains an unexpected SQLite sidecar');
   fs.writeFileSync(path.join(pending,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
   fs.renameSync(pending,destination);
   return {location:destination,manifest,verified:true};

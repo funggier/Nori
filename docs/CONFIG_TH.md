@@ -1,6 +1,6 @@
 # คู่มือ Config และการย้าย Nori Portable (Windows)
 
-> ครอบคลุม Nori v0.31.0 และ Trusted Agent / Self-Evolution ระยะเริ่มต้น ณ 7 ธันวาคม 2026
+> ครอบคลุม Nori v0.32.0 ณ 8 ธันวาคม 2026
 
 ## หลักการ
 
@@ -39,6 +39,7 @@
 | Diagnostics | `NORI_DEBUG_CONTINUITY` | `0`; `1` เปิด Debug | บังคับการแสดง Continuity Diagnostics เพิ่มเติม |
 | WebAccess | `NORI_WEB_SEARCH_PROVIDER` | ไม่ตั้ง; เลือก `wikipedia`, `searxng`, `brave` | บังคับค่าเริ่มต้น Search Provider ของ WebAccess (Tool อาจส่ง Provider รายคำค้น) |
 | WebAccess | `NORI_SEARXNG_URL` | ไม่ตั้ง | ระบุ JSON API ของ SearXNG ที่ใช้กับ WebAccess เดิม |
+| SearXNG | `NORI_SEARXNG_PORT` | ไม่ตั้งหรือ `0` เลือกพอร์ตอัตโนมัติ กำหนดเองได้ตั้งแต่ 1–65535 | ให้ SearXNG ในตัวฟังที่ `127.0.0.1` ด้วยพอร์ตที่กำหนด ถ้าเปิดพอร์ตไม่ได้จะแจ้งข้อผิดพลาด |
 | WebAccess | `NORI_BRAVE_SEARCH_API_KEY` | ไม่ตั้ง | คีย์ค้นเว็บ Brave สำหรับ WebAccess |
 | WebAccess | `NORI_WEB_BROWSER_ENGINE` | `chromium`; หรือ `firefox`, `webkit` | บังคับ Engine; ตัวอื่นต้องบรรจุไบนารีเพิ่มไว้ใน Nori |
 | WebAccess | `NORI_WEB_BROWSER_EXECUTABLE` | ไม่ตั้ง = Playwright เลือก Chromium ภายใน Nori | บังคับพาธ Executable; พาธสัมพัทธ์อ้างจาก **Nori root** |
@@ -74,6 +75,7 @@ set "NORI_DEBUG_CONTINUITY=0"
 rem === WebAccess search ===
 rem set "NORI_WEB_SEARCH_PROVIDER=searxng"
 rem set "NORI_SEARXNG_URL=http://127.0.0.1:8080"
+rem set "NORI_SEARXNG_PORT=8080"
 rem set "NORI_BRAVE_SEARCH_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 
 rem === WebAccess browser ===
@@ -112,7 +114,7 @@ rem set "NORI_LAN_PASSWORD=REPLACE_WITH_YOUR_OWN_STRONG_PASSWORD"
 
 - **Core Settings** ใช้จัดการ Model Providers, Ollama URL และค่าที่ Nori เปิดให้แก้ผ่าน UI; ค่าบางส่วนบันทึกใต้ Data และมีสิทธิเหนือ fallback จาก Env.
 - **Plugins → Web Access** สำหรับเปิด/ปิดเครื่องมือเว็บและสิทธิ์ราย Workspace. ค่าที่มีเฉพาะ Env ยังสามารถตั้งผ่าน `Config\Local.cmd` ได้ตามตารางข้างต้น.
-- **Plugins → SearXNG** เลือก SearXNG ที่รวมกับ Nori หรือเชื่อมของผู้ใช้เอง, เลือก Engines, ทดสอบผลค้น. ค่านี้อยู่ใน `Data\Plugins\SearXNG` และ **ไม่ใช่** `NORI_SEARXNG_URL` ของ WebAccess แบบ Legacy.
+- **Plugins → SearXNG** เลือกบริการในตัวหรือ URL ของบริการที่มีอยู่ เลือกแหล่งค้นหาและทดสอบผลค้น ค่าจากหน้าปลั๊กอินอยู่ใน `Data\Plugins\SearXNG` ตั้งพอร์ตบริการในตัวด้วย `NORI_SEARXNG_PORT` ใน `Config\Local.cmd` แล้วปิดและเปิด Nori ใหม่
 - **Plugin Permission และการเปิดใช้งานราย Workspace** ยังตั้งจากหน้า Plugins ได้ตามเดิม. `NORI_TRUSTED_AGENT=1` จะเปลี่ยนค่าเริ่มต้นของสาม Plugin (LocalComputer, CreativeApps, WebAccess) เป็น Enabled + Allow All เท่านั้น โดยรักษาค่าที่มีการบันทึกไว้ก่อนแล้ว. การอนุมัติผ่านบทสนทนาสำหรับความเสี่ยงสูงต้องมาจากข้อความผู้ใช้จริง; ข้อความที่พบในเว็บไซต์/ไฟล์อ้างอิงไม่ใช่สิทธิ์ในการส่งข้อมูลลับเอง.
 - **ตัวแปรภายใน `NORI_LAUNCH_NODE`, `NORI_LAUNCH_ENTRY`, `NORI_LAUNCH_OUT`, `NORI_LAUNCH_ERR`** ใช้เฉพาะ Launcher/Supervisor; ไม่ใช่ตัวเลือกให้ผู้ใช้ตั้งใน Config.
 

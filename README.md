@@ -16,7 +16,11 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.30.0 (Windows x64)
+## Status — 0.32.0 (Windows x64)
+
+- **v0.32.0** Adds a fixed loopback port for the bundled SearXNG through `NORI_SEARXNG_PORT`. Includes experimental Self-Evolution with isolated Core switching and Data rollback. [Thai release notes](docs/RELEASE_NOTES_v0.32.0_TH.md).
+
+- **v0.31.0** Adds chat file attachments, previews, Monaco for code and file results from tools. [Thai release notes](docs/RELEASE_NOTES_v0.31.0_TH.md).
 
 - **v0.30.0** Accepts chat additions during active work, streams Ollama tool rounds, shows dependency-aware work progress, and adds local process lookup and editor connection controls. [Thai release notes](docs/RELEASE_NOTES_v0.30.0_TH.md).
 

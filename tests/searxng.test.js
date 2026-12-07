@@ -6,9 +6,21 @@ import os from 'node:os';
 import path from 'node:path';
 import {createApp} from '../src/server.js';
 import {safeHttpGet} from '../src/core/web-security.js';
+import {createSearxngRuntime} from '../src/core/searxng-runtime.js';
 
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
 const close=server=>new Promise(resolve=>server.close(resolve));
+
+test('SearXNG rejects invalid managed runtime ports before creating runtime files',async()=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-searxng-port-'));
+  try{
+    for(const port of ['-1','65536','8080.5','8e3','abc']){
+      const runtime=createSearxngRuntime(folder,{env:{NORI_SEARXNG_PORT:port}});
+      await assert.rejects(runtime.start(),error=>error.status===503&&/NORI_SEARXNG_PORT/.test(error.message));
+    }
+    assert.deepEqual(fs.readdirSync(folder),[]);
+  }finally{fs.rmSync(folder,{force:true,recursive:true});}
+});
 
 test('SearXNG defaults to managed multi-engine search and respects the saved custom endpoint and Workspace permission',async()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-searxng-'));

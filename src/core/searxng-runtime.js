@@ -14,7 +14,15 @@ const missingMessage='ไม่พบ SearXNG สำหรับ Windows ใน 
 export const searxngDefaultEngines=Object.freeze(['bing','brave','wikipedia']);
 const managedEngineOverrides=[...searxngDefaultEngines,'duckduckgo','google'];
 
-export function createSearxngRuntime(dataDir){
+function readConfiguredPort(env){
+  const value=env.NORI_SEARXNG_PORT?.trim();
+  if(!value)return 0;
+  if(!/^\d{1,5}$/.test(value)||Number(value)>65535)
+    throw runtimeError('NORI_SEARXNG_PORT ต้องเป็นจำนวนเต็ม 0–65535 (0 = เลือกอัตโนมัติ)');
+  return Number(value);
+}
+
+export function createSearxngRuntime(dataDir,{env=process.env}={}){
   const runtimeDir=path.join(dataDir,'Plugins','SearXNG','Runtime');
   let current,starting,stopping;
 
@@ -50,7 +58,8 @@ export function createSearxngRuntime(dataDir){
     return {settings,cache};
   }
 
-  function launch(){
+  async function launch(){
+    const configuredPort=readConfiguredPort(env);
     if(!installed())throw runtimeError(missingMessage);
     const {settings,cache}=prepareFolders();
     const log=fs.openSync(path.join(runtimeDir,'searxng.log'),'a');
@@ -60,6 +69,7 @@ export function createSearxngRuntime(dataDir){
       child=spawn(python,['-I','-B','-u',launcher],{
         cwd:runtimeDir,windowsHide:true,stdio:['pipe','pipe',log],
         env:{SystemRoot:windows,PATH:windows?path.join(windows,'System32'):'',
+          NORI_SEARXNG_PORT:String(configuredPort),
           SEARXNG_SETTINGS_PATH:settings,TEMP:cache,TMP:cache,
           APPDATA:cache,LOCALAPPDATA:cache,USERPROFILE:cache,XDG_CACHE_HOME:cache}
       });
@@ -88,8 +98,18 @@ export function createSearxngRuntime(dataDir){
         reject(runtimeError('SearXNG หยุดก่อนพร้อมใช้งาน กรุณาดู searxng.log'));
       });
       lines.on('line',line=>{
-        const port=/^NORI_SEARXNG (\d{1,5})$/.exec(line)?.[1];
-        if(!port||Number(port)<1||Number(port)>65535||state.url)return;
+        if(state.url)return;
+        if(line==='NORI_SEARXNG_BIND_ERROR'){
+          const address=configuredPort?'127.0.0.1:'+configuredPort:'127.0.0.1';
+          fail('SearXNG เปิดพอร์ตบน '+address+' ไม่สำเร็จ ตรวจว่าพอร์ตว่างแล้วลองใหม่');
+          return;
+        }
+        const port=Number(/^NORI_SEARXNG (\d{1,5})$/.exec(line)?.[1]);
+        if(!Number.isInteger(port)||port<1||port>65535)return;
+        if(configuredPort&&port!==configuredPort){
+          fail('SearXNG รายงานพอร์ต '+port+' แต่ NORI_SEARXNG_PORT กำหนด '+configuredPort);
+          return;
+        }
         clearTimeout(timer);
         state.url='http://127.0.0.1:'+port;
         resolve({state:'running',url:state.url});
@@ -117,6 +137,8 @@ export function createSearxngRuntime(dataDir){
     async start(){
       if(stopping)await stopping;
       if(current?.url)return {state:'running',url:current.url};
+      // A failed bind can reject before the child finishes closing.
+      if(current&&!starting)await current.closed;
       starting??=launch().finally(()=>{starting=undefined;});
       return starting;
     },

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
-import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createApp} from '../src/server.js';
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const dataRoot=path.join(root,'Data');
@@ -12,12 +13,15 @@ fs.mkdirSync(dataRoot,{recursive:true});
 const dataDir=fs.mkdtempSync(path.join(dataRoot,'SearXNG-smoke-'));
 const originalCwd=process.cwd();
 const originalPath=process.env.PATH;
+const originalPort=process.env.NORI_SEARXNG_PORT;
 const windows=process.env.SystemRoot;
 process.chdir(windows);
 process.env.PATH=path.join(windows,'System32');
+const occupied=http.createServer((_req,res)=>res.end('occupied'));
+const fixedPort=await listenFetchSafe(occupied);
+process.env.NORI_SEARXNG_PORT=String(fixedPort);
 const app=createApp({dataDir,enableAutomaticMemory:false});
-app.server.listen(0,'127.0.0.1');
-await once(app.server,'listening');
+await listenFetchSafe(app.server);
 const route='http://127.0.0.1:'+app.server.address().port+'/api/plugins/SearXNG';
 
 async function call(relative,body){
@@ -44,8 +48,17 @@ try{
   assert.equal(settings.mode,'managed');
   assert.deepEqual(settings.engines,['bing','brave','wikipedia']);
   assert.equal(runtime.state,'stopped');
+  const denied=await fetch(route+'/runtime',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'start'}),
+    signal:AbortSignal.timeout(25000)
+  });
+  assert.equal(denied.status,503);
+  assert.ok((await denied.json()).error.includes('127.0.0.1:'+fixedPort));
+  const exactUrl='http://127.0.0.1:'+fixedPort;
+  assert.equal(await (await fetch(exactUrl)).text(),'occupied');
+  await new Promise(resolve=>occupied.close(resolve));
   const {runtime:started}=await call('/runtime',{action:'start'});
-  assert.match(started.url,/^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.equal(started.url,exactUrl);
   const config=await fetch(started.url+'/config',{signal:AbortSignal.timeout(5000)});
   assert.equal(config.status,200);
   const engines=(await config.json()).engines.map(engine=>engine.name);
@@ -61,15 +74,19 @@ try{
   assert.ok(fs.existsSync(path.join(runtimeDir,'searxng.log')));
   const {runtime:restarted}=await call('/runtime',{action:'start'});
   assert.equal(restarted.state,'running');
+  assert.equal(restarted.url,exactUrl);
   await new Promise(resolve=>app.server.close(resolve));
   await expectStopped(restarted.url);
   console.log('PORTABLE_SEARXNG_PASS '+JSON.stringify({engines:settings.engines,results:result.count,
-    sources:result.sources,unavailable:result.unavailable,closedWithNori:true}));
+    sources:result.sources,unavailable:result.unavailable,fixedPort,conflictRejected:true,closedWithNori:true}));
 }finally{
+  if(occupied.listening)await new Promise(resolve=>occupied.close(resolve));
   if(app.server.listening) await new Promise(resolve=>app.server.close(resolve));
   await app.autoRollover.close();
   await app.memory.close();
   process.chdir(originalCwd);
   process.env.PATH=originalPath;
+  if(originalPort===undefined)delete process.env.NORI_SEARXNG_PORT;
+  else process.env.NORI_SEARXNG_PORT=originalPort;
   fs.rmSync(dataDir,{recursive:true,force:true,maxRetries:8,retryDelay:100});
 }

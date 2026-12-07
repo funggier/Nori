@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import {DatabaseSync} from 'node:sqlite';
 import {createSlotSupervisor} from '../scripts/self-evolution-supervisor.mjs';
 
 const fixture=`import http from 'node:http';
@@ -46,7 +47,7 @@ function makeSlot(root,name,server,success=true){
  return slot;
 }
 
-test('isolated A/B supervisor starts, promotes, health-checks and rolls back failed candidate without copying shared Data',async()=>{
+test('isolated A/B supervisor promotes with prepared Data and restores the previous SQLite schema on candidate failure',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-slot-supervisor-'));
  const port=await availablePort();
  assert.throws(()=>createSlotSupervisor({root,port,startupTimeoutMs:1600}),/unmarked root/);
@@ -56,7 +57,19 @@ test('isolated A/B supervisor starts, promotes, health-checks and rolls back fai
  try{
   makeSlot(root,'A',fixture,true);
   makeSlot(root,'B',fixture,true);
-  makeSlot(root,'C','process.stderr.write("broken candidate");process.exit(1);',true);
+  makeSlot(root,'C',`
+   import path from 'node:path';
+   import {DatabaseSync} from 'node:sqlite';
+   const db=new DatabaseSync(path.join(process.env.NORI_DATA_DIR,'fixture.sqlite'));
+   db.exec("PRAGMA journal_mode=WAL; PRAGMA user_version=2; DROP TABLE original; CREATE TABLE candidate (id INTEGER)");
+   db.close();
+   process.stderr.write("crashed after migration");
+   process.exit(1);
+  `,true);
+  const filename=path.join(root,'Data','fixture.sqlite');
+  const original=new DatabaseSync(filename);
+  original.exec("PRAGMA user_version=1; CREATE TABLE original (id INTEGER); INSERT INTO original VALUES (42)");
+  original.close();
   makeSlot(root,'Unverified',fixture,false);
   await assert.rejects(()=>manager.start('missing'),/does not exist/);
   const a=await manager.start('A');
@@ -64,7 +77,9 @@ test('isolated A/B supervisor starts, promotes, health-checks and rolls back fai
   assert.equal(manager.getActiveProcess().pid,a.pid);
   await assert.rejects(()=>manager.switchTo('Unverified'),/Verification/);
   assert.equal(manager.getActiveProcess().pid,a.pid,'unverified candidate cannot stop running Core');
-  const b=await manager.switchTo('B');
+  const switching=manager.switchTo('B');
+  await assert.rejects(manager.switchTo('B'),/already in progress/);
+  const b=await switching;
   assert.equal(b.promoted,true);
   assert.equal(b.previous,'A');
   assert.equal(manager.getState().activeSlot,'B');
@@ -75,6 +90,14 @@ test('isolated A/B supervisor starts, promotes, health-checks and rolls back fai
   assert.equal(failed.restored.slot,'B');
   assert.equal(manager.getState().activeSlot,'B');
   assert.equal(manager.getState().lastFailure.rolledBack,true);
+  assert.match(failed.reason,/crashed after migration/);
+  const restored=new DatabaseSync(filename,{readOnly:true});
+  try{
+   assert.equal(restored.prepare('PRAGMA user_version').get().user_version,1);
+   assert.equal(restored.prepare('SELECT id FROM original').get().id,42);
+   assert.equal(restored.prepare("SELECT count(*) AS count FROM sqlite_schema WHERE name='candidate'").get().count,0);
+  }finally{restored.close();}
+  assert.equal(fs.readdirSync(path.join(root,'Manager')).some(name=>name.startsWith('Handoff-')),false);
   assert.deepEqual(fs.readFileSync(path.join(root,'Data','started.txt'),'utf8').trim().split(/\r?\n/),
     ['A','B','B'],'Only the single active child can write shared Data during promotion');
   await manager.stop();

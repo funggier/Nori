@@ -10,7 +10,7 @@
 - `scripts/self-evolution-supervisor.mjs`: ไลบรารีควบคุม Child Process จริงในสภาพแวดล้อมทดสอบที่กำหนดเอง; ใช้ `Slots/<name>/src/server.js`
 - Health Check `/api/health` ต้องตอบ HTTP 200, `ok=true`, `instanceRoot` ตรงกับ Candidate และ `processId` ตรงกับ PID ของ Child จริง จึงนับว่าเริ่มได้
 - สลับโดยหยุด Child เดิมก่อนเริ่ม Candidate, บันทึกสถานะผ่าน Atomic Write. Candidate ต้องมี `Verification/last-result.json` ที่ `success=true`.
-- หาก Candidate ไม่ผ่าน Health Check, พยายามเรียก Child เดิมกลับมา; เก็บเหตุผลการล้มเหลวและผล Rollback
+- หลังปิด Core เดิม Supervisor ถือ Controller Lock และสร้างสำเนา Data ที่ตรวจความสมบูรณ์ไว้ให้ Candidate ถ้า Candidate เปิดไม่สำเร็จ จะหยุด Candidate คืน Data ต้นฉบับ แล้วจึงเปิด Core เดิม หากคืน Data ไม่สำเร็จ จะคงสถานะที่ต้องตรวจสอบไว้ใน Manager
 - ทดสอบด้วย Runtime ตัวอย่าง: A ทำงาน → B ทำงาน → C ล้มเหลว → B กลับมาทำงาน; ไม่ใช้พอร์ตจริงหรือ Data จริงของ Nori
 
 ## ข้อจำกัดสำคัญ — ยังไม่ใช่ Production
@@ -66,7 +66,7 @@
 
 ### ความเสี่ยงที่ยังไม่ได้ปิด
 - ยังต้องตรวจผล Tool ที่เรียกผ่านเส้นทางนอก Task และ Process ที่อยู่ต่อหลังคืนผลว่าเริ่มสำเร็จ สถานะ `snapshotCertified` และ `productionSwitchCertified` ยังรายงาน `false`
-- ต้องเชื่อม Offline Snapshot กับการทดสอบ Candidate, การย้าย Schema และ Rollback ก่อนใช้กับการสลับจริง
+- ทดสอบคืน Data ต้นฉบับแล้วในพื้นที่ทดลองด้วย Candidate ที่เปลี่ยน SQLite Schema แล้วล้มเหลว การใช้งานจริงยังต้องมีนโยบาย Data Schema compatibility และการกู้สถานะเมื่อ Manager หยุดระหว่างย้ายโฟลเดอร์
 - Manager ยังไม่สามารถกู้คืนสถานะอัตโนมัติหลัง Process crash / Windows reboot และยังไม่ได้ตรวจ ACL ของ Windows named pipe/token สำหรับ Production
 - ยังไม่ได้ทดสอบ Full-Portable Relocation, โยก SessionGroup พร้อม Durable Ticket ที่กำลังทำงาน, หรืออัปเกรดตัว Portable จริง
 

@@ -16,7 +16,7 @@ When the **real user** asks Nori to improve, repair, extend, inspect or upgrade 
 - `scripts/self-evolution-supervisor.mjs` controls A/B child processes only in an isolated root marked `Manager/experimental-manager.marker`; `scripts/self-evolution-manager.mjs` provides a separate Process and authenticated local IPC to control that isolated Supervisor.
 - The Supervisor uses private Node parent-child IPC to ask the **old** Core to Quiesce before an A/B switch. The Core gates new mutating API requests, tracks Chat and background activity, and allows Stop. If drain cannot be confirmed, the old Core stays running and promotion is deferred.
 - `src/core/upgrade-quiesce.js` and `src/core/upgrade-ipc.js` are experimental Core primitives, with **no public HTTP upgrade endpoint**.
-- `scripts/self-evolution-backup.mjs` supports only integrity-checked **offline** Data snapshots and restoration into a separate verification folder; never restore into the active Data directory.
+- `scripts/self-evolution-backup.mjs` supports integrity-checked offline snapshots and restoration into a separate verification folder. During an experimental switch, the Supervisor stages Data for the candidate and keeps the previous Data available for rollback after that candidate exits.
 - **No automatic production switching yet.** Core drain does not certify external Tool side effects, SQLite/WAL consistency, schema compatibility or manager-crash recovery. Do not overwrite a running Nori installation or point this prototype at it.
 
 ## Test entrypoints

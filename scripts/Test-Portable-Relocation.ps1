@@ -38,6 +38,10 @@ try{
     ForEach-Object {Join-Path $relocated ('tests\'+$_)}
   & $node --test @taskSuites
   if($LASTEXITCODE -ne 0){throw "Relocated Task and Git Knowledge tests failed (exit $LASTEXITCODE)"}
+  $upgradeSuites=@('self-evolution-backup.test.js','self-evolution-supervisor.test.js','self-evolution-real-core.test.js') |
+    ForEach-Object {Join-Path $relocated ('tests\'+$_)}
+  & $node --test @upgradeSuites
+  if($LASTEXITCODE -ne 0){throw "Relocated experimental A/B and Data rollback tests failed (exit $LASTEXITCODE)"}
   # Real bundled MCP process acceptance: one synthetic Test run, automatic read-only
   # completion, verified exit code and exactly-once execution after relocation.
   Push-Location -LiteralPath $relocated

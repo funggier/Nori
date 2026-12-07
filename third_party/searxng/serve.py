@@ -21,7 +21,12 @@ if not settings["general"]["contact_url"]:
 from searx.webapp import app
 from waitress import create_server
 
-server = create_server(app, host="127.0.0.1", port=0, threads=6)
+port = int(os.environ.get("NORI_SEARXNG_PORT", "0"))
+try:
+    server = create_server(app, host="127.0.0.1", port=port, threads=6)
+except OSError:
+    print("NORI_SEARXNG_BIND_ERROR", flush=True)
+    raise
 print(f"NORI_SEARXNG {server.effective_port}", flush=True)
 try:
     server.run()
