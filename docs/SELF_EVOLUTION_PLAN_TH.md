@@ -6,11 +6,11 @@
 ## สถานะงานจริงล่าสุด — 8 ธันวาคม 2026
 - P1: ตั้งค่า Trusted Agent ผ่าน `NORI_TRUSTED_AGENT=1` และ Full Machine Access ผ่าน `NORI_LOCAL_COMPUTER_FULL_ACCESS`; คงค่า opt-out ระดับ SessionGroup ได้และตรวจสิทธิ์ Windows จริงด้วย Unit Test
 - P2: สร้างสำเนาซอร์สใน `Development/SelfEvolution/` โดยไม่ยกข้อมูลจริงหรือ Credential; ชุดสำเนาจริง `nori-p2-fixed-20261207` ผ่าน Syntax และ Automated Tests ที่เลือก 7/7
-- P3: ทดสอบ Manager Process + Local IPC Token + Controller Lock, Offline Snapshot SHA-256, และ **Core Quiesce ผ่าน private parent-child IPC**; ทดสอบ A→B กับสำเนา Nori Core จริงพร้อมตรวจ PID/Root สำเร็จในพื้นที่ทดลองแล้ว. Supervisor ปฏิเสธการสลับเมื่อ Core ยังมีงานค้างหรือไม่ตอบ Drain. ยัง **ไม่ใช่ระบบสลับ Nori Portable ที่ใช้งานจริง**; ยังขาด Global Tool Reconciliation, WAL-consistent Snapshot/Migration และ Manager Watchdog หลัง Crash
+- P3: ทดสอบ Core A→B ผ่าน private IPC บนสำเนาจริง Supervisor คง Core เดิมเมื่อ Task มีผล Tool ที่ค้างยืนยัน รวมถึงรายการที่เคยปิดการตรวจโดยยังไม่ยืนยัน เมื่อยืนยันผลผ่าน API เดิมแล้วจึงสลับได้ Offline Snapshot แบบใหม่รวม committed SQLite WAL pages ตรวจ Integrity และ Schema metadata แล้ว Restore ไปยังสำเนาทดสอบ
 - P4: เพิ่ม Skill และ Agent Prompt สำหรับการสั่งงาน/การอนุมัติผ่านบทสนทนา; ยังต้องทดสอบ Intent/Delegation เป็นระบบ และเพิ่ม Tool Creation ให้ใช้จริง
-- ทดสอบล่าสุด: `npm test` 229/229 ผ่าน (Exit Code 0), รวม Parent-Child IPC, Core Quiesce, การปฏิเสธเมื่อ Drain ไม่สำเร็จ และสลับ **สำเนา Nori Core จริงสองชุด**; การ Build Portable เต็มและ Live Deployment ยังไม่อยู่ในผลทดสอบนี้
+- ทดสอบล่าสุดบน Windows 10: `npm test` ผ่าน 233/233 (Exit Code 0) ครอบคลุมการสลับ Core A→B หลังยืนยันผล Tool และการกู้ธุรกรรม SQLite จาก WAL ในสำเนาทดสอบ การ Build Portable เต็มและ Live Deployment ยังไม่ได้ทดสอบ
 - เพิ่ม Test helper สำหรับ TCP Port ช่วงที่ Node.js Fetch ใช้ได้ เพราะ Windows เครื่องทดสอบตั้ง Dynamic Port Range จาก 1024 และพอร์ตบางหมายเลขถูก Fetch บล็อก
-- ขั้นตอนถัดไป: เพิ่ม Manager Watchdog และ recovery หลัง OS reboot, ตรวจ OS process identity/IPC ACL, Tool outcome reconciliation สำหรับคำสั่งที่มี Side Effect, SQLite/WAL transactional snapshot/rollback, versioned migration, Full Portable E2E และ retry-safe continuation ก่อน live promotion
+- ขั้นตอนถัดไป: ขยายบันทึกผล Tool ไปยังการเรียกโดยตรงและ Process ที่ยังทำงานนอก Core เพิ่ม Migration Gate ที่ทดสอบบน Snapshot และตรวจเวอร์ชันก่อนเปิด Data จากนั้นทำ Manager Watchdog, ตรวจ OS process identity และ IPC ACL แล้วทดสอบ Full Portable A/B พร้อม SessionGroup และ Chat Ticket ก่อนใช้งานจริง
 
 ## เป้าหมาย
 Nori เป็น Autonomous Agent แบบ model-agnostic ที่ใช้ Local Computer / Creative Apps / WebAccess / MCP ได้ตามสิทธิ์ของบัญชี Windows และปรับปรุงซอร์ส, Plugin, Script, GUI, Runtime ของตัวเองได้ โดยไม่ต้องบังคับกระบวนการอนุมัติแบบฟอร์ม ผู้ใช้สั่ง/พัก/หยุด/ยืนยันผ่านแชทธรรมชาติได้ รวมถึงมอบหมายรายละเอียดงานผ่านไฟล์ที่ผู้ใช้ระบุ เช่น "ทำตามเอกสารนี้เลย"

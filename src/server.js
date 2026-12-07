@@ -157,6 +157,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const activeTickets=new Map();
   const groupContinuity=createGroupContinuityRefiner({store,modelBackend:models,isPaused:()=>upgradeQuiesce.isDraining()});
   const active = new Map();
+  let recoveringTasks=false;
   // Core-only primitive. No production self-upgrade HTTP endpoint is exposed.
   const upgradeQuiesce=createUpgradeQuiesce({getBusy:()=>({
     chatTurns:activeTickets.size,groupReservations:active.size,
@@ -164,8 +165,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     plans:planningBusy.size,groupDeletions:deletingGroups.size,
     autoMemory:autoMemory.isBusy()?1:0,
     autoRollover:autoRollover.isBusy()?1:0,
-    continuity:groupContinuity.isBusy()?1:0
-  })});
+    continuity:groupContinuity.isBusy()?1:0,
+    processObservers:processObserver.activeCount(),startupTaskCheckpoints:recoveringTasks?1:0
+  }),checkReceipts:()=>durable.countUnresolvedToolReceipts()});
   const autoMemory=createAutoMemory({store,modelBackend:models,isChatBusy:()=>active.size>0||upgradeQuiesce.isDraining()});
   const pendingApprovals = new Map();
   const summaryBusy = new Set();
@@ -173,8 +175,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const planPreviews = new Map(); // Ephemeral, single-use, scoped to Group + Task.
   const deletingGroups = new Set();
   const upgradeControl={
-    begin(){const result=upgradeQuiesce.begin();autoMemory.chatStarted();return result},
-    resume(){const result=upgradeQuiesce.resume();autoMemory.chatFinished();return result},
+    begin(){
+      const result=upgradeQuiesce.begin();
+      processObserver.setPaused(true);
+      autoMemory.chatStarted();
+      return result;
+    },
+    resume(){
+      const result=upgradeQuiesce.resume();
+      processObserver.setPaused(false);
+      autoMemory.chatFinished();
+      return result;
+    },
     status:()=>upgradeQuiesce.status(),
     waitIdle:options=>upgradeQuiesce.waitIdle(options)
   };
@@ -237,6 +249,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    let releaseMutation;
     try {
       checkServerAccess(req,res,server.address()?.address,lanPassword);
       const url = new URL(req.url, 'http://localhost');
@@ -254,7 +267,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           // asynchronous writes. Only Stop is admitted during drain to cancel an
           // existing Chat turn; rejected actions are never dispatched.
           const stopRoute=/^\/api\/groups\/[0-9a-f-]+\/(?:chat\/requests\/[0-9a-f-]+\/stop|sessions\/[0-9a-f-]+\/chat\/stop)$/i.test(route);
-          if(!upgradeQuiesce.admitMutation(res,{allowDuringDrain:stopRoute})){
+          releaseMutation=upgradeQuiesce.admitMutation({allowDuringDrain:stopRoute});
+          if(!releaseMutation){
             res.setHeader('Retry-After','2');
             throw requestError('Nori is draining for a Runtime handoff; new changes are temporarily paused',503);
           }
@@ -1338,7 +1352,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               // Durable Tasks already persist verified task checkpoints at Group scope.
               // Avoid a second LLM operation that can mistake Task answers for proof.
               let automaticStarted=false;
-              try{if(savedWork)automaticStarted=autoRollover.afterChat({gid,sid,assistantId:assistant.id,taskId});}
+              try{if(savedWork&&!upgradeQuiesce.isDraining())automaticStarted=autoRollover.afterChat({gid,sid,assistantId:assistant.id,taskId});}
               catch(e){console.error('[Nori] Automatic Rollover:',e.message)}
               if(!automaticStarted&&selectedProvider==='ollama'&&!taskId&&!durable.list(gid).length)
                 try{groupContinuity.schedule(gid,selectedModel)}catch(e){console.error('[Nori] Group Continuity:',e.message)}
@@ -1359,12 +1373,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       res.writeHead(200, { 'Content-Type': mime[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
       if (req.method === 'HEAD') res.end(); else fs.createReadStream(file).pipe(res);
     } catch (e) { if (!res.headersSent) json(res, e.status || 500, { error: e.message }); else { evt(res, 'error', { error: e.message }); res.end(); } }
+    finally { releaseMutation?.(); }
   });
   let recoveryWork=Promise.resolve();
   server.on('listening',()=>{
     attachments.cleanup();
     autoMemory.resume();
     // Only rebuild metadata from recovered ledger records. Never resume a Tool here.
+    recoveringTasks=true;
     recoveryWork=(async()=>{
       for(const {gid,taskId} of durable.takeStartupCheckpoints()){
         if(deletingGroups.has(gid))continue;
@@ -1373,7 +1389,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(error.status!==404)console.error('[Nori] Could not read startup Task:',error.status||'unknown');
         }
       }
-    })();
+    })().finally(()=>{recoveringTasks=false;});
   });
   server.on('close',()=>{
     processObserver.close();autoMemory.close().catch(()=>{});tools.close().catch(()=>{});creativeTools.close().catch(()=>{});

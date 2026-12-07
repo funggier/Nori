@@ -90,6 +90,18 @@ test('Changed tool risk fails closed even if permission remains Allow',async t=>
  assert.equal(f.getCounts().executed,0);
  assert.equal(f.knowledge.listProcesses(f.gid)[0].status,'started');
 });
+test('Core drain pauses scheduled reads and can resume the same watch',async t=>{
+ const f=fixture(t,{resultCodes:[0]});
+ f.observer.setPaused(true);
+ assert.equal(f.observer.track(f.gid,f.startActionId),true);
+ await new Promise(resolve=>setTimeout(resolve,35));
+ assert.equal(f.getCounts().prepared,0);
+ assert.equal(f.observer.activeCount(),0);
+ assert.equal(f.observer.pendingCount(),1);
+ f.observer.setPaused(false);
+ await waitUntil(()=>f.knowledge.listProcesses(f.gid)[0].status==='passed');
+ assert.equal(f.getCounts().executed,1);
+});
 test('A stopped Core cancels planned reads, does not resume process monitoring on restart',async t=>{
  const f=fixture(t);
  assert.equal(f.observer.track(f.gid,f.startActionId),true);

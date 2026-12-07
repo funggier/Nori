@@ -81,6 +81,18 @@ export function createDurableTasks({store}){
    if(!Number.isInteger(revision)||task.revision!==revision)throw fail('Task revision conflict',409);
  }
  function unsettled(task){return task.actions.some(x=>x.status==='dispatching'||x.status==='uncertain')}
+ function* taskFiles(gid){
+   const dir=rootDir(gid);
+   let entries;
+   try{entries=fs.readdirSync(dir,{withFileTypes:true});}
+   catch(error){if(error.code==='ENOENT')return;throw error;}
+   for(const entry of entries){
+     if(!entry.isDirectory()||!uuid(entry.name))continue;
+     const filePath=path.join(dir,entry.name,'task.json');
+     try{yield {filePath,task:read(filePath)};}
+     catch(error){if(error.code!=='ENOENT')throw error;}
+   }
+ }
  function recover(task){
    let dirty=false;
    for(const action of task.actions){
@@ -110,18 +122,12 @@ export function createDurableTasks({store}){
  }
  // Scan only known Group roots and known Task files. Never execute anything.
  for(const group of store.listGroups()){
-   const dir=rootDir(group.id);
-   if(!fs.existsSync(dir))continue;
    const recent=[];
-   for(const entry of fs.readdirSync(dir,{withFileTypes:true}).filter(x=>x.isDirectory())){
-     if(!uuid(entry.name))continue;
-     const p=path.join(dir,entry.name,'task.json');
-     if(!fs.existsSync(p))continue;
-     const task=read(p);
+   for(const {filePath,task} of taskFiles(group.id)){
      if(recover(task)){
        task.revision++;
        task.updatedAt=iso();
-       atomicWrite(p,task);
+       atomicWrite(filePath,task);
      }
      if(task.checkpoint)recent.push(task);
    }
@@ -130,6 +136,18 @@ export function createDurableTasks({store}){
  }
  return{
    takeStartupCheckpoints(){return checkpointTasks.splice(0)},
+   countUnresolvedToolReceipts(){
+     let count=0;
+     for(const group of store.listGroups()){
+       for(const {task} of taskFiles(group.id)){
+         for(const action of task.actions){
+           if(['uncertain','dismissed'].includes(action.status)||
+             (action.status==='dispatching'&&!isReadOnlyAction(action.risk)))count++;
+         }
+       }
+     }
+     return count;
+   },
    create(gid,{goal,sessionId=null,steps=[],summary=''}={},source=null){
      const g=rootDir(gid);
      if(typeof goal!=='string'||!goal.trim()||goal.length>8000)throw fail('Task goal is required (1–8000 characters)');
@@ -389,6 +407,12 @@ export function createDurableTasks({store}){
        if(action.runId===runId&&action.status==='awaiting_approval'){
          action.status='blocked';action.updatedAt=iso();
          action.note='Approval expired when the Chat turn ended.';
+       }else if(action.runId===runId&&action.status==='dispatching'){
+         action.status=isReadOnlyAction(action.risk)?'blocked':'uncertain';
+         action.updatedAt=iso();
+         action.note=action.status==='uncertain'
+           ?'Chat ended before the external Tool outcome was recorded. Inspect before continuing.'
+           :'Chat ended before receiving a read-only Tool result.';
        }
      }
      const uncertain=unsettled(task);
@@ -421,12 +445,17 @@ export function createDurableTasks({store}){
        throw fail('Reconciliation requires a meaningful operator note (10–2000 characters)');
      }
      const action=task.actions.find(x=>x.id===actionId);
-     if(!action||action.status!=='uncertain')throw fail('Only an uncertain action may be reconciled',409);
+     if(!action||(action.status!=='uncertain'&&(action.status!=='dismissed'||dismissed)))
+       throw fail('Only an uncertain or previously dismissed action may be verified',409);
      const at=iso();
+     const previousDismissal=action.status==='dismissed'?action.reconciliation:null;
      action.status=reconciliationStatuses[outcome];
-     action.reconciliation={outcome,note:note?.trim()||null,at};
+     action.reconciliation={outcome,note:note?.trim()||null,at,
+       ...(previousDismissal?{previousDismissal}:{})};
      action.updatedAt=at;
-     if(!unsettled(task)){
+     const pausedByDismissal=task.status==='paused'&&previousDismissal&&
+       task.pauseReason==='Tool review dismissed by user; explicit user resume required';
+     if((task.status==='needs_review'||pausedByDismissal)&&!unsettled(task)){
        task.status='paused';
        task.pauseReason=dismissed?'Tool review dismissed by user; explicit user resume required':
          'All uncertain outcomes reconciled; explicit user resume required';

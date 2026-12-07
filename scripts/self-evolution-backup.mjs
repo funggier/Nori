@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {backup,DatabaseSync} from 'node:sqlite';
 
 const idPattern=/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 const hashFile=file=>{
@@ -18,6 +19,8 @@ const hashFile=file=>{
  }finally{fs.closeSync(fd)}
  return hash.digest('hex');
 };
+const sqliteFile=/\.(?:sqlite3?|db)$/i;
+const sqliteSidecar=/^(.*\.(?:sqlite3?|db))-(?:wal|shm|journal)$/i;
 const existsDirectory=file=>fs.statSync(file,{throwIfNoEntry:false})?.isDirectory()===true;
 const ensureId=id=>{if(typeof id!=='string'||!idPattern.test(id))throw new Error('Invalid snapshot ID');return id};
 const isInside=(root,target)=>target.startsWith(root+path.sep);
@@ -45,29 +48,96 @@ function assertValidRoot(root){
  return resolved;
 }
 function stateIsStopped(root){
- if(!fs.statSync(path.join(root,'Manager','experimental-manager.marker'),{throwIfNoEntry:false})?.isFile())
+ const manager=path.join(root,'Manager');
+ if(fs.lstatSync(manager,{throwIfNoEntry:false})?.isSymbolicLink())
+  throw new Error('Manager directory link is unsupported for offline snapshots');
+ if(!fs.statSync(path.join(manager,'experimental-manager.marker'),{throwIfNoEntry:false})?.isFile())
   throw new Error('Offline backup prototype refuses an unmarked root');
  const statePath=path.join(root,'Manager','state.json');
  if(!fs.existsSync(statePath))throw new Error('No Supervisor state; offline snapshot requires an isolated stopped Supervisor');
  let state;
  try{state=JSON.parse(fs.readFileSync(statePath,'utf8'))}catch{throw new Error('Supervisor state is unreadable')}
  if(state.schema!==1||state.phase!=='stopped')throw new Error('Supervisor must be stopped before an offline Data snapshot');
- // Fail closed if a Controller lock exists, even if the state file is stale.
- if(fs.existsSync(path.join(root,'Manager','controller.lock')))
-  throw new Error('Supervisor controller lock exists; snapshot would be unsafe');
- return state;
+}
+// Use the Supervisor's atomic lease directory for the entire snapshot operation.
+// A competing Supervisor cannot start between the stopped check and publication.
+function acquireStoppedLease(root){
+ stateIsStopped(root);
+ const lock=path.join(root,'Manager','controller.lock');
+ try{fs.mkdirSync(lock);}
+ catch(error){
+  if(error.code==='EEXIST')throw new Error('Supervisor controller lock exists; snapshot would be unsafe');
+  throw error;
+ }
+ try{stateIsStopped(root);}
+ catch(error){fs.rmdirSync(lock);throw error;}
+ return ()=>fs.rmdirSync(lock);
 }
 function fileListEqual(expected,actual){
  if(expected.length!==actual.length)return false;
  return expected.every((x,i)=>x.path===actual[i].path&&x.size===actual[i].size&&x.sha256===actual[i].sha256);
 }
+function databaseInfo(database,relativePath){
+ const results=database.prepare('PRAGMA integrity_check').all();
+ if(results.length!==1||results[0].integrity_check!=='ok')
+  throw new Error('SQLite integrity check failed: '+relativePath);
+ const {user_version:userVersion}=database.prepare('PRAGMA user_version').get();
+ const {application_id:applicationId}=database.prepare('PRAGMA application_id').get();
+ return {path:relativePath,userVersion,applicationId};
+}
+function inspectDatabase(filename,relativePath){
+ const database=new DatabaseSync(filename,{readOnly:true});
+ try{return databaseInfo(database,relativePath);}
+ finally{database.close();}
+}
+async function makeStandaloneDatabases(copied,entries,staging){
+ const names=new Set(entries.map(entry=>entry.path));
+ for(const {path:relativePath} of entries){
+  const sidecar=sqliteSidecar.exec(relativePath);
+  if(sidecar&&!names.has(sidecar[1]))
+   throw new Error('SQLite sidecar has no database: '+relativePath);
+ }
+ const databases=[];
+ for(const {path:relativePath} of entries){
+  if(!sqliteFile.test(relativePath))continue;
+  const filename=path.join(copied,relativePath);
+  const output=path.join(staging,crypto.randomUUID()+'.sqlite');
+  // Open only the staged copy. The backup can recover committed WAL pages
+  // without checkpointing, creating handles or changing the original Data.
+  const database=new DatabaseSync(filename);
+  try{await backup(database,output);}
+  finally{database.close();}
+  const standalone=new DatabaseSync(output);
+  try{
+   const mode=standalone.prepare('PRAGMA journal_mode=DELETE').get().journal_mode;
+   if(mode!=='delete')throw new Error('SQLite backup is not standalone: '+relativePath);
+   databases.push(databaseInfo(standalone,relativePath));
+  }finally{standalone.close();}
+  for(const suffix of ['-wal','-shm','-journal'])fs.rmSync(filename+suffix,{force:true});
+  fs.renameSync(output,filename);
+ }
+ return databases;
+}
+function verifyDatabases(data,manifest,entries){
+ if(!Array.isArray(manifest.databases)||entries.some(entry=>sqliteSidecar.test(entry.path)))
+  throw new Error('Invalid standalone SQLite manifest');
+ const observed=entries.filter(entry=>sqliteFile.test(entry.path));
+ if(manifest.databases.length!==observed.length)throw new Error('SQLite manifest inventory mismatch');
+ for(let index=0;index<observed.length;index++){
+  const relativePath=observed[index].path;
+  const expected=manifest.databases[index];
+  const actual=inspectDatabase(path.join(data,relativePath),relativePath);
+  if(expected?.path!==actual.path||expected.userVersion!==actual.userVersion||
+     expected.applicationId!==actual.applicationId)throw new Error('SQLite manifest metadata mismatch: '+relativePath);
+ }
+}
 function secureManifest(data,manifest){
- if(manifest.schema!==1||manifest.kind!=='nori-offline-data-snapshot'||
+ if(![1,2].includes(manifest?.schema)||manifest.kind!=='nori-offline-data-snapshot'||
     !Array.isArray(manifest.files)||manifest.files.length>1000000)throw new Error('Invalid snapshot manifest');
  const all=manifest.files;
  const names=new Set();
  for(const entry of all){
-  if(typeof entry.path!=='string'||entry.path.length>4096||
+  if(typeof entry?.path!=='string'||entry.path.length>4096||
      entry.path.startsWith('/')||entry.path.includes('\\')||
      entry.path.split('/').some(component=>!component||component==='.'||component==='..')||
      names.has(entry.path)||typeof entry.sha256!=='string'||!/^[a-f0-9]{64}$/.test(entry.sha256)||
@@ -76,11 +146,16 @@ function secureManifest(data,manifest){
  }
  const observed=safeTree(data);
  if(!fileListEqual(all,observed))throw new Error('Snapshot integrity mismatch');
+ if(manifest.schema===2)verifyDatabases(data,manifest,observed);
  return {verified:true,fileCount:observed.length,bytes:observed.reduce((a,f)=>a+f.size,0)};
 }
-export function snapshotOfflineData({root,id}){
+export async function snapshotOfflineData({root,id}){
  root=assertValidRoot(root);id=ensureId(id);
- stateIsStopped(root);
+ const release=acquireStoppedLease(root);
+ try{return await snapshotUnderLease(root,id);}
+ finally{release();}
+}
+async function snapshotUnderLease(root,id){
  const source=path.join(root,'Data');
  if(!existsDirectory(source)||fs.lstatSync(source).isSymbolicLink())throw new Error('Nori Data must be a real directory');
  for(const parent of [path.join(root,'Backups'),path.join(root,'Backups','SelfEvolution')]){
@@ -98,15 +173,15 @@ export function snapshotOfflineData({root,id}){
   const copied=path.join(pending,'Data');
   fs.cpSync(source,copied,{recursive:true,force:false,errorOnExist:true,
     filter:from=>!fs.lstatSync(from).isSymbolicLink()});
+  if(!fileListEqual(filesBefore,safeTree(copied)))throw new Error('Data changed during offline snapshot; refusing partial backup');
+  const databases=await makeStandaloneDatabases(copied,filesBefore,pending);
   const filesAfter=safeTree(copied);
-  if(!fileListEqual(filesBefore,filesAfter))throw new Error('Data changed during offline snapshot; refusing partial backup');
-  // Compare source again to detect a write during copying. This does not replace
-  // a production quiesce/DB snapshot protocol.
   if(!fileListEqual(filesBefore,safeTree(source)))throw new Error('Data was modified during offline snapshot');
   stateIsStopped(root);
-  const manifest={schema:1,kind:'nori-offline-data-snapshot',id,createdAt:new Date().toISOString(),
-   files:filesAfter,bytes:filesAfter.reduce((a,f)=>a+f.size,0),
-   constraints:'Offline test-only; no automatic live restoration or schema migration'};
+  const manifest={schema:2,kind:'nori-offline-data-snapshot',id,createdAt:new Date().toISOString(),
+   files:filesAfter,databases,bytes:filesAfter.reduce((a,f)=>a+f.size,0),
+   constraints:'Offline test-only; restore to isolated verification copies only'};
+  if(filesAfter.some(entry=>sqliteSidecar.test(entry.path)))throw new Error('Snapshot contains an unexpected SQLite sidecar');
   fs.writeFileSync(path.join(pending,'manifest.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
   fs.renameSync(pending,destination);
   return {location:destination,manifest,verified:true};
@@ -124,13 +199,19 @@ export function inspectOfflineSnapshot({root,id}){
  if(!existsDirectory(base))throw new Error('Snapshot not found');
  const data=path.join(base,'Data'),filename=path.join(base,'manifest.json');
  if(!existsDirectory(data)||!fs.existsSync(filename))throw new Error('Incomplete snapshot');
+ if(fs.lstatSync(data).isSymbolicLink()||fs.lstatSync(filename).isSymbolicLink())
+  throw new Error('Snapshot data and manifest must not be links');
  const manifest=JSON.parse(fs.readFileSync(filename,'utf8'));
  if(manifest.id!==id)throw new Error('Snapshot ID mismatch');
  return {location:base,manifest,...secureManifest(data,manifest)};
 }
 export function restoreSnapshotToIsolatedCopy({root,id,targetId}){
  root=assertValidRoot(root);id=ensureId(id);targetId=ensureId(targetId);
- stateIsStopped(root);
+ const release=acquireStoppedLease(root);
+ try{return restoreUnderLease(root,id,targetId);}
+ finally{release();}
+}
+function restoreUnderLease(root,id,targetId){
  const source=inspectOfflineSnapshot({root,id});
  const targetBase=path.join(root,'Development','RestoreVerification');
  for(const parent of [path.join(root,'Development'),targetBase]){
@@ -144,8 +225,7 @@ export function restoreSnapshotToIsolatedCopy({root,id,targetId}){
  try{
   fs.cpSync(path.join(source.location,'Data'),path.join(staging,'Data'),{
    recursive:true,force:false,errorOnExist:true});
-  if(!fileListEqual(source.manifest.files,safeTree(path.join(staging,'Data'))))
-   throw new Error('Restored copy differs from backup');
+  secureManifest(path.join(staging,'Data'),source.manifest);
   stateIsStopped(root);
   fs.renameSync(staging,target);
   return {target,verified:true,fileCount:source.fileCount};
