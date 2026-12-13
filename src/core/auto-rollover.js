@@ -1,7 +1,7 @@
 // Automatic-by-default, post-Chat, conservative Context rollover.
 // No tool calls, task continuation, historical action replay, or startup retries.
 // Group policy controls whether it runs. The Core verifies the OU checkpoint before switching.
-import {providerForModel} from './model-providers.js';
+import {isOllamaProvider,providerForModel} from './model-providers.js';
 
 const MAX_SOURCE=24;
 const result=(code,eligible=false,extra={})=>({eligible,reason:code,...extra});
@@ -11,14 +11,14 @@ export function nativeContextUsage(session,activeWindowTokens=null){
  const usage=session?.lastUsage,provider=providerForModel(session?.model);
  if(!Number.isInteger(usage?.promptTokens)||usage.promptTokens<0||
   usage.source!==provider+'_native'||usage.model!==session?.model)return null;
- const cloud=provider!=='ollama';
+ const cloud=!isOllamaProvider(provider);
  const active=Number.isInteger(activeWindowTokens)&&activeWindowTokens>=1024?activeWindowTokens:null;
 
  const configured=!cloud&&Number.isInteger(session.contextWindow)&&session.contextWindow>=1024?session.contextWindow:null;
  const windowTokens=active??configured;
  return {promptTokens:usage.promptTokens,completionTokens:usage.completionTokens,
   model:usage.model,at:usage.at,windowTokens:windowTokens??null,
-  ...(cloud?{provider}:{}),
+  ...(provider!=='ollama'?{provider}:{}),
   windowSource:active?(cloud?provider+'_model_catalog':'ollama_active_runtime'):configured?'operator_requested':null,
   percent:windowTokens?Number((usage.promptTokens/windowTokens*100).toFixed(1)):null};
 }
@@ -40,7 +40,7 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,save
    return result('no_completed_turn');
   if(assistantId&&latest.id!==assistantId)return result('source_changed');
   if(!Number.isInteger(session.lastUsage?.promptTokens)||session.lastUsage.promptTokens<0||
-    session.lastUsage.source!=='ollama_native'||session.lastUsage.model!==session.model||session.lastUsage.messageId!==latest.id)
+    !isOllamaProvider(session.provider)||session.lastUsage.source!==session.provider+'_native'||session.lastUsage.model!==session.model||session.lastUsage.messageId!==latest.id)
     return result('no_matching_native_usage');
   const usage=nativeContextUsage(session,activeWindowTokens);
 
@@ -76,7 +76,7 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,save
     return false;
    const latest=store.messages(gid,sid,1).at(-1);
    if(latest?.id!==assistantId||latest.role!=='assistant'||latest.status!=='complete')return false;
-   if(session.lastUsage?.source!=='ollama_native'||session.lastUsage.model!==session.model||
+   if(!isOllamaProvider(session.provider)||session.lastUsage?.source!==session.provider+'_native'||session.lastUsage.model!==session.model||
     session.lastUsage.messageId!==assistantId)return false;
    const prior=store.getAutoRolloverStatus(gid,sid);
    if(prior.sourceAssistantId===assistantId)return false;

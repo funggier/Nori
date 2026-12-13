@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './core/storage.js';
-import {createModelProviders,providerForModel,providerLabel} from './core/model-providers.js';
+import {createModelProviders,isOllamaProvider,providerForModel,providerLabel} from './core/model-providers.js';
 import { createPluginRegistry, groupToolPluginIds, isPluginEnabled, pluginMode, resolvePluginAccess } from './core/plugins.js';
 import { createToolBroker } from './core/plugin-tools.js';
 import { createCreativeToolBroker } from './core/creative-tools.js';
@@ -290,7 +290,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             return json(res,200,{settings:models.update(body)});
           }
         }
-        const providerTest=route.match(/^\/api\/providers\/([a-z]+)\/test$/);
+        const providerTest=route.match(/^\/api\/providers\/([a-z-]+)\/test$/);
         if(req.method==='POST'&&providerTest){
           const {models:available,unavailableModels,...status}=await models.inspect(providerTest[1],{refresh:true});
           return json(res,200,{...status,modelCount:available.length,
@@ -712,7 +712,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             '\n'+(session.handoff.provenance?.kind==='model_generated_operator_confirmed'?
               'AI-generated, operator-confirmed, unverified Session handoff context: ':
               'Operator-provided Session handoff note: ')+session.handoff.summary:'';
-          const cloud=session.provider!=='ollama';
+          const cloud=!isOllamaProvider(session.provider);
           let activeWindow=null;
           if(session.lastUsage?.model===session.model){
             try{
@@ -906,6 +906,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const selectedModel = String(body.model || s.model || '').trim();
           if (!selectedModel || selectedModel.length > 200) throw requestError('Select a model first');
           const selectedProvider=providerForModel(selectedModel);
+          const usesOllama=isOllamaProvider(selectedProvider);
           const thinkMode = body.thinkMode ?? s.thinkMode ?? 'auto';
           if (!['auto', 'on', 'off'].includes(thinkMode)) throw requestError('Invalid thinking mode');
           const maxTokens = body.maxTokens === undefined ? undefined : Number(body.maxTokens);
@@ -982,10 +983,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const chatModel={
             ...models,
             async chat(options){
-              const needsVision=selectedProvider==='ollama'&&options.messages.some(message=>
+              const needsVision=usesOllama&&options.messages.some(message=>
                 message.role==='user'&&message.attachments?.some(file=>file.kind==='image'));
               if(needsVision&&vision===undefined)vision=await models.visionAvailable(options.model,options.signal);
-              const messages=await attachments.prepareMessages(gid,options.messages,{provider:selectedProvider,vision,signal:options.signal});
+              const messages=await attachments.prepareMessages(gid,options.messages,{provider:usesOllama?'ollama':selectedProvider,vision,signal:options.signal});
               return models.chat({...options,messages});
             }
           };
@@ -1092,13 +1093,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               prompt+='\n\nDurable Task context for this Chat turn (Group-scoped): '+JSON.stringify(taskContext);
             }
             const preflight=summarizeContext({messages:history,systemPrompt:prompt,
-              windowTokens:selectedProvider==='ollama'?s.contextWindow:null,lastUsage:s.lastUsage});
+              windowTokens:usesOllama?s.contextWindow:null,lastUsage:s.lastUsage});
             evt(res,'context_estimate',{status:preflight.status,estimatedPromptTokens:preflight.estimatedPromptTokens,
               configuredWindowTokens:s.contextWindow,estimateIsTokenizerAccurate:false});
             const keepalive=setInterval(()=>{if(!res.writableEnded&&!res.destroyed)res.write(': keepalive\n\n');},15000);
             let agentTrace=[];
             let text,pauseReason=null;
-            const makeContinuation=()=>selectedProvider==='ollama'?liveTaskContinuation({store,durable,memory,modelBackend:models,
+            const makeContinuation=()=>usesOllama?liveTaskContinuation({store,durable,memory,modelBackend:models,
               gid,sid,taskId,runId:taskRun.runId,userMessage,signal:abort.signal,chatTicket:ticket,
               canMove:()=>ownsAttempt()&&active.get(sourceKey)===abort&&store.getSession(gid,sourceSid).status==='running'&&
                 !pendingApprovals.has(sourceKey)&&!deletingGroups.has(gid),
@@ -1303,7 +1304,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             // Autonomous Memory is durable and runs after the answer; no approval modal.
             try{
               const memoryModel=autoMemory.getSettings().model;
-              if(!pauseReason&&enableAutomaticMemory&&(selectedProvider==='ollama'||memoryModel))
+              if(!pauseReason&&enableAutomaticMemory&&(usesOllama||memoryModel))
                 autoMemory.enqueue({groupId:gid,sessionId:sourceSid,message:userMessage,model:memoryModel||selectedModel});
             }
             catch(e){console.error('[Nori] Auto Memory enqueue:',e.message);}
@@ -1354,7 +1355,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               let automaticStarted=false;
               try{if(savedWork&&!upgradeQuiesce.isDraining())automaticStarted=autoRollover.afterChat({gid,sid,assistantId:assistant.id,taskId});}
               catch(e){console.error('[Nori] Automatic Rollover:',e.message)}
-              if(!automaticStarted&&selectedProvider==='ollama'&&!taskId&&!durable.list(gid).length)
+              if(!automaticStarted&&usesOllama&&!taskId&&!durable.list(gid).length)
                 try{groupContinuity.schedule(gid,selectedModel)}catch(e){console.error('[Nori] Group Continuity:',e.message)}
             }
             if(!res.writableEnded)res.end();

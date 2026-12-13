@@ -54,7 +54,7 @@ $('closeSidebar').onclick = () => $('sidebar').classList.remove('visible');
 function closeSidebar() { $('sidebar').classList.remove('visible'); }
 function escapeTime(value) { return value ? new Date(value).toLocaleString('th-TH', {dateStyle:'short', timeStyle:'short'}) : ''; }
 const providerName=id=>state.providers.find(item=>item.id===id)?.label||
-  ({ollama:'Ollama',openrouter:'OpenRouter',opencode:'OpenCode'})[id]||id;
+  ({ollama:'Ollama','ollama-remote':'Ollama Remote',openrouter:'OpenRouter',opencode:'OpenCode'})[id]||id;
 const modelCountText=({modelCount})=>modelCount+' โมเดล';
 function enableControls() {
   const ready = state.viewReady;
@@ -293,13 +293,13 @@ function setComposerModel(preferred='',provider='ollama'){
   ui.select.replaceChildren(placeholder);
   for(const model of available){
     const option=document.createElement('option');
-    option.value=model.id;option.textContent=model.name;
+    option.value=model.id;option.textContent=model.name+(model.manual?' · กรอกเอง':'');
     ui.select.append(option);
   }
   const hiddenPreferred=state.unavailableModelIds.has(preferred);
   if(preferred&&!known&&!hiddenPreferred){
     const option=document.createElement('option');
-    option.value=preferred;option.textContent=preferred.replace(/^[a-z]+:\/\//,'')+' · ใช้งานไม่ได้';
+    option.value=preferred;option.textContent=preferred.replace(/^[a-z-]+:\/\//,'')+' · ใช้งานไม่ได้';
     option.disabled=true;ui.select.append(option);
   }
   ui.select.value=hiddenPreferred?'':preferred||(state.modelProvider==='ollama'?available[0]?.id||'':'');
@@ -307,6 +307,7 @@ function setComposerModel(preferred='',provider='ollama'){
   $('connectionDot').className='dot '+(connection?.online?'online':'offline');
   $('connectionText').textContent=connection?.online?name+' เชื่อมต่อแล้ว · '+modelCountText(connection):
     name+' · '+(connection?.error||connection?.reason||'ยังไม่เชื่อมต่อ');
+  $('connectionText').title=connection?.reason||connection?.error||'';
 }
 function applyComposerPolicy(policy={}){
   $('thinkMode').value=policy.thinkMode||'auto';
@@ -441,7 +442,7 @@ async function openContextBudget(){
       api('/api/groups/'+gid+'/sessions/'+sid),
       api('/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover')
     ]);
-    const ctx=r.context,cloud=ctx.provider!=='ollama';
+    const ctx=r.context,cloud=!['ollama','ollama-remote'].includes(ctx.provider);
     openModal('Context Budget · '+details.session.title,c=>{
       const figures=document.createElement('p');figures.className='hint';
       figures.textContent='ประวัติที่ส่งล่าสุด '+ctx.historyMessageCount+' ข้อความ · ~'+ctx.estimatedPromptTokens.toLocaleString()+
@@ -1265,10 +1266,18 @@ $('settingsBtn').onclick=()=>openSettings().catch(e=>toast(e.message));
 
 async function openProviderSettings(provider){
   let {settings}=await api('/api/providers/settings');
-  const cloud=provider!=='ollama';
+  const remote=provider==='ollama-remote';
+  const cloud=provider!=='ollama'&&!remote;
   openModal('Settings · '+providerName(provider),content=>{
     content.append(btn('‹ Settings','secondary compact dialogBack',()=>openSettings().catch(e=>toast(e.message))));
-    const field=input(cloud?'API key':'URL ของ Ollama',cloud?'':settings.ollama.url);
+    const field=input(cloud?'API key':'URL ของ '+providerName(provider),cloud?'':settings[provider].url);
+    const manual=remote?input('ชื่อโมเดลที่กรอกเอง (หนึ่งชื่อต่อบรรทัด)',settings[provider].manualModels.join('\n'),true):null;
+    if(manual){
+      manual.el.id='providerManualModels';
+      manual.el.placeholder='ชื่อโมเดล:tag';
+      manual.el.rows=3;
+      field.el.placeholder='http://192.168.1.100:11434';
+    }
     field.el.id='providerConnectionValue';
     field.el.type=cloud?'password':'url';
     field.el.maxLength=cloud?512:500;
@@ -1284,7 +1293,7 @@ async function openProviderSettings(provider){
           providerName(provider)+' ยังไม่มี API key';
         clear.disabled=!connection.configured;
         reset.disabled=connection.source==='environment'||(!connection.configured&&!connection.environmentConfigured);
-      }else hint.textContent='ใช้กับโมเดล Ollama ใน Nori ทุก Workspace';
+      }else hint.textContent=remote?'เพิ่มชื่อโมเดลได้แม้เครื่องปลายทางไม่ส่งรายชื่อ':'ใช้กับโมเดล Ollama ใน Nori ทุก Workspace';
     }
     const controls=document.createElement('div');controls.className='workspaceActions';
     let locked=false;
@@ -1293,11 +1302,13 @@ async function openProviderSettings(provider){
       locked=true;
       for(const control of controls.children)control.disabled=true;
       field.el.disabled=true;
+      if(manual)manual.el.disabled=true;
       try{await action();}
       catch(e){status.textContent=e.message;}
       finally{
         locked=false;
         field.el.disabled=false;
+        if(manual)manual.el.disabled=false;
         for(const control of controls.children)control.disabled=false;
         showSavedState();
       }
@@ -1305,7 +1316,8 @@ async function openProviderSettings(provider){
     function save(payload){
       return perform(async()=>{
         ({settings}=await api('/api/providers/settings','PUT',{expectedRevision:settings.revision,provider,...payload}));
-        field.el.value=cloud?'':settings.ollama.url;
+        field.el.value=cloud?'':settings[provider].url;
+        if(manual)manual.el.value=settings[provider].manualModels.join('\n');
         status.textContent='บันทึกการเชื่อมต่อแล้ว';
         await refreshModels();
       });
@@ -1313,22 +1325,24 @@ async function openProviderSettings(provider){
     const primary=btn('บันทึก','primary',()=>{
       const value=field.el.value.trim();
       if(!value){status.textContent=cloud?'ใส่ API key ก่อนบันทึก':'ใส่ URL ของ Ollama ก่อนบันทึก';return;}
-      return save(cloud?{apiKey:value}:{url:value});
+      return save(cloud?{apiKey:value}:{url:value,...(manual?{manualModels:manual.el.value.split(/\r?\n/)}:{})});
     });
     primary.id='saveProviderConnection';
     const test=btn('ทดสอบการเชื่อมต่อ','secondary',()=>perform(async()=>{
       status.textContent='กำลังทดสอบการเชื่อมต่อที่บันทึกไว้…';
       const result=await api('/api/providers/'+provider+'/test','POST');
-      status.textContent=result.online?'เชื่อมต่อได้ · '+modelCountText(result):
+      status.textContent=result.online?'เชื่อมต่อได้ · '+modelCountText(result)+(remote&&result.reason?' · '+result.reason:''):
         result.error||result.reason||'ยังไม่เชื่อมต่อ';
       await refreshModels();
     }));
-    const reset=btn('ใช้ค่าจาก Config','secondary',()=>save(cloud?{apiKey:null}:{url:null}));
+    const reset=btn(remote?'ล้างการเชื่อมต่อ':'ใช้ค่าจาก Config','secondary',()=>save(cloud?{apiKey:null}:{url:null}));
     const clear=btn('ล้าง API key','secondary',()=>save({apiKey:''}));
     controls.append(primary,test,reset);
     if(cloud)controls.append(clear);
     showSavedState();
-    content.append(field.wrapper,hint);
+    content.append(field.wrapper);
+    if(manual)content.append(manual.wrapper);
+    content.append(hint);
     if(provider==='opencode'){
       const scope=document.createElement('p');scope.className='hint';
       scope.textContent='ใช้คีย์จาก OpenCode Console เพื่อดูโมเดล Console, Go และผู้ให้บริการที่เชื่อมไว้กับ Workspace';
