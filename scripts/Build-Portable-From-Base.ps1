@@ -95,6 +95,7 @@ if(Test-Path -LiteralPath $plugin){Remove-Item -LiteralPath $plugin -Recurse -Fo
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\EpiWeave') -Destination $plugin -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SearXNG') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SelfEvolution') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $root 'Plugins\WorkingMindset') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Config') | Out-Null
 foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Config\Local.example.cmd','Config\README.md')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
@@ -128,6 +129,9 @@ $requiredRelease=@(
   'Plugins\EpiWeave\Reset-Data.cmd',
   'Plugins\SelfEvolution\plugin.json',
   'Plugins\SelfEvolution\skill.md',
+  'Plugins\WorkingMindset\plugin.json',
+  'Plugins\WorkingMindset\skill.md',
+  'Plugins\WorkingMindset\references\collaboration.md',
   'scripts\self-evolution.mjs',
   'scripts\self-evolution-supervisor.mjs',
   'scripts\self-evolution-manager.mjs',
@@ -226,6 +230,9 @@ try {
     'Plugins/EpiWeave/Reset-Data.cmd',
     'Plugins/SelfEvolution/plugin.json',
     'Plugins/SelfEvolution/skill.md',
+    'Plugins/WorkingMindset/plugin.json',
+    'Plugins/WorkingMindset/skill.md',
+    'Plugins/WorkingMindset/references/collaboration.md',
     'scripts/self-evolution.mjs',
     'scripts/self-evolution-supervisor.mjs',
     'scripts/self-evolution-manager.mjs',

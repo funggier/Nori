@@ -1,5 +1,7 @@
 import {createAttachmentComposer,disposeAttachmentViews,renderCodeBlocks,renderMessageAttachments} from './attachment-ui.js';
 
+import {createSkillPicker} from './skill-picker.js';
+
 const $ = id => document.getElementById(id);
 const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
@@ -7,6 +9,14 @@ const fileDraft=createAttachmentComposer({
   picker:$('attachmentPicker'),trigger:$('attachFiles'),composer:$('composer'),input:ui.input,list:$('composerAttachments'),
   canChange:()=>state.viewReady&&!state.stopPending&&!state.steeringPending&&(!state.busy||!!state.chatStopUrl),
   onChange:enableControls,onError:toast
+});
+const skillPicker=createSkillPicker({input:ui.input,popup:$('skillPicker'),list:$('skillOptions'),status:$('skillPickerStatus'),
+  scope:()=>state.viewReady?(state.groupId??''):null,
+  async load(gid){
+    const [catalog,group]=await Promise.all([api('/api/plugins'),gid?api('/api/groups/'+gid+'/plugin-access'):null]);
+    return catalog.plugins.filter(plugin=>plugin.capabilities.skill&&
+      (group?group.access.enabled[plugin.id]:!plugin.capabilities.tools));
+  }
 });
 const hasChatInput=()=>Boolean(ui.input.value.trim())||fileDraft.hasFiles;
 async function api(url, method='GET', body) {
@@ -61,6 +71,7 @@ function enableControls() {
   const selected=state.models.find(model=>model.id===ui.select.value);
   const modelAvailable=!!selected;
   ui.input.disabled=!ready;
+  skillPicker.syncScope();
   $('modelProvider').disabled=!ready||state.busy||!state.providers.length;
   const canBrowseModels=state.models.some(model=>model.provider===state.modelProvider);
   ui.select.disabled=!ready||state.busy||!canBrowseModels;
@@ -1749,7 +1760,10 @@ $('thinkMode').onchange=async()=>{
   catch(e){toast(e.message);}
 };
 ui.input.oninput=enableControls;
-ui.input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendMessage();}};
+ui.input.onkeydown=e=>{
+  if(skillPicker.handleKey(e))return;
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendMessage();}
+};
 async function stopChat(){
   if(!state.chatStopUrl||state.stopPending)return;
   state.stopPending=true;enableControls();

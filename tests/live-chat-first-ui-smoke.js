@@ -40,13 +40,35 @@ try{
   await page.locator('#workspaceMenu:enabled').waitFor();
   await page.locator('.message.assistant').getByText('พร้อมทำงาน',{exact:true}).waitFor();
  }
- const first='ช่วยทำงานตามที่คุยกันใน Workspace นี้';
+ const composer=page.locator('#messageInput');
+ await composer.fill('name@Thi');
+ assert.equal(await page.locator('#skillPicker').isVisible(),false);
+ await composer.fill('@Thi');
+ await page.locator('#skillOption-ThinkingAR').waitFor();
+ await composer.press('ArrowDown');
+ assert.equal(await page.locator('#skillOptions [aria-selected="true"]').count(),1);
+ await composer.press('Escape');
+ assert.equal(await page.locator('#skillPicker').isVisible(),false);
+ await composer.fill('@ThinkingAr');
+ await page.locator('#skillOption-ThinkingAR').waitFor();
+ await composer.press('Enter');
+ assert.equal(await composer.inputValue(),'@ThinkingAR ');
+ assert.equal(app.store.listGroups().length,0,'Picking a Skill does not send the message');
+ const first='@ThinkingAR ช่วยวิเคราะห์สิ่งที่คุยกันใน Workspace นี้';
  await chat(first);
+ assert.match(prompts.at(-1)[0].content,/Referenced Skill @ThinkingAR/);
  const [group]=app.store.listGroups(),[old]=app.store.listSessions(group.id);
+ app.store.setPluginAccess(group.id,'ThinkingAR',false,0);
+ await composer.fill('@Thi');
+ await page.locator('#skillOption-ThinkingCNX').waitFor();
+ assert.equal(await page.locator('#skillOption-ThinkingAR').count(),0);
+ await page.locator('#skillOption-ThinkingCNX').click();
+ assert.equal(await composer.inputValue(),'@ThinkingCNX ');
+ await composer.fill('');
  assert.equal(group.name,'Workspace');
  assert.deepEqual(app.store.messages(group.id,old.id).map(message=>message.content),[first,'พร้อมทำงาน']);
  assert.equal(await page.locator('.sessionItem').count(),0);
- assert.equal(await page.locator('#topbar .topActions button').count(),1);
+ assert.equal(await page.locator('#topbar .topActions button:not(#contextUsage)').count(),1);
 
  const prep=(data)=>fetch(url+'/api/chat/session',{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -109,7 +131,7 @@ try{
  await page.getByRole('button',{name:'วิเคราะห์ความรู้จาก OngoingUnderstanding',exact:true}).waitFor();
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  assert.deepEqual(errors,[]);
- console.log('CHAT_FIRST_UI_PASS first-message workspace, deleted Sessions, retained Group rules, scoped Memory, OU, EpiWeave read and import, mobile');
+ console.log('CHAT_FIRST_UI_PASS Skill picker, first-message workspace, deleted Sessions, retained Group rules, scoped Memory, OU, EpiWeave read and import, mobile');
 }finally{
  if(browser)await browser.close().catch(()=>{});
  if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));

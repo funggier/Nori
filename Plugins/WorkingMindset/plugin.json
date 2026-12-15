@@ -1,0 +1,26 @@
+{
+  "id": "WorkingMindset",
+  "name": "WorkingMindset",
+  "version": "0.1.0",
+  "description": "Nori’s default conversational style. Think alongside the user, follow the rhythm of the conversation, and carry out clearly requested work. คุยเป็นกันเอง ช่วยคิดต่อ แลกมุมมอง และลงมือเมื่อผู้ใช้ขอ",
+  "keywords": [
+    "working mindset",
+    "co-thinking",
+    "conversation style",
+    "คิดด้วยกัน",
+    "ชวนคิด",
+    "คุยเป็นกันเอง",
+    "สไตล์การคุย"
+  ],
+  "capabilities": {
+    "skill": true,
+    "tools": false
+  },
+  "entrypoints": {
+    "skill": "skill.md"
+  },
+  "permissions": [],
+  "references": [
+    "references/collaboration.md"
+  ]
+}

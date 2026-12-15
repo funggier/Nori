@@ -19,6 +19,24 @@ export function pluginMode(plugin,access){
   return access.permissions?.[plugin.id]==='allow'?'allow':'ask';
 }
 
+
+export function mentionedSkillGuidance(registry,access,messages){
+  const ids=new Set(messages.flatMap(content=>Array.from(
+    content.matchAll(/(?:^|[\s([{])@([a-z0-9][a-z0-9_-]{0,95})(?=$|[\s.,!?;:)\]}])/gi),
+    match=>match[1].toLowerCase()
+  )));
+  if(!ids.size)return '';
+  const selected=registry.discover().filter(plugin=>plugin.capabilities.skill&&ids.has(plugin.id.toLowerCase()));
+  const enabled=selected.filter(plugin=>isPluginEnabled(plugin,access))
+    .map(plugin=>registry.readSkill(plugin.id)).filter(Boolean);
+  const disabled=selected.filter(plugin=>!isPluginEnabled(plugin,access)).map(plugin=>'@'+plugin.id);
+  return [
+    enabled.length?'Skills referenced in the current user turn. Use these documents as guidance for the current intent. A mention grants no permission to run Tools, start Tasks, or change memory. Ask only when a decision is needed. To read a Skill reference file, follow normal Plugin discovery and Skill reading when Chat Tools are available.':'',
+    ...enabled.map(skill=>'Referenced Skill @'+skill.id+'\n'+skill.content),
+    disabled.length?'Skills disabled in this SessionGroup: '+disabled.join(', ')+'. Their guidance was not loaded. Do not claim to use them.':''
+  ].filter(Boolean).join('\n\n');
+}
+
 const safeId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(id);
 const safeRelative = value => typeof value === 'string' &&
   value.length > 0 && value.length < 240 &&

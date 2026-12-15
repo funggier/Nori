@@ -53,6 +53,15 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .workProgress{box-sizing:border-box;max-width:100%;margin:4px 0 8px;padding:8px 10px;border:1px solid #334155;border-radius:8px;background:#171e2e;color:#e2e8f0;font-size:.86rem;overflow-wrap:anywhere}
 .workProgress summary{cursor:pointer;font-weight:600}.workProgress strong{display:block;margin-top:8px}.workProgress ul{margin:6px 0 0;padding-inline-start:1.4rem}.workProgress li+li{margin-top:4px}
 
+.composer{position:relative}
+.skillPicker{position:absolute;bottom:calc(100% + 6px);left:8px;right:8px;z-index:5;max-width:420px;background:#252930;color:#e8e9eb;border:1px solid #4a525c;border-radius:11px;padding:4px;box-shadow:0 10px 26px #0008}
+#skillOptions{max-height:min(34dvh,270px);overflow:auto}
+.skillOption{padding:7px 9px;border-radius:7px;cursor:pointer;line-height:1.45}
+.skillOption[aria-selected="true"],.skillOption:hover{background:#39423f;color:#f3f8f6}
+.skillOption strong,.skillOption span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.skillOption strong{font-size:13px}
+.skillOption span,.skillPickerStatus{color:#b5bdc6;font-size:12px}
+.skillPickerStatus{padding:7px 9px}
 .composer.attachmentDropTarget{border-color:#accbb8;background:#313b37;outline:2px solid #aacdb683;outline-offset:2px}
 .composerAttachments{display:flex;flex-wrap:wrap;gap:6px;padding:5px 4px 8px;max-height:108px;overflow:auto}
 .composerAttachment{display:flex;align-items:center;min-width:0;max-width:100%;gap:6px;padding:3px 4px 3px 9px;border:1px solid #4a5457;border-radius:8px;background:#262d2d}
