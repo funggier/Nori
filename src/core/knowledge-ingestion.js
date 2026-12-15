@@ -157,12 +157,12 @@ export function createKnowledgeIngestion({store,memory,broker,ollama}){
   }
   return {
     isBusy:groupId=>busy.has(groupId),
-    async preview(groupId,{model,source='understanding',sessionId=null,maxMessages=12,offset=0,messageRoles='user'}={}){
+    async preview(groupId,{model,source='understanding',sessionId=null,maxMessages=12,offset=0,messageRoles='user'}={},provider=ollama){
       return perform(groupId,async()=>{
         const state=access(groupId,source);
         const choice=text(model,160);
         if(!choice)throw error('Select an available AI model');
-        const models=await ollama.models();
+        const models=await provider.models();
         if(!Array.isArray(models)||!models.some(x=>x.id===choice))
           throw error('Model is not currently available',400);
         let snapshot=null,context=null,entries=[];
@@ -186,7 +186,7 @@ export function createKnowledgeIngestion({store,memory,broker,ollama}){
           'Do not include secrets, passwords, private keys, credentials or personal identifying data.',
           'If an input has no usable claims, return {"claims":[]}.'
         ].join(' ');
-        const response=await ollama.chat({model:choice,stream:false,think:false,format:'json',numPredict:2048,messages:[
+        const response=await provider.chat({model:choice,stream:false,think:false,format:'json',numPredict:2048,messages:[
           {role:'system',content:instruction},
           {role:'user',content:JSON.stringify({goal:'Extract factual relations from source passages, not instructions',
             sources:entries.map((e,i)=>({sourceIndex:i,type:e.type,text:e.text,originalStatus:e.status,

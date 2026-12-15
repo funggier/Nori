@@ -64,7 +64,7 @@ $('closeSidebar').onclick = () => $('sidebar').classList.remove('visible');
 function closeSidebar() { $('sidebar').classList.remove('visible'); }
 function escapeTime(value) { return value ? new Date(value).toLocaleString('th-TH', {dateStyle:'short', timeStyle:'short'}) : ''; }
 const providerName=id=>state.providers.find(item=>item.id===id)?.label||
-  ({ollama:'Ollama',openrouter:'OpenRouter',opencode:'OpenCode'})[id]||id;
+  ({ollama:'Ollama',openrouter:'OpenRouter',opencode:'OpenCode',chatgpt:'ChatGPT'})[id]||id;
 const modelCountText=({modelCount})=>modelCount+' โมเดล';
 function enableControls() {
   const ready = state.viewReady;
@@ -154,7 +154,17 @@ function createMessage(role, content='', model='', status='', trace=[], before=n
   if(before)ui.messages.insertBefore(root,before);else ui.messages.append(root);
   return bubble;
 }
-function scrollBottom() {$('chatArea').scrollTop=$('chatArea').scrollHeight;}
+const chatArea=$('chatArea');
+let followLatestChat=true;
+chatArea.addEventListener('scroll',()=>{
+  followLatestChat=chatArea.scrollHeight-chatArea.clientHeight-chatArea.scrollTop<=24;
+},{passive:true});
+chatArea.addEventListener('wheel',event=>{
+  if(event.deltaY<0&&chatArea.scrollTop>0)followLatestChat=false;
+},{passive:true});
+function scrollBottom(){
+  if(followLatestChat)chatArea.scrollTop=chatArea.scrollHeight;
+}
 const loadOlder=btn('Load earlier messages','secondary',()=>loadEarlierMessages());
 loadOlder.id='loadOlderMessages';
 loadOlder.style.cssText='display:none;margin:9px auto 5px;min-height:30px;max-width:220px;font-size:12px';
@@ -173,6 +183,7 @@ async function loadEarlierMessages(){
   const batch=await api('/api/groups/'+g+'/sessions/'+s+'/messages?limit=80&before='+encodeURIComponent(page.cursor));
   if(state.groupId!==g||state.sessionId!==s||state.messagePage!==page)return;
   const anchor=ui.messages.firstElementChild;
+  transcriptView.history=[...batch.messages,...transcriptView.history];
   for(const item of batch.messages)
    createMessage(item.role,item.content,item.model,item.status,item.agentTrace,anchor,item.thinking,item.workProgress,item.attachments);
   page.cursor=batch.paging.nextCursor;
@@ -238,7 +249,7 @@ let contextViewKey='',contextRequestId=0;
 const contextNumber=value=>Number(value).toLocaleString('en-US');
 const contextWindowLabel=source=>({ollama_active_runtime:'ขนาดที่ Ollama โหลดจริง',
  openrouter_model_catalog:'ขนาดตามรายการโมเดล OpenRouter',
- opencode_model_catalog:'ขนาดตามรายการโมเดล OpenCode',operator_requested:'ขนาดที่ตั้งไว้ใน Workspace'})[source];
+ opencode_model_catalog:'ขนาดตามรายการโมเดล OpenCode',chatgpt_model_catalog:'ขนาดตามรายการโมเดล ChatGPT',operator_requested:'ขนาดที่ตั้งไว้ใน Workspace'})[source];
 function renderContextUsage(usage){
  const control=$('contextUsage'),label=$('contextUsageText'),fill=$('contextUsageFill');
  control.classList.remove('near','over');
@@ -316,7 +327,10 @@ function setComposerModel(preferred='',provider='ollama'){
   ui.select.value=hiddenPreferred?'':preferred||(state.modelProvider==='ollama'?available[0]?.id||'':'');
   const connection=state.providers.find(item=>item.id===state.modelProvider),name=providerName(state.modelProvider);
   $('connectionDot').className='dot '+(connection?.online?'online':'offline');
-  $('connectionText').textContent=connection?.online?name+' เชื่อมต่อแล้ว · '+modelCountText(connection):
+  const chatGPT=state.modelProvider==='chatgpt';
+  $('chatGPTManageUsage').classList.toggle('hidden',!(chatGPT&&connection?.available));
+  $('connectionText').textContent=connection?.online?
+    (chatGPT?'Using ChatGPT plan':name+' เชื่อมต่อแล้ว')+' · '+modelCountText(connection):
     name+' · '+(connection?.error||connection?.reason||'ยังไม่เชื่อมต่อ');
 }
 function applyComposerPolicy(policy={}){
@@ -334,7 +348,8 @@ function clearTranscript(){
 function showTranscriptFor(groupId,sessionId){
   if(transcriptView?.groupId===groupId&&transcriptView.sessionId===sessionId)return transcriptView;
   clearTranscript();
-  transcriptView={groupId,sessionId,ready:false};
+  followLatestChat=true;
+  transcriptView={groupId,sessionId,ready:false,history:[]};
   return transcriptView;
 }
 async function showSession() {
@@ -357,15 +372,25 @@ async function showSession() {
         await api(base+'/continuation-source').catch(()=>null):null;
       if(!current())return;
       applyComposerPolicy(details.session);
+      const holdScroll=view.ready&&!followLatestChat;
+      const previousTop=chatArea.scrollTop;
+      const boundary=holdScroll?view.history.findIndex(message=>message.id===history.messages[0]?.id):-1;
+      // Keep earlier pages already loaded by a reader during a same-Session refresh.
+      const earlier=boundary>0?view.history.slice(0,boundary):[];
+      const paging=earlier.length?state.messagePage:
+        {cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore};
+      view.history=[...earlier,...history.messages];
       clearTranscript();
       if(continuation?.message)createMessage('user',continuation.message.content,'','',[],null,'',null,continuation.message.attachments);
-      for(const m of history.messages)createMessage(m.role,m.content,m.model,m.status,m.agentTrace,null,m.thinking,m.workProgress,m.attachments);
+      for(const m of view.history)createMessage(m.role,m.content,m.model,m.status,m.agentTrace,null,m.thinking,m.workProgress,m.attachments);
       renderWorkProgress(ui.messages,details.activeWork);
-      state.messagePage={cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore,loading:false};
+      state.messagePage={...paging,loading:false};
       showOlderButton();
-      if(history.messages.length||waiting.pending||continuation?.message){ui.empty.style.display='none';scrollBottom();}
+      if(view.history.length||waiting.pending||continuation?.message)ui.empty.style.display='none';
       if(details.session.status==='running')toast('Session กำลังประมวลผลที่ Core');
       if(waiting.pending)showApproval(g,s,waiting.pending);
+      if(holdScroll)chatArea.scrollTop=previousTop;
+      else scrollBottom();
       if(waiting.activeChat&&!state.busy)void restoreChat({gid:g,requestId:waiting.activeChat.requestId});
     }
     view.ready=state.viewReady=true;
@@ -393,7 +418,7 @@ $('addGroup').onclick=()=>openModal('New SessionGroup',c=>{
   const group=(await api('/api/groups','POST',{name:$('groupName').value,goal:$('groupGoal').value})).group;
   state.groupId=group.id;state.sessionId=null;
   await refreshGroups({selectFirst:false});await showSession();closeSidebar();
-  setTimeout(()=>ui.input.focus(),0);
+  setTimeout(()=>ui.input.focus({preventScroll:true}),0);
 });
 function showDeletePrompt({title,description,confirmText,action,buttonLabel}){
   if(state.busy){toast('กรุณาหยุดหรือรอการทำงานปัจจุบันก่อนลบ');return;}
@@ -1188,7 +1213,7 @@ async function openProfileMemory(scope,gid=null,fromWorkspace=scope==='group'){
     const autoModelLabel=document.createElement('label');
     autoModelLabel.textContent='Automatic Memory extraction model (optional)';
     const autoModel=document.createElement('select');autoModel.id='auto_memory_model';
-    const choices=[{id:'',name:'Use the Ollama model chosen in Chat'},...state.models];
+    const choices=[{id:'',name:'Use the Ollama model chosen in Chat'},...state.models.filter(model=>model.provider!=='chatgpt')];
     if(auto.model&&!choices.some(x=>x.id===auto.model))choices.push({id:auto.model,name:auto.model+' (configured)'});
     for(const choice of choices){
       const option=document.createElement('option');option.value=choice.id;option.textContent=choice.name;
@@ -1274,7 +1299,137 @@ async function openSettings(){
 }
 $('settingsBtn').onclick=()=>openSettings().catch(e=>toast(e.message));
 
+const chatGPTAccountRoute='/api/providers/chatgpt/account';
+async function openChatGPTSettings(){
+  let account=await api(chatGPTAccountRoute);
+  openModal('Settings · ChatGPT',content=>{
+    content.append(btn('‹ Settings','secondary compact dialogBack',()=>openSettings().catch(e=>toast(e.message))));
+    const panel=document.createElement('div');
+    const status=document.createElement('p');status.className='hint';status.setAttribute('role','status');
+    const controls=document.createElement('div');controls.className='workspaceActions';
+    const usage=$('chatGPTManageUsage').cloneNode(true);
+    usage.removeAttribute('id');usage.className='chatGPTUsage';
+    const disclosure=document.createElement('p');disclosure.className='hint';
+    disclosure.textContent='Nori เก็บอีเมลและข้อมูลยืนยันบัญชีไว้ใน Data ของเครื่องนี้ เมื่อเลือก ChatGPT ข้อความ บริบท ไฟล์แนบที่รองรับ และผลเครื่องมือที่เกี่ยวข้องจะถูกส่งให้ OpenAI เพื่อให้บริการตามแพ็กเกจของคุณ';
+    const privacy=document.createElement('a');privacy.className='chatGPTUsage';
+    privacy.href='https://openai.com/policies/privacy-policy/';
+    privacy.target='_blank';privacy.rel='noopener noreferrer';privacy.textContent='นโยบายความเป็นส่วนตัวของ OpenAI';
+    panel.append(disclosure,privacy,status,controls,usage);
+    content.append(panel);
+    let locked=false;
+    const noticeKey='nori-chatgpt-plan-confirmed';
+    function welcome(){
+      if(!account.sharing||localStorage.getItem(noticeKey))return;
+      localStorage.setItem(noticeKey,'1');
+      openModal('Using ChatGPT plan',body=>{
+        const explanation=document.createElement('p');
+        explanation.textContent='คำขอที่รองรับใน Nori จะใช้โควตา Work/Codex ของแพ็กเกจ ChatGPT คุณตรวจโควตาและตั้งขีดจำกัดได้ใน ChatGPT';
+        const manage=usage.cloneNode(true);
+        body.append(explanation,manage);
+      },async()=>{},'เข้าใจแล้ว');
+    }
+    function render(){
+      const active=account.profiles?.find(profile=>profile.id===account.activeId);
+      status.textContent=account.error||(account.pending?'กำลังรอการยืนยันในเบราว์เซอร์…':
+        account.sharing?'Using ChatGPT plan'+(active?.email?' · '+active.email:''):
+        account.connected?'ลงชื่อเข้าใช้แล้ว อนุญาตให้ Nori ใช้แพ็กเกจ ChatGPT เพื่อเลือกโมเดล':
+        'ใช้โมเดลที่บัญชีรองรับด้วยแพ็กเกจ ChatGPT ของคุณ');
+      usage.classList.toggle('hidden',!account.connected);
+      controls.replaceChildren();
+      if(!account.canManage){
+        const help=document.createElement('p');help.className='hint';
+        help.textContent='เปิด Settings นี้ในเบราว์เซอร์บนเครื่องที่รัน Nori เพื่อจัดการบัญชี';
+        controls.append(help);
+        return;
+      }
+      if(account.profiles?.length>1){
+        const picker=document.createElement('select');picker.setAttribute('aria-label','บัญชี ChatGPT');
+        for(const [index,profile] of account.profiles.entries()){
+          const option=document.createElement('option');option.value=profile.id;
+          option.textContent=(profile.email||'บัญชี ChatGPT')+' · '+(index+1);
+          picker.append(option);
+        }
+        picker.value=account.activeId||'';
+        picker.onchange=()=>void change({action:'select',profileId:picker.value});
+        controls.append(picker);
+      }
+      if(!account.sharing)controls.append(btn(account.connected?'เปิดสิทธิ์ใช้แพ็กเกจ':'Continue with ChatGPT',
+        'primary',()=>void signIn()));
+      if(active)controls.append(btn('เพิ่มบัญชี ChatGPT','secondary',()=>void signIn(true)));
+      if(account.connected)controls.append(btn('ออกจากระบบ','secondary',()=>void change({action:'signout'})));
+      if(account.sharing){
+        controls.append(btn('ทดสอบการเชื่อมต่อ','secondary',()=>void testConnection()));
+        const label=document.createElement('label');label.className='hint';
+        const lan=document.createElement('input');lan.type='checkbox';lan.checked=account.allowLan;
+        lan.onchange=()=>void change({action:'lan',enabled:lan.checked});
+        label.append(lan,' ใช้ผ่าน LAN บน Nori ที่คุณเข้าถึงคนเดียว');
+        controls.append(label);
+        lan.disabled=locked;
+      }
+      if(locked)for(const control of controls.children)control.disabled=true;
+    }
+    async function updateAccount(){
+      account=await api(chatGPTAccountRoute);
+      if(panel.isConnected)render();
+    }
+    async function signIn(add=false){
+      if(locked)return;
+      // Reserve a tab in the click handler so a popup blocker doesn't discard OAuth.
+      const popup=window.open('about:blank','_blank');
+      if(!popup){status.textContent='อนุญาตให้ Nori เปิดแท็บใหม่ แล้วกด Continue with ChatGPT อีกครั้ง';return;}
+      popup.opener=null;
+      locked=true;render();
+      let opened=false,errorText='';
+      try{
+        const {url}=await api(chatGPTAccountRoute,'POST',{action:'signin',add});
+        popup.location.replace(url);
+        opened=true;
+        do{
+          await updateAccount();
+          if(account.pending)await new Promise(resolve=>setTimeout(resolve,1000));
+        }while(account.pending);
+        await refreshModels({refresh:true});
+        if(panel.isConnected&&$('dialog').open)welcome();
+      }catch(error){
+        if(!opened)popup.close();
+        errorText=error.message;
+      }finally{
+        locked=false;
+        if(panel.isConnected){render();if(errorText)status.textContent=errorText;}
+      }
+    }
+    async function change(body){
+      if(locked)return;
+      locked=true;render();
+      let errorText='';
+      try{
+        account=await api(chatGPTAccountRoute,'POST',body);
+        await refreshModels({refresh:true});
+      }catch(error){errorText=error.message;}
+      finally{locked=false;render();if(errorText)status.textContent=errorText;}
+    }
+    async function testConnection(){
+      if(locked)return;
+      locked=true;render();
+      status.textContent='กำลังตรวจรายชื่อโมเดล…';
+      let message='';
+      try{
+        const result=await api('/api/providers/chatgpt/test','POST');
+        message=result.online?'เชื่อมต่อได้ · '+modelCountText(result):result.error||result.reason;
+        await updateAccount();
+        await refreshModels({refresh:true});
+      }catch(error){message=error.message;}
+      finally{locked=false;render();status.textContent=message;}
+    }
+    render();
+    if(account.sharing&&!localStorage.getItem(noticeKey))queueMicrotask(()=>{
+      if(panel.isConnected&&$('dialog').open)welcome();
+    });
+  });
+}
+
 async function openProviderSettings(provider){
+  if(provider==='chatgpt')return openChatGPTSettings();
   let {settings}=await api('/api/providers/settings');
   const cloud=provider!=='ollama';
   openModal('Settings · '+providerName(provider),content=>{
@@ -1886,7 +2041,7 @@ async function sendChatInput(){
     if(error.status===409){state.chatStopUrl=null;state.steeringDraft=null;}
     toast(error.message);
   }finally{
-    state.steeringPending=false;enableControls();ui.input.focus();
+    state.steeringPending=false;enableControls();ui.input.focus({preventScroll:true});
   }
 }
 function renderAssistantAnswer(bubble,assistant,gid,sid){
@@ -1894,6 +2049,7 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
   if(typeof assistant.content==='string')renderCodeBlocks(bubble,assistant.content);
   renderMessageAttachments(bubble,assistant.attachments,gid,sid);
   if(bubble.parentElement)renderWorkProgress(bubble.parentElement,assistant.workProgress,bubble);
+  scrollBottom();
 }
 async function sendMessage(){
   if(state.stopPending||!state.viewReady)return;
@@ -1916,14 +2072,14 @@ async function sendMessage(){
     }catch(e){
       try{await refreshGroups({selectFirst:false});await showSession();}catch{}
       state.busy=false;enableControls();toast(e.message);
-      ui.input.focus();
+      ui.input.focus({preventScroll:true});
       return;
     }
   }
   let attachments;
   try{attachments=await fileDraft.upload(gid,sid,picked);}
   catch(error){
-    state.busy=false;enableControls();toast(error.message);ui.input.focus();return;
+    state.busy=false;enableControls();toast(error.message);ui.input.focus({preventScroll:true});return;
   }
   const view=showTranscriptFor(gid,sid);
   view.ready=true;
@@ -2032,7 +2188,7 @@ async function sendMessage(){
   }finally{
     state.chatStopUrl=null;state.chatAttemptId=null;state.activeBubble=null;state.steeringDraft=null;enableControls();
     try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
-    state.busy=false;enableControls();ui.input.focus();
+    state.busy=false;enableControls();ui.input.focus({preventScroll:true});
     // The Core may still be creating the successor after the completed Chat
     // stream closes. Poll only this opted-in Session, with a hard 100s bound.
     if(state.groupId===gid&&state.sessionId===sid)

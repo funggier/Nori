@@ -34,6 +34,8 @@ try{
   }
   & $node --test (Join-Path $relocated 'tests\chat-attachments.test.js')
   if($LASTEXITCODE -ne 0){throw "Relocated attachment storage and API tests failed (exit $LASTEXITCODE)"}
+  & $node --test (Join-Path $relocated 'tests\chatgpt.test.js')
+  if($LASTEXITCODE -ne 0){throw "Relocated ChatGPT provider and protected credentials failed (exit $LASTEXITCODE)"}
   $taskSuites=@('chat-tickets.test.js','ollama-stream.test.js','durable-tasks.test.js','work-checkpoints.test.js','live-task-continuation.test.js','automatic-chat-task.test.js','workspace-process-knowledge.test.js','process-knowledge-observer.test.js','workspace-knowledge-query.test.js') |
     ForEach-Object {Join-Path $relocated ('tests\'+$_)}
   & $node --test @taskSuites

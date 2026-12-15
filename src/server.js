@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './core/storage.js';
 import {createModelProviders,providerForModel,providerLabel} from './core/model-providers.js';
+import {createChatGPTAuth} from './core/chatgpt-auth.js';
 import { createPluginRegistry, groupToolPluginIds, isPluginEnabled, mentionedSkillGuidance, pluginMode, resolvePluginAccess } from './core/plugins.js';
 import { createToolBroker } from './core/plugin-tools.js';
 import { createCreativeToolBroker } from './core/creative-tools.js';
@@ -30,7 +31,7 @@ import {createChatAttachments,attachmentIds} from './core/chat-attachments.js';
 import {automaticTaskGoal,taskForChat,taskOriginalRequest,tracksWorkEffect} from './core/automatic-chat-task.js';
 import {createWorkspaceKnowledge} from './core/workspace-knowledge.js';
 import {createProcessKnowledgeObserver} from './core/process-knowledge-observer.js';
-import {checkServerAccess,validateBindHost} from './core/lan-access.js';
+import {checkServerAccess,isLoopbackHost,validateBindHost} from './core/lan-access.js';
 import {createUpgradeQuiesce} from './core/upgrade-quiesce.js';
 import {attachExperimentalUpgradeIpc} from './core/upgrade-ipc.js';
 
@@ -133,10 +134,13 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
     !memory?.available()&&legacy.nextSteps.length?'Legacy next steps: '+legacy.nextSteps.join('; '):''
   ].filter(Boolean).join('\n\n');
 }
-export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, enableAutomaticMemory = true, lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
+export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, enableAutomaticMemory = true, lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
   const store = createStore(dataDir);
   const attachments=createChatAttachments({store,runtimeDir:attachmentRuntimeDir,maxBytes:attachmentMaxBytes});
-  const models=createModelProviders({store,ollama:modelBackend,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch});
+  const canChangeChatGPT=()=>!active.size&&!summaryBusy.size&&!planningBusy.size&&!upgradeQuiesce.isDraining();
+  const chatGPTAuth=createChatGPTAuth({dataDir,fetchImpl:chatGPTFetch,canChange:canChangeChatGPT});
+  const models=createModelProviders({store,ollama:modelBackend,ollamaUrl,openRouterKey,openRouterFetch,
+    openCodeKey,openCodeFetch,chatGPTAuth,chatGPTFetch});
   const plugins = createPluginRegistry(pluginDir);
   const pluginAccessForUi=access=>resolvePluginAccess(access,plugins.discover());
   const tools = createToolBroker({pluginDir,store,adapter:toolAdapter});
@@ -165,6 +169,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   // Core-only primitive. No production self-upgrade HTTP endpoint is exposed.
   const upgradeQuiesce=createUpgradeQuiesce({getBusy:()=>({
     chatTurns:activeTickets.size,groupReservations:active.size,
+    chatGPTAuthorization:chatGPTAuth.isCompleting()?1:0,
     approvalWaiters:pendingApprovals.size,summaries:summaryBusy.size,
     plans:planningBusy.size,groupDeletions:deletingGroups.size,
     autoMemory:autoMemory.isBusy()?1:0,
@@ -259,6 +264,20 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       const url = new URL(req.url, 'http://localhost');
       const route = url.pathname;
       if (route.startsWith('/api/')) {
+        // A browser on this host can use localhost or the host's configured
+        // private LAN address. Forwarded headers do not determine ownership.
+        const {remoteAddress,localAddress}=req.socket;
+        const localClient=!!remoteAddress&&(remoteAddress===localAddress||
+          isLoopbackHost(remoteAddress)&&isLoopbackHost(localAddress));
+        const chatGPTAccount=chatGPTAuth.visible();
+        const allowChatGPT=localClient||chatGPTAccount.allowLan;
+        const assertChatGPTAccess=model=>{
+          if(providerForModel(model)!=='chatgpt')return;
+          if(!allowChatGPT)throw requestError('เปิดการใช้ ChatGPT ผ่าน LAN ใน Settings บนเครื่องที่รัน Nori',403);
+          if(!chatGPTAccount.sharing)throw requestError('เชื่อมบัญชีและอนุญาตให้ Nori ใช้แพ็กเกจ ChatGPT ใน Settings',401);
+          return chatGPTAccount.activeId;
+        };
+        const requestChat=options=>models.chat({...options,chatGPTProfileId:assertChatGPTAccess(options.model)});
         const targetGroup=route.match(/^\/api\/groups\/([0-9a-f-]+)(?:\/|$)/i)?.[1];
         if(targetGroup&&deletingGroups.has(targetGroup))
           throw requestError('SessionGroup deletion is in progress',409);
@@ -279,10 +298,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: appVersion, processId: process.pid, instanceRoot: projectDir, api: true, ollama: models.base || 'backend-adapter' });
         if(req.method==='GET'&&route==='/api/models')
-          return json(res,200,await models.catalog({refresh:url.searchParams.get('refresh')==='1'}));
+          return json(res,200,await models.catalog({refresh:url.searchParams.get('refresh')==='1',allowChatGPT}));
         if(req.method==='GET'&&route==='/api/providers')return json(res,200,{providers:[
-          ...models.definitionsForUi(),
-          ...['openai','chatgpt'].map(id=>({id,label:id,available:false,reason:'Adapter not implemented'}))
+          ...models.definitionsForUi({allowChatGPT}),
+          {id:'openai',label:'openai',available:false,reason:'Adapter not implemented'}
         ]});
         if(route==='/api/providers/settings'){
           if(req.method==='GET')return json(res,200,{settings:models.visible()});
@@ -294,9 +313,28 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             return json(res,200,{settings:models.update(body)});
           }
         }
+        if(route==='/api/providers/chatgpt/account'){
+          if(req.method==='GET'){
+            return json(res,200,{canManage:localClient,...(localClient?chatGPTAccount:
+              {connected:allowChatGPT&&chatGPTAccount.connected,sharing:allowChatGPT&&chatGPTAccount.sharing})});
+          }
+          if(req.method==='POST'){
+            if(!localClient)throw requestError('เปิด Settings บนเครื่องที่รัน Nori เพื่อจัดการบัญชี ChatGPT',403);
+            if(!canChangeChatGPT())throw requestError('กรุณารอให้ Nori ทำงานรอบปัจจุบันเสร็จก่อนจัดการบัญชี',409);
+            const body=await payload(req,4096);
+            if(body?.action==='signin')return json(res,200,await chatGPTAuth.start({
+              profileId:typeof body.profileId==='string'?body.profileId:undefined,add:body.add===true
+            }));
+            if(body?.action==='select')return json(res,200,await chatGPTAuth.select(body.profileId));
+            if(body?.action==='lan'&&typeof body.enabled==='boolean')
+              return json(res,200,await chatGPTAuth.allowLan(body.enabled));
+            if(body?.action==='signout')return json(res,200,await chatGPTAuth.signOut());
+            throw requestError('Invalid ChatGPT account action');
+          }
+        }
         const providerTest=route.match(/^\/api\/providers\/([a-z]+)\/test$/);
         if(req.method==='POST'&&providerTest){
-          const {models:available,unavailableModels,...status}=await models.inspect(providerTest[1],{refresh:true});
+          const {models:available,unavailableModels,...status}=await models.inspect(providerTest[1],{refresh:true,allowChatGPT});
           return json(res,200,{...status,modelCount:available.length,
             ...(unavailableModels.length?{unavailableModelCount:unavailableModels.length}:{})});
         }
@@ -335,8 +373,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         if(req.method==='GET'&&route==='/api/memory/auto')
           return json(res,200,{settings:autoMemory.getSettings()});
-        if(req.method==='PUT'&&route==='/api/memory/auto')
-          return json(res,200,{settings:autoMemory.updateSettings(await payload(req))});
+        if(req.method==='PUT'&&route==='/api/memory/auto'){
+          const body=await payload(req);
+          if(providerForModel(body?.model)==='chatgpt')
+            throw requestError('เลือกผู้ให้บริการอื่นสำหรับ Global Memory ที่ทำงานอัตโนมัติ');
+          return json(res,200,{settings:autoMemory.updateSettings(body)});
+        }
         let autoStatusMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/memory\/auto$/i);
         if(req.method==='GET'&&autoStatusMatch)
           return json(res,200,{status:autoMemory.status(autoStatusMatch[1])});
@@ -455,7 +497,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/EpiWeave\/import-preview$/i);
         if(match&&req.method==='POST'){
-          const preview=await knowledgeIngestion.preview(match[1],await payload(req));
+          const preview=await knowledgeIngestion.preview(match[1],await payload(req),{chat:requestChat,
+            models:async()=>(await models.catalog({allowChatGPT})).models});
           return json(res,200,{preview});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/EpiWeave\/import-apply$/i);
@@ -521,7 +564,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               'Propose 1–12 useful NEW steps, no duplicates with existing steps. Do not label steps completed.',
               'Do not expand the scope into new projects or allocate resources without human approval.'
             ].join(' ');
-            const response=await models.chat({model,sessionId:current.originSessionId,stream:false,think:false,format:'json',numPredict:2048,messages:[
+            const response=await requestChat({model,sessionId:current.originSessionId,stream:false,think:false,format:'json',numPredict:2048,messages:[
               {role:'system',content:instruction},
               {role:'user',content:JSON.stringify({
                 goal:current.goal.slice(0,6000),summary:current.summary.slice(0,5000),
@@ -656,7 +699,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const prompt = 'Update the ongoing understanding for this SessionGroup using these messages. Preserve enduring decisions and facts, do not invent outcomes. Return ONLY valid JSON with fields summary (string), decisions (array of strings), facts (array of strings), nextSteps (array of strings).';
           const summaryModel=session.model||b.model;
           const sourceProvider=providerForModel(summaryModel);
-          const content = await models.chat({ model: summaryModel, sessionId:session.id, messages: [
+          const content = await requestChat({ model: summaryModel, sessionId:session.id, messages: [
             { role: 'system', content: prompt }, { role: 'user', content: JSON.stringify({ existing: u, newMessages: source }) }
           ], stream: false, think: false, numPredict: 2048 });
           let parsed;
@@ -720,7 +763,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           let activeWindow=null;
           if(session.lastUsage?.model===session.model){
             try{
-              activeWindow=cloud?(await models.modelInfo(session.model))?.contextLength:
+              activeWindow=cloud?(session.provider==='chatgpt'&&!allowChatGPT?null:(await models.modelInfo(session.model))?.contextLength):
                 await models.activeContextWindow(session.model);
             }catch{/* The provider window is optional. */}
           }
@@ -741,6 +784,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const [gid,sid]=match.slice(1),body=await payload(req);
           if(body.enabled===true&&(autoRollover.isBusy(gid)||safeRollover.isBusy(gid)))
             throw requestError('Rollover generation in progress',409);
+          if(providerForModel(body?.model)==='chatgpt')
+            throw requestError('เลือกผู้ให้บริการอื่นสำหรับการส่งต่อ Session อัตโนมัติ');
           const settings=store.setAutoRolloverSettings(gid,sid,body);
           return json(res,200,{settings,notice:settings.enabled?
             'Automatic context continuation enabled for eligible completed Chats and live Tasks with verified receipts':
@@ -754,7 +799,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(session.status!=='idle')throw requestError('Source Session must be idle',409);
           const model=String(b.model||session.model||'');
           // Keep standard Chat and EpiWeave writes out of the way.
-          const response=await safeRollover.prepare(gid,sid,{model,taskId:b.taskId||null});
+          const response=await safeRollover.prepare(gid,sid,{model,taskId:b.taskId||null,chat:requestChat});
           return json(res,200,{preview:response});
         }
         match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/rollover\/commit$/i);
@@ -910,6 +955,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const selectedModel = String(body.model || s.model || '').trim();
           if (!selectedModel || selectedModel.length > 200) throw requestError('Select a model first');
           const selectedProvider=providerForModel(selectedModel);
+          assertChatGPTAccess(selectedModel);
           const thinkMode = body.thinkMode ?? s.thinkMode ?? 'auto';
           if (!['auto', 'on', 'off'].includes(thinkMode)) throw requestError('Invalid thinking mode');
           const maxTokens = body.maxTokens === undefined ? undefined : Number(body.maxTokens);
@@ -947,7 +993,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               ?s.handoff?.taskId:undefined;
             const routingContent=content||'แนบไฟล์ '+userAttachments.map(file=>file.name).join(', ');
             const selection=await taskForChat({session:s,taskId:body.taskId??legacyHandoffTaskId,content:routingContent,useTools:toolsForTurn,store,durable,
-              groupId:gid,modelBackend:models,model:selectedModel,signal:abort.signal,admittedMessageId:userMessage?.id});
+              groupId:gid,modelBackend:{...models,chat:requestChat},model:selectedModel,signal:abort.signal,admittedMessageId:userMessage?.id});
             if(abort.signal.aborted)throw requestError('Stopped by user',409);
             if(selection?.discussionOnly)toolsForTurn=false;
             else if(selection){
@@ -991,7 +1037,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const chatModel={
             ...models,
             async chat(options){
-              const needsVision=selectedProvider==='ollama'&&options.messages.some(message=>
+              const needsVision=['ollama','chatgpt'].includes(selectedProvider)&&options.messages.some(message=>
                 message.role==='user'&&message.attachments?.some(file=>file.kind==='image'));
               if(needsVision&&vision===undefined)vision=await models.visionAvailable(options.model,options.signal);
               const guidance=skillMentions();
@@ -999,7 +1045,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               const modelMessages=guidance&&system?.role==='system'
                 ?[{...system,content:system.content+'\n\n'+guidance},...history]:options.messages;
               const messages=await attachments.prepareMessages(gid,modelMessages,{provider:selectedProvider,vision,signal:options.signal});
-              return models.chat({...options,messages});
+              return requestChat({...options,messages});
             }
           };
           const attachedOutput=async(key,perform)=>{
@@ -1405,6 +1451,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     })().finally(()=>{recoveringTasks=false;});
   });
   server.on('close',()=>{
+    chatGPTAuth.close();
     processObserver.close();autoMemory.close().catch(()=>{});tools.close().catch(()=>{});creativeTools.close().catch(()=>{});
     webTools.close().catch(()=>{});Promise.resolve(searxngSettings.close()).catch(()=>{});epiweaveBroker.close().catch(()=>{});workspaceKnowledge.close();chatTickets.close();
     Promise.allSettled([recoveryWork,autoRollover.close()]).then(()=>memory.close()).catch(()=>{});

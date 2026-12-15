@@ -53,7 +53,7 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
   return session;
  };
  const prune=()=>{for(const [id,p] of previews)if(p.expiresAt<=Date.now())previews.delete(id)};
- async function prepare(gid,sid,{model,taskId=null}={}){
+ async function prepare(gid,sid,{model,taskId=null,chat=options=>modelBackend.chat(options)}={}){
   const session=ensureIdle(gid,sid);
   if(typeof model!=='string'||!model.trim()||model.length>200)
    throw failure('Select a rollover summarization model');
@@ -73,7 +73,7 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
      // Prior Tool effects are context ONLY, not pending actions to replay.
      completedActions:task.actions.filter(a=>a.status==='succeeded').slice(-12).map(a=>({
       id:a.id,pluginId:a.pluginId,toolName:a.toolName,status:a.status}))}}:{})};
-   const text=await modelBackend.chat({model:model.trim(),sessionId:sid,stream:false,format:'json',think:false,
+   const text=await chat({model:model.trim(),sessionId:sid,stream:false,format:'json',think:false,
     numPredict:1800,numCtx:session.contextWindow||undefined,
     signal:AbortSignal.timeout(90000),messages:[{role:'system',content:instruction},
      {role:'user',content:JSON.stringify(input)}]});

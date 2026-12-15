@@ -95,3 +95,6 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .message>.bubble:empty{display:none}
 @media(max-width:480px){.composerAttachmentInfo strong{max-width:168px}.attachmentCard{padding:6px 7px}.attachmentImage img{max-height:245px}.codePreviewNote{margin:0;padding:5px 9px}
 .codeCopyStatus{max-width:120px}}
+
+#chatGPTManageUsage,.chatGPTUsage{color:#9dcbe6}
+.chatGPTUsage{display:inline-block;margin-top:10px}

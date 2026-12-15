@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {createApp} from '../src/server.js';
+import {fixture as chatGPTFixture,id as chatGPTClient} from './chatgpt-fixture.js';
 
 const runtime=path.resolve('Runtime/Browsers');
 if(!fs.existsSync(runtime)){console.log('OPENROUTER_UI_SKIPPED browser runtime not installed');process.exit(0);}
@@ -18,6 +19,7 @@ const local=http.createServer((req,res)=>{
   res.setHeader('Content-Type','application/json');
   res.end(JSON.stringify({models:[{name:'changed-local-model'}]}));
 });
+const chatGPT=chatGPTFixture();
 const key='ui-fixture-openrouter-key';
 const model={base:'mock://ollama',models:async()=>[{id:'initial-local',name:'Local Model'}]};
 const usage={prompt_tokens:42,completion_tokens:5};
@@ -82,7 +84,7 @@ const openCodeFetch=async(url,options)=>{
     'data: [DONE]'
   ].join('\n\n')+'\n\n');
 };
-const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model,
+const app=createApp({chatGPTFetch:chatGPT.fetch,dataDir:path.join(dir,'Data'),modelBackend:model,
   openRouterKey:'',openRouterFetch,openCodeKey:'',openCodeFetch});
 const group=app.store.createGroup('Provider UI');
 const session=app.store.createSession(group.id,'Provider chat');
@@ -99,7 +101,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(address,{waitUntil:'domcontentloaded'});
   const provider=page.locator('#modelProvider'),models=page.locator('#modelSelect');
-  await page.waitForFunction(()=>document.querySelector('#modelProvider')?.options.length===3);
+  await page.waitForFunction(()=>document.querySelector('#modelProvider')?.options.length===4);
   assert.equal(await provider.inputValue(),'ollama');
   await page.locator('#settingsBtn').click();
   await page.getByRole('button',{name:'Ollama',exact:true}).click();
@@ -186,9 +188,87 @@ try{
   await page.locator('#sendBtn').click();
   await page.getByText('Console UI answer',{exact:true}).waitFor();
   assert.equal(await page.locator('html').evaluate(element=>getComputedStyle(element).colorScheme),'dark');
+  await context.route('https://auth.openai.com/api/accounts/authorize?*',async route=>{
+    const signIn=new URL(route.request().url());
+    chatGPT.nonce=signIn.searchParams.get('nonce');
+    const callback=new URL(signIn.searchParams.get('redirect_uri'));
+    callback.search=new URLSearchParams({state:signIn.searchParams.get('state'),
+      code:'mock-browser-code',client_id:chatGPTClient});
+    await route.fulfill({status:302,headers:{Location:callback.href}});
+  });
+  await page.locator('#settingsBtn').click();
+  await page.getByRole('button',{name:'ChatGPT',exact:true}).click();
+  const popupPromise=page.waitForEvent('popup');
+  await page.getByRole('button',{name:'Continue with ChatGPT',exact:true}).click();
+  const signInTab=await popupPromise;
+  await signInTab.getByText('เชื่อมต่อบัญชี ChatGPT สำเร็จ',{exact:true}).waitFor();
+  await signInTab.close();
+  await page.getByRole('button',{name:'เข้าใจแล้ว',exact:true}).click();
+  await provider.selectOption('chatgpt');
+  await models.selectOption('chatgpt://gpt-mock');
+  assert.equal(await page.locator('#chatGPTManageUsage').isVisible(),true);
+  await page.locator('#agentTools').setChecked(false);
+  await page.locator('#messageInput').fill('Test the ChatGPT provider');
+  await page.locator('#sendBtn').click();
+  await page.getByText('Nori ChatGPT works',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor();
+  for(let number=0;number<90;number++)
+    app.store.addMessage(group.id,session.id,number%2?'assistant':'user','History for scroll test '+number);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='chatgpt://gpt-mock');
+  let push;
+  chatGPT.streamOverride=()=>new Response(new ReadableStream({start(controller){push=controller;}}),
+    {headers:{'Content-Type':'text/event-stream'}});
+  const encode=new TextEncoder();
+  const event=value=>push.enqueue(encode.encode('data: '+JSON.stringify(value)+'\n\n'));
+  const parts=[];
+  function chunk(label){
+    const delta=label+'\n\n'+('Paragraph for testing a long streamed answer. '.repeat(30))+'\n\n';
+    parts.push(delta);
+    event({type:'response.output_text.delta',delta});
+  }
+  await page.locator('#messageInput').fill('Verify chat scrolling while streaming');
+  await page.locator('#sendBtn').click();
+  await page.getByRole('button',{name:'หยุดการตอบ',exact:true}).waitFor();
+  const deadlineForStream=Date.now()+10000;
+  while(!push&&Date.now()<deadlineForStream)await new Promise(resolve=>setTimeout(resolve,25));
+  assert.ok(push,'The ChatGPT test stream did not open');
+  chunk('First live segment');
+  await page.getByText(/First live segment/).waitFor();
+  const area=page.locator('#chatArea');
+  const bottom=()=>page.waitForFunction(()=>{
+    const node=document.querySelector('#chatArea');
+    return node.scrollHeight-node.clientHeight-node.scrollTop<=3;
+  });
+  await bottom();
+  async function readHistory(){
+    return area.evaluate(async node=>{
+      node.scrollTop=100;
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return node.scrollTop;
+    });
+  }
+  const older=await readHistory();
+  chunk('Segment received while reading history');
+  await page.getByText(/Segment received while reading history/).waitFor({state:'attached'});
+  assert.ok(Math.abs(await area.evaluate(node=>node.scrollTop)-older)<=3);
+  await area.evaluate(async node=>{
+    node.scrollTop=node.scrollHeight;
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  chunk('Segment after returning to latest');
+  await page.getByText(/Segment after returning to latest/).waitFor();
+  await bottom();
+  const beforeCompletion=await readHistory();
+  event({type:'response.completed',response:{status:'completed',output:[{
+    type:'message',role:'assistant',content:[{type:'output_text',text:parts.join('')}]
+  }]}});
+  push.close();
+  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor();
+  assert.ok(Math.abs(await area.evaluate(node=>node.scrollTop)-beforeCompletion)<=3);
   assert.deepEqual(errors,[]);
   console.log('MODEL_PROVIDERS_UI_PASS '+JSON.stringify({
-    settings:true,liveEndpointChange:true,openRouter:true,openCodeConsole:true,openCodeFreeHidden:true,openCodeGo:true,openCodeWorkspace:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true
+    settings:true,liveEndpointChange:true,openRouter:true,openCodeConsole:true,openCodeFreeHidden:true,openCodeGo:true,openCodeWorkspace:true,chatGPT:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true,scrollWhileStreaming:true
   }));
 }finally{
   if(context)await context.close().catch(()=>{});

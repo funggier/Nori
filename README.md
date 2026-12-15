@@ -1,10 +1,10 @@
 # Nori 🍙
 
-**Nori** is a portable/relocatable, API-first, model-agnostic AI Agent workspace built around **SessionGroups**. **Connect to Ollama for local models or to OpenRouter and OpenCode Console for hosted models.**
+**Nori** is a portable/relocatable, API-first, model-agnostic AI Agent workspace built around **SessionGroups**. **Connect to Ollama for local models or to OpenRouter, OpenCode and ChatGPT for hosted models.**
 
 ## Model providers
 
-Use **Settings** in the sidebar to configure the Ollama address or enter an OpenRouter or OpenCode Console API key. Select the provider beside the model list in Chat, then choose a model. Use **Test connection** in Settings to verify a saved connection.
+Use **Settings** in the sidebar to configure the Ollama address or enter an OpenRouter or OpenCode Console API key. Select the provider beside the model list in Chat, then choose a model. Use **Test connection** in Settings to verify a saved connection. For ChatGPT, open **Settings → ChatGPT → Continue with ChatGPT** in a browser on the Nori host. Approve use of your ChatGPT plan, then choose **ChatGPT** and a model in Chat.
 
 Hosted model providers receive the prompt, relevant Workspace context and any tool results passed to the selected model. Usage may incur charges. Ordinary hosted chat does not trigger a second model call for background summaries. You can select a separate model under Global Memory for automatic memory. Automatic context rollover uses Ollama runtime measurements. The API key is kept in the local Data directory and is not returned to the browser after saving. A fallback key may be configured in [Local.example.cmd](Config/Local.example.cmd).
 
@@ -16,7 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.33.0 (Windows x64)
+## Status — 0.34.0 (Windows x64)
+
+- **v0.34.0** Adds ChatGPT with browser sign-in and keeps your place when reading earlier messages during a reply. [Thai release notes](docs/RELEASE_NOTES_v0.34.0_TH.md).
 
 - **v0.33.0** Adds WorkingMindset as the default conversational style and lets you select enabled Skills with `@` in Chat. [Thai release notes](docs/RELEASE_NOTES_v0.33.0_TH.md).
 

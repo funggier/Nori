@@ -1,13 +1,15 @@
 import {createOllama} from './ollama.js';
 import {createOpenRouter} from './openrouter.js';
 import {createOpenCode} from './opencode.js';
+import {createChatGPT} from './chatgpt.js';
 
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const defaultOllamaUrl='http://127.0.0.1:11434';
 const definitions={
   ollama:{label:'Ollama',prefix:''},
   openrouter:{label:'OpenRouter',prefix:'openrouter://',key:'openrouterKey',create:createOpenRouter},
-  opencode:{label:'OpenCode',prefix:'opencode://',key:'opencodeKey',create:createOpenCode}
+  opencode:{label:'OpenCode',prefix:'opencode://',key:'opencodeKey',create:createOpenCode},
+  chatgpt:{label:'ChatGPT',prefix:'chatgpt://'}
 };
 const ids=Object.keys(definitions);
 const hosted=ids.filter(id=>definitions[id].key);
@@ -28,7 +30,7 @@ function validateOllamaUrl(value){
 }
 
 export function createModelProviders({
-  store,ollama,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch
+  store,ollama,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch,chatGPTAuth,chatGPTFetch
 }){
   const environment={
     ollamaUrl:ollamaUrl||process.env.NORI_OLLAMA_URL||defaultOllamaUrl,
@@ -36,18 +38,24 @@ export function createModelProviders({
     opencodeKey:safeText(openCodeKey??process.env.NORI_OPENCODE_API_KEY)
   };
   const fetchers={openrouter:openRouterFetch,opencode:openCodeFetch};
+  const chatgpt=createChatGPT({auth:chatGPTAuth,fetchImpl:chatGPTFetch});
   let settings=store.readModelProviderSettings(),adapters;
   function load(){
     const customOllama=settings.ollamaUrl;
-    adapters={ollama:customOllama?createOllama(customOllama):ollama||createOllama(environment.ollamaUrl)};
+    adapters={ollama:customOllama?createOllama(customOllama):ollama||createOllama(environment.ollamaUrl),chatgpt};
     for(const id of hosted){
       const {key,create}=definitions[id];
       adapters[id]=create({apiKey:settings[key]??environment[key],fetchImpl:fetchers[id]});
     }
   }
   load();
-  const definitionsForUi=()=>ids.map(id=>({id,label:providerLabel(id),available:id==='ollama'||adapters[id].configured,
-    ...(id!=='ollama'&&!adapters[id].configured?{reason:'ตั้ง API key ใน Settings'}:{})}));
+  const definitionsForUi=({allowChatGPT=true}={})=>ids.map(id=>{
+    const configured=id==='ollama'||adapters[id].configured;
+    const available=configured&&(id!=='chatgpt'||allowChatGPT);
+    const reason=id==='chatgpt'?(allowChatGPT?'เชื่อมบัญชี ChatGPT ใน Settings':
+      'เปิดการใช้ผ่าน LAN ใน Settings บนเครื่องที่รัน Nori'):'ตั้ง API key ใน Settings';
+    return {id,label:providerLabel(id),available,...(!available?{reason}:{})};
+  });
   function visible(){
     const credentials=Object.fromEntries(hosted.map(id=>{
       const {key}=definitions[id],configured=adapters[id].configured;
@@ -78,8 +86,8 @@ export function createModelProviders({
     return visible();
   }
 
-  async function inspect(id,{refresh=false}={}){
-    const definition=definitionsForUi().find(item=>item.id===id);
+  async function inspect(id,{refresh=false,allowChatGPT=true}={}){
+    const definition=definitionsForUi({allowChatGPT}).find(item=>item.id===id);
     if(!definition)throw error('ไม่พบผู้ให้บริการโมเดล',404);
     if(!definition.available)return {...definition,online:false,models:[],unavailableModels:[]};
     const adapter=adapters[id];
@@ -119,7 +127,8 @@ export function createModelProviders({
     },
     visionAvailable(model,signal){
       const {id,adapter,name}=adapterFor(model);
-      return id==='ollama'?adapter.visionAvailable?.(name,signal)??false:false;
+      return id==='ollama'?adapter.visionAvailable?.(name,signal)??false:
+        id==='chatgpt'?adapter.modelInfo(name,{signal}).then(info=>info.visionAvailable):false;
     },
     activeContextWindow(model){
       return providerForModel(model)==='ollama'?adapters.ollama.activeContextWindow?.(model):null;
