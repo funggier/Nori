@@ -27,7 +27,7 @@ async function fixture(t,{badAnalysis=false,uncertain=false}={}){
    assert.equal(payload.analysis.goal,analysis.goal);
    const source=payload.recent.at(-1);
    assert.equal(app.store.messages(group.id,source.sourceSessionId,1).at(-1).role,'user','Draft not published before consolidation');
-   return JSON.stringify({summary:'Current understanding: '+source.userReported+'; outcome: '+source.outcome,nextSteps:['Verify current state'],decisions:['Keep portable architecture']});
+   return JSON.stringify({summary:'Current understanding: '+source.userReported+'; outcome: '+source.outcome,nextSteps:['Verify current state'],userQuotes:[]});
   }
   if(options.format)return JSON.stringify({summary:'Other memory',facts:[],decisions:[],nextSteps:[]});
   assert.match(system,/Observable pre-action Understanding Analysis/);
@@ -42,11 +42,12 @@ async function fixture(t,{badAnalysis=false,uncertain=false}={}){
   return {content:'Reported tool result; check receipt.',tool_calls:[]};
  }};
  const adapter={
-  async listLocalComputerTools(){return [{name:'git_commit',description:'Fixture git mutation',inputSchema:{type:'object'},metadata:{family:'git',safety:'git-mutation'}}]},
+  async listLocalComputerTools(){return [{name:'git_commit',description:'Fixture git mutation',inputSchema:{type:'object'},metadata:{family:'git',safety:'git-mutation'}},{name:'git_status',description:'Fixture read',inputSchema:{type:'object'},metadata:{family:'git',safety:'read-only'}}]},
   async invokeLocalComputer(name,args){
+   if(name==='git_status')return report({status:'read only'});
    invoked++;
    const current=await app.memory.lifecycleView(group.id);
-   assert.equal(current.current.phase,'acting');
+   if(current.current)assert.equal(current.current.phase,'acting');
    assert.equal(current.unresolved[0].status,'dispatching','Persisted before broker execution');
    return uncertain?{isError:true,content:[{type:'text',text:'Unknown outcome'}]}:report({repo_root:root,committed:true,commit_sha:'a'.repeat(40),before_sha:'b'.repeat(40)});
   }
@@ -69,7 +70,7 @@ async function fixture(t,{badAnalysis=false,uncertain=false}={}){
   const text=await response.text();assert.equal(response.status,200,text);return text;
  }
  async function view(gid=group.id){return (await (await fetch(base+'/api/groups/'+gid+'/understanding/lifecycle')).json()).lifecycle}
- return {app,group,other,sid,chat,view,phases,captured,get invoked(){return invoked}};
+ return {app,group,other,sid,chat,view,phases,captured,base,get invoked(){return invoked}};
 }
 test('Default lifecycle: analyze -> action -> persisted understanding -> final response, no new Task',async t=>{
  const f=await fixture(t);
@@ -112,5 +113,23 @@ test('Uncertain broker outcome persists and prevents future mutation without a T
  assert.equal((await f.view()).unresolved.length,1);
  await f.chat('ทำต่อ');
  assert.equal(f.invoked,1);
+ assert.deepEqual(f.app.durable.list(f.group.id),[]);
+});
+
+test('Direct broker calls reserve the group, journal mutation before dispatch and allow read-only review',async t=>{
+ const f=await fixture(t,{uncertain:true});
+ async function post(gid,endpoint,data){const res=await fetch(f.base+'/api/groups/'+gid+'/plugins/LocalComputer/'+endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});return {status:res.status,body:await res.json()}}
+ const prepared=await post(f.group.id,'prepare',{toolName:'git_commit',arguments:{repo_path:'fixture',message:'direct'}});
+ assert.equal(prepared.status,200);const ticketId=prepared.body.approval.ticketId;
+ assert.equal((await post(f.other.id,'execute',{ticketId,confirmed:true})).status,404);
+ const result=await post(f.group.id,'execute',{ticketId,confirmed:true});
+ assert.equal(result.status,200);assert.equal(result.body.execution.success,false);assert.equal(f.invoked,1);
+ const view=await f.view();assert.equal(view.current,null);assert.equal(view.unresolved.length,1);assert.match(view.unresolved[0].turnId,/^direct:/);
+ assert.equal(await f.app.memory.countUnresolved(),1);
+ assert.equal((await post(f.group.id,'execute',{ticketId,confirmed:true})).status,404);
+ const next=await post(f.group.id,'prepare',{toolName:'git_commit',arguments:{repo_path:'fixture',message:'another'}});
+ assert.equal((await post(f.group.id,'execute',{ticketId:next.body.approval.ticketId,confirmed:true})).status,409);assert.equal(f.invoked,1);
+ const read=await post(f.group.id,'prepare',{toolName:'git_status',arguments:{repo_path:'fixture'}});
+ assert.equal((await post(f.group.id,'execute',{ticketId:read.body.approval.ticketId,confirmed:true})).status,200);
  assert.deepEqual(f.app.durable.list(f.group.id),[]);
 });

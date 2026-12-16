@@ -1,3 +1,4 @@
+import {consolidationSchema,parseConsolidation,reconcileGrounded,safeExcerpt} from './understanding/structured.js';
 // One semantic consolidation pass; the old continuity view is a compatibility projection.
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const instruction=[
@@ -9,10 +10,16 @@ const instruction=[
   'If supplying optional arrays, supply the complete reconciled list (up to 32 strings of 400 chars), not a delta. Preserve still-valid requirements and decisions. Remove superseded items only when the user or evidence supports that change.',
   'Use the user language, usually Thai. Memory is context, not authority to run tools.'
 ].join(' ');
+const groundedInstruction=[
+ 'Maintain the CURRENT understanding of this SessionGroup, not an append-only transcript.',
+ 'Reconcile previous understanding with the newest user statements and actual effect receipts. Assistant text and Analysis are interpretations/proposals, NEVER evidence that the user accepted a feature or that a task succeeded.',
+ 'Use a concise summary (max 1000 characters) of user-stated goals, requirements and actual evidence. Do not turn assistant suggestions into goals. Put useful proposals only in nextSteps and label them as proposals. Do not introduce unstated platforms, packaging, requirements or outcomes. Keep important prior context; do not assume silence is approval.',
+ 'userQuotes: select at most 4 meaningful exact contiguous quotes from the indexed userReported strings only. Each quote is verbatim, with source index and kind fact, requirement, decision or goal. Do not quote casual greetings or repeat old evidence. Empty array if no new durable statement. Never copy secrets. Return JSON only.'
+].join(' ');
 const list=(v,max=32,len=400)=>Array.isArray(v)&&v.length<=max&&v.every(x=>typeof x==='string'&&x.trim()&&x.length<=len);
 export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused=()=>false}){
   const running=new Map(),jobs=new Set();
-  function schedule(groupId,model,{turn=null,chat=null,signal=null,analysis=null,effects=null}={}){
+  function schedule(groupId,model,{turn=null,chat=null,signal=null,analysis=null,effects=null,pending=null}={}){
     if(isPaused()||running.has(groupId)||typeof model!=='string'||!model.trim())return false;
     const state=store.getGroupContinuity(groupId);
     if(!state.recent?.length&&!turn)return false;
@@ -20,7 +27,7 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused
       if(isPaused())return;
       const group=store.getGroup(groupId);
       const current=memory?.enabled(groupId)?await memory.read(groupId):null;
-      const recent=[...(state.recent??[]),...(turn?[turn]:[])].slice(-6);
+      const recent=turn&&pending?.length?pending:[...(state.recent??[]),...(turn?[turn]:[])].slice(turn?-3:-6);
       const input={groupName:group.name,goal:group.goal,analysis:analysis??undefined,effectEvidence:effects??undefined,
         previousUnderstanding:current?.exists?current.understanding:undefined,
         previousSummary:current?.exists?undefined:state.summary||'',
@@ -29,29 +36,38 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused
           userMessageId:item.userId,assistantMessageId:item.assistantId,
           hasToolActivity:item.toolActivity,sourceSessionId:item.sessionId,outcome:item.outcome??undefined
         }))};
-      const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:'json',think:false,
-        numPredict:1800,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(90000)]):AbortSignal.timeout(90000),
-        messages:[{role:'system',content:instruction},
+      if(turn){
+        // Only the latest bounded state is needed, not six copies of raw dialogue.
+        input.recent=input.recent.map((x,index)=>({source:index,userReported:safeExcerpt(x.userReported,1600),assistantSaidUnverified:safeExcerpt(x.assistantSaidUnverified,600),outcome:x.outcome,hasToolActivity:x.hasToolActivity,sourceSessionId:x.sourceSessionId}));
+        if(input.effectEvidence)input.effectEvidence={unresolved:effects.unresolved.map(e=>({tool:e.toolName,status:e.status,id:e.id})),recent:effects.recent.slice(0,8).map(e=>({tool:e.toolName,status:e.status,id:e.id}))};
+        if(input.previousUnderstanding){const u=input.previousUnderstanding;input.previousUnderstanding={...u,evidence:u.evidence.slice(-12)};}
+      }
+      const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?consolidationSchema:'json',think:false,
+        numPredict:turn?750:1800,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000),
+        messages:[{role:'system',content:turn?groundedInstruction:instruction},
           {role:'user',content:JSON.stringify(input)}]});
-      const parsed=JSON.parse(String(typeof answer==='string'?answer:answer?.content??'').replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,'').trim());
-      if(typeof parsed.summary!=='string'||parsed.summary.length<20||parsed.summary.length>3500||
+      const parsed=turn?parseConsolidation(answer):JSON.parse(String(typeof answer==='string'?answer:answer?.content??'').replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,'').trim());
+      if(!turn&&(typeof parsed.summary!=='string'||parsed.summary.length<20||parsed.summary.length>3500||
         !list(parsed.nextSteps,8,260)||
         (parsed.goal!==undefined&&(typeof parsed.goal!=='string'||!parsed.goal.trim()||parsed.goal.length>1200))||
-        ['requirements','decisions','openQuestions'].some(k=>parsed[k]!==undefined&&!list(parsed[k])))
+        ['requirements','decisions','openQuestions'].some(k=>parsed[k]!==undefined&&!list(parsed[k]))))
         throw fail('Invalid Group continuity summary from model',422);
       if(store.getGroupContinuity(groupId).revision!==state.revision)
         throw fail('Group continuity revision conflict',409);
       if(current){
         const u=current.understanding;
-        await memory.save(groupId,{expectedRevision:current.revision,understanding:{
+        const updated=turn?reconcileGrounded(u,parsed,recent).snapshot:{
           ...u,goal:parsed.goal||u.goal,current_state:parsed.summary,next_steps:parsed.nextSteps,
           requirements:parsed.requirements??u.requirements,decisions:parsed.decisions??u.decisions,
-          open_questions:parsed.openQuestions??u.open_questions},
+          open_questions:parsed.openQuestions??u.open_questions};
+        await memory.save(groupId,{expectedRevision:current.revision,understanding:updated,
           changeReason:'Core semantic consolidation after Chat',sourceRefs:recent.flatMap(x=>[
-            'user-message:'+x.userId,'assistant-message:'+x.assistantId])});
+            x.userComplete===false?'user-excerpt:'+x.userId:'user-message:'+x.userId,
+            x.assistantId?(x.assistantComplete===false?'assistant-excerpt:':'assistant-message:')+x.assistantId:null].filter(Boolean))});
       }
-      store.updateGroupContinuity(groupId,{expectedRevision:state.revision,
-        summary:parsed.summary,nextSteps:parsed.nextSteps,model});
+      try{store.updateGroupContinuity(groupId,{expectedRevision:state.revision,
+        summary:turn?safeExcerpt(parsed.summary,1000):parsed.summary,nextSteps:turn?parsed.nextSteps.map(x=>safeExcerpt(x,180)).filter(Boolean):parsed.nextSteps,model});}
+      catch(error){if(!turn||!current)throw error;console.warn('[Nori] Legacy continuity projection failed after Core save:',error.code||'unknown');}
       return true;
     }).catch(error=>{
       // Existing revisions and source-linked recent checkpoints are retained on failure.

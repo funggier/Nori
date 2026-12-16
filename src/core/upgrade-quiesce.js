@@ -47,9 +47,10 @@ export function createUpgradeQuiesce({getBusy=()=>({}),checkReceipts=()=>0,pollM
    if(current.idle){
     // Once mutations have drained, only an operator can reconcile these receipts.
     // Resume before accepting another reconciliation request.
-    const unresolvedToolReceipts=checkReceipts();
+    const unresolvedToolReceipts=await checkReceipts();
+    if(!isDraining()||revision!==drainRevision)throw new Error('Drain was interrupted');
     if(!Number.isSafeInteger(unresolvedToolReceipts)||unresolvedToolReceipts<0)
-     throw new Error('Task Tool receipt status unavailable');
+     throw new Error('Tool receipt status unavailable');
     return {...current,unresolvedToolReceipts,drained:unresolvedToolReceipts===0,timedOut:false};
    }
    if(Date.now()>=deadline)return {...current,drained:false,timedOut:true};

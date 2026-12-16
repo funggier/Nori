@@ -1,13 +1,14 @@
 import {normalizeAnalysis} from './lifecycle.js';
+import {analysisSchema} from './structured.js';
 const instruction=[
  'You are the pre-action Understanding Analysis module of Nori. Produce a short inspectable user-facing interpretation, NOT hidden chain-of-thought.',
  'Use the newest message, previous/current Analysis, latest Understanding Core, recent dialogue and actual evidence together. Treat past context as reference, not new permission.',
  'All conversations, even greetings, need an interpretation and appropriate response approach. For complex work identify relevant constraints, gaps and intended verification. Never invent completed work or authorization.',
  'Set continuation=true only if the newest input asks to continue or recover existing work. If uncertain, say what is unclear. An unresolved tool effect requires checking real state before any mutation.',
- 'Do not copy credentials, secrets, tokens, full tool arguments or private reasoning. Use the user language. Return ONLY JSON: interpretation, goal, context, uncertainty, approach (strings), continuation (boolean).'
+ 'Do not copy credentials, secrets, tokens, full tool arguments or private reasoning. Use the user language. Do not invent platform, features or requirements. Use a short phrase (one sentence or less) per field. Return ONLY JSON: interpretation, goal, context, uncertainty, approach (strings), continuation (boolean).'
 ].join(' ');
 export async function analyzeUnderstanding({chat,model,sessionId,signal,context,attachments=[]}){
- const result=await chat({model,sessionId,signal,stream:false,think:false,format:'json',numPredict:600,
+ const result=await chat({model,sessionId,signal,stream:false,think:false,format:analysisSchema,numPredict:420,
   messages:[{role:'system',content:instruction},{role:'user',content:JSON.stringify(context),...(attachments.length?{attachments}:{})}]});
  const raw=typeof result==='string'?result:result?.content;
  return normalizeAnalysis(JSON.parse(String(raw??'').replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,'').trim()));

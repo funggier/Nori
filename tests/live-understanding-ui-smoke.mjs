@@ -21,7 +21,7 @@ const backend={base:'mock://understanding-ui',models:async()=>[{id:'mock',name:'
  if(system.includes('Maintain the CURRENT understanding')){
   if(hold)await gate.promise;
   const ctx=JSON.parse(options.messages[1].content);
-  return JSON.stringify({summary:'ความเข้าใจล่าสุด '+ctx.recent.at(-1).userReported+' ใช้โครงสร้างเดียวกัน',nextSteps:['ตรวจสอบข้อมูล'],decisions:['Portable']});
+  return JSON.stringify({summary:'ความเข้าใจล่าสุด '+ctx.recent.at(-1).userReported+' ใช้โครงสร้างเดียวกัน',nextSteps:['ตรวจสอบข้อมูล'],userQuotes:[]});
  }
  if(options.format)return JSON.stringify({summary:'fixture',facts:[],decisions:[],nextSteps:[]});
  if(options.returnMessage)return {content:'คำตอบจากโมเดล',tool_calls:[]};

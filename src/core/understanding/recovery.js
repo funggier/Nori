@@ -30,6 +30,11 @@ function validateDatabase(db,{full=true}={}){
   if(crypto.createHash('sha256').update(row.body).digest('hex')!==row.digest)throw failure('Understanding Analysis checksum mismatch');
   JSON.parse(row.body);
  }
+ const pending=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='understanding_pending'").get();
+ if(pending)for(const row of db.prepare('SELECT turn_id,body,digest FROM understanding_pending').all()){
+  if(crypto.createHash('sha256').update(row.body).digest('hex')!==row.digest)throw failure('Understanding pending source checksum mismatch');
+  if(JSON.parse(row.body).turnId!==row.turn_id)throw failure('Understanding pending source checksum mismatch');
+ }
  return true;
 }
 function inspectFile(file){

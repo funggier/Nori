@@ -359,7 +359,7 @@ function renderUnderstandingSidebar(){
   if(record){
     const tag=document.createElement('div');tag.className='understandingStatus';tag.textContent='Revision '+record.revision+(record.created_at?' · '+escapeTime(record.created_at):'');core.append(tag);
     const u=record.understanding||{};
-    for(const [label,key] of [['เป้าหมาย','goal'],['ความเข้าใจปัจจุบัน','current_state'],['ข้อกำหนด','requirements'],['การตัดสินใจ','decisions'],['คำถามที่ยังเปิดอยู่','open_questions'],['สิ่งที่ควรทำต่อ','next_steps']])panelLine(core,label,u[key]);
+    for(const [label,key] of [['เป้าหมาย','goal'],['ความเข้าใจปัจจุบัน (AI สังเคราะห์)','current_state'],['ข้อกำหนด','requirements'],['การตัดสินใจ','decisions'],['คำถามที่ยังเปิดอยู่','open_questions'],['ข้อเสนอสิ่งที่ควรทำต่อ','next_steps']])panelLine(core,label,u[key]);
     panelLine(core,'หลักฐานล่าสุด',(u.evidence||[]).slice(-8).map(e=>e.claim+' ['+e.status+']'));
   }else core.textContent='เลือก SessionGroup เพื่อดู Understanding';
   const effects=$('understandingEffects');effects.replaceChildren();
@@ -375,6 +375,7 @@ function renderUnderstandingSidebar(){
     box.textContent='กู้คืนจาก Backup R'+data.recovery.restoredRevision+' · ระงับการแก้ไขภายนอกจนกว่าจะตรวจทานผลที่อาจขาดหาย';
     box.append(btn('ยืนยันการตรวจทาน','secondary compact',()=>reviewRecovery(state.groupId)));recovery.append(box);
   }
+  if(data?.pendingCount)panelLine(recovery,'รายการรอสังเคราะห์',String(data.pendingCount));
   const backup=data?.backups?.[0];
   if(backup)panelLine(recovery,'Backup ล่าสุด','R'+backup.revision+' · '+escapeTime(backup.createdAt));
   $('understandingHistory').disabled=!state.groupId||!record;

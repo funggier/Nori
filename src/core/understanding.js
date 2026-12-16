@@ -189,10 +189,10 @@ export function createUnderstandingManager({store,coreRequired=false}){
     const content=record.exists?[
       'SessionGroup OngoingUnderstanding revision '+record.revision+' (persistent across Sessions):',
       u.goal?'Group goal: '+u.goal:'',
-      u.current_state?'Current understanding: '+u.current_state:'',
+      u.current_state?'Current understanding (AI synthesis, not independently verified): '+u.current_state:'',
       u.requirements.length?'Requirements: '+u.requirements.join('; '):'',
       u.decisions.length?'Decisions: '+u.decisions.join('; '):'',
-      u.next_steps.length?'Next steps: '+u.next_steps.join('; '):'',
+      u.next_steps.length?'Proposed next steps (not user approval): '+u.next_steps.join('; '):'',
       u.open_questions.length?'Open questions: '+u.open_questions.join('; '):'',
       u.evidence.length?'Previously reported/observed evidence (check provenance): '+u.evidence.map(e=>e.claim+' ['+e.status+']').join('; '):''
     ].filter(Boolean).join('\n'):'';
@@ -215,7 +215,9 @@ export function createUnderstandingManager({store,coreRequired=false}){
     accessRevision:gid=>store.getPluginAccess(gid).revision,
     read,save,view,updateLegacyView,note,bootstrap,readWork,saveWork,
     async lifecycle(gid){const db=await open(gid);return lifecycles.get(db)},
-    async lifecycleView(gid){const db=await open(gid),life=lifecycles.get(db);return {...life.view(),...life.effects(),...backupStatus(db.dataDir)}},
+    async countUnresolved(){let count=0;for(const group of store.listGroups()){const db=await open(group.id),life=lifecycles.get(db);count+=life.countUnresolved();if(recoveryState(db.dataDir)?.state==='review_required')count++;}return count;},
+
+    async lifecycleView(gid){const db=await open(gid),life=lifecycles.get(db);return {...life.view(),...life.effects(),pendingCount:life.pendingCount(),...backupStatus(db.dataDir)}},
     async backup(gid,options){return createRecoveryBackup(await open(gid),options)},
     async recovery(gid){return recoveryState((await open(gid)).dataDir)},
     async acknowledgeRecovery(gid,note){return acknowledgeRecovery((await open(gid)).dataDir,note)},

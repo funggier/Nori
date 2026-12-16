@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {isReadOnlyAction,canonicalArgs,readbackRecord,extractReadback} from '../durable-tasks.js';
+import {safeExcerpt} from './structured.js';
 const now=()=>new Date().toISOString();
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -21,7 +22,8 @@ export function createUnderstandingLifecycle(store){
  risk TEXT NOT NULL, fingerprint TEXT NOT NULL, readback TEXT, state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  external_id TEXT, managed_session TEXT, resolution TEXT);
  CREATE INDEX IF NOT EXISTS understanding_effects_state ON understanding_effects(state,created_at);
- CREATE INDEX IF NOT EXISTS understanding_effects_fingerprint ON understanding_effects(fingerprint,created_at);`);
+ CREATE INDEX IF NOT EXISTS understanding_effects_fingerprint ON understanding_effects(fingerprint,created_at);
+ CREATE TABLE IF NOT EXISTS understanding_pending(turn_id TEXT PRIMARY KEY, body TEXT NOT NULL, digest TEXT NOT NULL, created_at TEXT NOT NULL);`);
  function slot(n){
   const r=db.prepare('SELECT body,digest FROM analysis_slots WHERE slot=?').get(n);
   if(!r)return null;
@@ -42,6 +44,7 @@ export function createUnderstandingLifecycle(store){
   const recent=db.prepare("SELECT * FROM understanding_effects ORDER BY created_at DESC,rowid DESC LIMIT 24").all().map(publicEffect);
   return {unresolved,recent};
  }
+ function countUnresolved(){return db.prepare("SELECT count(*) n FROM understanding_effects WHERE state IN ('dispatching','uncertain','dismissed')").get().n;}
  function recover(){
   return store.transact(()=>{
    const current=slot(1);
@@ -51,14 +54,46 @@ export function createUnderstandingLifecycle(store){
    return {...view(),...effects()};
   });
  }
- function begin({turnId,sessionId,baseRevision}){
+ function pendingEntry(row){
+  if(hash(row.body)!==row.digest)throw fail('Understanding pending source checksum mismatch',503);
+  const entry=JSON.parse(row.body);
+  if(entry.turnId!==row.turn_id||typeof entry.userId!=='string'||typeof entry.sessionId!=='string')throw fail('Invalid Understanding pending source',503);
+  return entry;
+ }
+ function putPending(entry){
+  const body=JSON.stringify(entry);
+  db.prepare('INSERT INTO understanding_pending(turn_id,body,digest,created_at) VALUES(?,?,?,?) ON CONFLICT(turn_id) DO UPDATE SET body=excluded.body,digest=excluded.digest').run(entry.turnId,body,hash(body),entry.createdAt);
+ }
+ function pending({limit=3,exclude=null}={}){
+  return db.prepare('SELECT * FROM understanding_pending WHERE turn_id<>? ORDER BY created_at,rowid LIMIT ?').all(exclude??'',Math.max(1,Math.min(20,limit))).map(pendingEntry);
+ }
+ function pendingCount(){return db.prepare('SELECT count(*) n FROM understanding_pending').get().n;}
+ function finishPending(turnId,details){
+  return store.transact(()=>{
+   const row=db.prepare('SELECT * FROM understanding_pending WHERE turn_id=?').get(turnId);
+   if(!row)return null;
+   const previous=pendingEntry(row),raw=typeof details.assistantExcerpt==='string'?details.assistantExcerpt:'';
+   const assistantExcerpt=safeExcerpt(raw,600);
+   const entry={...previous,assistantId:details.assistantId??null,assistantExcerpt,assistantComplete:assistantExcerpt===raw.trim(),toolActivity:!!details.toolActivity,outcome:details.outcome??'unknown'};
+   putPending(entry);return entry;
+  });
+ }
+ function markConsolidated(turnIds){
+  return store.transact(()=>{for(const id of turnIds)db.prepare('DELETE FROM understanding_pending WHERE turn_id=?').run(id);return pendingCount()});
+ }
+ function begin({turnId,sessionId,baseRevision,userMessage=null}){
   if(typeof turnId!=='string'||!turnId||typeof sessionId!=='string'||!Number.isSafeInteger(baseRevision)||baseRevision<0)throw fail('Invalid analysis identity',400);
   return store.transact(()=>{
    const current=slot(1);
    if(current?.turnId===turnId)return view();
    if(current&&active.has(current.phase))throw fail('Previous analysis is still active; review interruption before rotation');
    if(current)put(2,current);
-   put(1,{turnId,sessionId,baseRevision,phase:'analyzing',analysis:null,startedAt:now(),updatedAt:now(),finalRevision:null});
+   const stamp=now();
+   put(1,{turnId,sessionId,baseRevision,phase:'analyzing',analysis:null,startedAt:stamp,updatedAt:stamp,finalRevision:null});
+   if(userMessage&&typeof userMessage.id==='string'){
+    const raw=typeof userMessage.content==='string'?userMessage.content:'',userExcerpt=safeExcerpt(raw,1600);
+    putPending({turnId,sessionId,userId:userMessage.id,userExcerpt,userComplete:userExcerpt===raw.trim(),assistantId:null,assistantExcerpt:'',assistantComplete:false,outcome:'not_completed',toolActivity:false,createdAt:stamp});
+   }
    return view();
   });
  }
@@ -75,15 +110,15 @@ export function createUnderstandingLifecycle(store){
    return next;
   });
  }
- function beforeEffect(turnId,action){
+ function beforeEffect(turnId,action,{direct=false}={}){
   if(isReadOnlyAction(action.risk))return null;
   return store.transact(()=>{
    const current=slot(1);
-   if(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis)throw fail('Understanding Analysis must complete before a mutating tool is dispatched');
+   if(!direct&&(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis))throw fail('Understanding Analysis must complete before a mutating tool is dispatched');
    if(effects().unresolved.length)throw fail('An earlier external effect remains uncertain. Inspect actual state or resolve it in Understanding before any further mutation.');
    const fingerprint=hash(JSON.stringify([action.pluginId,action.toolName,canonicalArgs(action.args??{})]));
    const matches=db.prepare("SELECT * FROM understanding_effects WHERE fingerprint=? AND state IN ('succeeded','dismissed') ORDER BY created_at DESC").all(fingerprint);
-   const prior=matches.find(x=>x.state==='dismissed'||x.turn_id===turnId||current.analysis.continuation);
+   const prior=matches.find(x=>x.state==='dismissed'||x.turn_id===turnId||(!direct&&current.analysis.continuation));
    if(prior&&!(prior.state!=='dismissed'&&action.pluginId==='LocalComputer'&&action.toolName==='start_process'&&prior.turn_id!==turnId&&prior.managed_session&&action.closedProcessSessions?.has(prior.managed_session)))
     throw fail('The same effect is already recorded in this interaction or continued work. Inspect the existing receipt instead of repeating it.');
    const id=crypto.randomUUID(),stamp=now(),readback=readbackRecord(action.pluginId,action.toolName,action.args);
@@ -135,5 +170,5 @@ export function createUnderstandingLifecycle(store){
    return effects();
   });
  }
- return {view,begin,update,recover,effects,beforeEffect,effectState,reconcileFromRead,resolve,settle};
+ return {view,begin,update,recover,effects,countUnresolved,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,resolve,settle,pending,pendingCount,finishPending,markConsolidated};
 }

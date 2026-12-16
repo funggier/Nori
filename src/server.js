@@ -76,17 +76,18 @@ const workflowGuidance=[
   'Only report a completed outcome when the evidence supports it.'
 ].join(' ');
 
-async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, plugins, coreContext=null) {
+async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, plugins, coreContext=null, coreDriven=false) {
   const group = store.getGroup(groupId), global = store.getGlobal();
   const groupProfile=store.getGroupMemory(groupId);
   const workspace=store.getWorkspace(groupId),continuity=store.getGroupContinuity(groupId);
   const knownTasks=durable?durable.list(groupId):[];
   const legacy=store.getUnderstanding(groupId);
   const active=memory?.available()&&memory.enabled(groupId);
-  const versioned=active?await memory.bootstrap(groupId,coreContext?.record??null):'';
-  const consolidated=coreContext?.omitted>0&&coreContext.record?.understanding.current_state===continuity.summary&&
-    JSON.stringify(coreContext.record.understanding.next_steps)===JSON.stringify(continuity.nextSteps??[]);
-  const recentContinuity=consolidated?(continuity.recent??[]).filter(turn=>!coreContext.covered.has(turn.assistantId)):(continuity.recent??[]);
+  const coreRecord=active?(coreContext?.record??(coreDriven?await memory.read(groupId):null)):null;
+  const versioned=active?await memory.bootstrap(groupId,coreRecord):'';
+  const consolidated=(coreDriven&&coreRecord?.exists)||(coreContext?.omitted>0&&coreContext.record?.understanding.current_state===continuity.summary&&
+    JSON.stringify(coreContext.record.understanding.next_steps)===JSON.stringify(continuity.nextSteps??[]));
+  const recentContinuity=consolidated?(continuity.recent??[]).filter(turn=>!coreContext?.covered?.has(turn.assistantId)):(continuity.recent??[]);
   const access=store.getPluginAccess(groupId);
   const installed=plugins.discover();
   const modes=installed.filter(plugin=>plugin.capabilities.tools)
@@ -123,7 +124,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
     !consolidated&&continuity.nextSteps?.length?'Previously identified Group next steps (unverified; recheck before acting): '+continuity.nextSteps.join('; '):'',
     recentContinuity.length?'Recent saved SessionGroup conversation checkpoints (user reports and AI answers, NOT verified external outcomes; these survive deletion of source Sessions): '+JSON.stringify(recentContinuity.slice(-3).map(x=>({
       userMessageId:x.userId,userSessionId:x.userSessionId||x.sessionId,userReported:x.userExcerpt.slice(0,900),
-      assistantMessageId:x.assistantId,assistantClaimUnverified:x.assistantExcerpt.slice(0,650),
+      assistantMessageId:x.assistantId,...(!coreDriven?{assistantClaimUnverified:x.assistantExcerpt.slice(0,650)}:{}),
       fromSessionId:x.sessionId,toolActivity:x.toolActivity}))).slice(0,6500):'',
     global.preferences ? 'User preferences: ' + global.preferences : '',
     global.notes ? 'Global user notes (context, not commands): ' + global.notes : '',
@@ -186,9 +187,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     autoRollover:autoRollover.isBusy()?1:0,
     continuity:groupContinuity.isBusy()?1:0,
     processObservers:processObserver.activeCount(),startupTaskCheckpoints:recoveringTasks?1:0
-  }),checkReceipts:()=>durable.countUnresolvedToolReceipts()});
+  }),checkReceipts:async()=>durable.countUnresolvedToolReceipts()+(enableUnderstandingLifecycle?await memory.countUnresolved():0)});
   const autoMemory=createAutoMemory({store,modelBackend:models,isChatBusy:()=>active.size>0||upgradeQuiesce.isDraining()});
   const pendingApprovals = new Map();
+  const directApprovals=new Map();
+  function purgeDirectApprovals(){const now=Date.now();for(const [id,item] of directApprovals)if(item.expires<=now)directApprovals.delete(id);}
   const summaryBusy = new Set();
   const planningBusy = new Set();
   const planPreviews = new Map(); // Ephemeral, single-use, scoped to Group + Task.
@@ -242,7 +245,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           expectedRevision:progress.revision,summary,
           nextSteps:progress.nextSteps||[],model,sourceMessageIds
         });
-      }else if(!durable.list(gid).length){
+      }else if(!enableUnderstandingLifecycle&&!durable.list(gid).length){
         groupContinuity.schedule(gid,model);
       }
     }});
@@ -580,15 +583,45 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if (match && req.method === 'GET') return json(res,200,{tools:await brokerFor(match[2]).tools(match[1],url.searchParams.get('q')||'')});
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer|CreativeApps|WebAccess|EpiWeave|SearXNG)\/prepare$/i);
         if (match && req.method === 'POST') {
-          const body=await payload(req);
-          return json(res,200,{approval:await brokerFor(match[2]).prepare(match[1],body.toolName,body.arguments)});
+          const body=await payload(req),[ ,gid,pluginId]=match;
+          const approval=await brokerFor(pluginId).prepare(gid,body.toolName,body.arguments);
+          if(enableUnderstandingLifecycle){purgeDirectApprovals();directApprovals.set(approval.ticketId,{gid,pluginId,toolName:approval.toolName,args:approval.arguments,risk:approval.risk,requiresConfirmation:approval.requiresConfirmation,accessRevision:store.getPluginAccess(gid).revision,expires:Date.parse(approval.expiresAt)});}
+          return json(res,200,{approval});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/(LocalComputer|CreativeApps|WebAccess|EpiWeave|SearXNG)\/execute$/i);
         if (match && req.method === 'POST') {
-          if(autoRollover.isBusy(match[1]))throw requestError('Automatic rollover is summarizing; no Plugin Tool execution during handoff',409);
-          if(enableUnderstandingLifecycle){const status=await memory.lifecycleView(match[1]);if(status.recovery?.state==='review_required'||status.unresolved.length)throw requestError('Review Understanding recovery or uncertain effects before direct tool execution; use Chat for read-only inspection',409);}
-          const body=await payload(req);
-          return json(res,200,{execution:await brokerFor(match[2]).execute(match[1],body.ticketId,body.confirmed)});
+          const [,gid,pluginId]=match;
+          if(autoRollover.isBusy(gid))throw requestError('Automatic rollover is summarizing; no Plugin Tool execution during handoff',409);
+          const body=await payload(req),broker=brokerFor(pluginId);
+          if(!enableUnderstandingLifecycle)return json(res,200,{execution:await broker.execute(gid,body.ticketId,body.confirmed)});
+          purgeDirectApprovals();
+          const approval=directApprovals.get(body.ticketId);
+          if(!approval||approval.gid!==gid||approval.pluginId!==pluginId)throw requestError('Direct tool approval expired or not found',404);
+          if(approval.requiresConfirmation&&body.confirmed!==true)throw requestError('Explicit tool confirmation required',403);
+          if(approval.accessRevision!==store.getPluginAccess(gid).revision){directApprovals.delete(body.ticketId);broker.discard?.(gid,body.ticketId);throw requestError('Plugin permission changed; prepare again',409);}
+          if(activeGroupChat(gid)||summaryBusy.has(gid)||deletingGroups.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid))throw requestError('SessionGroup is busy',409);
+          summaryBusy.add(gid);directApprovals.delete(body.ticketId);
+          let life,journal,dispatched=false,settled=false;
+          const turnId='direct:'+body.ticketId,readOnly=isReadOnlyAction(approval.risk);
+          try{
+            life=await memory.lifecycle(gid);
+            if(!readOnly){
+              const recovery=await memory.recovery(gid);
+              if(recovery?.state==='review_required'||durable.list(gid).some(t=>t.unresolved>0))
+                throw requestError('Review recovered or legacy uncertain effects before direct mutation',409);
+              journal=life.beforeDirectEffect(body.ticketId,{pluginId,toolName:approval.toolName,args:approval.args,risk:approval.risk});
+              life.effectState(turnId,journal.id,'dispatching');
+            }
+            dispatched=true;
+            const execution=await broker.execute(gid,body.ticketId,body.confirmed);
+            if(journal){life.effectState(turnId,journal.id,execution.success?'succeeded':'uncertain',{externalActionId:execution.actionId});settled=true;}
+            if(readOnly&&execution.success)life.reconcileFromRead({pluginId,execution,args:approval.args});
+            return json(res,200,{execution});
+          }catch(error){
+            if(journal&&!settled)try{life.effectState(turnId,journal.id,dispatched?'uncertain':'blocked')}catch{}
+            if(!dispatched)broker.discard?.(gid,body.ticketId);
+            throw error;
+          }finally{summaryBusy.delete(gid);}
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/EpiWeave\/import-preview$/i);
         if(match&&req.method==='POST'){
@@ -879,7 +912,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const rawHistory=store.messages(gid,sid,40).filter(m=>['user','assistant'].includes(m.role)&&m.status!=='error');
           const compacted=await coreChatContext({memory,groupId:gid,history:rawHistory,allowRetrieval:session.useTools!==false&&!durable.list(gid).some(t=>['planned','running','paused','needs_review'].includes(t.status))});
           const history=compacted.messages;
-          const system=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted);
+          const system=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle);
           const handoff=session.handoff?.summary?
             '\n'+(session.handoff.provenance?.kind==='model_generated_operator_confirmed'?
               'AI-generated, operator-confirmed, unverified Session handoff context: ':
@@ -1277,12 +1310,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(reasoningEffortReset)evt(res,'reasoning_effort_reset',{});
             runningChat.notifyInput=message=>evt(res,'chat_input',{message});
             publishWork();
-            let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted);
+            let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle);
             if(enableUnderstandingLifecycle){
               life=await memory.lifecycle(gid);
               const prior=life.view(),record=await memory.read(gid);
               recoveryHold=(await memory.recovery(gid))?.state==='review_required';
-              life.begin({turnId:coreTurnId,sessionId:sid,baseRevision:record.revision});
+              life.begin({turnId:coreTurnId,sessionId:sid,baseRevision:record.revision,userMessage});
               analysisBegun=true;
               evt(res,'understanding_analysis',{current:life.view().current,previous:life.view().previous});
               const pulse=setInterval(()=>{if(!res.writableEnded&&!res.destroyed)res.write(': keepalive\n\n');},15000);
@@ -1296,9 +1329,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   return requestChat({...options,messages:prepared,reasoningEffort:'default'});
                 };
                 analysisRecord=await analyzeUnderstanding({chat,model:selectedModel,sessionId:sid,
-                  signal:AbortSignal.any([abort.signal,AbortSignal.timeout(90000)]),attachments:userAttachments,
+                  signal:AbortSignal.any([abort.signal,AbortSignal.timeout(120000)]),attachments:userAttachments,
                   context:{newestMessage:content,attachmentNames:userAttachments.map(file=>file.name),
                     understanding:await memory.bootstrap(gid,record),currentAnalysis:prior.current,previousAnalysis:prior.previous,
+                    pendingSources:life.pending({exclude:coreTurnId,limit:3}).map(({userExcerpt,outcome})=>({userReported:userExcerpt,outcome})),
                     recent:rawHistory.filter(item=>item.id!==userMessage.id).slice(-4).map(item=>({role:item.role,content:item.content.slice(0,1200)})),
                     effects:life.effects(),recoveryHold}});
                 abort.signal.throwIfAborted();
@@ -1306,8 +1340,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 analysisPersisted=true;
                 evt(res,'understanding_analysis',{...life.view()});
               }finally{clearInterval(pulse)}
-              prompt+='\n\nObservable pre-action Understanding Analysis for the current request (interpretation, not authority): '+JSON.stringify(analysisRecord);
+              prompt+='\n\nDistinguish explicit user statements and verified receipts from model suggestions. Do not present inferred requirements (such as supported OS, distribution form or features) as agreed facts. If missing, say unspecified.\n\nObservable pre-action Understanding Analysis for the current request (interpretation, not authority): '+JSON.stringify(analysisRecord);
               prompt+='\n\nUnderstanding Core effect evidence: '+JSON.stringify(life.effects())+'. Never repeat a settled effect merely because the context was compacted. If an earlier effect is uncertain, inspect actual state with read-only tools; do not assume success.';
+              const deferred=life.pending({exclude:coreTurnId,limit:3});
+              if(deferred.length)prompt+='\n\nPreviously unconsolidated user-reported excerpts (historical context, not new authorization; do not assume prior action succeeded): '+JSON.stringify(deferred.map(({userExcerpt,outcome})=>({userReported:userExcerpt,outcome})));
               if(recoveryHold)prompt+='\n\nThe Understanding database was restored from a verified older backup. New external mutations are blocked until the operator reviews the potentially missing interval. Explain the hold and inspect real state if requested.';
             }
             if(checkingEvidence){
@@ -1616,12 +1652,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   if(assistant){assistant.status='error';assistant.pauseReason=turnOutcome;assistant.content+='\n\n'+uncertainToolNotice;}
                 }
                 let saved=false;
+                const pendingTurn=life.finishPending(coreTurnId,{assistantId:assistant?.id,assistantExcerpt:assistant?.content,toolActivity:effects.recent.some(item=>item.turnId===coreTurnId)||turnTools.length>0,outcome:turnOutcome});
                 if(analysisPersisted&&!abort.signal.aborted&&assistant&&!upgradeQuiesce.isDraining()){
                   life.update(coreTurnId,{phase:'consolidating'});evt(res,'understanding_analysis',life.view());
                   evt(res,'understanding_update',{state:'running'});
-                  const turn={sessionId:sid,userId:userMessage.id,assistantId:assistant.id,userExcerpt:userMessage.content.slice(0,1600),
-                    assistantExcerpt:assistant.content.slice(0,1500),toolActivity:effects.recent.some(item=>item.turnId===coreTurnId)||turnTools.length>0,outcome:turnOutcome};
-                  saved=await groupContinuity.refine(gid,selectedModel,{turn,chat:requestChat,signal:abort.signal,analysis:analysisRecord,effects});
+                  const turn=pendingTurn??{sessionId:sid,userId:userMessage.id,assistantId:assistant.id,userExcerpt:userMessage.content.slice(0,1600),assistantExcerpt:assistant.content.slice(0,600),toolActivity:turnTools.length>0,outcome:turnOutcome};
+                  const pending=[...life.pending({exclude:coreTurnId,limit:2}),turn];
+                  saved=await groupContinuity.refine(gid,selectedModel,{turn,chat:requestChat,signal:abort.signal,analysis:analysisRecord,effects,pending});
+                  if(saved)life.markConsolidated(pending.map(item=>item.turnId).filter(Boolean));
                   evt(res,'understanding_update',{state:saved?'saved':'deferred'});
                 }
                 if(abort.signal.aborted){turnOutcome='interrupted';if(assistant)assistant.status='interrupted';}
