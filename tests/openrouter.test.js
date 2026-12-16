@@ -100,7 +100,7 @@ test('OpenRouter chat uses the selected endpoint, preserves tool receipts and sa
   }
   t.after(async()=>{await close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
   async function start(){
-    app=createApp({dataDir:dir,modelBackend:fakeOllama,openRouterKey:'',openRouterFetch,enableAutomaticMemory:false});
+    app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:fakeOllama,openRouterKey:'',openRouterFetch,enableAutomaticMemory:false});
     await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
     origin='http://127.0.0.1:'+app.server.address().port;
   }

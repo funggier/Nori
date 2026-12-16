@@ -12,27 +12,28 @@ const instruction=[
 const list=(v,max=32,len=400)=>Array.isArray(v)&&v.length<=max&&v.every(x=>typeof x==='string'&&x.trim()&&x.length<=len);
 export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused=()=>false}){
   const running=new Map(),jobs=new Set();
-  function schedule(groupId,model){
+  function schedule(groupId,model,{turn=null,chat=null,signal=null,analysis=null,effects=null}={}){
     if(isPaused()||running.has(groupId)||typeof model!=='string'||!model.trim())return false;
     const state=store.getGroupContinuity(groupId);
-    if(!state.recent?.length)return false;
+    if(!state.recent?.length&&!turn)return false;
     const task=Promise.resolve().then(async()=>{
       if(isPaused())return;
       const group=store.getGroup(groupId);
       const current=memory?.enabled(groupId)?await memory.read(groupId):null;
-      const input={groupName:group.name,goal:group.goal,
+      const recent=[...(state.recent??[]),...(turn?[turn]:[])].slice(-6);
+      const input={groupName:group.name,goal:group.goal,analysis:analysis??undefined,effectEvidence:effects??undefined,
         previousUnderstanding:current?.exists?current.understanding:undefined,
         previousSummary:current?.exists?undefined:state.summary||'',
-        recent:state.recent.slice(-6).map(item=>({
+        recent:recent.map(item=>({
           userReported:item.userExcerpt,assistantSaidUnverified:item.assistantExcerpt,
           userMessageId:item.userId,assistantMessageId:item.assistantId,
-          hasToolActivity:item.toolActivity,sourceSessionId:item.sessionId
+          hasToolActivity:item.toolActivity,sourceSessionId:item.sessionId,outcome:item.outcome??undefined
         }))};
-      const answer=await modelBackend.chat({model,stream:false,format:'json',think:false,
-        numPredict:1800,signal:AbortSignal.timeout(90000),
+      const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:'json',think:false,
+        numPredict:1800,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(90000)]):AbortSignal.timeout(90000),
         messages:[{role:'system',content:instruction},
           {role:'user',content:JSON.stringify(input)}]});
-      const parsed=JSON.parse(String(answer).replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,'').trim());
+      const parsed=JSON.parse(String(typeof answer==='string'?answer:answer?.content??'').replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,'').trim());
       if(typeof parsed.summary!=='string'||parsed.summary.length<20||parsed.summary.length>3500||
         !list(parsed.nextSteps,8,260)||
         (parsed.goal!==undefined&&(typeof parsed.goal!=='string'||!parsed.goal.trim()||parsed.goal.length>1200))||
@@ -46,7 +47,7 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused
           ...u,goal:parsed.goal||u.goal,current_state:parsed.summary,next_steps:parsed.nextSteps,
           requirements:parsed.requirements??u.requirements,decisions:parsed.decisions??u.decisions,
           open_questions:parsed.openQuestions??u.open_questions},
-          changeReason:'Core semantic consolidation after Chat',sourceRefs:state.recent.slice(-6).flatMap(x=>[
+          changeReason:'Core semantic consolidation after Chat',sourceRefs:recent.flatMap(x=>[
             'user-message:'+x.userId,'assistant-message:'+x.assistantId])});
       }
       store.updateGroupContinuity(groupId,{expectedRevision:state.revision,
@@ -60,8 +61,9 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused
     running.set(groupId,task);jobs.add(task);
     return true;
   }
-  async function refine(groupId,model){
-    if(!running.has(groupId)&&!schedule(groupId,model))return false;
+  async function refine(groupId,model,options){
+    if(running.has(groupId)&&options?.turn)await running.get(groupId);
+    if(!running.has(groupId)&&!schedule(groupId,model,options))return false;
     return await running.get(groupId);
   }
   return {schedule,refine,isBusy:groupId=>groupId?running.has(groupId):jobs.size>0,

@@ -1,5 +1,6 @@
 import path from 'node:path';
-import {UnderstandingStore} from './understanding/store.mjs';
+import {createUnderstandingLifecycle} from './understanding/lifecycle.js';
+import {openRecoverableUnderstanding,createRecoveryBackup,backupStatus,acknowledgeRecovery,recoveryState} from './understanding/recovery.js';
 
 const httpError=(message,status=400)=>Object.assign(new Error(message),{status});
 const now=()=>new Date().toISOString();
@@ -16,15 +17,15 @@ const emptySnapshot=group=>({
   requirements:[],decisions:[],current_state:'',open_questions:[],next_steps:[],evidence:[]
 });
 
-export function createUnderstandingManager({store}){
-  const connections=new Map(),opening=new Map();
+export function createUnderstandingManager({store,coreRequired=false}){
+  const connections=new Map(),opening=new Map(),lifecycles=new WeakMap();
   async function open(groupId){
     const group=store.getGroup(groupId); // Rejects unknown/invalid IDs before any filesystem access.
     if(connections.has(groupId))return connections.get(groupId);
     if(opening.has(groupId))return opening.get(groupId);
     const promise=(async()=>{
       const dataDir=path.join(store.baseDir,'SessionGroups',groupId,'OngoingUnderstanding');
-      const database=new UnderstandingStore({dataDir});
+      const database=openRecoverableUnderstanding(dataDir);
       try{
         const original=store.getUnderstanding(groupId);
         const existing=database.readCurrent('sessiongroup');
@@ -40,6 +41,7 @@ export function createUnderstandingManager({store}){
             source_refs:['legacy:understanding.json'],request_id:'nori-legacy-understanding-v1'
           });
         }
+        const lifecycle=createUnderstandingLifecycle(database);lifecycle.recover();lifecycles.set(database,lifecycle);
         connections.set(groupId,database);
         return database;
       }catch(error){database.close();throw error}
@@ -47,7 +49,7 @@ export function createUnderstandingManager({store}){
     opening.set(groupId,promise);
     try{return await promise}finally{opening.delete(groupId)}
   }
-  const enabled=gid=>store.getPluginAccess(gid).enabled?.OngoingUnderstanding!==false;
+  const enabled=gid=>coreRequired||store.getPluginAccess(gid).enabled?.OngoingUnderstanding!==false;
   async function read(groupId){
     const db=await open(groupId);
     let original=db.readCurrent('sessiongroup');
@@ -212,6 +214,12 @@ export function createUnderstandingManager({store}){
     permission:gid=>store.getPluginAccess(gid).permissions?.OngoingUnderstanding==='allow'?'allow':'ask',
     accessRevision:gid=>store.getPluginAccess(gid).revision,
     read,save,view,updateLegacyView,note,bootstrap,readWork,saveWork,
+    async lifecycle(gid){const db=await open(gid);return lifecycles.get(db)},
+    async lifecycleView(gid){const db=await open(gid),life=lifecycles.get(db);return {...life.view(),...life.effects(),...backupStatus(db.dataDir)}},
+    async backup(gid,options){return createRecoveryBackup(await open(gid),options)},
+    async recovery(gid){return recoveryState((await open(gid)).dataDir)},
+    async acknowledgeRecovery(gid,note){return acknowledgeRecovery((await open(gid)).dataDir,note)},
+    async restoreRevision(gid,revision,expectedRevision){const original=await read(gid),db=await open(gid);if(original.revision!==expectedRevision)throw httpError('Understanding revision conflict',409);const target=db.readRevision('sessiongroup',revision);return save(gid,{expectedRevision,understanding:target.understanding,changeReason:'Operator restored understanding from Revision '+revision,sourceRefs:['restored:'+target.hash]})},
     async listRevisions(gid,{limit=30,offset=0}={}){return(await open(gid)).listRevisions('sessiongroup',{limit,offset})},
     async readRevision(gid,revision){return(await open(gid)).readRevision('sessiongroup',revision)},
     async verify(gid){return(await open(gid)).verifyProject('sessiongroup')},

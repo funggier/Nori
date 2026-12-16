@@ -44,7 +44,7 @@ test('LAN challenge protects every path, rejects wrong host and wrong credential
 test('Real HTTP LAN login gates UI, health, API writes and same-origin protection',async(t)=>{
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-lan-auth-'));
   const backend={base:'mock://provider',async catalog(){return {online:true,models:[]};},definitionsForUi(){return [];},close(){},};
-  const app=createApp({dataDir:path.join(folder,'Data'),modelBackend:backend,lanPassword:pass,enableAutomaticMemory:false});
+  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(folder,'Data'),modelBackend:backend,lanPassword:pass,enableAutomaticMemory:false});
   try{
     // The test only runs a live LAN bind on an actual configured interface.
     const host=process.env.NORI_LAN_SMOKE_HOST||'127.0.0.1';

@@ -76,7 +76,7 @@ test('Context window can choose exact older user/assistant messages beyond 500 a
 test('HTTP paginated Message API is backwards compatible, cursor-bound and scoped',async()=>{
  const dir=make();
  const mock={base:'mock://pages',models:async()=>[],chat:async()=>''};
- const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'NoPlugins'),modelBackend:mock});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'NoPlugins'),modelBackend:mock});
  await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
  const base='http://127.0.0.1:'+app.server.address().port;
  try{

@@ -140,7 +140,7 @@ test('Nori Chat progressively discovers Web Access, fetches original page and re
 test('Core exposes Web Access tool APIs, trusted provider status and Group Ask/Allow',async()=>{
  const dir=tmp();
  const mock={base:'fake://',async models(){return[]},async chat(){return 'ok'}};
- const {server,store,tools,creativeTools,webTools,memory}=createApp({
+ const {server,store,tools,creativeTools,webTools,memory}=createApp({enableUnderstandingLifecycle:false,
    dataDir:path.join(dir,'Data'),pluginDir:plugins,modelBackend:mock,webEnv:{}
  });
  let base='';

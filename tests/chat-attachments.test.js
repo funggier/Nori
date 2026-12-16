@@ -17,7 +17,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 async function fixture(t,chat,extra={}){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-attachment-'));
  const backend={base:'mock://attachments',models:async()=>[{id:'model'}],visionAvailable:async()=>true,chat};
- const app=createApp({dataDir:dir,enableAutomaticMemory:false,modelBackend:backend,...extra});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,enableAutomaticMemory:false,modelBackend:backend,...extra});
  const g=app.store.createGroup('เอกสารและเสียง'),s=app.store.createSession(g.id,'Attachments','model');
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+app.server.address().port,gurl=origin+'/api/groups/'+g.id;

@@ -22,7 +22,7 @@ test('Session Context indicator reuses native Ollama usage and active rollover w
   async activeContextWindow(model){windows.push(model);return model==='mock'?24576:null;},
   async chat(){return 'unused'}
  };
- const app=createApp({dataDir:path.join(folder,'Data'),modelBackend:backend,enableAutomaticMemory:false});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(folder,'Data'),modelBackend:backend,enableAutomaticMemory:false});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+app.server.address().port;
  try{

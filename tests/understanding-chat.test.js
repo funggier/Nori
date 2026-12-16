@@ -29,7 +29,7 @@ test('HTTP Chat consolidates before next turn and uses reduced context with hist
    }
    return 'Discussion acknowledged.';
   }};
- const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),modelBackend});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),modelBackend});
  try{
   await listenFetchSafe(app.server);
   const g=app.store.createGroup('Understanding-driven');

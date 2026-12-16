@@ -25,7 +25,7 @@ async function stop(app){
 async function fixture(t,{chat,adapter,creativeAdapter,webFetchImpl,webBrowserAdapter}){
  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-chat-tickets-'));
  const modelBackend={base:'mock://chat-ticket',models:async()=>[{id:model}],chat};
- const make=()=>createApp({dataDir,modelBackend,toolAdapter:adapter,creativeAdapter,webFetchImpl,webBrowserAdapter,enableAutomaticMemory:false});
+ const make=()=>createApp({enableUnderstandingLifecycle:false,dataDir,modelBackend,toolAdapter:adapter,creativeAdapter,webFetchImpl,webBrowserAdapter,enableAutomaticMemory:false});
  const app=make(),group=app.store.createGroup('Ticket Workspace');
  const session=app.store.createSession(group.id,'Initial Chat',model);
  app.store.setAutoRolloverSettings(group.id,session.id,{enabled:false,expectedRevision:0});

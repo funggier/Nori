@@ -9,7 +9,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 
 async function fixture(t,modelBackend,toolAdapter){
   const dir=mkdtempSync(join(tmpdir(),'nori-chat-controls-'));
-  const app=createApp({dataDir:dir,modelBackend,toolAdapter,openRouterKey:'',openCodeKey:'',enableAutomaticMemory:false});
+  const app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend,toolAdapter,openRouterKey:'',openCodeKey:'',enableAutomaticMemory:false});
   await listenFetchSafe(app.server);
   const origin='http://127.0.0.1:'+app.server.address().port;
   t.after(async()=>{

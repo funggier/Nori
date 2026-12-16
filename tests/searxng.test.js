@@ -52,7 +52,7 @@ test('SearXNG defaults to managed multi-engine search and respects the saved cus
     assert.match(outcome.output,/https:\/\/example\.com\/docs/);
     return {content:'Search verified by SearXNG.',tool_calls:[]};
   }};
-  const app=createApp({dataDir:dir,modelBackend,enableAutomaticMemory:false,searxngRuntime:{
+  const app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend,enableAutomaticMemory:false,searxngRuntime:{
     status:async()=>({state:'stopped'}),start:async()=>{starts++;return {state:'running',url:ownURL}}
   }});
   try{

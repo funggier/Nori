@@ -116,7 +116,7 @@ test('Legacy verified step can be upgraded with an operator attestation; untrust
 test('Task progress REST API uses the same Group and revision gates',async()=>{
  const dir=temp();
  const fake={base:'fake://',async models(){return[]},async chat(){return '{}'}};
- const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:fake});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:fake});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+app.server.address().port;
  const req=async(method,url,data)=>{

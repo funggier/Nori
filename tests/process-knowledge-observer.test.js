@@ -151,7 +151,7 @@ test('Normal authorized Chat run_tests produces one automatic completion receipt
    return reply({session:{session_id:process,started_at:startedAt,running:false,streams_closed:true,
     completed_at:finishedAt,exit_code:0}});
   }};
- const app=createApp({dataDir:baseDir,modelBackend:model,toolAdapter:adapter,enableAutomaticMemory:false});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:baseDir,modelBackend:model,toolAdapter:adapter,enableAutomaticMemory:false});
  t.after(async()=>{
   if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
   await app.autoRollover.close();await app.groupContinuity.close();await app.memory.close();

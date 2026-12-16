@@ -91,7 +91,7 @@ test('OpenCode settings hide credentials and Go keeps one session ID across tool
     return Response.json({usage:nativeUsage,choices:[{finish_reason:receipt?'stop':'tool_calls',message}]});
   });
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-oc-'));
-  const app=createApp({dataDir:dir,modelBackend:{models:async()=>[{id:'local',name:'Local'}]},
+  const app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:{models:async()=>[{id:'local',name:'Local'}]},
     openCodeKey:'',openCodeFetch,openRouterKey:'',enableAutomaticMemory:false});
   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+app.server.address().port;

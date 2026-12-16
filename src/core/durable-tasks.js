@@ -39,7 +39,7 @@ function remoteTargetHash(repo,remote,ref){
  return hashArgs([target,remote,ref]);
 }
 const exactCommit=value=>typeof value==='string'&&/^([a-f0-9]{40}|[a-f0-9]{64})$/i.test(value);
-function readbackRecord(pluginId,toolName,args){
+export function readbackRecord(pluginId,toolName,args){
  if(pluginId!=='LocalComputer')return;
  if(toolName==='write_file'&&typeof args?.content==='string'){
   const target=absoluteTarget(args.path);
@@ -50,7 +50,7 @@ function readbackRecord(pluginId,toolName,args){
   if(target)return {kind:'remote_ref',target,expected:args.source.toLowerCase()};
  }
 }
-function extractReadback({pluginId,execution,args}){
+export function extractReadback({pluginId,execution,args}){
  if(pluginId!=='LocalComputer'||execution?.success!==true||!uuid(execution.actionId)||execution.result?.isError)return null;
  const names=['file_hash','git_remote_ref'];
  if(!names.includes(execution.toolName))return null;
@@ -73,7 +73,7 @@ function extractReadback({pluginId,execution,args}){
  if(!target||target!==remoteTargetHash(observed.repo_root,observed.remote,observed.ref))return null;
  return {kind:'remote_ref',target,expected:observed.sha.toLowerCase()};
 }
-function canonicalArgs(value){
+export function canonicalArgs(value){
  if(Array.isArray(value))return value.map(canonicalArgs);
  if(value===null||typeof value!=='object')return value;
  return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalArgs(value[key])]));

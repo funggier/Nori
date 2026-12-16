@@ -100,7 +100,7 @@ test('Nori Chat can discover Creative Apps from a user-supplied program path and
    return{role:'assistant',content:'I saved the Blender folder, but the MCP bridge must be enabled separately.',tool_calls:[]};
   }
  };
- const app=createApp({dataDir,pluginDir:plugins,modelBackend:backend,creativeAdapter:fake});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir,pluginDir:plugins,modelBackend:backend,creativeAdapter:fake});
  let base='';
  const pause=ms=>new Promise(r=>setTimeout(r,ms));
  async function request(route,method='GET',body){

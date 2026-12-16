@@ -21,7 +21,7 @@ async function fixture(t,proposals=[{
  source:{kind:'repository',ref:'forged-proof'},evidence:[{kind:'test_result',ref:'forged-proof'}]
 }]){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-ctx-knowledge-'));
- const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:plugins,modelBackend:fakeModel(proposals)});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:plugins,modelBackend:fakeModel(proposals)});
  let ready=false;
  for(let i=0;i<8;i++){
   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));

@@ -214,7 +214,7 @@ test('Model-driven tool attempt cannot execute without a successful write-ahead 
 test('Durable Task Core REST API persists through restart and rejects cross-group access',async()=>{
  const dir=temp();
  const backend={base:'fake://',async models(){return[]},async chat(){return 'okay'}};
- let app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend});
+ let app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:backend});
  const start=async()=>{
    await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
    return 'http://127.0.0.1:'+app.server.address().port;
@@ -241,7 +241,7 @@ test('Durable Task Core REST API persists through restart and rejects cross-grou
    assert.equal(changed.code,200);
    await new Promise(resolve=>app.server.close(resolve));
    await app.tools.close();await app.creativeTools.close();await app.webTools.close();await app.memory.close();
-   app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend});base=await start();
+   app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:backend});base=await start();
    const persisted=await req('GET',tasksUrl+'/'+tid);
    assert.equal(persisted.body.task.summary,'A useful verified summary');
    const oldRevision=await req('PATCH',tasksUrl+'/'+tid,{expectedRevision:0,summary:'Wrong'});
@@ -282,7 +282,7 @@ test('Task-bound live HTTP Chat persists context and can continue in another Ses
      return 'Verified turn '+seen.length;
    }
  };
- const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend,enableAutomaticMemory:false});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:backend,enableAutomaticMemory:false});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+app.server.address().port;
  const req=async(method,url,data)=>{

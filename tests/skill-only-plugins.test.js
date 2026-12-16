@@ -41,7 +41,7 @@ test('Five imported Skill-only Plugins preserve original skill.md and all refere
 
 test('Skill-only Plugin metadata, skill, reference API remain readable while group disabled',async()=>{
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-skills-api-'));
-  const {server,store,tools}=createApp({dataDir:path.join(folder,'Data'),pluginDir:pluginsDir,
+  const {server,store,tools}=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(folder,'Data'),pluginDir:pluginsDir,
     modelBackend:{base:'fake://local',async models(){return[];},async chat(){return 'ok'}}});
   try{
     await new Promise(r=>server.listen(0,'127.0.0.1',r));

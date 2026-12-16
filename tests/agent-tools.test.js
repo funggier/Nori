@@ -39,7 +39,7 @@ test('Agent tool loop: discover metadata, require group permission, allow/ask, a
     },
     async invokeLocalComputer(name,args){invoked.push({name,args});return {isError:false,content:[{type:'text',text:'test.txt'}]}}
   };
-  const {server,store,tools,memory,groupContinuity,autoRollover}=createApp({dataDir:path.join(root,'Data'),pluginDir:path.join(root,'Plugins'),modelBackend:fakeModel,toolAdapter:adapter});
+  const {server,store,tools,memory,groupContinuity,autoRollover}=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(root,'Data'),pluginDir:path.join(root,'Plugins'),modelBackend:fakeModel,toolAdapter:adapter});
   let base='';
   async function request(url,method='GET',body){
     const res=await fetch(base+url,{method,headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});

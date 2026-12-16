@@ -78,7 +78,7 @@ test('Cross-group promotion requires two revision guards + global consent, and i
 });
 
 test('Global/Group evidence HTTP endpoints enforce consent and scopes',async()=>{
- const dir=temp(),app=createApp({dataDir:path.join(dir,'Data'),modelBackend:{base:'mock',models:async()=>[],chat:async()=>''}});
+ const dir=temp(),app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:{base:'mock',models:async()=>[],chat:async()=>''}});
  await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
  const url='http://127.0.0.1:'+app.server.address().port;
  const req=async(route,body)=>{const r=await fetch(url+route,{

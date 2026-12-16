@@ -13,7 +13,7 @@ async function runApp(t,mock){
   const dataDir=mkdtempSync(join(tmpdir(),'nori-chatgpt-'));
   const apps=[];
   async function start(){
-    const app=createApp({dataDir,chatGPTFetch:mock.fetch,openRouterKey:'',openCodeKey:'',
+    const app=createApp({enableUnderstandingLifecycle:false,dataDir,chatGPTFetch:mock.fetch,openRouterKey:'',openCodeKey:'',
       modelBackend:{models:async()=>[{id:'local-model',name:'Local'}]},enableAutomaticMemory:false});
     apps.push(app);
     await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));

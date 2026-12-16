@@ -10,7 +10,7 @@ const pluginDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../Pl
 const data=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nori-safe-delete-'));
 
 async function launch(dataDir,modelBackend){
- const app=createApp({dataDir,pluginDir,modelBackend});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir,pluginDir,modelBackend});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+app.server.address().port;
  async function request(route,method='GET',body){

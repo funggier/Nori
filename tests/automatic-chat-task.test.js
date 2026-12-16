@@ -68,7 +68,7 @@ function backend({withRead=false,rollover=false,forcePermission=null,route=()=>(
 async function fixture(t,options={}){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-auto-task-'));
  const b=backend(options);
- const app=createApp({dataDir:dir,modelBackend:b.model,toolAdapter:b.adapter,enableAutomaticMemory:false});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:b.model,toolAdapter:b.adapter,enableAutomaticMemory:false});
  const group=app.store.createGroup('A'),other=app.store.createGroup('B'),session=app.store.createSession(group.id,'Source',modelName);
  app.store.setPluginAccess(group.id,'LocalComputer',true,0);b.bind(app,group);
  await listenFetchSafe(app.server);

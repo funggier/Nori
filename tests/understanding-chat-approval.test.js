@@ -26,7 +26,7 @@ test('Live HTTP Chat memory writes wait for Ask approval and Allow All does not 
    if(tools.length<4)return{role:'assistant',content:'',tool_calls:[steps[tools.length]]};
    return{role:'assistant',content:'Memory step complete',tool_calls:[]};
  }};
- const {server,store,tools,memory}=createApp({dataDir:path.join(temp,'Data'),pluginDir:path.join(root,'Plugins'),modelBackend});
+ const {server,store,tools,memory}=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(temp,'Data'),pluginDir:path.join(root,'Plugins'),modelBackend});
  let base='';
  const request=async(p,method='GET',data)=>{const res=await fetch(base+p,{method,headers:data?{'content-type':'application/json'}:undefined,body:data?JSON.stringify(data):undefined});return{status:res.status,body:await res.json()}};
  try{

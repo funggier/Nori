@@ -27,7 +27,7 @@ const makeModel=({usage=925,summaryError=false,gate=null}={})=>({
 });
 async function fixture(t,{model=makeModel()}={}){
  const dir=tmp();
- const app=createApp({dataDir:path.join(dir,'Data'),
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),
   modelBackend:model,enableAutomaticMemory:false});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{

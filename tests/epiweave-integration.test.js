@@ -16,7 +16,7 @@ const provider={base:'mock://epiweave',async models(){return []},async chat(){th
 
 async function start(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-epiweave-'));
-  const app=createApp({dataDir:path.join(root,'Data'),pluginDir:PLUGINS,modelBackend:provider});
+  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(root,'Data'),pluginDir:PLUGINS,modelBackend:provider});
   await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
   t.after(async()=>{
     await new Promise(r=>app.server.close(r));

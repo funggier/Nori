@@ -79,7 +79,7 @@ test('New Chat uses Group behavioral rules, durable continuity and Tasks after a
    input.onToken?.('The user can continue from Group context.');
    return 'The user can continue from Group context.';
   }};
- const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),
   modelBackend:model,enableAutomaticMemory:false});
  await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
  t.after(async()=>{

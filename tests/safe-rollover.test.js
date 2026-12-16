@@ -139,7 +139,7 @@ test('Concurrent browser Chat cannot start while rollover model is generating',a
    const sample=JSON.parse(messages[1].content).conversation.find(x=>x.role==='user');
    return JSON.stringify({summary:'A valid long summary to continue safely without replaying prior work.',sourceIds:[sample.id],uncertainties:[]});
   }};
- const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'plugins'),
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'plugins'),
   modelBackend:model,enableAutomaticMemory:false});
  await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
  const root='http://127.0.0.1:'+app.server.address().port;

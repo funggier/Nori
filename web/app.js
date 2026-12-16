@@ -325,6 +325,105 @@ async function refreshContextUsage(gid,sid){
  renderContextUsage(result.nativeUsage);
 }
 $('contextUsage').onclick=()=>openContextBudget();
+let understandingGroup=null,understandingFetch=0,understandingState=null,understandingRecord=null;
+const understandingBase=gid=>'/api/groups/'+gid+'/understanding/';
+function panelOpen(open){
+  $('understandingSidebar').hidden=!open;
+  $('understandingToggle').setAttribute('aria-expanded',String(open));
+  if(open&&state.groupId)void refreshUnderstandingSidebar();
+}
+$('understandingToggle').onclick=()=>panelOpen($('understandingSidebar').hidden);
+$('understandingClose').onclick=()=>panelOpen(false);
+function panelLine(container,label,value){
+  if(value===null||value===undefined||value===''||Array.isArray(value)&&!value.length)return;
+  const title=document.createElement('div');title.className='understandingLabel';title.textContent=label;container.append(title);
+  if(Array.isArray(value)){
+    const list=document.createElement('ul');for(const item of value){const li=document.createElement('li');li.textContent=String(item);list.append(li);}container.append(list);
+  }else{const p=document.createElement('p');p.textContent=String(value);container.append(p);}
+}
+function panelAnalysis(id,entry){
+  const container=$(id);container.replaceChildren();
+  const status=document.createElement('div');status.className='understandingStatus';
+  const phases={analyzing:'กำลังวิเคราะห์',acting:'กำลังดำเนินการ',consolidating:'กำลังปรับความเข้าใจ',completed:'บันทึกแล้ว',deferred:'รอสังเคราะห์ใหม่',interrupted:'ถูกขัดจังหวะ',failed:'ไม่สำเร็จ',paused:'พักงาน'};
+  status.textContent=entry?(phases[entry.phase]||entry.phase)+' · R'+entry.baseRevision+(entry.finalRevision!==null?' → R'+entry.finalRevision:''):'ยังไม่มี Analysis';
+  container.append(status);
+  if(!entry)return;
+  for(const [label,key] of [['ความเข้าใจข้อความ','interpretation'],['เป้าหมาย','goal'],['บริบทที่เกี่ยวข้อง','context'],['สิ่งที่ยังไม่แน่ใจ','uncertainty'],['แนวทางดำเนินการ','approach']])panelLine(container,label,entry.analysis?.[key]);
+  if(entry.notice)panelLine(container,'สถานะ',entry.notice);
+}
+function renderUnderstandingSidebar(){
+  const data=understandingState,record=understandingRecord;
+  panelAnalysis('currentAnalysis',data?.current);
+  panelAnalysis('previousAnalysisContent',data?.previous);
+  const core=$('understandingCore');core.replaceChildren();
+  if(record){
+    const tag=document.createElement('div');tag.className='understandingStatus';tag.textContent='Revision '+record.revision+(record.created_at?' · '+escapeTime(record.created_at):'');core.append(tag);
+    const u=record.understanding||{};
+    for(const [label,key] of [['เป้าหมาย','goal'],['ความเข้าใจปัจจุบัน','current_state'],['ข้อกำหนด','requirements'],['การตัดสินใจ','decisions'],['คำถามที่ยังเปิดอยู่','open_questions'],['สิ่งที่ควรทำต่อ','next_steps']])panelLine(core,label,u[key]);
+    panelLine(core,'หลักฐานล่าสุด',(u.evidence||[]).slice(-8).map(e=>e.claim+' ['+e.status+']'));
+  }else core.textContent='เลือก SessionGroup เพื่อดู Understanding';
+  const effects=$('understandingEffects');effects.replaceChildren();
+  for(const entry of data?.unresolved||[]){
+    const box=document.createElement('div');box.className='understandingWarn';
+    box.textContent='ผลเครื่องมือยังไม่ยืนยัน: '+entry.pluginId+' / '+entry.toolName;
+    box.append(btn('ตรวจทานผล','secondary compact',()=>reviewUnderstandingEffect(entry,state.groupId)));effects.append(box);
+  }
+  panelLine(effects,'ผลเครื่องมือล่าสุด',(data?.recent||[]).slice(0,6).map(e=>e.toolName+' · '+e.status));
+  const recovery=$('understandingRecovery');recovery.replaceChildren();
+  if(data?.recovery?.state==='review_required'){
+    const box=document.createElement('div');box.className='understandingWarn';
+    box.textContent='กู้คืนจาก Backup R'+data.recovery.restoredRevision+' · ระงับการแก้ไขภายนอกจนกว่าจะตรวจทานผลที่อาจขาดหาย';
+    box.append(btn('ยืนยันการตรวจทาน','secondary compact',()=>reviewRecovery(state.groupId)));recovery.append(box);
+  }
+  const backup=data?.backups?.[0];
+  if(backup)panelLine(recovery,'Backup ล่าสุด','R'+backup.revision+' · '+escapeTime(backup.createdAt));
+  $('understandingHistory').disabled=!state.groupId||!record;
+  $('understandingBackup').disabled=!state.groupId||state.busy;
+}
+async function refreshUnderstandingSidebar(){
+  const gid=state.groupId,seq=++understandingFetch;
+  if(!gid){understandingState=null;understandingRecord=null;renderUnderstandingSidebar();return}
+  try{
+    const result=await api(understandingBase(gid)+'lifecycle');
+    if(seq!==understandingFetch||state.groupId!==gid)return;
+    understandingState=result.lifecycle;understandingRecord=result.record;renderUnderstandingSidebar();
+  }catch(error){if(seq===understandingFetch&&state.groupId===gid){$('understandingCore').textContent=error.message}}
+}
+function reviewUnderstandingEffect(entry,gid){
+  const reason=input('หลักฐานหรือเหตุผลที่ตรวจทานแล้ว','',true),choice=document.createElement('select');
+  for(const [value,label] of [['verified_succeeded','ตรวจสอบแล้วว่าสำเร็จ'],['verified_failed','ตรวจสอบแล้วว่าไม่สำเร็จ'],['not_executed','ตรวจสอบแล้วว่าไม่ได้ดำเนินการ'],['dismissed','ยังไม่ทราบผล แต่ยุติการตรวจทาน (ห้ามทำซ้ำอัตโนมัติ)']]){
+    const option=document.createElement('option');option.value=value;option.textContent=label;choice.append(option);
+  }
+  openModal('ตรวจทานผลเครื่องมือ',container=>{
+    const p=document.createElement('p');p.textContent=entry.toolName+' · ตรวจสอบสถานะจริงก่อนยืนยัน';container.append(p,choice,reason.wrapper);
+  },async()=>{await api(understandingBase(gid)+'effects/'+entry.id+'/review','POST',{status:choice.value,note:reason.el.value});await refreshUnderstandingSidebar()},'ยืนยันผลที่ตรวจทาน');
+}
+function reviewRecovery(gid){
+  const note=input('บันทึกสิ่งที่ตรวจสอบแล้วในช่วงที่หายไป','',true);
+  openModal('ตรวจทาน Recovery',container=>{
+    const warning=document.createElement('p');warning.className='deleteWarning';warning.textContent='Backup อาจขาดการดำเนินการล่าสุด ตรวจสอบไฟล์ โปรแกรม และผลภายนอกก่อนยกเลิกการระงับ';container.append(warning,note.wrapper);
+  },async()=>{await api(understandingBase(gid)+'recovery-review','POST',{note:note.el.value});await refreshUnderstandingSidebar()},'ยืนยันการตรวจทาน');
+}
+$('understandingBackup').onclick=async()=>{const gid=state.groupId;if(!gid)return;try{await api(understandingBase(gid)+'backup','POST',{});await refreshUnderstandingSidebar();toast('สร้าง Backup ที่ตรวจสอบแล้ว')}catch(e){toast(e.message)}};
+$('understandingHistory').onclick=async()=>{
+  const gid=state.groupId;if(!gid)return;
+  try{
+    const [result,verified]=await Promise.all([api(understandingBase(gid)+'revisions?limit=100'),api(understandingBase(gid)+'verify')]);
+    if(state.groupId!==gid)return;
+    openModal('Understanding Core · Revision History',container=>{
+      const p=document.createElement('p');p.textContent='Integrity: '+(verified.verification.valid?'Verified':'Unverified')+' · '+result.history.total+' revisions';container.append(p);
+      for(const item of result.history.revisions)container.append(btn('R'+item.revision+' · '+item.change_reason+' · '+escapeTime(item.created_at),'secondary',async()=>{
+        try{
+          const {record}=await api(understandingBase(gid)+'revisions/'+item.revision),latest=await api(understandingBase(gid)+'versioned');
+          openModal('Understanding Core · R'+item.revision,c=>{
+            const pre=document.createElement('pre');pre.textContent=JSON.stringify(record.understanding,null,2);c.append(pre);
+            if(item.revision!==latest.record.revision){const warning=document.createElement('p');warning.className='deleteWarning';warning.textContent='การกู้คืนจะสร้าง Revision ใหม่จากข้อมูลนี้ ไม่ลบ Revision เก่า และไม่ยืนยันผลเครื่องมือ';c.append(warning);}
+          },item.revision!==latest.record.revision?async()=>{await api(understandingBase(gid)+'restore','POST',{revision:item.revision,expectedRevision:latest.record.revision,confirm:true});await refreshUnderstandingSidebar()}:null,'กู้คืนเป็น Revision ใหม่');
+        }catch(e){toast(e.message)}
+      }));
+    });
+  }catch(e){toast(e.message)}
+};
 function updateHeader() {
   const group=state.groups.find(g=>g.id===state.groupId);
   const session=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId);
@@ -333,6 +432,8 @@ function updateHeader() {
   $('topbar').classList.toggle('hasSession',!!session);
   const key=session?state.groupId+':'+session.id:'';
   $('contextUsage').classList.toggle('hidden',!key);
+  $('understandingToggle').disabled=!state.groupId;
+  if(understandingGroup!==state.groupId){understandingGroup=state.groupId;understandingState=null;understandingRecord=null;renderUnderstandingSidebar();void refreshUnderstandingSidebar();}
   if(contextViewKey!==key){
    contextViewKey=key;contextRequestId++;renderContextUsage(null);
   }
@@ -2204,6 +2305,10 @@ async function sendMessage(){
       if(!type)return;
       let item={};try{item=JSON.parse(data);}catch{return;}
       if(type==='start'){state.chatAttemptId=item.attemptId;enableControls();}
+      if(type==='understanding_analysis'&&state.groupId===gid){understandingFetch++;understandingState={...(understandingState||{}),...item};renderUnderstandingSidebar();}
+      if(type==='understanding_effects'&&state.groupId===gid){understandingState={...(understandingState||{}),...item};renderUnderstandingSidebar();}
+      if(type==='understanding_update'&&item.state==='saved')void refreshUnderstandingSidebar();
+      if(type==='understanding_warning')showAgentEvent(item.message||'บันทึก Understanding ยังไม่สมบูรณ์');
       if(type==='chat_input')renderChatInput(item.message);
       if(type==='reasoning_effort_reset')toast(effortResetNotice);
       if(type==='attachment'){
@@ -2272,7 +2377,7 @@ async function sendMessage(){
   }finally{
     state.chatStopUrl=null;state.chatAttemptId=null;state.activeBubble=null;state.steeringDraft=null;enableControls();
     try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
-    state.busy=false;enableControls();ui.input.focus({preventScroll:true});
+    state.busy=false;enableControls();ui.input.focus({preventScroll:true});void refreshUnderstandingSidebar();
     // The Core may still be creating the successor after the completed Chat
     // stream closes. Poll only this opted-in Session, with a hard 100s bound.
     if(state.groupId===gid&&state.sessionId===sid)

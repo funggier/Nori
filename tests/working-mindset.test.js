@@ -20,7 +20,7 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
   assert.ok(registry.readFile(source.id,'references/collaboration.md')?.content);
 
   const calls=[];
-  const app=createApp({dataDir:path.join(folder,'Data'),pluginDir:pluginsDir,
+  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(folder,'Data'),pluginDir:pluginsDir,
     enableAutomaticMemory:false,modelBackend:{
       base:'mock://working-mindset',
       async models(){return [{id:'mock',name:'Mock'}];},

@@ -68,7 +68,7 @@ test('Cross-Session Chat can read older Group Knowledge and OU Work checkpoints,
    throw Error('Unknown test conversation '+user);
   }
  };
- const app=createApp({dataDir:path.join(directory,'Data'),pluginDir:path.join(root,'Plugins'),
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(directory,'Data'),pluginDir:path.join(root,'Plugins'),
   modelBackend:model,enableAutomaticMemory:false});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+app.server.address().port;

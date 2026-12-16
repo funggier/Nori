@@ -100,7 +100,8 @@ export class UnderstandingStore {
     this.dataDir = path.resolve(dataDir ?? path.join(import.meta.dirname, "..", "data"));
     fs.mkdirSync(this.dataDir, { recursive: true });
     this.db = new DatabaseSync(path.join(this.dataDir, "understanding.sqlite"), { timeout: 5000 });
-    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;");
+    try{
+    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS projects (
         project_id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'project' CHECK(kind IN ('project','topic','conversation')), title TEXT NOT NULL,
@@ -118,6 +119,7 @@ export class UnderstandingStore {
       );
       CREATE INDEX IF NOT EXISTS revisions_created ON revisions(created_at);
     `);
+    }catch(error){try{this.db.close()}catch{}throw error}
   }
   close() { this.db.close(); }
   transact(fn) {

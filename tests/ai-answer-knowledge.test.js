@@ -10,7 +10,7 @@ async function fixture(t,proposals=[{sourceIndex:0,subject:'RNNoise',predicate:'
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'nori-ai-knowledge-'));
  let seen=null;
  const backend={base:'mock://AI-knowledge',async models(){return [{id:'mock',name:'Mock'}]},async chat({messages}){seen=messages;return JSON.stringify({claims:proposals})}};
- const app=createApp({dataDir:path.join(temp,'Data'),pluginDir:plugins,modelBackend:backend});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(temp,'Data'),pluginDir:plugins,modelBackend:backend});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{await new Promise(resolve=>app.server.close(resolve));
   for(const key of ['epiweaveBroker','memory','tools','creativeTools','webTools'])await app[key].close();

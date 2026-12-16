@@ -13,7 +13,7 @@ async function fixture(chat){
     async models(){return[{id:'mock-planner',name:'Mock Planner'}]},
     async chat(opts){calls.push(opts);return chat(opts)}
   };
-  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend});
+  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:backend});
   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+app.server.address().port;
   const req=async(method,url,data)=>{

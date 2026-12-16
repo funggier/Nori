@@ -73,7 +73,7 @@ test('HTTP API serves web, groups, Ollama models and streaming messages',async()
       return 'สวัสดีครับ';
     }
   };
-  const {server,memory,groupContinuity,autoRollover}=createApp({dataDir:path.join(folder,'Data'),pluginDir:path.join(folder,'Plugins'),modelBackend:fake});
+  const {server,memory,groupContinuity,autoRollover}=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(folder,'Data'),pluginDir:path.join(folder,'Plugins'),modelBackend:fake});
   try{
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const root='http://127.0.0.1:'+server.address().port;

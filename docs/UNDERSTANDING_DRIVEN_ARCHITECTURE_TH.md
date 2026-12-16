@@ -41,3 +41,11 @@
 6. ทดสอบกับโมเดลจริงหลายขนาดและ Portable ที่ย้ายโฟลเดอร์แล้ว ก่อน release
 
 การพัฒนาใน branch แยกไม่ถือว่าเป็นการแก้โปรแกรมที่กำลังรันอยู่
+
+## สถานะ Candidate — 16 ธันวาคม 2026
+
+วงจร Chat ใหม่เปิดเป็นค่าเริ่มต้น: Understanding Analysis (ข้อมูลสรุปที่ตรวจสอบได้ ไม่ใช่ความคิดภายในโมเดล) → Action/Interaction → semantic consolidation → คำตอบสุดท้าย ข้อมูล Current/Previous Analysis หมุนสอง slot แบบ atomic ใน SQLite โดยแยกตาม SessionGroup; เก็บ effect receipt ก่อน dispatch และผลที่ตรวจสอบได้หลัง dispatch. การขัดจังหวะทิ้งสถานะ uncertain ซึ่งต้องตรวจสอบก่อน mutation ถัดไป ไม่ replay อัตโนมัติ. มี Revision History, restore เป็น revision ใหม่, สำเนาสำรองหมุนเวียน 3 ชุดที่ตรวจ integrity และ SHA-256, quarantine ฐานข้อมูลเสียหายและ recovery hold. Sidebar ด้านขวาแสดง Analysis, Core, effects, recovery และ history.
+
+ผลทดสอบ: full regression 269/269 (รวม fixture compatibility เดิมที่ปิด lifecycle ใหม่โดยชัดเจน และชุดทดสอบ lifecycle ใหม่); Chromium smoke ผ่านการแยก Group, Previous Analysis, history, ลำดับก่อนคำตอบ และ mobile. ทดสอบจริง qwen3.5:4b บน CPU: รอบแรก 75.074 วินาที บันทึกสำเร็จ; รอบสองข้าม Session จำชื่อและเป้าหมายได้ แต่เพิ่มรายละเอียดที่ไม่ได้รับการยืนยัน และ consolidation deferred (162.442 วินาทีรวม, exit 1). ห้ามถือเป็น Stable Release.
+
+งานก่อน Release: วินิจฉัย consolidation ที่ล้มเหลวและลด latency โดยไม่ลดความสามารถ; ป้องกัน assistant claim กลายเป็นข้อเท็จจริง; ทดสอบกับ provider จริง; ย้าย legacy Task ที่ยังไม่เสร็จโดยรักษา evidence; รวม direct tool routes, steering, upgrade quiesce และ path permissions; checkpoint ระหว่างงานยาว; ทดสอบการย้ายโฟลเดอร์ Portable และ build จาก source/runtime ที่ตรวจสอบแล้ว. โหมด compatibility ยังอยู่ และยังไม่แก้ installation ที่ใช้งานอยู่.

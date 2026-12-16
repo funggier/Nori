@@ -79,7 +79,7 @@ test('HTTP API provides versioned understanding, legacy UI compatibility, revisi
    const text='Model knows '+messages[0].content;
    onToken?.(text);return text;
  }};
- const {server,store,tools,memory}=createApp({dataDir:path.join(dir,'Data'),pluginDir:plugins,modelBackend:backend});
+ const {server,store,tools,memory}=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:plugins,modelBackend:backend});
  let base='';
  const get=async(pathname)=>{const r=await fetch(base+pathname);return {status:r.status,body:await r.json()}};
  const put=async(pathname,body)=>{const r=await fetch(base+pathname,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});return{status:r.status,body:await r.json()}};

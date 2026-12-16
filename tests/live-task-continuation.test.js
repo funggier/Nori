@@ -73,7 +73,7 @@ async function *events(response){
 const post=(url,body)=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
 async function fixture(t,{failingTool=false}={}){
  const dir=temp(),setup=scene({failingTool});
- const app=createApp({dataDir:dir,modelBackend:setup.model,toolAdapter:setup.adapter,enableAutomaticMemory:false});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:setup.model,toolAdapter:setup.adapter,enableAutomaticMemory:false});
  const group=app.store.createGroup('Task continuation workspace','Carry out this one fixture task.');
  const source=app.store.createSession(group.id,'Source',modelName);
  const task=app.durable.create(group.id,{goal:'Complete both fixture actions',steps:['First','Second']});
@@ -219,7 +219,7 @@ test('Core restart after a verified live transfer recovers the checkpoint withou
  const dir=temp();
  let modelCalls=0;
  const model={activeContextWindow:async()=>8192,async chat(){modelCalls++;throw Error('Restart must not run the model');}};
- let app=createApp({dataDir:dir,modelBackend:model,enableAutomaticMemory:false});
+ let app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:model,enableAutomaticMemory:false});
  t.after(async()=>{await close(app);remove(dir);});
  const g=app.store.createGroup('Recover the active move');
  const s=app.store.createSession(g.id,'Old',modelName);
@@ -239,7 +239,7 @@ test('Core restart after a verified live transfer recovers the checkpoint withou
   {status:'success',pluginId:'LocalComputer',toolName:tool,actionId:receipt}],recentResults:[]});
  assert.equal(app.durable.get(g.id,task.id).runningSessionId,next.sessionId);
  await close(app);
- app=createApp({dataDir:dir,modelBackend:model,enableAutomaticMemory:false});
+ app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:model,enableAutomaticMemory:false});
  const recovered=app.durable.get(g.id,task.id);
  assert.equal(recovered.status,'paused');
  assert.equal(recovered.runId,null);

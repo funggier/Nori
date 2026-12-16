@@ -44,7 +44,7 @@ test('Nori Core drain fences new mutations before writing, keeps read-only healt
   async catalog(){return {online:true,models:[]}},
   definitionsForUi(){return []},close(){}
  };
- const app=createApp({dataDir:path.join(folder,'Data'),modelBackend:backend,enableAutomaticMemory:false});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(folder,'Data'),modelBackend:backend,enableAutomaticMemory:false});
  try{
   await listenFetchSafe(app.server);
   const base='http://127.0.0.1:'+app.server.address().port;
@@ -75,7 +75,7 @@ test('Nori Core drain fences new mutations before writing, keeps read-only healt
 test('a disconnected Tool API caller keeps the drain busy until the broker settles',async()=>{
  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-quiesce-disconnect-'));
  const started=Promise.withResolvers(),invocation=Promise.withResolvers();
- const app=createApp({dataDir:path.join(folder,'Data'),enableAutomaticMemory:false,toolAdapter:{
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(folder,'Data'),enableAutomaticMemory:false,toolAdapter:{
   async listLocalComputerTools(){return [{name:'write_file',description:'Mock write',metadata:{safety:'file-write'}}];},
   async invokeLocalComputer(){
    started.resolve();

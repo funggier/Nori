@@ -57,7 +57,7 @@ test('Core checkpoints Task receipts during work and on completion without savin
    }
    return {content:'UNSUPPORTED_MODEL_CLAIM: tests passed and Git was released',tool_calls:[]};
   }};
- app=createApp({dataDir:dir,modelBackend:model,toolAdapter:adapter,enableAutomaticMemory:false});
+ app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:model,toolAdapter:adapter,enableAutomaticMemory:false});
  t.after(async()=>{await stop(app);rm(dir);});
  const req=await start(app);
  const first=app.store.createGroup('Checkpoint A'),second=app.store.createGroup('Private B');
@@ -116,7 +116,7 @@ test('Core checkpoints Task receipts during work and on completion without savin
 test('Core restart records uncertain Task dispatch from the ledger without replay and without duplicate revisions',async t=>{
  const dir=temp(),moved=dir+' relocated';
  const model={models:async()=>[],chat:async()=>{throw Error('Recovery must not call a model')}};
- let app=createApp({dataDir:dir,modelBackend:model,enableAutomaticMemory:false});
+ let app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:model,enableAutomaticMemory:false});
  t.after(async()=>{await stop(app);rm(dir);rm(moved);});
  const group=app.store.createGroup('Recover Work'),session=app.store.createSession(group.id);
  const task=app.durable.create(group.id,{goal:'Recover an interrupted Tool'});
@@ -129,7 +129,7 @@ test('Core restart records uncertain Task dispatch from the ledger without repla
  const settledRun=app.durable.startTurn(settledGroup.id,settledTask.id,settledSession.id);
  app.durable.finishTurn(settledGroup.id,settledTask.id,settledRun.runId,{result:'success'});
  await stop(app);
- app=createApp({dataDir:dir,modelBackend:model,enableAutomaticMemory:false});
+ app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:model,enableAutomaticMemory:false});
  const req=await start(app),route='/api/groups/'+group.id+'/understanding/work-checkpoints';
  let saved;
  for(let i=0;i<60;i++){
@@ -150,7 +150,7 @@ test('Core restart records uncertain Task dispatch from the ledger without repla
  assert.match(extract(recoveredFinish).claim,/paused.*uncertain=0/);
  await stop(app);
  fs.renameSync(dir,moved);
- app=createApp({dataDir:moved,modelBackend:model,enableAutomaticMemory:false});
+ app=createApp({enableUnderstandingLifecycle:false,dataDir:moved,modelBackend:model,enableAutomaticMemory:false});
  const reopened=await start(app);
  assert.equal((await reopened(route)).data.record.hash,saved.hash);
  assert.equal((await reopened(settledRoute)).data.record.hash,recoveredFinish.hash);

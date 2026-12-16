@@ -101,7 +101,7 @@ test('Automatic system rejects transcript secrets and does not ingest assistant 
 });
 
 test('HTTP Chat completes first; independent automatic Memory persists and toggles without review',async()=>{
- const dir=temp(),app=createApp({dataDir:path.join(dir,'Data'),modelBackend:mock(),
+ const dir=temp(),app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:mock(),
   pluginDir:path.join(dir,'NoPlugins')});
  await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
  const host='http://127.0.0.1:'+app.server.address().port;
@@ -346,7 +346,7 @@ test('HTTP auto queue reports errors and supports voluntary retry without per-it
    if(format){if(!available)throw new Error('Synthetic offline extractor');return JSON.stringify({items:[itemGroup]})}
    onToken?.('OK');return 'OK';
   }};
- const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),modelBackend:backend});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),modelBackend:backend});
  const server=app.server;
  await new Promise(done=>server.listen(0,'127.0.0.1',done));
  const base='http://127.0.0.1:'+server.address().port;

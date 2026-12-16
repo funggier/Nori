@@ -11,7 +11,7 @@ test('Workspace Knowledge query exposes scoped latest-observed versus history, t
  const base=path.resolve('dist','knowledge-query-tests',uuid());
  fs.mkdirSync(base,{recursive:true});
  const model={models:async()=>[],activeContextWindow:async()=>8192};
- const app=createApp({dataDir:base,modelBackend:model,enableAutomaticMemory:false});
+ const app=createApp({enableUnderstandingLifecycle:false,dataDir:base,modelBackend:model,enableAutomaticMemory:false});
  t.after(async()=>{
   if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
   await app.autoRollover.close();await app.groupContinuity.close();await app.memory.close();

@@ -86,7 +86,8 @@ export async function runAgentTurn({
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map();
   const brokers={LocalComputer:broker,CreativeApps:creativeBroker,WebAccess:webBroker,EpiWeave:epiweaveBroker,SearXNG:searxngBroker};
   const transcript=[...messages];
-  const toolDefinitions=chatAttachments?[...DISCOVERY_TOOLS,...attachmentTools]:DISCOVERY_TOOLS;
+  const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
+  const toolDefinitions=chatAttachments?[...definitions,...attachmentTools]:definitions;
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false;
