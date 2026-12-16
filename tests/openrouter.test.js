@@ -176,3 +176,11 @@ test('Plain Chat Completions forwards length termination in streaming and nonstr
   assert.deepEqual(reasons,['length']);
  }
 });
+
+test('A length-limited Chat Completions tool draft is not executed or accepted as complete',async()=>{
+ const {openRouterFetch}=mockProvider(()=>jsonBody({usage,choices:[{finish_reason:'length',message:{content:'Partial',tool_calls:[{id:'draft',type:'function',function:{name:'inspect',arguments:'{'}}]}}]}));
+ const adapter=createOpenRouter({apiKey:key,fetchImpl:openRouterFetch});
+ const answer=await adapter.chat({model:'vendor/chat',messages:[],returnMessage:true,tools:[{type:'function',function:{name:'inspect',parameters:{type:'object'}}}]});
+ assert.equal(answer.finishReason,'length');
+ assert.deepEqual(answer.tool_calls,[]);
+});

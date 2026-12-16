@@ -9,8 +9,10 @@ const instruction=[
  'Do not copy credentials, secrets, tokens, full tool arguments or private reasoning. Use the user language. Do not invent platform, features or requirements. Use a short phrase (one sentence or less) per field. Return ONLY JSON: interpretation, goal, context, uncertainty, approach (strings), continuation (boolean).'
 ].join(' ');
 export async function analyzeUnderstanding({chat,model,sessionId,signal,context,attachments=[]}){
- const result=await chat({model,sessionId,signal,stream:false,think:false,format:analysisSchema,numPredict:420,
+ let finishReason=null;
+ const result=await chat({onFinish:reason=>{finishReason=reason;},model,sessionId,signal,stream:false,think:false,format:analysisSchema,numPredict:420,
   messages:[{role:'system',content:instruction},{role:'user',content:JSON.stringify(context),...(attachments.length?{attachments}:{})}]});
+ if(finishReason==='length'||result?.finishReason==='length')throw Error('Incomplete pre-action Understanding Analysis: model output limit reached');
  const raw=typeof result==='string'?result:result?.content;
  return normalizeAnalysis(JSON.parse(String(raw??'').replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,'').trim()));
 }

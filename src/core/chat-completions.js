@@ -29,15 +29,12 @@ function readChoice(payload,{onUsage,onThinking,onFinish,returnMessage,allowTool
     throw fail(label+' ไม่ได้ส่งคำตอบที่ใช้งานได้');
   reportUsage(payload.usage,onUsage);
   if(typeof choice.finish_reason==='string')onFinish?.(choice.finish_reason);
+  if(returnMessage&&choice.finish_reason==='length')return {role:'assistant',content:asText(message.content),tool_calls:[],finishReason:'length'};
   const toolCalls=message.tool_calls??[];
   if(!Array.isArray(toolCalls)||toolCalls.some(call=>!allowTools||call?.type!=='function'||
     typeof call.id!=='string'||!call.id||typeof call.function?.name!=='string'||
     typeof call.function.arguments!=='string')||new Set(toolCalls.map(call=>call.id)).size!==toolCalls.length)
     throw fail(label+' ส่งรายการเรียกเครื่องมือไม่ถูกต้อง');
-  if(choice.finish_reason==='length'&&toolCalls.length)
-    throw fail(label+' ตอบถึงเพดาน tokens ก่อนส่งคำสั่งเครื่องมือครบ');
-
-  if(returnMessage&&choice.finish_reason==='length')return {role:'assistant',content:asText(message.content),tool_calls:[],finishReason:'length'};
   const thinking=asText(message.reasoning);
   if(!returnMessage&&thinking)onThinking?.(thinking);
   return returnMessage?{role:'assistant',content:asText(message.content),tool_calls:toolCalls,

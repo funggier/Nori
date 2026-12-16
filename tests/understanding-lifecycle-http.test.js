@@ -9,7 +9,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -19,12 +19,14 @@ async function fixture(t,{badAnalysis=false,uncertain=false,onAction=null,onCons
    phases.push('analysis');turn++;
    const context=JSON.parse(options.messages[1].content);captured.push(context);
    if(badAnalysis)return 'bad JSON';
+   if(truncatedAnalysis)options.onFinish?.('length');
    return JSON.stringify({...analysis,interpretation:'Understand: '+context.newestMessage,continuation:context.newestMessage==='ทำต่อ'});
   }
   if(system.includes('Maintain the CURRENT understanding')){
    phases.push('consolidation');
    const payload=JSON.parse(options.messages[1].content);
    if(onConsolidation)await onConsolidation(payload);
+   if(truncatedConsolidation)options.onFinish?.('length');
    assert.equal(payload.analysis.goal,analysis.goal);
    const source=payload.recent.at(-1);
    assert.equal(app.store.messages(group.id,source.sourceSessionId,1).at(-1).role,'user','Draft not published before consolidation');
@@ -516,4 +518,22 @@ test('Changed runtime window is rechecked after a prior renewal and reported in 
  assert.equal(f.app.store.getSession(f.group.id,f.sid).lastContext.windowTokens,16384);
  assert.equal(f.app.store.listSessions(f.group.id).length,1);
  assert.match(output,/event: done/);
+});
+
+test('A length-limited pre-action Analysis is not accepted merely because its partial JSON parses',async t=>{
+ const f=await fixture(t,{truncatedAnalysis:true});
+ const output=await f.chat('Make one fixture change');
+ assert.match(output,/event: failed/);
+ assert.equal(f.invoked,0);
+ assert.deepEqual(f.phases,['analysis']);
+ assert.equal((await f.app.memory.read(f.group.id)).revision,0);
+});
+test('A length-limited semantic consolidation retains pending sources and the last saved revision',async t=>{
+ const f=await fixture(t,{truncatedConsolidation:true});
+ const output=await f.chat('Remember this synthetic user requirement',false);
+ assert.match(output,/event: understanding_update\s+data: {"state":"deferred"}/);
+ assert.equal((await f.view()).current.phase,'deferred');
+ assert.equal((await f.app.memory.read(f.group.id)).revision,0);
+ const life=await f.app.memory.lifecycle(f.group.id);
+ assert.equal(life.pendingCount(),1);
 });

@@ -45,11 +45,13 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused
       }
       const modelSignal=signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000);
       modelSignal.throwIfAborted();
+      let finishReason=null;
       const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?consolidationSchema:'json',think:false,
-        numPredict:turn?750:1800,signal:modelSignal,
+        numPredict:turn?750:1800,signal:modelSignal,onFinish:reason=>{finishReason=reason;},
         messages:[{role:'system',content:turn?groundedInstruction:instruction},
           {role:'user',content:JSON.stringify(input)}]});
       modelSignal.throwIfAborted();
+      if(finishReason==='length'||answer?.finishReason==='length')throw fail('Incomplete semantic consolidation: model output limit reached',422);
       const parsed=turn?parseConsolidation(answer):JSON.parse(String(typeof answer==='string'?answer:answer?.content??'').replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,'').trim());
       if(!turn&&(typeof parsed.summary!=='string'||parsed.summary.length<20||parsed.summary.length>3500||
         !list(parsed.nextSteps,8,260)||
