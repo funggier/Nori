@@ -9,11 +9,11 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null}={}){
+async function fixture(t,{badAnalysis=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
- const backend={base:'mock://understanding',models:async()=>[{id:'mock',name:'Mock'}],chat:async options=>{
+ const backend={base:'mock://understanding',activeContextWindow:async()=>activeWindow,models:async()=>[{id:'mock',name:'Mock'}],chat:async options=>{
   const system=options.messages[0]?.content??'';
   if(system.includes('pre-action Understanding Analysis module')){
    phases.push('analysis');turn++;
@@ -261,4 +261,67 @@ test('Long Core interaction checkpoints work before final response without resta
  assert.match(output,/Reviewed long interaction/);
  assert.equal(f.app.durable.list(f.group.id).length,0);
  assert.equal((await f.view()).current.workCheckpoint.roundsCompleted,12);
+});
+
+test('Native context pressure transfers Core work across multiple Sessions without replay or rotating Analysis',async t=>{
+ let round=0,originTurn=null,firstSuccessor=null;
+ const f=await fixture(t,{activeWindow:32768,onAgentAction:async(options,n)=>{
+  round++;
+  options.onUsage?.({promptTokens:[5,7].includes(round)?30000:2500,completionTokens:30});
+  if(round===1)return tool('nori_find_plugins',{query:'local computer'});
+  if(round===2)return tool('nori_read_skill',{pluginId:'LocalComputer'});
+  if(round===3)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
+  if(round===4){originTurn=(await f.view()).current.turnId;return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'First'}});}
+  if(round===5||round===7)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Discarded '+round}});
+  if(round===6){
+   firstSuccessor=options.sessionId;
+   assert.notEqual(firstSuccessor,f.sid);
+   assert.match(options.messages[0].content,/preceding unexecuted tool proposal was discarded/);
+   assert.equal(options.messages.at(-1).content,'Finish the two fixture changes');
+   assert.equal((await f.view()).current.turnId,originTurn);
+   assert.equal((await f.view()).previous,null);
+   assert.equal(n,0,'Old tool dialogue was compacted');
+   return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Second'}});
+  }
+  if(round===8){
+   assert.notEqual(options.sessionId,firstSuccessor);
+   assert.match(options.messages[0].content,/2 settled broker receipts/);
+   // The exact first effect remains fenced after two transfers.
+   return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{message:'First',repo_path:f.root}});
+  }
+  return {content:'Finished the two fixture changes',tool_calls:[]};
+ }});
+ const output=await f.chat('Finish the two fixture changes');
+ assert.equal(f.invoked,2);
+ const handoffs=[...output.matchAll(/event: session_continued\s+data: (.+)/g)].map(x=>JSON.parse(x[1]));
+ assert.equal(handoffs.length,2,output);
+ assert.match(output,/event: done/);
+ const last=handoffs.at(-1).sessionId,view=await f.view();
+ assert.equal(view.current.turnId,originTurn);
+ assert.equal(view.current.sessionId,last);
+ assert.equal(view.current.phase,'completed');
+ assert.equal(view.previous,null);
+ assert.equal(f.app.store.getSession(f.group.id,f.sid).status,'idle');
+ assert.equal(f.app.store.getSession(f.group.id,firstSuccessor).status,'idle');
+ assert.equal(f.app.store.getSession(f.group.id,last).status,'idle');
+ assert.deepEqual(f.app.durable.list(f.group.id),[]);
+ const source=await fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+last+'/continuation-source').then(r=>r.json());
+ assert.equal(source.message.content,'Finish the two fixture changes');
+ assert.equal(f.app.store.messages(f.group.id,last,1).at(-1).role,'assistant');
+ assert.equal((await f.app.memory.read(f.group.id)).revision,1);
+ await f.chat('Hello again',false,last);
+ assert.equal((await f.view()).previous.turnId,originTurn);
+});
+test('Native context pressure cannot transfer an uncertain mutation or dispatch the next draft',async t=>{
+ let round=0;
+ const f=await fixture(t,{uncertain:true,activeWindow:32768,onAgentAction:async(options,n)=>{
+  round++;options.onUsage?.({promptTokens:round>=5?30000:2000,completionTokens:10});
+  if(round>=5)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Do not execute'}});
+ }});
+ const output=await f.chat('Perform fixture');
+ assert.equal(f.invoked,1);
+ assert.doesNotMatch(output,/event: session_continued/);
+ assert.match(output,/event: failed/);
+ assert.equal((await f.view()).unresolved.length,1);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
 });

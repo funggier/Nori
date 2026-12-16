@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -161,7 +162,7 @@ test('Normal authorized Chat run_tests produces one automatic completion receipt
  const s=app.store.createSession(g.id,'Chat','mock');
  app.store.setPluginAccess(g.id,'LocalComputer',true,0);
  app.store.setPluginPermission(g.id,'LocalComputer','allow',1,true);
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const chat=await fetch('http://127.0.0.1:'+app.server.address().port+
   '/api/groups/'+g.id+'/sessions/'+s.id+'/chat',{
    method:'POST',headers:{'Content-Type':'application/json'},

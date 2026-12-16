@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -81,7 +82,7 @@ test('New Chat uses Group behavioral rules, durable continuity and Tasks after a
   }};
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),
   modelBackend:model,enableAutomaticMemory:false});
- await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+ await listenFetchSafe(app.server);
  t.after(async()=>{
   if(app.server.listening)await new Promise(done=>app.server.close(done));
   await app.groupContinuity.close();await app.autoRollover.close();

@@ -16,7 +16,7 @@ function absoluteScopePath(input){return requireScope().absoluteScopePath(input)
 const explanations={
   plugin_disabled:'LocalComputer ปิดอยู่ใน SessionGroup นี้ เปิด Plugin ก่อนใช้เครื่องมือ',
   approval_required:'SessionGroup ตั้งให้ถามก่อนใช้เครื่องมือ ต้องยืนยันคำขอนี้ในแชท',
-  path_scope:'พาธอยู่นอกขอบเขตของ LocalComputer การตั้ง Allow All อนุญาตให้เรียกเครื่องมือ ส่วนขอบเขตโฟลเดอร์มีการอนุญาตแยกต่างหาก',
+  path_scope:'พาธอยู่นอกขอบเขตที่ Runtime หรือผู้ดูแลกำหนด ตรวจการตั้งค่า NORI_LOCAL_COMPUTER_FULL_ACCESS และสิทธิ์ของเครื่องโฮสต์',
   path_link:'พาธเชื่อมไปยังตำแหน่งนอกโฟลเดอร์ที่อนุญาต ระบุพาธจริงของโฟลเดอร์ที่ต้องการอ่าน',
   os_permission:'บัญชีระบบที่รัน Nori ถูกปฏิเสธสิทธิ์สำหรับการดำเนินการนี้ ตรวจสิทธิ์ของบัญชีที่เครื่องโฮสต์',
   path_missing:'ระบบหาไฟล์หรือโฟลเดอร์ที่ระบุไม่พบ ตรวจพาธบนเครื่องที่รัน Nori',

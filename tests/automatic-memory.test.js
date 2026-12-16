@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -103,7 +104,7 @@ test('Automatic system rejects transcript secrets and does not ingest assistant 
 test('HTTP Chat completes first; independent automatic Memory persists and toggles without review',async()=>{
  const dir=temp(),app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:mock(),
   pluginDir:path.join(dir,'NoPlugins')});
- await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+ await listenFetchSafe(app.server);
  const host='http://127.0.0.1:'+app.server.address().port;
  const req=async(url,method='GET',data)=>{const res=await fetch(host+url,{
   method,headers:{'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});
@@ -348,7 +349,7 @@ test('HTTP auto queue reports errors and supports voluntary retry without per-it
   }};
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),modelBackend:backend});
  const server=app.server;
- await new Promise(done=>server.listen(0,'127.0.0.1',done));
+ await listenFetchSafe(server);
  const base='http://127.0.0.1:'+server.address().port;
  const query=async(route,method='GET',value)=>{
   const resp=await fetch(base+route,{method,headers:{'content-type':'application/json'},

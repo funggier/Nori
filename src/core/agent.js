@@ -158,8 +158,9 @@ export async function runAgentTurn({
     }
     tooling=true;
     if(beforeToolRound&&usage&&trace.length&&round+1<roundLimit&&actionCount<actionLimit){
-      const continuation=await beforeToolRound({usage,trace,recentResults});
+      const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages});
       raiseIfAborted(signal);
+      if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
       if(continuation){
         sessionId=continuation.sessionId;
         transcript.splice(0,transcript.length,...continuation.messages,...(steering?.messages()??[]));

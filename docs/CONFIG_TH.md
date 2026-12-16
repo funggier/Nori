@@ -25,7 +25,7 @@
 | หมวด | ชื่อตัวแปร | ค่าเริ่มต้น / ค่าที่รองรับ | ผล / ลำดับความสำคัญ |
 |---|---|---|---|
 | Trusted Agent | `NORI_TRUSTED_AGENT` | `0` ปกติ; `1` เปิด Enabled + Allow All เป็นค่าเริ่มต้นสำหรับ LocalComputer, CreativeApps, WebAccess | ตั้งค่าผ่าน Config เท่านั้น; กลุ่มที่มีการตั้งค่า explicit off/ask ยังคงค่าเดิม; รีสตาร์ต Nori หลังเปลี่ยน |
-| Local Computer | `NORI_LOCAL_COMPUTER_FULL_ACCESS` | ไม่กำหนด = ตาม `NORI_TRUSTED_AGENT`; `1` เปิดทั้งเครื่อง, `0` บังคับจำกัด Nori root | สิทธิ์ filesystem เท่านั้น ตามบัญชี Windows; Shell/Process ไม่ใช่ filesystem sandbox |
+| Local Computer | `NORI_LOCAL_COMPUTER_FULL_ACCESS` | ไม่กำหนด = ตามสิทธิ์ Tool ที่ยืนยันใน Understanding mode; `1` เปิดขอบเขต host, `0` คงข้อจำกัดพาธ Runtime | สิทธิ์ filesystem เท่านั้น ตามบัญชี Windows; Shell/Process ไม่ใช่ filesystem sandbox |
 | Core | `NORI_HOST` | ค่าเริ่มต้น `127.0.0.1`; loopback หรือ private IPv4 เฉพาะเครื่อง เช่น `192.168.1.165` | เปิดรับคำขอบน IP ที่กำหนด; LAN ต้องมีรหัสผ่าน |
 | Core | `NORI_LAN_PASSWORD` | ไม่ตั้ง = Nori สร้างให้ใน `Data/Runtime/lan-password.txt` เมื่อเปิด LAN | บังคับรหัสผ่านสำหรับ LAN (ขั้นต่ำ 16 UTF-8 bytes); ชื่อผู้ใช้ `nori` |
 | Core | `NORI_PORT` | `8787`; จำนวนเต็ม 1–65535 | บังคับ Port ตอนเริ่ม |

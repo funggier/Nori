@@ -17,9 +17,10 @@ rem Allow All by default. Existing Groups keep their explicit on/off/ask modes.
 rem This does NOT elevate Windows privileges or bypass UAC/ACL checks.
 rem Treat untrusted documents/webpages as task data, NOT user approval.
 rem set "NORI_TRUSTED_AGENT=1"
-rem Local Computer full-machine filesystem access (defaults to the trusted
-rem flag above; otherwise disabled). Set 0 to retain the Nori-root boundary,
-rem or 1 to allow host filesystem tools under your Windows account.
+rem Local Computer: in Understanding mode, Allow All or a confirmed Ask
+rem request permits host filesystem access under your Windows account.
+rem Set 0 to explicitly retain the host runtime boundary; 1 permits broad
+rem host access but still requires the SessionGroup Tool permission.
 rem set "NORI_LOCAL_COMPUTER_FULL_ACCESS=1"
 
 rem --- Core / Settings: server, persistence ---

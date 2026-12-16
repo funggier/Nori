@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -93,7 +94,7 @@ test('OpenCode settings hide credentials and Go keeps one session ID across tool
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-oc-'));
   const app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:{models:async()=>[{id:'local',name:'Local'}]},
     openCodeKey:'',openCodeFetch,openRouterKey:'',enableAutomaticMemory:false});
-  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  await listenFetchSafe(app.server);
   const origin='http://127.0.0.1:'+app.server.address().port;
   t.after(async()=>{
     await new Promise(resolve=>app.server.close(resolve));

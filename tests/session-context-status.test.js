@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,7 +24,7 @@ test('Session Context indicator reuses native Ollama usage and active rollover w
   async chat(){return 'unused'}
  };
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(folder,'Data'),modelBackend:backend,enableAutomaticMemory:false});
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const base='http://127.0.0.1:'+app.server.address().port;
  try{
   const group=app.store.createGroup('Indicator Group');

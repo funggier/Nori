@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +12,7 @@ async function fixture(t,proposals=[{sourceIndex:0,subject:'RNNoise',predicate:'
  let seen=null;
  const backend={base:'mock://AI-knowledge',async models(){return [{id:'mock',name:'Mock'}]},async chat({messages}){seen=messages;return JSON.stringify({claims:proposals})}};
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(temp,'Data'),pluginDir:plugins,modelBackend:backend});
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  t.after(async()=>{await new Promise(resolve=>app.server.close(resolve));
   for(const key of ['epiweaveBroker','memory','tools','creativeTools','webTools'])await app[key].close();
   fs.rmSync(temp,{recursive:true,force:true,maxRetries:6,retryDelay:100});

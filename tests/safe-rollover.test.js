@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -141,7 +142,7 @@ test('Concurrent browser Chat cannot start while rollover model is generating',a
   }};
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'plugins'),
   modelBackend:model,enableAutomaticMemory:false});
- await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+ await listenFetchSafe(app.server);
  const root='http://127.0.0.1:'+app.server.address().port;
  const req=async(route,body)=>fetch(root+route,{method:'POST',
   headers:{'content-type':'application/json'},body:JSON.stringify(body)});

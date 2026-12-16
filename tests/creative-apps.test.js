@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -109,7 +110,7 @@ test('Nori Chat can discover Creative Apps from a user-supplied program path and
   return{status:response.status,data:await response.json()};
  }
  try{
-  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  await listenFetchSafe(app.server);
   base='http://127.0.0.1:'+app.server.address().port;
   const g=app.store.createGroup('Creativity'),s=app.store.createSession(g.id,'Talk','mock:creative');
   const tools=await request('/api/groups/'+g.id+'/plugins/CreativeApps/tools');

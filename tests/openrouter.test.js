@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -101,7 +102,7 @@ test('OpenRouter chat uses the selected endpoint, preserves tool receipts and sa
   t.after(async()=>{await close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
   async function start(){
     app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,modelBackend:fakeOllama,openRouterKey:'',openRouterFetch,enableAutomaticMemory:false});
-    await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+    await listenFetchSafe(app.server);
     origin='http://127.0.0.1:'+app.server.address().port;
   }
   await start();

@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -27,7 +28,7 @@ process.on('message',m=>{
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function port(){
  const server=net.createServer();
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(server);
  const result=server.address().port;
  await new Promise(resolve=>server.close(resolve));
  return result;

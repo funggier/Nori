@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -216,7 +217,7 @@ test('Durable Task Core REST API persists through restart and rejects cross-grou
  const backend={base:'fake://',async models(){return[]},async chat(){return 'okay'}};
  let app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:backend});
  const start=async()=>{
-   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+   await listenFetchSafe(app.server);
    return 'http://127.0.0.1:'+app.server.address().port;
  };
  let base=await start();
@@ -283,7 +284,7 @@ test('Task-bound live HTTP Chat persists context and can continue in another Ses
    }
  };
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:backend,enableAutomaticMemory:false});
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const base='http://127.0.0.1:'+app.server.address().port;
  const req=async(method,url,data)=>{
    const response=await fetch(base+url,{method,headers:{'content-type':'application/json'},

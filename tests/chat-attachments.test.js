@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -19,7 +20,7 @@ async function fixture(t,chat,extra={}){
  const backend={base:'mock://attachments',models:async()=>[{id:'model'}],visionAvailable:async()=>true,chat};
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:dir,enableAutomaticMemory:false,modelBackend:backend,...extra});
  const g=app.store.createGroup('เอกสารและเสียง'),s=app.store.createSession(g.id,'Attachments','model');
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const origin='http://127.0.0.1:'+app.server.address().port,gurl=origin+'/api/groups/'+g.id;
  t.after(async()=>{
   app.server.closeAllConnections();

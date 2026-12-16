@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -56,7 +57,7 @@ test('Handoff creates a clean Session and preserves other Sessions, global memor
 test('Handoff HTTP requires consent, current revisions, same Group Task and safe checkpoint',async()=>{
   const dir=temp();const model={base:'fake://',async models(){return[]},async chat(){return 'okay'}};
   const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:model,enableAutomaticMemory:false});
-  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  await listenFetchSafe(app.server);
   const base='http://127.0.0.1:'+app.server.address().port;
   try{
     const g=app.store.createGroup('Main'),b=app.store.createGroup('Another');
@@ -104,7 +105,7 @@ test('Context API and Ollama telemetry persist real counts and num_ctx; handoff 
       return 'Test provider completed';
     }};
   const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:model,enableAutomaticMemory:false});
-  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  await listenFetchSafe(app.server);
   const base='http://127.0.0.1:'+app.server.address().port;
   try{
     const g=app.store.createGroup('Context Check');
@@ -149,7 +150,7 @@ test('Context API and Ollama telemetry persist real counts and num_ctx; handoff 
 test('Uncertain Tool outcomes prevent handoff and never create a new Session',async()=>{
   const dir=temp(),model={base:'fake://',async models(){return[]},async chat(){return ''}};
   const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:model,enableAutomaticMemory:false});
-  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  await listenFetchSafe(app.server);
   const base='http://127.0.0.1:'+app.server.address().port;
   try{
     const g=app.store.createGroup('Uncertain');

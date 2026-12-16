@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -52,7 +53,7 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
     }
     fs.rmSync(folder,{recursive:true,force:true});
   });
-  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  await listenFetchSafe(app.server);
   const base='http://127.0.0.1:'+app.server.address().port;
   const group=app.store.createGroup('Conversation');
   const otherGroup=app.store.createGroup('Other conversation');

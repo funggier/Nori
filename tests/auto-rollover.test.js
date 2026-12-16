@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -29,7 +30,7 @@ async function fixture(t,{model=makeModel()}={}){
  const dir=tmp();
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),
   modelBackend:model,enableAutomaticMemory:false});
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  t.after(async()=>{
   if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
   await app.autoRollover.close();

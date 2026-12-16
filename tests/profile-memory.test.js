@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -123,7 +124,7 @@ test('Memory checksum detects data tampering and prevents overwrite',()=>{
 test('HTTP Global/Group Memory revision API enforces scope and conflicts',async()=>{
  const dir=makeTemp();
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:plugins,modelBackend:{base:'mock',models:async()=>[],chat:async()=>''}});
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const base='http://127.0.0.1:'+app.server.address().port;
  async function request(route,method='GET',body){
   const res=await fetch(base+route,{method,headers:body?{'Content-Type':'application/json'}:{},

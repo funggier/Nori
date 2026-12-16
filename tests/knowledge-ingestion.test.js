@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -30,7 +31,7 @@ async function fixture(t,candidates=[
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:PLUGINS,modelBackend:backend(candidates)});
  let reachable=false;
  for(let attempt=0;attempt<8;attempt++){
-   await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+   await listenFetchSafe(app.server);
    try{reachable=(await fetch('http://127.0.0.1:'+app.server.address().port+'/api/health')).ok;}
    catch{reachable=false}
    if(reachable)break;

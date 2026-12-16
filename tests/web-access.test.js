@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -145,7 +146,7 @@ test('Core exposes Web Access tool APIs, trusted provider status and Group Ask/A
  });
  let base='';
  try{
-   await new Promise(r=>server.listen(0,'127.0.0.1',r));
+   await listenFetchSafe(server);
    base='http://127.0.0.1:'+server.address().port;
    const g=store.createGroup('Web');
    const providers=await(await fetch(base+'/api/groups/'+g.id+'/plugins/WebAccess/providers')).json();

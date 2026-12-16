@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -9,7 +10,7 @@ async function fixture(t,respond){
   for await(const chunk of req)body+=chunk;
   await respond(JSON.parse(body),res);
  });
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(server);
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  return createOllama('http://127.0.0.1:'+server.address().port);
 }

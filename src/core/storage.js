@@ -282,9 +282,10 @@ export function createStore(baseDir) {
     createHandoffSession(gid,sourceId,{title,summary='',taskId=null,taskRevision=null,provenance=null,automatic=false}={}) {
       const source=this.getSession(gid,sourceId);
       if(typeof summary!=='string'||summary.length>4000)throw httpError('Handoff summary must be text (up to 4000 characters)');
-      const liveContinuation=provenance?.kind==='live_task_continuation';
+      const liveTask=provenance?.kind==='live_task_continuation',liveCore=provenance?.kind==='live_core_continuation';
+      const liveContinuation=liveTask||liveCore;
       if(automatic&&(!rolloverSettings(source).enabled||
-        (taskId&&!liveContinuation)||(!taskId&&liveContinuation)||
+        (taskId&&!liveTask)||(!taskId&&liveTask)||
         (liveContinuation&&source.status!=='running')))
         throw httpError('Automatic rollover is not authorized for this Session',409);
       const handoff={sourceSessionId:sourceId,sourceTitle:source.title,
@@ -415,7 +416,7 @@ export function createStore(baseDir) {
       const successor=this.listSessions(gid).find(x=>
         x.handoff?.sourceSessionId===sid&&
         (['model_generated_opt_in_auto','model_generated_guarded_auto'].includes(x.handoff?.provenance?.kind)||
-         (x.handoff?.provenance?.kind==='live_task_continuation'&&this.getCheckpoint(gid,sid)?.successorSessionId===x.id)));
+         (['live_task_continuation','live_core_continuation'].includes(x.handoff?.provenance?.kind)&&this.getCheckpoint(gid,sid)?.successorSessionId===x.id)));
       const record=readJson(path.join(sessionPath(gid,sid),'auto-rollover-status.json'),
         {state:'idle',updatedAt:null});
       if(successor)return {...record,state:'completed',successorSessionId:successor.id};

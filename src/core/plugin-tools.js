@@ -39,7 +39,7 @@ function processQuery(args){
   return {toolName:lookupRoutes[key],args:{[key]:key==='name'?value.trim():value,
     ...(key==='name'?{limit:30}:{}),...(key==='port'?{protocol:args.protocol??'both'}:{})}};
 }
-export function createToolBroker({pluginDir,store,adapter:injectedAdapter}){
+export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifiedPermission=false}){
   const root=path.resolve(pluginDir);
   const tickets=new Map();
   const grants=createLocalPathGrants(store.baseDir);
@@ -173,10 +173,16 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter}){
       const requestedPath=route.args.path;
       try{
         const a=await adapter();
-        scopeSupported=canGrantToolPath(a,route.toolName,requestedPath);
+        // Only the broker derives host access from a validated single-use ticket.
+        // Model-supplied arguments cannot choose the connection's access mode.
+        const authorized=unifiedPermission&&(permission==='allow'||confirmed===true);
+        const fullAccess=authorized&&typeof a.hostFullAccess==='function'&&a.hostFullAccess({authorized:true});
+        if(ticket.accessRevision!==store.getPluginAccess(groupId).revision)throw err('Plugin permission changed; prepare a new tool request',409);
+        ensureEnabled(groupId);
+        scopeSupported=!fullAccess&&canGrantToolPath(a,route.toolName,requestedPath);
         if(scopeSupported)grant=grants.matching(groupId,route.toolName,requestedPath);
         result=grant?await a.invokeScopedLocalComputer(route.toolName,route.args,grant.root):
-          await a.invokeLocalComputer(route.toolName,route.args,30000);
+          await a.invokeLocalComputer(route.toolName,route.args,30000,{authorized});
         if(!isObject(result))throw blocked('connector_unavailable',503);
         success=!result.isError;
         blocker=success?null:classifyLocalBlocker(result,{scopeSupported:scopeSupported&&!grant,requestedPath});

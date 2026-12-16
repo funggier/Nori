@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -77,7 +78,7 @@ test('HTTP paginated Message API is backwards compatible, cursor-bound and scope
  const dir=make();
  const mock={base:'mock://pages',models:async()=>[],chat:async()=>''};
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'NoPlugins'),modelBackend:mock});
- await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+ await listenFetchSafe(app.server);
  const base='http://127.0.0.1:'+app.server.address().port;
  try{
   const g=app.store.createGroup('A'),other=app.store.createGroup('B');

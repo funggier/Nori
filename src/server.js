@@ -28,6 +28,7 @@ import {createGroupContinuityRefiner} from './core/group-continuity.js';
 import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/work-checkpoints.js';
 import {chatWorkProgress,planStages,readyWorkStages} from './core/work-plan.js';
 import {liveTaskContinuation,resumeChatRound} from './core/task-continuation.js';
+import {createCoreContinuation} from './core/understanding/continuation.js';
 import {createChatTickets, uncertainToolNotice} from './core/chat-tickets.js';
 import {createChatSteering} from './core/chat-steering.js';
 import {parseTaskControl,resolveChatTask,applyChatTaskControl,formatTaskReceiptStatus} from './core/chat-task-control.js';
@@ -159,7 +160,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     openCodeKey,openCodeFetch,chatGPTAuth,chatGPTFetch});
   const plugins = createPluginRegistry(pluginDir);
   const pluginAccessForUi=access=>resolvePluginAccess(access,plugins.discover());
-  const tools = createToolBroker({pluginDir,store,adapter:toolAdapter});
+  const tools = createToolBroker({pluginDir,store,adapter:toolAdapter,unifiedPermission:enableUnderstandingLifecycle});
   const creativeTools=createCreativeToolBroker({pluginDir,store,adapter:creativeAdapter});
   const webTools=createWebToolBroker({pluginDir,store,env:webEnv||process.env,
     ...(webSearchImpl?{searchImpl:webSearchImpl}:{}),
@@ -1017,9 +1018,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if(match&&req.method==='GET'){
           const [gid,sid]=match.slice(1),handoff=store.getSession(gid,sid).handoff;
           let message=null;
-          if(handoff?.provenance?.kind==='live_task_continuation'){
+          if(['live_task_continuation','live_core_continuation'].includes(handoff?.provenance?.kind)){
             try{
-              const source=store.messageById(gid,handoff.sourceSessionId,handoff.provenance.sourceMessageIds[0]);
+              const source=store.messageById(gid,handoff.provenance.originalSourceSessionId??handoff.sourceSessionId,handoff.provenance.sourceMessageIds[0]);
               if(source?.role==='user')message={id:source.id,content:source.content};
             }catch(error){if(error.status!==404)throw error;}
           }
@@ -1447,6 +1448,17 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 updateTicket({sessionId:sid,handoff:{sourceSessionId:sourceSid,successorSessionId:sid,status:'committed'}});
                 evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId,ticketId:ticket.id,attemptId:ticket.attemptId});
               }}):null;
+            const coreContinuation=useCoreEffects&&selectedProvider==='ollama'&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:models,gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),hasOutputAttachments:()=>outputAttachments.length>0,
+              canMove:()=>ownsAttempt()&&!steering.pending&&!pendingApprovals.has(key)&&!deletingGroups.has(gid)&&!recoveryHold&&!upgradeQuiesce.isDraining()&&store.getSession(gid,sid).status==='running',
+              onMove:({successor,sourceSessionId,checkpoint})=>{
+                // The ticket is the commit point for the live HTTP request.
+                updateTicket({sessionId:successor.id,handoff:{sourceSessionId,successorSessionId:successor.id,status:'committed'},checkpoint:{reason:'context_pressure',sessionId:sourceSessionId,understandingCheckpoint:checkpoint}});
+                sid=successor.id;key=gid+':'+sid;active.set(key,abort);latestUsage=null;
+                store.updateSession(gid,sourceSessionId,{status:'idle'});
+                store.setCheckpoint(gid,sourceSessionId,{status:'continued',successorSessionId:sid,understandingCheckpoint:checkpoint,turnId:coreTurnId});
+                evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId:null,ticketId:ticket.id,attemptId:ticket.attemptId});
+                evt(res,'understanding_analysis',life.view());
+              }}):null;
             let continuation=taskRun&&toolsForTurn?makeContinuation():null;
             const ensureTask=()=>{
               if(bindingFailed)throw requestError('Could not prepare the work ledger for this turn',409);
@@ -1492,7 +1504,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:s.contextWindow,
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,
                   onUsage:usage=>{latestUsage=usage;},onEvent,steering,
-                  beforeToolRound:details=>checkingEvidence?null:continuation?.(details),
+                  beforeToolRound:details=>checkingEvidence?null:useCoreEffects?coreContinuation?.(details):continuation?.(details),
                   evidenceOnly:()=>checkingEvidence||keepEvidenceBatchReadOnly,
                   workflow:useCoreEffects?undefined:{
                     current:()=>taskRun?durable.get(gid,taskId).workflow:null,
@@ -1733,9 +1745,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             try{
               const outcome=task?.status==='needs_review'&&turnOutcome!=='interrupted'?'tool_outcome_uncertain':turnOutcome;
               const status=({success:'completed',round_limit:'paused',tool_limit:'paused',workflow_incomplete:'paused',
-                tool_outcome_uncertain:'failed',interrupted:'cancelled',error:'failed'})[outcome];
+                context_pressure:'paused',tool_outcome_uncertain:'failed',interrupted:'cancelled',error:'failed'})[outcome];
               const reason=({success:null,round_limit:'round_limit',tool_limit:'tool_limit',workflow_incomplete:'workflow_incomplete',
-                tool_outcome_uncertain:'tool_outcome_uncertain',interrupted:'user_stop',error:'turn_error'})[outcome];
+                context_pressure:'context_pressure',tool_outcome_uncertain:'tool_outcome_uncertain',interrupted:'user_stop',error:'turn_error'})[outcome];
               finalized=chatTickets.finish(gid,ticket.id,ticket.attemptId,{status,reason,assistantId:assistant?.id??null,taskId,sessionId:sid,content:undefined});
             }catch(error){evt(res,'error',{error:'Could not persist the Chat Ticket: '+error.message});}
             const savedWork=await saveWork(gid,{task,sid,sourceSid,turnId:userMessage?.id,
@@ -1755,7 +1767,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 finally{clearInterval(pulse)}
               }
             }
-            active.delete(sourceKey);active.delete(key);activeTickets.delete(ticket.id);pendingApprovals.delete(key);
+            for(const [alias,owner] of active)if(owner===abort){active.delete(alias);pendingApprovals.delete(alias);}
+            activeTickets.delete(ticket.id);
             autoMemory.chatFinished();
             if(finalized?.reason==='tool_outcome_uncertain'||(analysisBegun&&['failed','cancelled'].includes(finalized?.status)))
               evt(res,'failed',{ticket:finalized,assistant,reason:finalized.reason});

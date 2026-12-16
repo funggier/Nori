@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -38,7 +39,7 @@ test('Workspace Knowledge query exposes scoped latest-observed versus history, t
  assert.equal(observe('read_process_events',{session:{session_id:sessionId,
   started_at:when,completed_at:done,running:false,streams_closed:true,exit_code:0}},
   {session_id:sessionId}),true);
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const baseUrl='http://127.0.0.1:'+app.server.address().port+'/api/groups/'+g.id+'/knowledge/observations';
  const fetchJSON=async suffix=>{
   const response=await fetch(baseUrl+suffix);

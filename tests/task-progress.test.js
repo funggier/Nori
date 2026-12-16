@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -117,7 +118,7 @@ test('Task progress REST API uses the same Group and revision gates',async()=>{
  const dir=temp();
  const fake={base:'fake://',async models(){return[]},async chat(){return '{}'}};
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:fake});
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const base='http://127.0.0.1:'+app.server.address().port;
  const req=async(method,url,data)=>{
    const res=await fetch(base+url,{method,headers:{'content-type':'application/json'},

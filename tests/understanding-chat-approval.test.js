@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -30,7 +31,7 @@ test('Live HTTP Chat memory writes wait for Ask approval and Allow All does not 
  let base='';
  const request=async(p,method='GET',data)=>{const res=await fetch(base+p,{method,headers:data?{'content-type':'application/json'}:undefined,body:data?JSON.stringify(data):undefined});return{status:res.status,body:await res.json()}};
  try{
-   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+   await listenFetchSafe(server);
    base='http://127.0.0.1:'+server.address().port;
    const group=store.createGroup('Persist decisions');
    store.setPluginPermission(group.id,'OngoingUnderstanding','ask',0);

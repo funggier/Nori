@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -75,7 +76,7 @@ test('HTTP API serves web, groups, Ollama models and streaming messages',async()
   };
   const {server,memory,groupContinuity,autoRollover}=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(folder,'Data'),pluginDir:path.join(folder,'Plugins'),modelBackend:fake});
   try{
-    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    await listenFetchSafe(server);
     const root='http://127.0.0.1:'+server.address().port;
     const request=async (route,method,body)=>{
       const res=await fetch(root+route,{method:method||'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});

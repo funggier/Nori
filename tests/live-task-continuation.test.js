@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -49,7 +50,7 @@ function scene({failingTool=false}={}){
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nori-live-task-'));
 const remove=dir=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:8,retryDelay:100});
 async function listen(app){
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  return 'http://127.0.0.1:'+app.server.address().port;
 }
 async function close(app){

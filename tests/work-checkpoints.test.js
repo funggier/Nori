@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +15,7 @@ const toolRequests=[
  call('nori_use_tool',{pluginId:'LocalComputer',name:'mock_work',arguments:{input:'PRIVATE_TOOL_INPUT'}})
 ];
 async function start(app){
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const base='http://127.0.0.1:'+app.server.address().port;
  return async(route,method='GET',body)=>{
   const response=await fetch(base+route,{method,headers:body?{'Content-Type':'application/json'}:undefined,

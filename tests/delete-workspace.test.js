@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +12,7 @@ const data=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nori-safe-delete-'));
 
 async function launch(dataDir,modelBackend){
  const app=createApp({enableUnderstandingLifecycle:false,dataDir,pluginDir,modelBackend});
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const base='http://127.0.0.1:'+app.server.address().port;
  async function request(route,method='GET',body){
    const res=await fetch(base+route,{method,

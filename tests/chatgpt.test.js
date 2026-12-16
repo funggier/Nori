@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
@@ -16,7 +17,7 @@ async function runApp(t,mock){
     const app=createApp({enableUnderstandingLifecycle:false,dataDir,chatGPTFetch:mock.fetch,openRouterKey:'',openCodeKey:'',
       modelBackend:{models:async()=>[{id:'local-model',name:'Local'}]},enableAutomaticMemory:false});
     apps.push(app);
-    await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+    await listenFetchSafe(app.server);
     const origin='http://127.0.0.1:'+app.server.address().port;
     const api=(route,body,headers={})=>fetch(origin+route,{headers:{...headers,
       ...(body?{'Content-Type':'application/json'}:{})},

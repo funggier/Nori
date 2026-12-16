@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -44,7 +45,7 @@ test('Skill-only Plugin metadata, skill, reference API remain readable while gro
   const {server,store,tools}=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(folder,'Data'),pluginDir:pluginsDir,
     modelBackend:{base:'fake://local',async models(){return[];},async chat(){return 'ok'}}});
   try{
-    await new Promise(r=>server.listen(0,'127.0.0.1',r));
+    await listenFetchSafe(server);
     const url='http://127.0.0.1:'+server.address().port;
     const group=store.createGroup('Skills');
     const all=await (await fetch(url+'/api/plugins')).json();

@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +15,7 @@ async function fixture(chat){
     async chat(opts){calls.push(opts);return chat(opts)}
   };
   const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),modelBackend:backend});
-  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  await listenFetchSafe(app.server);
   const base='http://127.0.0.1:'+app.server.address().port;
   const req=async(method,url,data)=>{
     const response=await fetch(base+url,{method,headers:{'content-type':'application/json'},

@@ -32,8 +32,9 @@ export function createChatTickets({store,durable}){
   const unsettled=db.prepare("SELECT record FROM chat_tickets WHERE status IN ('running','stopping')").all();
   for(const row of unsettled){
    const ticket=JSON.parse(row.record);
-   const successor=store.listSessions(gid).find(session=>
+   const successors=store.listSessions(gid).filter(session=>
     session.handoff?.provenance?.chatTicketId===ticket.id&&session.handoff?.provenance?.chatAttemptId===ticket.attemptId);
+   const successor=successors.find(session=>session.id===ticket.sessionId)??successors.find(session=>session.handoff?.provenance?.kind==='live_task_continuation');
    let task=null,answer=null;
    try{if(ticket.taskId)task=durable.get(gid,ticket.taskId);}catch(e){if(e.status!==404)throw e;}
    if(successor&&(ticket.sessionId===successor.id||task?.checkpoint?.continuation?.successorSessionId===successor.id)){

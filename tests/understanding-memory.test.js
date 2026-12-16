@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -84,7 +85,7 @@ test('HTTP API provides versioned understanding, legacy UI compatibility, revisi
  const get=async(pathname)=>{const r=await fetch(base+pathname);return {status:r.status,body:await r.json()}};
  const put=async(pathname,body)=>{const r=await fetch(base+pathname,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});return{status:r.status,body:await r.json()}};
  try{
-   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base='http://127.0.0.1:'+server.address().port;
+   await listenFetchSafe(server);base='http://127.0.0.1:'+server.address().port;
    const a=store.createGroup('Alpha'),b=store.createGroup('Beta');
    assert.equal((await get('/api/groups/'+a.id+'/understanding/versioned')).body.record.revision,0);
    const old=await get('/api/groups/'+a.id+'/understanding');

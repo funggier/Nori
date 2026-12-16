@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -70,7 +71,7 @@ test('Cross-Session Chat can read older Group Knowledge and OU Work checkpoints,
  };
  const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(directory,'Data'),pluginDir:path.join(root,'Plugins'),
   modelBackend:model,enableAutomaticMemory:false});
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const base='http://127.0.0.1:'+app.server.address().port;
  const chat=async(gid,sid,content)=>{
   const result=await fetch(base+'/api/groups/'+gid+'/sessions/'+sid+'/chat',{method:'POST',

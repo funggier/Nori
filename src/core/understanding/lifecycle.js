@@ -244,6 +244,24 @@ export function createUnderstandingLifecycle(store){
    return publicEffect(db.prepare('SELECT * FROM understanding_effects WHERE id=?').get(id));
   });
  }
+ function rolloverEvidence(turnId,trace){
+  const current=slot(1);
+  if(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis||countUnresolved()||!Array.isArray(trace)||!trace.length)return null;
+  const rows=db.prepare('SELECT * FROM understanding_effects WHERE turn_id=? ORDER BY created_at,rowid').all(turnId);
+  if(rows.some(r=>r.state!=='succeeded'||!validId(r.external_id)))return null;
+  if(new Set(trace.map(x=>x.actionId)).size!==trace.length||trace.some(x=>x.status!=='success'||!validId(x.actionId)))return null;
+  if(rows.some(r=>!trace.some(t=>t.actionId===r.external_id&&t.pluginId===r.plugin&&t.toolName===r.tool&&t.journaled===true)))return null;
+  if(trace.some(t=>t.readOnly!==true&&!rows.some(r=>r.external_id===t.actionId&&r.plugin===t.pluginId&&r.tool===t.toolName)))return null;
+  return trace.map(t=>({pluginId:clean(t.pluginId,96),toolName:clean(t.toolName,160),externalActionId:t.actionId,readOnly:t.readOnly===true,managedSessionId:rows.find(r=>r.external_id===t.actionId)?.managed_session??null}));
+ }
+ function transferSession(turnId,from,to){
+  return store.transact(()=>{
+   const current=slot(1);
+   if(current?.turnId!==turnId||current.sessionId!==from||current.phase!=='acting'||!current.workCheckpoint||!validId(to)||countUnresolved()||db.prepare("SELECT id FROM understanding_effects WHERE turn_id=? AND state='awaiting_approval' LIMIT 1").get(turnId))throw fail('Understanding transfer boundary changed');
+   const next={...current,sessionId:to,lastHandoff:{sourceSessionId:from,successorSessionId:to,at:now()},updatedAt:now()};
+   put(1,next);return next;
+  });
+ }
  function workCheckpoint(turnId,{roundsCompleted,trace=[]}={}){
   if(!Number.isSafeInteger(roundsCompleted)||roundsCompleted<1||!Array.isArray(trace))throw fail('Invalid Understanding work checkpoint',400);
   return store.transact(()=>{
@@ -266,5 +284,5 @@ export function createUnderstandingLifecycle(store){
    return effects();
   });
  }
- return {view,begin,update,recover,effects,countUnresolved,importLegacy,legacyOverview,workCheckpoint,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
+ return {view,begin,update,recover,effects,countUnresolved,importLegacy,legacyOverview,workCheckpoint,rolloverEvidence,transferSession,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
 }

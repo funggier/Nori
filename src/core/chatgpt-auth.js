@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './loopback-port.js';
 import {createHash,createPublicKey,randomBytes,randomUUID,timingSafeEqual,verify} from 'node:crypto';
 import {createServer} from 'node:http';
 import {chatGPTCredentialFile} from './chatgpt-credentials.js';
@@ -200,10 +201,7 @@ export function createChatGPTAuth({dataDir,fetchImpl=fetch,storage=chatGPTCreden
       const attempt={profile,state:randomSecret(),nonce:randomSecret(),verifier:randomSecret()};
       if(!state.profiles.length)save(state);
       attempt.server=createServer((req,res)=>callback(attempt,req,res));
-      await new Promise((resolve,reject)=>{
-        attempt.server.once('error',reject);
-        attempt.server.listen(0,'127.0.0.1',resolve);
-      }).catch(()=>{throw fail('เปิดพอร์ตสำหรับยืนยันบัญชี ChatGPT บนเครื่องนี้ไม่สำเร็จ');});
+      await listenFetchSafe(attempt.server).catch(()=>{throw fail('เปิดพอร์ตสำหรับยืนยันบัญชี ChatGPT บนเครื่องนี้ไม่สำเร็จ');});
       attempt.server.unref();
       attempt.redirectUri='http://127.0.0.1:'+attempt.server.address().port+callbackPath;
       attempt.timer=setTimeout(()=>{

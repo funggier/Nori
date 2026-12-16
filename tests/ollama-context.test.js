@@ -1,3 +1,4 @@
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -5,7 +6,7 @@ import {createOllama} from '../src/core/ollama.js';
 
 async function mockServer(handler){
  const server=http.createServer(handler);
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(server);
  return {server,url:'http://127.0.0.1:'+server.address().port,close:()=>new Promise(done=>server.close(done))};
 }
 test('Runtime Ollama context lookup uses /api/ps active model instead of model advertised max',async()=>{
