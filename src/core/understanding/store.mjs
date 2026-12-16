@@ -151,7 +151,7 @@ export class UnderstandingStore {
       .all(id, ensureInteger(limit, "limit", 1, 100), ensureInteger(offset, "offset", 0));
     return { project_id: id, total: this.db.prepare("SELECT count(*) n FROM revisions WHERE project_id=?").get(id).n, revisions: rows };
   }
-  save({ project_id, kind, title, repository = "", expected_revision, understanding, change_reason, source_refs = [], request_id = null }) {
+  save({ project_id, kind, title, repository = "", expected_revision, understanding, change_reason, source_refs = [], request_id = null, record_source_change = false }) {
     if (kind !== undefined && !["project","topic","conversation"].includes(kind)) fail("VALIDATION","kind must be project/topic/conversation");
     const id = ensureId(project_id);
     ensureInteger(expected_revision, "expected_revision", 0);
@@ -175,8 +175,8 @@ export class UnderstandingStore {
       const current = existing?.current_revision ?? 0;
       if (current !== expected_revision) fail("STALE", `Current R${current} differs from expected R${expected_revision}; read and synthesize again before saving`);
       if (current) {
-        const before = this.db.prepare("SELECT snapshot FROM revisions WHERE project_id=? AND revision=?").get(id, current);
-        if (before.snapshot === snapshot) return { saved: false, unchanged: true, ...this.readCurrent(id) };
+        const before = this.db.prepare("SELECT snapshot,source_refs FROM revisions WHERE project_id=? AND revision=?").get(id, current);
+        if (before.snapshot === snapshot && (!record_source_change || before.source_refs===JSON.stringify(refs))) return { saved: false, unchanged: true, ...this.readCurrent(id) };
       }
       if (existing && existing.kind !== resolvedKind) fail("CONFLICT", "Memory kind mismatch; read existing record and use its kind");
       if (!existing) {

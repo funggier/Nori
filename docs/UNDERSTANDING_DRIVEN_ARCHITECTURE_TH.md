@@ -57,3 +57,16 @@
 - ยกเลิก legacy synthesis ที่ Auto Rollover เรียกซ้ำในโหมด Understanding ใหม่ ลดการฉีดคำตอบ AI เก่าใน prompt. Quiesce ตรวจ Core effects ที่ยังไม่ยืนยันและ recovery hold. Direct plugin prepare/execute ใช้ ticket ตาม group/plugin, บันทึก mutation ก่อน dispatch, กั้นการทำซ้ำเมื่อผลไม่แน่นอน และอนุญาตการอ่านเพื่อ review.
 - Regression 273/273 (รวม compatibility fixtures), Chromium UI smoke ผ่าน; qwen3.5:4b CPU ทดสอบจริงวงจรหลังตัดงานซ้ำ 40.421 / 41.866 วินาที (ก่อนแก้ 75.074 / 162.442 วินาที และรอบสอง deferred), บันทึกครบ 2 revisions สำหรับ 2 รอบข้าม Session, exit 0. การตอบยังอนุมานเรื่องไฟล์เดียว/ทุกแพลตฟอร์มโดยผู้ใช้ไม่ได้ระบุ จึงยังไม่รับรอง semantic accuracy หรือ production release. การทดสอบ direct tool เป็น fixture ไม่ใช่การทดสอบเครื่องมือจริงทุก provider.
 - งานค้าง: migration ของ legacy Task/receipts, steering analysis และ checkpoint งานยาว, รวม permission path, knowledge ingestion และเส้นทาง mutation ที่เหลือ, ทดสอบ provider อื่นและ portable packaging/relocation. ยังไม่ได้แก้ Nori ที่ใช้งานอยู่หรือเผยแพร่ release.
+
+## ThinkingEVO — R0 + 3 refinement cycles (16 ธันวาคม 2026)
+
+Baseline R0: commit `7ce62e2`, 273/273 regression, real 4b 40.421/41.866s (still inferred unsupported packaging/platform detail). Goal unchanged: Understanding continuity, source reliability, user control, modularity. No capability or permission changes intended.
+
+| Round | Compared against prior, R0 and best | Verified result | Selection |
+|---|---|---|---|
+| R0 | Immutable baseline | 273/273; newer edge cases not covered | Baseline |
+| R1 | R0 = previous = best; unchanged snapshots with new sources require durable revision coverage | New source coverage test and focused 7/7, proc-1797411013567-90 | Keep |
+| R2 | R1 = prior/best; R0 lacked both protections. Preserve bounded source context instead of potentially misleading exact substring; reject redacted source | R1 retained, R2 negation/question test; focused 8/8, proc-1797411073134-91 | Keep |
+| R3 | R2 = prior/best; R0/R1/R2 lacked cancellation fence. Provider ignored abort: test reproduced failure, then fix checks combined abort signal at response and durable save boundary | 2/3 before fix proc-1797411122375-92; final full 276/276 proc-1797411147377-93 | Keep |
+
+Trade-offs: R1 may create revision with identical snapshot when source references changed; R2 stores potentially longer bounded evidence (not independently verified truth); R3 rejects late provider output while retaining pending sources. No new live-model benchmark for these cycles; do not compare latency against R0 or assert semantic accuracy. Legacy compatibility tests still opt out of new lifecycle. Steering, Task migration, scope permissions, provider and portable qualification remain release gates. No release or production deployment.

@@ -21,7 +21,7 @@ test('Grounded consolidation cannot promote invented assistant platform claims o
  assert.deepEqual(result.snapshot.decisions,initial.decisions);
  assert.equal(result.snapshot.goal,initial.goal);
  assert.deepEqual(result.snapshot.open_questions,initial.open_questions);
- assert.deepEqual(result.snapshot.evidence,[{claim:'The project is Blue Orchid',source:'user-message:one',status:'reported'}]);
+ assert.deepEqual(result.snapshot.evidence,[{claim:'The project is Blue Orchid and should be portable.',source:'user-message:one',status:'reported'}]);
  assert.equal(result.rejected.length,3);assert.equal(result.accepted.length,1);
  assert.equal(initial.evidence.length,0);
  assert.equal(analysisSchema.additionalProperties,false);

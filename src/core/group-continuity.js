@@ -25,6 +25,7 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused
     if(!state.recent?.length&&!turn)return false;
     const task=Promise.resolve().then(async()=>{
       if(isPaused())return;
+      signal?.throwIfAborted();
       const group=store.getGroup(groupId);
       const current=memory?.enabled(groupId)?await memory.read(groupId):null;
       const recent=turn&&pending?.length?pending:[...(state.recent??[]),...(turn?[turn]:[])].slice(turn?-3:-6);
@@ -42,10 +43,13 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused
         if(input.effectEvidence)input.effectEvidence={unresolved:effects.unresolved.map(e=>({tool:e.toolName,status:e.status,id:e.id})),recent:effects.recent.slice(0,8).map(e=>({tool:e.toolName,status:e.status,id:e.id}))};
         if(input.previousUnderstanding){const u=input.previousUnderstanding;input.previousUnderstanding={...u,evidence:u.evidence.slice(-12)};}
       }
+      const modelSignal=signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000);
+      modelSignal.throwIfAborted();
       const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?consolidationSchema:'json',think:false,
-        numPredict:turn?750:1800,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000),
+        numPredict:turn?750:1800,signal:modelSignal,
         messages:[{role:'system',content:turn?groundedInstruction:instruction},
           {role:'user',content:JSON.stringify(input)}]});
+      modelSignal.throwIfAborted();
       const parsed=turn?parseConsolidation(answer):JSON.parse(String(typeof answer==='string'?answer:answer?.content??'').replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,'').trim());
       if(!turn&&(typeof parsed.summary!=='string'||parsed.summary.length<20||parsed.summary.length>3500||
         !list(parsed.nextSteps,8,260)||
@@ -61,7 +65,7 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused
           requirements:parsed.requirements??u.requirements,decisions:parsed.decisions??u.decisions,
           open_questions:parsed.openQuestions??u.open_questions};
         await memory.save(groupId,{expectedRevision:current.revision,understanding:updated,
-          changeReason:'Core semantic consolidation after Chat',sourceRefs:recent.flatMap(x=>[
+          changeReason:'Core semantic consolidation after Chat',recordSourceChange:!!turn,signal:modelSignal,sourceRefs:recent.flatMap(x=>[
             x.userComplete===false?'user-excerpt:'+x.userId:'user-message:'+x.userId,
             x.assistantId?(x.assistantComplete===false?'assistant-excerpt:':'assistant-message:')+x.assistantId:null].filter(Boolean))});
       }

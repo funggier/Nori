@@ -74,9 +74,10 @@ export function createUnderstandingManager({store,coreRequired=false}){
       understanding:emptySnapshot(store.getGroup(groupId)),hash:null
     };
   }
-  async function save(groupId,{expectedRevision,understanding,changeReason='Updated Nori SessionGroup understanding',sourceRefs=[],requestId}){
+  async function save(groupId,{expectedRevision,understanding,changeReason='Updated Nori SessionGroup understanding',sourceRefs=[],requestId,recordSourceChange=false,signal=null}){
     if(!enabled(groupId))throw httpError('OngoingUnderstanding is disabled for this SessionGroup',403);
     const database=await open(groupId);
+    signal?.throwIfAborted();
     const current=database.readCurrent('sessiongroup');
     if(current.exists&&expectedRevision!==current.revision || !current.exists&&expectedRevision!==0)
       throw httpError('Understanding revision conflict: reload before saving',409);
@@ -88,6 +89,7 @@ export function createUnderstandingManager({store,coreRequired=false}){
         expected_revision:expectedRevision,
         understanding,change_reason:clamp(changeReason,2400)||'Updated SessionGroup understanding',
         source_refs:Array.isArray(sourceRefs)?sourceRefs.slice(0,25):[],
+        record_source_change:recordSourceChange===true,
         ...(requestId?{request_id:requestId}:{})
       });
     }catch(error){

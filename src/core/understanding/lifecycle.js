@@ -79,7 +79,18 @@ export function createUnderstandingLifecycle(store){
   });
  }
  function markConsolidated(turnIds){
-  return store.transact(()=>{for(const id of turnIds)db.prepare('DELETE FROM understanding_pending WHERE turn_id=?').run(id);return pendingCount()});
+  return store.transact(()=>{
+   const record=store.readCurrent('sessiongroup');
+   const refs=new Set(record.source_refs??[]);
+   for(const id of turnIds){
+    const row=db.prepare('SELECT * FROM understanding_pending WHERE turn_id=?').get(id);
+    if(!row)continue;const entry=pendingEntry(row);
+    const userRef=(entry.userComplete?'user-message:':'user-excerpt:')+entry.userId;
+    const assistantRef=entry.assistantId?(entry.assistantComplete?'assistant-message:':'assistant-excerpt:')+entry.assistantId:null;
+    if(record.change_reason!=='Core semantic consolidation after Chat'||!refs.has(userRef)||(assistantRef&&!refs.has(assistantRef)))throw fail('Pending source has no matching durable consolidation revision');
+    db.prepare('DELETE FROM understanding_pending WHERE turn_id=?').run(id);
+   }return pendingCount();
+  });
  }
  function begin({turnId,sessionId,baseRevision,userMessage=null}){
   if(typeof turnId!=='string'||!turnId||typeof sessionId!=='string'||!Number.isSafeInteger(baseRevision)||baseRevision<0)throw fail('Invalid analysis identity',400);

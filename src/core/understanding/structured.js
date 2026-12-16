@@ -45,12 +45,18 @@ export function reconcileGrounded(previous,parsed,recent){
     !['fact','requirement','decision','goal'].includes(entry.kind)){
     rejected.push('unsupported user quotation');continue;
   }
-  // Quotes are user-reported, not independently verified, and retain exact source IDs.
-  const ref='user-message:'+source.userId;
-  if(!snapshot.evidence.some(e=>e.claim===quote&&e.source===ref)&&snapshot.evidence.length<100)
-   snapshot.evidence.push({claim:quote,source:ref,status:'reported'});
-  // Do not silently overwrite old explicit requirements/decisions or change a
-  // project goal using a model's interpretation of a quote. Keep quotes as evidence.
+  // An exact substring can reverse meaning by omitting negation, a question,
+  // or a quotation boundary. Retain the bounded source context, not the
+  // model-selected fragment. A source excerpt is not a verified fact.
+  const claim=safeExcerpt(source.userExcerpt,1600);
+  if(!claim||!claim.includes(quote)){rejected.push('redacted or unavailable source context');continue;}
+  const complete=source.userComplete!==false&&claim===source.userExcerpt.trim();
+  const ref=(complete?'user-message:':'user-excerpt:')+source.userId;
+  if(!snapshot.evidence.some(e=>e.claim===claim&&e.source===ref)){
+   if(snapshot.evidence.length>=100){rejected.push('evidence capacity reached; source remains in revision history');continue;}
+   snapshot.evidence.push({claim,source:ref,status:'reported'});
+  }
+  // Keep existing explicit settings and user-reported provenance separate.
   accepted.push({source:ref,kind:entry.kind});
  }
  return {snapshot,accepted,rejected};
