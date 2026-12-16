@@ -479,3 +479,15 @@ test('Fresh context pressure includes real tool schema overhead, not a fixed sma
  assert.equal(round,1);
  assert.equal(f.app.store.listSessions(f.group.id).length,1);
 });
+
+test('Plain Chat output limit preserves partial text but does not consolidate it as completed work',async t=>{
+ const f=await fixture(t,{onAction:async options=>{
+  options.onToken?.('Partial text');options.onUsage?.({promptTokens:100,completionTokens:10});options.onFinish?.('length');return 'Partial text';
+ }});
+ const output=await f.chat('Write a report',false);
+ assert.ok(output.includes('event: paused'));
+ assert.ok(!output.includes('event: done'));
+ const last=f.app.store.messages(f.group.id,f.sid,1).at(-1);
+ assert.equal(last.status,'paused');
+ assert.match(last.content,/Partial text/);
+});

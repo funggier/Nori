@@ -101,3 +101,16 @@ test('Ollama exposes a length-terminated structured response without permitting 
   assert.deepEqual(result.tool_calls,[]);
  }
 });
+
+test('Plain Ollama chat reports length finish independently of text and usage',async t=>{
+ const adapter=await fixture(t,(request,res)=>{
+  const final={done:true,done_reason:'length',prompt_eval_count:100,eval_count:10};
+  if(request.stream)res.end(JSON.stringify({message:{content:'Partial'}})+'\n'+JSON.stringify(final));
+  else res.end(JSON.stringify({...final,message:{content:'Partial'}}));
+ });
+ for(const stream of [true,false]){
+  const reasons=[];
+  assert.equal(await adapter.chat({model:'fixture',messages:[],stream,onFinish:r=>reasons.push(r)}),'Partial');
+  assert.deepEqual(reasons,['length']);
+ }
+});

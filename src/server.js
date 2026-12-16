@@ -1709,12 +1709,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 const messages=[{role:'system',content:prompt},...history];
                 for(;;){
                   steering.appendTo(messages);
+                  let finishReason=null;
                   const draft=await steering.watch(abort.signal,signal=>chatModel.chat({model:selectedModel,sessionId:sid,messages,
                     signal,think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:s.contextWindow,
                     onUsage:usage=>{if(!signal.aborted)latestUsage=usage;},
                     onThinking:value=>{if(!signal.aborted)recordThinking(value);},
+                    onFinish:reason=>{if(!signal.aborted)finishReason=reason;},
                     onToken:delta=>{if(!signal.aborted){entire+=delta;if(!analysisBegun)evt(res,'token',{text:delta});}}}));
-                  if(!draft.changed){text=draft.value;break;}
+                  if(!draft.changed){
+                    text=draft.value;
+                    if(finishReason==='length'){pauseReason='context_pressure';text=String(text??entire)+'\n\n[Model output limit reached; this response is incomplete.]';}
+                    break;
+                  }
                   resetDraft();
                 }
               }

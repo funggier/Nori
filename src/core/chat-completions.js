@@ -22,12 +22,13 @@ function reportUsage(usage,onUsage) {
   }
 }
 
-function readChoice(payload,{onUsage,onThinking,returnMessage,allowTools},{label,httpError}) {
+function readChoice(payload,{onUsage,onThinking,onFinish,returnMessage,allowTools},{label,httpError}) {
   if(payload?.error)throw httpError(payload.error.code);
   const choice=payload?.choices?.[0],message=choice?.message;
   if(!message||['error','content_filter'].includes(choice.finish_reason))
     throw fail(label+' ไม่ได้ส่งคำตอบที่ใช้งานได้');
   reportUsage(payload.usage,onUsage);
+  if(typeof choice.finish_reason==='string')onFinish?.(choice.finish_reason);
   const toolCalls=message.tool_calls??[];
   if(!Array.isArray(toolCalls)||toolCalls.some(call=>!allowTools||call?.type!=='function'||
     typeof call.id!=='string'||!call.id||typeof call.function?.name!=='string'||
@@ -69,7 +70,7 @@ export async function* readServerEvents(response,label) {
   if(last!==undefined)yield last;
 }
 
-async function readStream(response,{onToken,onThinking,onUsage},{label,httpError}) {
+async function readStream(response,{onToken,onThinking,onUsage,onFinish},{label,httpError}) {
   let answer='';
   for await(const data of readServerEvents(response,label)){
     if(data==='[DONE]')return answer;
@@ -79,6 +80,7 @@ async function readStream(response,{onToken,onThinking,onUsage},{label,httpError
     if(['error','content_filter'].includes(choice?.finish_reason))
       throw fail(label+' หยุดส่งคำตอบก่อนจบ');
     reportUsage(payload.usage,onUsage);
+    if(typeof choice?.finish_reason==='string')onFinish?.(choice.finish_reason);
     const thinking=asText(choice?.delta?.reasoning);
     if(thinking)onThinking?.(thinking);
     const token=asText(choice?.delta?.content);
@@ -120,7 +122,7 @@ export function createChatCompletions({base,label,apiKey,fetchImpl=fetch,statusM
   }
 
   async function chat(route,{
-    model,messages,signal,onToken,onThinking,onUsage,stream=true,returnMessage=false,numPredict,tools,format
+    model,messages,signal,onToken,onThinking,onUsage,onFinish,stream=true,returnMessage=false,numPredict,tools,format
   },{headers,extensions}={}){
     const hasTools=Array.isArray(tools)&&tools.length>0;
     const body={model,messages:messages.map(toProviderMessage),stream:stream&&!returnMessage,...extensions};
@@ -130,8 +132,8 @@ export function createChatCompletions({base,label,apiKey,fetchImpl=fetch,statusM
       (typeof format==='object'?' JSON Schema: '+JSON.stringify(format):'')});
     if(body.stream)body.stream_options={include_usage:true};
     return request(route,{body,headers,signal,timeoutMs:240000},body.stream?
-      response=>readStream(response,{onToken,onThinking,onUsage},errors):
-      async response=>readChoice(await response.json(),{onUsage,onThinking,returnMessage,allowTools:hasTools},errors));
+      response=>readStream(response,{onToken,onThinking,onUsage,onFinish},errors):
+      async response=>readChoice(await response.json(),{onUsage,onThinking,onFinish,returnMessage,allowTools:hasTools},errors));
   }
   return {configured,request,chat};
 }

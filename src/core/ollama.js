@@ -66,7 +66,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
         return Number.isInteger(length)&&length>=1024&&length<=1048576?length:null;
       }catch{return null;}
     },
-    async chat({model,messages,onToken,onThinking,onUsage,onProgress,signal,stream=true,think,reasoningEffort,numPredict,numCtx,tools,returnMessage=false,streamToolRounds=false,format}){
+    async chat({model,messages,onToken,onThinking,onUsage,onProgress,onFinish,signal,stream=true,think,reasoningEffort,numPredict,numCtx,tools,returnMessage=false,streamToolRounds=false,format}){
       if(!model)throw limitError('Select an Ollama model',400);
       const effort=validateReasoningEffort(reasoningEffort,{think});
       if(effort!==defaultReasoningEffort){
@@ -98,11 +98,12 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
           const data=parseChat(raw);
           const message=data.message||{};
           reportUsage(data,onUsage);
+          if(typeof data.done_reason==='string')onFinish?.(data.done_reason);
           if(returnMessage)return data.done_reason==='length'?{...assistantMessage(message),tool_calls:[],finishReason:'length'}:assistantMessage(message);
           if(typeof message.thinking==='string'&&message.thinking)onThinking?.(message.thinking);
           return message.content||'';
         }
-        return await readChatStream(response,{onToken,onThinking,onUsage,onProgress,returnMessage});
+        return await readChatStream(response,{onToken,onThinking,onUsage,onProgress,onFinish,returnMessage});
       }catch(error){
         throw chatError(error,signal);
       }finally{response.destroy();}
@@ -166,7 +167,7 @@ function assistantMessage(message){
  return {role:'assistant',content:message.content||'',thinking:message.thinking||'',
   tool_calls:Array.isArray(message.tool_calls)?message.tool_calls:[]};
 }
-async function readChatStream(response,{onToken,onThinking,onUsage,onProgress,returnMessage}){
+async function readChatStream(response,{onToken,onThinking,onUsage,onProgress,onFinish,returnMessage}){
  const message=assistantMessage({});
  let pending='',done=false;
  const accept=line=>{
@@ -184,7 +185,7 @@ async function readChatStream(response,{onToken,onThinking,onUsage,onProgress,re
    else onProgress?.(data.content);
   }
   if(returnMessage&&Array.isArray(data.tool_calls)){message.tool_calls.push(...data.tool_calls);onProgress?.(JSON.stringify(data.tool_calls));}
-  if(item.done===true){done=true;if(item.done_reason==='length'){message.finishReason='length';message.tool_calls=[];}reportUsage(item,onUsage);}
+  if(item.done===true){done=true;if(item.done_reason==='length'){message.finishReason='length';message.tool_calls=[];}reportUsage(item,onUsage);if(typeof item.done_reason==='string')onFinish?.(item.done_reason);}
  };
  response.setEncoding('utf8');
  for await(const chunk of response){

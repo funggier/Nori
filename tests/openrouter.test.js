@@ -166,3 +166,13 @@ test('OpenRouter chat uses the selected endpoint, preserves tool receipts and sa
   assert.equal(networkState.online,true);
   assert.deepEqual(networkState.models.map(m=>m.id),['openrouter:latest']);
 });
+
+test('Plain Chat Completions forwards length termination in streaming and nonstreaming mode',async()=>{
+ const {openRouterFetch}=mockProvider(body=>body.stream?streamBody(event({choices:[{finish_reason:'length',delta:{content:'Partial'}}],usage})+'data: [DONE]\n\n'):jsonBody({usage,choices:[{finish_reason:'length',message:{content:'Partial'}}]}));
+ const adapter=createOpenRouter({apiKey:key,fetchImpl:openRouterFetch});
+ for(const stream of [true,false]){
+  const reasons=[];
+  assert.equal(await adapter.chat({model:'vendor/chat',messages:[],stream,onFinish:r=>reasons.push(r)}),'Partial');
+  assert.deepEqual(reasons,['length']);
+ }
+});

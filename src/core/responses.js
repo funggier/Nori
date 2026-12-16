@@ -13,14 +13,16 @@ function toInput(message,chatGPTPlan){
   return [{role,content}];
 }
 
-function complete(response,{onUsage,onThinking,returnMessage,tools},{label='OpenCode',chatGPTPlan=false}={}){
-  if(response?.status!=='completed'||!Array.isArray(response.output))
+function complete(response,{onUsage,onThinking,onFinish,returnMessage,tools},{label='OpenCode',chatGPTPlan=false}={}){
+  const lengthLimited=response?.status==='incomplete'&&response.incomplete_details?.reason==='max_output_tokens';
+  if((response?.status!=='completed'&&!lengthLimited)||!Array.isArray(response.output))
     throw providerError(label+' ส่งคำตอบ Responses ไม่ครบ');
   const usage=response.usage;
   if(Number.isInteger(usage?.input_tokens)&&usage.input_tokens>=0&&
     Number.isInteger(usage?.output_tokens)&&usage.output_tokens>=0)
     onUsage?.({promptTokens:usage.input_tokens,completionTokens:usage.output_tokens});
-  const calls=response.output.filter(item=>item.type==='function_call');
+  onFinish?.(lengthLimited?'length':'stop');
+  const calls=lengthLimited?[]:response.output.filter(item=>item.type==='function_call');
   if(calls.some(call=>!tools?.length||typeof call.call_id!=='string'||!call.call_id||
     typeof call.name!=='string'||typeof call.arguments!=='string'||
     (chatGPTPlan&&call.namespace!=null&&call.namespace!=='nori'))||
@@ -38,7 +40,7 @@ function complete(response,{onUsage,onThinking,returnMessage,tools},{label='Open
   }
   const responseItems=response.output.filter(item=>item.type==='function_call'||item.type==='message'||
     (item.type==='reasoning'&&typeof item.encrypted_content==='string'));
-  return {role:'assistant',content,
+  return {role:'assistant',content,...(lengthLimited?{finishReason:'length'}:{}),
     ...(thinking?{thinking}:{}),
     tool_calls:calls.map(call=>({id:call.call_id,type:'function',
       function:{name:call.name,arguments:call.arguments}})),
@@ -51,7 +53,7 @@ async function readResponsesStream(response,options,{label='OpenCode',streamErro
   for await(const data of readServerEvents(response,label)){
     if(data==='[DONE]')break;
     const event=JSON.parse(data);
-    if(['error','response.failed','response.incomplete'].includes(event.type))
+    if(['error','response.failed'].includes(event.type)||(event.type==='response.incomplete'&&event.response?.incomplete_details?.reason!=='max_output_tokens'))
       throw streamError?.(event,response)||providerError(label+' หยุดส่งคำตอบก่อนจบ');
     if(event.type==='response.reasoning_summary_text.delta'&&typeof event.delta==='string'&&event.delta){
       streamedThinking=true;
@@ -62,7 +64,7 @@ async function readResponsesStream(response,options,{label='OpenCode',streamErro
       if(!options.returnMessage)options.onToken?.(event.delta);
       else options.onProgress?.(event.delta);
     }
-    if(event.type==='response.completed'){
+    if(event.type==='response.completed'||event.type==='response.incomplete'){
       const answer=complete(event.response,{...options,onThinking:streamedThinking?undefined:options.onThinking},
         {label,...protocol});
       if(options.returnMessage)return answer;
