@@ -16,7 +16,10 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .contextUsage:hover{background:#2a2f36;color:#e3ebe8}
 #contextUsageText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .contextUsageTrack{height:3px;width:100%;border-radius:4px;background:#383e45;overflow:hidden}
+#understandingUsageText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#understandingUsageFill{display:block;width:0;height:100%;border-radius:4px;background:#a78bfa;transition:width .18s ease}
 #contextUsageFill{display:block;width:0;height:100%;border-radius:4px;background:#8fbba6;transition:width .18s ease}
+.contextUsage.understanding-near #understandingUsageFill{background:#e2bd86}
 .contextUsage.near #contextUsageFill{background:#e2bd86}
 .contextUsage.over #contextUsageFill{background:#db9189}
 @media(max-width:780px){.contextUsage{min-width:100px;max-width:120px;padding:6px 5px;font-size:10px}

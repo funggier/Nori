@@ -301,6 +301,10 @@ export function createStore(baseDir) {
       writeJson(sourceFile,source);
       return this.createSession(gid,title||('ต่อจาก '+source.title),source.model,{handoff,after:source.updatedAt,status:liveContinuation?'running':'idle'});
     },
+    recordLiveContext(gid,sid,usage){
+      const file=path.join(sessionPath(gid,sid),'session.json'),s=readJson(file);
+      s.lastContext=usage;writeJson(file,s);
+    },
     recordContextUsage(gid,sid,usage) {
       if(!usage||!Number.isInteger(usage.promptTokens)||usage.promptTokens<0||
         !Number.isInteger(usage.completionTokens)||usage.completionTokens<0)

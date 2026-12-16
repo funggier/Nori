@@ -255,7 +255,7 @@ export function createUnderstandingLifecycle(store){
  }
  function rolloverEvidence(turnId,trace){
   const current=slot(1);
-  if(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis||countUnresolved()||!Array.isArray(trace)||!trace.length)return null;
+  if(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis||countUnresolved()||!Array.isArray(trace))return null;
   const rows=db.prepare('SELECT * FROM understanding_effects WHERE turn_id=? ORDER BY created_at,rowid').all(turnId);
   if(rows.some(r=>r.state!=='succeeded'||!validId(r.external_id)))return null;
   if(new Set(trace.map(x=>x.actionId)).size!==trace.length||trace.some(x=>x.status!=='success'||!validId(x.actionId)))return null;
@@ -271,7 +271,7 @@ export function createUnderstandingLifecycle(store){
    put(1,next);return next;
   });
  }
- function workCheckpoint(turnId,{roundsCompleted,trace=[]}={}){
+ function workCheckpoint(turnId,{roundsCompleted,trace=[],handoff=null}={}){
   if(!Number.isSafeInteger(roundsCompleted)||roundsCompleted<1||!Array.isArray(trace))throw fail('Invalid Understanding work checkpoint',400);
   return store.transact(()=>{
    const current=slot(1);
@@ -281,7 +281,8 @@ export function createUnderstandingLifecycle(store){
    for(const row of db.prepare('SELECT state,count(*) n FROM understanding_effects WHERE turn_id=? GROUP BY state').all(turnId))counts[row.state]=row.n;
    const latest=db.prepare('SELECT * FROM understanding_effects WHERE turn_id=? ORDER BY created_at DESC,rowid DESC LIMIT 8').all(turnId).map(publicEffect);
    const readReceipts=trace.filter(item=>item.readOnly===true&&item.status==='success'&&validId(item.actionId)).slice(-8).map(item=>({id:item.actionId,toolName:clean(item.toolName,160)}));
-   const checkpoint={roundsCompleted,recordedAt:now(),counts,effectIds:latest.map(x=>x.id),readReceipts};
+   const cleanHandoff=handoff?{progress:safeExcerpt(handoff.progress,1200),nextStep:safeExcerpt(handoff.nextStep,600)}:null;
+   const checkpoint={roundsCompleted,recordedAt:now(),counts,effectIds:latest.map(x=>x.id),readReceipts,...(cleanHandoff?.progress||cleanHandoff?.nextStep?{handoff:cleanHandoff}:current.workCheckpoint?.handoff?{handoff:current.workCheckpoint.handoff}:{})};
    put(1,{...current,workCheckpoint:checkpoint,updatedAt:now()});
    return checkpoint;
   });

@@ -66,7 +66,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
         return Number.isInteger(length)&&length>=1024&&length<=1048576?length:null;
       }catch{return null;}
     },
-    async chat({model,messages,onToken,onThinking,onUsage,signal,stream=true,think,reasoningEffort,numPredict,numCtx,tools,returnMessage=false,streamToolRounds=false,format}){
+    async chat({model,messages,onToken,onThinking,onUsage,onProgress,signal,stream=true,think,reasoningEffort,numPredict,numCtx,tools,returnMessage=false,streamToolRounds=false,format}){
       if(!model)throw limitError('Select an Ollama model',400);
       const effort=validateReasoningEffort(reasoningEffort,{think});
       if(effort!==defaultReasoningEffort){
@@ -102,7 +102,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
           if(typeof message.thinking==='string'&&message.thinking)onThinking?.(message.thinking);
           return message.content||'';
         }
-        return await readChatStream(response,{onToken,onThinking,onUsage,returnMessage});
+        return await readChatStream(response,{onToken,onThinking,onUsage,onProgress,returnMessage});
       }catch(error){
         throw chatError(error,signal);
       }finally{response.destroy();}
@@ -166,7 +166,7 @@ function assistantMessage(message){
  return {role:'assistant',content:message.content||'',thinking:message.thinking||'',
   tool_calls:Array.isArray(message.tool_calls)?message.tool_calls:[]};
 }
-async function readChatStream(response,{onToken,onThinking,onUsage,returnMessage}){
+async function readChatStream(response,{onToken,onThinking,onUsage,onProgress,returnMessage}){
  const message=assistantMessage({});
  let pending='',done=false;
  const accept=line=>{
@@ -181,8 +181,9 @@ async function readChatStream(response,{onToken,onThinking,onUsage,returnMessage
   if(typeof data.content==='string'&&data.content){
    message.content+=data.content;
    if(!returnMessage)onToken?.(data.content);
+   else onProgress?.(data.content);
   }
-  if(returnMessage&&Array.isArray(data.tool_calls))message.tool_calls.push(...data.tool_calls);
+  if(returnMessage&&Array.isArray(data.tool_calls)){message.tool_calls.push(...data.tool_calls);onProgress?.(JSON.stringify(data.tool_calls));}
   if(item.done===true){done=true;reportUsage(item,onUsage);}
  };
  response.setEncoding('utf8');

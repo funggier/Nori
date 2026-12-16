@@ -60,6 +60,7 @@ async function readResponsesStream(response,options,{label='OpenCode',streamErro
     if(['response.output_text.delta','response.refusal.delta'].includes(event.type)&&typeof event.delta==='string'){
       output+=event.delta;
       if(!options.returnMessage)options.onToken?.(event.delta);
+      else options.onProgress?.(event.delta);
     }
     if(event.type==='response.completed'){
       const answer=complete(event.response,{...options,onThinking:streamedThinking?undefined:options.onThinking},

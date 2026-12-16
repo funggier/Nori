@@ -318,7 +318,7 @@ test('Long Core interaction checkpoints work before final response without resta
  assert.equal((await f.view()).current.workCheckpoint.roundsCompleted,12);
 });
 
-test('Native context pressure transfers Core work across multiple Sessions without replay or rotating Analysis',async t=>{
+test('Native context pressure renews Core work within the same Session without replay or rotating Analysis',async t=>{
  let round=0,originTurn=null,firstSuccessor=null;
  const f=await fixture(t,{activeWindow:32768,onAgentAction:async(options,n)=>{
   round++;
@@ -330,7 +330,7 @@ test('Native context pressure transfers Core work across multiple Sessions witho
   if(round===5||round===7)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Discarded '+round}});
   if(round===6){
    firstSuccessor=options.sessionId;
-   assert.notEqual(firstSuccessor,f.sid);
+   assert.equal(firstSuccessor,f.sid);
    assert.match(options.messages[0].content,/preceding unexecuted tool proposal was discarded/);
    assert.equal(options.messages.at(-1).content,'Finish the two fixture changes');
    assert.equal((await f.view()).current.turnId,originTurn);
@@ -339,7 +339,7 @@ test('Native context pressure transfers Core work across multiple Sessions witho
    return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Second'}});
   }
   if(round===8){
-   assert.notEqual(options.sessionId,firstSuccessor);
+   assert.equal(options.sessionId,firstSuccessor);
    assert.match(options.messages[0].content,/2 settled broker receipts/);
    // The exact first effect remains fenced after two transfers.
    return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{message:'First',repo_path:f.root}});
@@ -348,8 +348,13 @@ test('Native context pressure transfers Core work across multiple Sessions witho
  }});
  const output=await f.chat('Finish the two fixture changes');
  assert.equal(f.invoked,2);
- const handoffs=[...output.matchAll(/event: session_continued\s+data: (.+)/g)].map(x=>JSON.parse(x[1]));
+ const handoffs=[...output.matchAll(/event: round_continued\s+data: (.+)/g)].map(x=>JSON.parse(x[1]));
  assert.equal(handoffs.length,2,output);
+ const usageEvents=[...output.matchAll(/event: context_usage_live\s+data: (.+)/g)].map(x=>JSON.parse(x[1]));
+ assert.ok(usageEvents.some(x=>x.estimated&&x.round===1));
+ assert.ok(usageEvents.some(x=>!x.estimated&&x.round===3));
+ assert.ok(usageEvents.at(-1).understandingTokens>0);
+ assert.equal(f.app.store.getSession(f.group.id,f.sid).lastContext.round,3);
  assert.match(output,/event: done/);
  const last=handoffs.at(-1).sessionId,view=await f.view();
  assert.equal(view.current.turnId,originTurn);
@@ -360,8 +365,7 @@ test('Native context pressure transfers Core work across multiple Sessions witho
  assert.equal(f.app.store.getSession(f.group.id,firstSuccessor).status,'idle');
  assert.equal(f.app.store.getSession(f.group.id,last).status,'idle');
  assert.deepEqual(f.app.durable.list(f.group.id),[]);
- const source=await fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+last+'/continuation-source').then(r=>r.json());
- assert.equal(source.message.content,'Finish the two fixture changes');
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
  assert.equal(f.app.store.messages(f.group.id,last,1).at(-1).role,'assistant');
  assert.equal((await f.app.memory.read(f.group.id)).revision,1);
  await f.chat('Hello again',false,last);
@@ -378,5 +382,58 @@ test('Native context pressure cannot transfer an uncertain mutation or dispatch 
  assert.doesNotMatch(output,/event: session_continued/);
  assert.match(output,/event: failed/);
  assert.equal((await f.view()).unresolved.length,1);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+});
+
+test('First near-limit tool proposal can renew with no settled external effects',async t=>{
+ let round=0;
+ const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
+  round++;
+  options.onUsage?.({promptTokens:round===1?30000:2000,completionTokens:20});
+  if(round===1)return tool('nori_find_plugins',{query:'local computer'});
+  assert.equal(options.sessionId,f.sid);
+  assert.match(options.messages[0].content,/0 settled broker receipts/);
+  return {content:'Recovered first round',tool_calls:[]};
+ }});
+ const output=await f.chat('Inspect without changing anything');
+ assert.match(output,/event: round_continued/);
+ assert.match(output,/event: done/);
+ assert.equal(f.invoked,0);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+});
+test('Fresh prompt pressure is reported separately from transient round pressure without a new Session',async t=>{
+ const f=await fixture(t,{activeWindow:4096,onAgentAction:async options=>{
+  options.onUsage?.({promptTokens:3900,completionTokens:20});
+  return tool('nori_find_plugins',{query:'local computer'});
+ }});
+ const output=await f.chat('Inspect within a tiny context');
+ assert.match(output,/event: context_pressure/);
+ assert.match(output,/fresh_context_pressure/);
+ assert.match(output,/event: paused/);
+ assert.doesNotMatch(output,/event: session_continued/);
+ assert.equal(f.invoked,0);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+});
+
+test('Model-requested renewal persists a bounded work handoff and resumes the original turn without native usage',async t=>{
+ let round=0;
+ const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
+  round++;
+  assert.ok(options.tools.some(x=>x.function.name==='nori_continue_execution'));
+  if(round===1)return tool('nori_continue_execution',{progress:'Reviewed requirements',nextStep:'Inspect current files'});
+  assert.equal(options.sessionId,f.sid);
+  assert.match(options.messages[0].content,/Reviewed requirements/);
+  assert.match(options.messages[0].content,/Inspect current files/);
+  assert.match(options.messages[0].content,/unverified interpretation/);
+  const current=(await f.view()).current;
+  assert.equal(current.workCheckpoint.handoff.nextStep,'Inspect current files');
+  const saved=await f.app.memory.readWork(f.group.id);
+  assert.match(saved.understanding.current_state,/Model-reported work handoff/);
+  return {content:'Completed the fixture',tool_calls:[]};
+ }});
+ const output=await f.chat('Continue the authorized work');
+ assert.match(output,/event: round_continued/);
+ assert.match(output,/event: done/);
+ assert.equal(round,2);
  assert.equal(f.app.store.listSessions(f.group.id).length,1);
 });

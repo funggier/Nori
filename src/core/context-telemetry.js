@@ -1,0 +1,23 @@
+import {estimateTextTokens} from './context-budget.js';
+
+// Counts only what is actually sent for this invocation. Text estimates are
+// deliberately not presented as exact provider token counts.
+export function createContextTelemetry({messages=[],tools=[],understanding=[],windowTokens=null,windowSource=null,provider,model,round=1}={}){
+ const textParts=messages.map(m=>JSON.stringify({...m,images:m.images?.map(()=> '[image]'),imageUrls:m.imageUrls?.map(()=> '[image]')}));
+ const promptEstimate=textParts.reduce((sum,text)=>sum+estimateTextTokens(text)+8,0)+
+   (tools?.length?estimateTextTokens(JSON.stringify(tools)):0);
+ const understandingTokens=understanding.reduce((sum,text)=>sum+(text?estimateTextTokens(text):0),0);
+ let outputBytes=0,native=null;
+ return {
+  append(delta){if(typeof delta==='string')outputBytes+=Buffer.byteLength(delta,'utf8');},
+  reconcile(usage){if(Number.isInteger(usage?.promptTokens)&&usage.promptTokens>=0&&Number.isInteger(usage?.completionTokens)&&usage.completionTokens>=0)native=usage;},
+  snapshot(){
+   const promptTokens=native?.promptTokens??promptEstimate;
+   const completionTokens=native?.completionTokens??Math.ceil(outputBytes/3);
+   return {provider,model,round,promptTokens,completionTokens,contextTokens:promptTokens+completionTokens,
+     understandingTokens,understandingEstimated:true,estimated:!native,
+     windowTokens:Number.isInteger(windowTokens)&&windowTokens>=1024?windowTokens:null,windowSource,
+     ...(messages.some(m=>m.images?.length||m.imageUrls?.length||m.attachments?.length)?{multimodalEstimateIncomplete:true}:{})};
+  }
+ };
+}

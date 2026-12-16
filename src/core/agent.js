@@ -6,6 +6,7 @@ import {CreativeLocationRejected} from './creative-tools.js';
 const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
 });
+const roundContinuationTool=definition('nori_continue_execution','Request a fresh execution context in the SAME Session when unfinished authorized work needs another round. Record concise observable progress and the next remaining step, not private reasoning or credentials. Do not use for completed work or combine with other calls.',{progress:{type:'string',maxLength:1200},nextStep:{type:'string',maxLength:600}},['progress','nextStep']);
 const attachmentTools=[
   definition('nori_output_folder','Get a private output folder for this chat. Use an authorized tool to create actual image, document or audio files here, then call nori_publish_attachment with their names.',{}),
   definition('nori_publish_attachment','Attach a real file from this chat output folder to the answer. Pass only the filename, including its extension.',
@@ -80,14 +81,14 @@ export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, searxngBroker, groupId, sessionId=null, memory, workspaceKnowledge,searchHistory,
   isPluginEnabled=()=>true,
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
-  beforeToolRound=null, onRoundCheckpoint=null, onExecution=null, workflow=null, evidenceOnly=()=>false,steering=null,
+  beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null, workflow=null, evidenceOnly=()=>false,steering=null,
   maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map();
   const brokers={LocalComputer:broker,CreativeApps:creativeBroker,WebAccess:webBroker,EpiWeave:epiweaveBroker,SearXNG:searxngBroker};
   const transcript=[...messages];
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
-  const toolDefinitions=chatAttachments?[...definitions,...attachmentTools]:definitions;
+  const toolDefinitions=[...definitions,...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool]:[])];
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false;
@@ -157,8 +158,9 @@ export async function runAgentTurn({
       return {content:answer,trace,tooling};
     }
     tooling=true;
-    if(beforeToolRound&&usage&&trace.length&&round+1<roundLimit&&actionCount<actionLimit){
-      const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages});
+    const continuationCall=allowEmptyContinuation?response.tool_calls.find(call=>call?.function?.name==='nori_continue_execution'):null;
+    if(beforeToolRound&&(usage||continuationCall)&&(trace.length||allowEmptyContinuation)&&round+1<roundLimit&&actionCount<actionLimit){
+      const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,requested:!!continuationCall,request:parseArgs(continuationCall?.function?.arguments)});
       raiseIfAborted(signal);
       if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
       if(continuation){
@@ -168,6 +170,7 @@ export async function runAgentTurn({
         continue;
       }
     }
+    if(continuationCall)return {content:'Automatic continuation could not safely start a fresh execution round under the current limits or settings. Work evidence remains recorded.',trace,tooling,reason:'context_pressure'};
     for(const call of response.tool_calls){
       raiseIfAborted(signal);
       const fn=call?.function||{};

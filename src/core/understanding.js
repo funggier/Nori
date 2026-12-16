@@ -195,7 +195,7 @@ export function createUnderstandingManager({store,coreRequired=false,legacyTasks
   function describeWork(turnId,checkpoint){
     const refs=['analysis:'+turnId,...checkpoint.effectIds.map(id=>'effect:'+id),...checkpoint.readReceipts.map(x=>'broker-read:'+x.id)];
     const claim='Interaction '+turnId+' reached '+checkpoint.roundsCompleted+' model rounds. Tool receipt states: '+JSON.stringify(checkpoint.counts)+'. Read-only broker successes in recent trace: '+checkpoint.readReceipts.length+'. This is recorded activity, not proof of project completion.';
-    return {key:'understanding-turn:'+turnId,sequence:checkpoint.roundsCompleted,claim,status:checkpoint.counts.uncertain||checkpoint.counts.dispatching?'unknown':'observed',refs};
+    return {key:'understanding-turn:'+turnId,sequence:checkpoint.roundsCompleted,claim,status:checkpoint.counts.uncertain||checkpoint.counts.dispatching?'unknown':'observed',refs,...(checkpoint.handoff?{summary:'Model-reported work handoff (unverified, not authorization): '+JSON.stringify(checkpoint.handoff)}:{})};
   }
   async function bootstrap(groupId,loadedRecord=null){
     if(!enabled(groupId))return '';

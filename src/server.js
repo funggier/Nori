@@ -20,6 +20,7 @@ import {coreChatContext} from './core/understanding/context.js';
 import {analyzeUnderstanding} from './core/understanding/analysis.js';
 import { createDurableTasks, isReadOnlyAction } from './core/durable-tasks.js';
 import { summarizeContext,rolloverAdvice } from './core/context-budget.js';
+import {createContextTelemetry} from './core/context-telemetry.js';
 import {promptEvidence} from './core/profile-evidence.js';
 import {createAutoMemory} from './core/auto-profile-memory.js';
 import {createSafeRollover} from './core/safe-rollover.js';
@@ -68,7 +69,7 @@ const workspaceRetrievalGuidance=[
 const coreWorkflowGuidance=[
  'For simple requests, respond directly. For complex requests, use the current Understanding Analysis as an adaptable plan, not an independent Task or an authorization.',
  'Inspect real state and use the Core effect receipts before repeating a change. Reconcile uncertainty before mutation. Continue dependent steps only when their prerequisites are supported.',
- 'Report the verified outcome, any remaining work and proposed next steps. Never invent success or require the user to create a Task.'
+ 'Finish all authorized and feasible steps before ending. The Core automatically renews the execution context within this same Session; do not stop solely to ask the user to type continue. If unfinished work needs a fresh context, call nori_continue_execution with concise progress and the next step rather than replying with a pause message. If a real blocker remains, name it explicitly and report verified progress. Never invent success or require the user to create a Task.'
 ].join(' ');
 const workflowGuidance=[
   'Choose execution depth from the user request. DIRECT: answer, draft or explain without a workflow.',
@@ -82,7 +83,7 @@ const workflowGuidance=[
   'Only report a completed outcome when the evidence supports it.'
 ].join(' ');
 
-async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, plugins, coreContext=null, coreDriven=false) {
+async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, plugins, coreContext=null, coreDriven=false, onUnderstanding=()=>{}) {
   const group = store.getGroup(groupId), global = store.getGlobal();
   const groupProfile=store.getGroupMemory(groupId);
   const workspace=store.getWorkspace(groupId),continuity=store.getGroupContinuity(groupId);
@@ -91,6 +92,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
   const active=memory?.available()&&memory.enabled(groupId);
   const coreRecord=active?(coreContext?.record??(coreDriven?await memory.read(groupId):null)):null;
   const versioned=active?await memory.bootstrap(groupId,coreRecord):'';
+  onUnderstanding(versioned);
   const consolidated=(coreDriven&&coreRecord?.exists)||(coreContext?.omitted>0&&coreContext.record?.understanding.current_state===continuity.summary&&
     JSON.stringify(coreContext.record.understanding.next_steps)===JSON.stringify(continuity.nextSteps??[]));
   const recentContinuity=consolidated?(continuity.recent??[]).filter(turn=>!coreContext?.covered?.has(turn.assistantId)):(continuity.recent??[]);
@@ -947,23 +949,23 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           context.provider=session.provider;
           if(cloud)context.note='Context limits from '+providerLabel(session.provider)+' are from the model catalog. Byte-based estimates are approximate.';
           return json(res,200,{context,rollover:rolloverAdvice(context),
-            nativeUsage:nativeContextUsage(session,activeWindow)});
+            nativeUsage:nativeContextUsage(session,activeWindow),liveUsage:activeGroupChat(gid)?.contextUsage&&activeGroupChat(gid).contextUsage.model===session.model&&active.get(gid+':'+sid)===activeGroupChat(gid)?.abort?activeGroupChat(gid).contextUsage:session.lastContext?.model===session.model?session.lastContext:null});
         }
         // Explicitly opted-in automatic rollover configuration and read-only status.
         match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/auto-rollover$/i);
         if(match&&req.method==='GET'){
           const [gid,sid]=match.slice(1);
-          return json(res,200,autoRollover.status(gid,sid));
+          return json(res,200,{...autoRollover.status(gid,sid),mode:enableUnderstandingLifecycle?'execution_round':'legacy_session'});
         }
         if(match&&req.method==='PUT'){
           const [gid,sid]=match.slice(1),body=await payload(req);
           if(body.enabled===true&&(autoRollover.isBusy(gid)||safeRollover.isBusy(gid)))
             throw requestError('Rollover generation in progress',409);
-          if(providerForModel(body?.model)==='chatgpt')
+          if(!enableUnderstandingLifecycle&&providerForModel(body?.model)==='chatgpt')
             throw requestError('เลือกผู้ให้บริการอื่นสำหรับการส่งต่อ Session อัตโนมัติ');
           const settings=store.setAutoRolloverSettings(gid,sid,body);
           return json(res,200,{settings,notice:settings.enabled?
-            'Automatic context continuation enabled for eligible completed Chats and live Tasks with verified receipts':
+            enableUnderstandingLifecycle?'Automatic execution-round continuation enabled in the same Session':'Automatic context continuation enabled for eligible completed Chats and live Tasks with verified receipts':
             'Automatic rollover disabled'});
         }
         match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/rollover\/preview$/i);
@@ -1243,6 +1245,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             throw error;
           }
           let bindingFailed=false;
+          let understandingText='',roundUnderstanding='',executionRound=1,latestContext=null,baseContext=null,telemetryWindow=null,telemetryWindowSource=null;
           let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null;
           let life=null,analysisRecord=null,recoveryHold=false,analysisBegun=false,analysisPersisted=false,analysisChat=null,analyzedInputs=0;
           const coreTurnId=ticket.attemptId,useCoreEffects=enableUnderstandingLifecycle&&!legacyMode;
@@ -1285,7 +1288,39 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               const modelMessages=guidance&&system?.role==='system'
                 ?[{...system,content:system.content+'\n\n'+guidance},...history]:options.messages;
               const messages=await attachments.prepareMessages(gid,modelMessages,{provider:selectedProvider,vision,signal:options.signal});
-              return requestChat({...options,messages,reasoningEffort});
+              if(!telemetryWindow||telemetryWindowSource==='operator_requested'){
+                try{
+                  const activeWindow=selectedProvider==='ollama'?await models.activeContextWindow?.(selectedModel):(await models.modelInfo?.(selectedModel))?.contextLength;
+                  if(Number.isInteger(activeWindow)&&activeWindow>=1024){telemetryWindow=activeWindow;telemetryWindowSource=selectedProvider==='ollama'?'ollama_active_runtime':selectedProvider+'_model_catalog';}
+                }catch{/* No exact window available. */}
+                if(!telemetryWindow&&selectedProvider==='ollama'&&Number.isInteger(s.contextWindow)){telemetryWindow=s.contextWindow;telemetryWindowSource='operator_requested';}
+              }
+              const telemetry=createContextTelemetry({messages,tools:options.tools,understanding:[understandingText,roundUnderstanding,analysisBegun&&analysisRecord?JSON.stringify(analysisRecord):''],
+                windowTokens:telemetryWindow,windowSource:telemetryWindowSource,provider:selectedProvider,model:selectedModel,round:executionRound});
+              let lastSent=0;const isBase=!baseContext;
+              const publish=(force=false)=>{
+                if(options.signal?.aborted||!ownsAttempt())return;
+                if(!force&&Date.now()-lastSent<150)return;
+                lastSent=Date.now();const snapshot={...telemetry.snapshot(),windowTokens:telemetryWindow,windowSource:telemetryWindowSource,phase:'execution'};
+                if(isBase)baseContext={tokens:snapshot.promptTokens,estimated:snapshot.estimated};
+                const free=snapshot.windowTokens&&baseContext?Math.max(0,snapshot.windowTokens-baseContext.tokens):null;
+                latestContext={...snapshot,basePromptTokens:baseContext?.tokens??null,baseEstimated:baseContext?.estimated??true,freshHeadroomTokens:free};runningChat.contextUsage=latestContext;
+                evt(res,'context_usage_live',latestContext);
+              };
+              const append=delta=>{telemetry.append(delta);publish();};
+              publish(true);
+              const answer=await requestChat({...options,messages,reasoningEffort,
+                onToken:delta=>{append(delta);options.onToken?.(delta);},
+                onThinking:delta=>{append(delta);options.onThinking?.(delta);},
+                onProgress:append,
+                onUsage:usage=>{telemetry.reconcile(usage);options.onUsage?.(usage);publish(true);}});
+              if(selectedProvider==='ollama'&&(!telemetryWindow||telemetryWindowSource==='operator_requested')){
+                try{const activeWindow=await models.activeContextWindow?.(selectedModel);
+                  if(Number.isInteger(activeWindow)&&activeWindow>=1024){telemetryWindow=activeWindow;telemetryWindowSource='ollama_active_runtime';}
+                }catch{/* Optional telemetry must not fail the turn. */}
+              }
+              publish(true);
+              return answer;
             }
           };
           const attachedOutput=async(toolName,args,perform)=>{
@@ -1376,7 +1411,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(reasoningEffortReset)evt(res,'reasoning_effort_reset',{});
             runningChat.notifyInput=message=>evt(res,'chat_input',{message});
             publishWork();
-            let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle);
+            let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle,value=>{understandingText=value;});
+            const initialContext=createContextTelemetry({messages:[{role:'system',content:prompt},...history],understanding:[understandingText],windowTokens:selectedProvider==='ollama'?s.contextWindow:null,windowSource:selectedProvider==='ollama'&&s.contextWindow?'operator_requested':null,provider:selectedProvider,model:selectedModel,round:executionRound}).snapshot();
+            latestContext=runningChat.contextUsage={...initialContext,phase:'preparing'};evt(res,'context_usage_live',latestContext);
             if(enableUnderstandingLifecycle){
               life=await memory.lifecycle(gid);
               const prior=life.view(),record=await memory.read(gid);
@@ -1481,15 +1518,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 updateTicket({sessionId:sid,handoff:{sourceSessionId:sourceSid,successorSessionId:sid,status:'committed'}});
                 evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId,ticketId:ticket.id,attemptId:ticket.attemptId});
               }}):null;
-            const coreContinuation=useCoreEffects&&selectedProvider==='ollama'&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:models,gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),hasOutputAttachments:()=>outputAttachments.length>0,
+            const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),
               canMove:()=>ownsAttempt()&&!steering.pending&&!pendingApprovals.has(key)&&!deletingGroups.has(gid)&&!recoveryHold&&!upgradeQuiesce.isDraining()&&store.getSession(gid,sid).status==='running',
-              onMove:({successor,sourceSessionId,checkpoint})=>{
-                // The ticket is the commit point for the live HTTP request.
-                updateTicket({sessionId:successor.id,handoff:{sourceSessionId,successorSessionId:successor.id,status:'committed'},checkpoint:{reason:'context_pressure',sessionId:sourceSessionId,understandingCheckpoint:checkpoint}});
-                sid=successor.id;key=gid+':'+sid;active.set(key,abort);latestUsage=null;
-                store.updateSession(gid,sourceSessionId,{status:'idle'});
-                store.setCheckpoint(gid,sourceSessionId,{status:'continued',successorSessionId:sid,understandingCheckpoint:checkpoint,turnId:coreTurnId});
-                evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId:null,ticketId:ticket.id,attemptId:ticket.attemptId});
+              onPressure:details=>evt(res,'context_pressure',details),
+              onMove:({sourceSessionId,checkpoint,actualPromptTokens,windowTokens,understanding})=>{
+                executionRound++;roundUnderstanding=understanding;baseContext=null;
+                updateTicket({checkpoint:{reason:'context_pressure',sessionId:sourceSessionId,understandingCheckpoint:checkpoint}});
+                latestUsage=null;
+                store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,understandingCheckpoint:checkpoint,turnId:coreTurnId});
+                evt(res,'round_continued',{sessionId:sid,ticketId:ticket.id,attemptId:ticket.attemptId,actualPromptTokens,windowTokens});
                 evt(res,'understanding_analysis',life.view());
               }}):null;
             let continuation=taskRun&&toolsForTurn?makeContinuation():null;
@@ -1537,6 +1574,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:s.contextWindow,
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,
                   onUsage:usage=>{latestUsage=usage;},onEvent,steering,
+                  allowEmptyContinuation:useCoreEffects,
                   beforeToolRound:details=>checkingEvidence?null:useCoreEffects?coreContinuation?.(details):continuation?.(details),
                   evidenceOnly:()=>checkingEvidence||keepEvidenceBatchReadOnly,
                   workflow:useCoreEffects?undefined:{
@@ -1774,6 +1812,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 catch(error){console.error('[Nori] Could not save SessionGroup continuity:',error.message)}
               }
             }
+            if(latestContext)try{store.recordLiveContext(gid,sid,latestContext)}catch(e){console.error('[Nori] Context telemetry persistence:',e.message)}
             let finalized=null;
             try{
               const outcome=task?.status==='needs_review'&&turnOutcome!=='interrupted'?'tool_outcome_uncertain':turnOutcome;
@@ -1815,7 +1854,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               // Durable Tasks already persist verified task checkpoints at Group scope.
               // Avoid a second LLM operation that can mistake Task answers for proof.
               let automaticStarted=false;
-              try{if(savedWork&&!upgradeQuiesce.isDraining())automaticStarted=autoRollover.afterChat({gid,sid,assistantId:assistant.id,taskId});}
+              try{if(!analysisBegun&&savedWork&&!upgradeQuiesce.isDraining())automaticStarted=autoRollover.afterChat({gid,sid,assistantId:assistant.id,taskId});}
               catch(e){console.error('[Nori] Automatic Rollover:',e.message)}
               if(!analysisBegun&&!coreRefined&&!automaticStarted&&selectedProvider==='ollama'&&!taskId&&!durable.list(gid).length)
                 try{groupContinuity.schedule(gid,selectedModel)}catch(e){console.error('[Nori] Group Continuity:',e.message)}

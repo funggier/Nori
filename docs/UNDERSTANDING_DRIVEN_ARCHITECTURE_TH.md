@@ -112,3 +112,7 @@ Evidence: context integration including two transfers and duplicate prevention p
 - ไฟล์ที่ Chat สร้างหรือส่งกลับจะถูกเตรียมและตรวจสอบใน staging ก่อน Understanding Core บันทึก ID ของไฟล์และสถานะ dispatch แล้วจึงย้ายเข้าโฟลเดอร์จริงแบบ atomic หากมีคำสั่งใหม่หรือผู้ใช้หยุดงานก่อนจุดนี้ ระบบยกเลิกการส่งไฟล์ การขอแนบไฟล์เดิมซ้ำในคำตอบเดียวใช้ไฟล์ที่ส่งแล้ว
 - การยืนยันนำเข้า EpiWeave บันทึกผลใน Understanding Core และตรวจรุ่นฐานข้อมูลกับจำนวนเหตุการณ์ภายใน transaction ที่เพิ่มข้อมูล หากฐานเปลี่ยนหลัง preview ให้ตรวจรายการอีกครั้ง หากผลตอบกลับหายหลังส่งคำสั่ง ต้องอ่านฐานจริงและบันทึกผลตรวจใน Understanding ก่อนลองนำเข้าใหม่ EpiWeave ใช้ dedupe key จากหลักฐานต้นทางเดิม
 - ไฟล์และฐาน Understanding ใช้คนละที่เก็บ หากการยืนยันผลส่งไฟล์ขาดหาย ให้ตรวจด้วย ID ใน receipt สถานะ uncertain การตรวจในรอบนี้ครอบคลุมการจำลองผลตอบกลับหายหลังเขียนจริงในทั้งสองเส้นทาง
+
+## v0.37.0: Execution Round ภายใน Session เดิม
+
+การส่งต่อ Context ใน Understanding Core ปัจจุบันไม่สร้าง successor Session อัตโนมัติ แต่สร้าง transcript ใหม่ใน Session/Chat Ticket เดิม จาก checkpoint และหลักฐานเดิม โดยรักษาขอบเขตคำขอและสิทธิ์ ดู [Execution Round และ Understanding Usage](EXECUTION_ROUNDS_TH.md) สำหรับนิยามใหม่ ข้อจำกัด และการตั้งค่า (ข้อความในบันทึก milestone ก่อนหน้านี้เป็นประวัติของเวอร์ชันก่อน)

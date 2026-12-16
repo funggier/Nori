@@ -298,23 +298,31 @@ const contextWindowLabel=source=>({ollama_active_runtime:'ขนาดที่ 
 function renderContextUsage(usage){
  const control=$('contextUsage'),label=$('contextUsageText'),fill=$('contextUsageFill');
  control.classList.remove('near','over');
+ const understanding=$('understandingUsageText'),understandingFill=$('understandingUsageFill');
+ const u=usage?.understandingTokens,w=usage?.windowTokens;
+ const up=Number.isInteger(u)&&Number.isInteger(w)&&w>0?u/w*100:null;
+ understanding.textContent=Number.isInteger(u)?'Understanding ≈'+contextNumber(u)+(up===null?' tokens':' · '+up.toFixed(1)+'%'):'Understanding —';
+ understandingFill.style.width=up===null?'0%':Math.min(100,up)+'%';
+ control.classList.toggle('understanding-near',up!==null&&up>=85);
  if(!usage||!Number.isInteger(usage.promptTokens)||usage.promptTokens<0){
   label.textContent='Context —';fill.style.width='0%';
   control.title='ยังไม่มี Prompt Tokens ที่โมเดลรายงานสำหรับ Session นี้';
  }else{
   const hasWindow=Number.isInteger(usage.windowTokens)&&usage.windowTokens>=1024;
-  const percent=hasWindow?usage.promptTokens/usage.windowTokens*100:null;
+  const used=usage.contextTokens??usage.promptTokens;
+  const percent=hasWindow?used/usage.windowTokens*100:null;
   label.textContent=hasWindow?
-   'Context '+contextNumber(usage.promptTokens)+' / '+contextNumber(usage.windowTokens)+' · '+percent.toFixed(1)+'%':
-   'Context '+contextNumber(usage.promptTokens)+' tokens';
+   'Context '+(usage.estimated?'≈':'')+contextNumber(used)+' / '+contextNumber(usage.windowTokens)+' · '+percent.toFixed(1)+'%':
+   'Context '+(usage.estimated?'≈':'')+contextNumber(used)+' tokens';
   fill.style.width=hasWindow?Math.min(100,Math.max(0,percent))+'%':'0%';
   if(percent!==null&&percent>=100)control.classList.add('over');
   else if(percent!==null&&percent>=85)control.classList.add('near');
-  control.title='Prompt ล่าสุดจาก '+providerName(usage.provider||'ollama')+' · '+contextNumber(usage.promptTokens)+' tokens'+
+  control.title=(usage.contextTokens!==undefined?'Execution round '+(usage.round??1)+' · '+(usage.estimated?'Estimated':'Native')+' context including output · ':'')+'Prompt ล่าสุดจาก '+providerName(usage.provider||'ollama')+' · '+contextNumber(usage.promptTokens)+' tokens'+
    (hasWindow?' / Context '+contextNumber(usage.windowTokens)+' ('+
      contextWindowLabel(usage.windowSource)+')':' · ไม่ทราบขนาด Context')+
    ' · ไม่ใช่ยอด Token สะสม';
  }
+ if(usage?.freshHeadroomTokens!=null)control.title+=' · Fresh-round headroom '+(usage.baseEstimated?'≈':'')+contextNumber(usage.freshHeadroomTokens)+' tokens (base prompt incl. Understanding, system and tools)';
  control.setAttribute('aria-label',control.title+' · เปิดรายละเอียด Context');
 }
 async function refreshContextUsage(gid,sid){
@@ -322,7 +330,7 @@ async function refreshContextUsage(gid,sid){
  if(!gid||!sid)return;
  const result=await api('/api/groups/'+gid+'/sessions/'+sid+'/context');
  if(seq!==contextRequestId||state.groupId!==gid||state.sessionId!==sid)return;
- renderContextUsage(result.nativeUsage);
+ renderContextUsage(result.liveUsage??result.nativeUsage);
 }
 $('contextUsage').onclick=()=>openContextBudget();
 let understandingGroup=null,understandingFetch=0,understandingState=null,understandingRecord=null;
@@ -660,10 +668,7 @@ async function openContextBudget(){
       const autoLabel=document.createElement('p');autoLabel.className='hint';
       autoLabel.id='autoRolloverStatus';
       const labelAuto=()=>{
-        autoLabel.textContent='Automatic Safe Rollover: '+(auto.settings.enabled?'ON (default)':'OFF · คุณปิดไว้')+
-          ' · เมื่อ Ollama รายงาน Prompt Tokens ≥ 85% ของ Context จริงที่โหลดอยู่' +
-          ' · ส่งต่อในรอบงานเดิมเมื่อ Task มีหลักฐานเรียก Tool ครบ หรือส่งต่อหลังจบแชทที่ไม่มี Task และประวัติ Tools' +
-          (auto.settings.enabled?' · ส่งต่อเองเมื่อปลอดภัย':'');
+        autoLabel.textContent=auto.mode==='execution_round'?'Automatic Execution Continuation: '+(auto.settings.enabled?'ON':'OFF')+' · Renew context in the same Session; verified checkpoints prevent replay.':'Automatic Safe Rollover: '+(auto.settings.enabled?'ON':'OFF');
       };
       labelAuto();
       const toggleAuto=btn(auto.settings.enabled?'Disable Automatic Rollover':'Enable Automatic Rollover','secondary',async()=>{
@@ -683,9 +688,10 @@ async function openContextBudget(){
         finally{toggleAuto.disabled=false}
       });
       c.append(figures,real);
+      if(r.liveUsage){const live=document.createElement('p');live.className='hint';live.textContent='Execution round '+r.liveUsage.round+' · '+(r.liveUsage.estimated?'Estimated ':'')+'Context '+contextNumber(r.liveUsage.contextTokens)+' tokens · Understanding ≈'+contextNumber(r.liveUsage.understandingTokens)+' tokens'+(r.liveUsage.freshHeadroomTokens!=null?' · Fresh-round headroom '+(r.liveUsage.baseEstimated?'≈':'')+contextNumber(r.liveUsage.freshHeadroomTokens)+' tokens':'')+(r.liveUsage.multimodalEstimateIncomplete?' · image tokens not included in the text estimate':'');c.append(live);}
       if(!cloud)c.append(limit.wrapper);
       c.append(row,note,recommend,rollover);
-      if(!cloud)c.append(autoLabel,toggleAuto);
+      if(!cloud||auto.mode==='execution_round')c.append(autoLabel,toggleAuto);
     },cloud?null:async()=>{
       const raw=$('contextWindowInput').value.trim(),contextWindow=raw===''?null:Number(raw);
       await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{contextWindow});
@@ -1096,7 +1102,7 @@ async function openGroupSettings(gid){
       rolloverCheck.id='groupWorkspaceAutoRollover';
       rolloverCheck.checked=policy.autoRollover?.enabled!==false;
       rolloverPolicy.append(rolloverCheck,document.createTextNode(
-        ' Automatic Safe Rollover · กฎระดับ SessionGroup (OFF = ไม่ส่งต่อเอง)'));
+        ' Automatic Execution Continuation (same Session)'));
       const toolsPolicy=document.createElement('label');
       const toolsCheck=document.createElement('input');toolsCheck.type='checkbox';
       toolsCheck.id='groupWorkspaceTools';toolsCheck.checked=policy.useTools!==false;
@@ -2320,7 +2326,8 @@ async function sendMessage(){
       }
       if(!type)return;
       let item={};try{item=JSON.parse(data);}catch{return;}
-      if(type==='start'){state.chatAttemptId=item.attemptId;enableControls();}
+      if(type==='start'){state.chatAttemptId=item.attemptId;renderContextUsage(null);enableControls();}
+      if(type==='context_usage_live'&&state.groupId===gid&&state.sessionId===sid){contextRequestId++;renderContextUsage(item);}
       if(type==='understanding_analysis'&&state.groupId===gid){understandingFetch++;understandingState={...(understandingState||{}),...item};renderUnderstandingSidebar();}
       if(type==='understanding_effects'&&state.groupId===gid){understandingState={...(understandingState||{}),...item};renderUnderstandingSidebar();}
       if(type==='understanding_update'&&item.state==='saved')void refreshUnderstandingSidebar();
@@ -2335,7 +2342,8 @@ async function sendMessage(){
         bubble.textContent='';
         bubble.parentElement?.querySelector('.modelThinking')?.remove();
       }
-      if(type==='round_continued')showAgentEvent('ทำต่อจากจุดที่บันทึกไว้');
+      if(type==='context_pressure')showAgentEvent(item.message||'Context pressure');
+      if(type==='round_continued'){showAgentEvent('ทำต่อจากจุดที่บันทึกไว้');}
       if(type==='checking_evidence')showAgentEvent('กำลังตรวจหลักฐานของคำสั่งก่อนหน้า');
       if(type==='task_evidence_confirmed')showAgentEvent('ตรวจผลคำสั่งเดิมแล้ว · ทำงานส่วนที่เหลือต่อ');
       if(type==='work_progress'&&bubble.parentElement)renderWorkProgress(bubble.parentElement,item,bubble);
@@ -2403,6 +2411,7 @@ async function sendMessage(){
 async function followAutomaticRollover(gid,sid){
  const base='/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover';
  let info=await api(base);
+ if(info.mode==='execution_round')return;
  if(!info.settings.enabled&&!['pending','running','completed'].includes(info.status.state))return;
  for(let i=0;i<21;i++){
    if(state.groupId!==gid||state.sessionId!==sid||state.busy)return;
