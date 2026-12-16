@@ -74,6 +74,23 @@ test('Shared Knowledge Allow All imports selected, sourced claims without anothe
  assert.equal(shared[0].verification,'reported');
 });
 
+test('Allow All imports reported source text without a preview or manual selection',async t=>{
+ const {request,base,app,a}=await fixture(t,[
+  {sourceIndex:0,subject:'AuralWeave',predicate:'isCertifiedToUse',object:'RNNoise',verification:'verified'},
+  {sourceIndex:0,subject:'AuralWeave',predicate:'uses',object:'Microwave'}
+ ],{enableUnderstandingLifecycle:true});
+ const result=await request(base+'/import-auto','POST',{model:'mock-model'});
+ assert.equal(result.status,200,JSON.stringify(result.data));
+ assert.equal(result.data.savedCount,1);
+ const [claim]=await find(app,a.id,'AuralWeave');
+ assert.equal(claim.predicate,'reports');
+ assert.equal(claim.object,snapshot.evidence[0].claim);
+ assert.equal(claim.verification,'reported');
+ assert.deepEqual(await find(app,a.id,'Microwave'),[]);
+ assert.equal((await request(base+'/import-auto','POST',{model:'mock-model'})).data.duplicateCount,1);
+ app.store.setPluginPermission(a.id,'EpiWeave','ask',app.store.getPluginAccess(a.id).revision);
+ assert.equal((await request(base+'/import-auto','POST',{model:'mock-model',acknowledgedGlobalSharing:true})).status,403);
+});
 test('OngoingUnderstanding import preview, origin, manual selected-claim approval, no hallucinated verification',async t=>{
  const {app,a,b,request,base}=await fixture(t);
  app.store.setPluginPermission(a.id,'EpiWeave','ask',app.store.getPluginAccess(a.id).revision);

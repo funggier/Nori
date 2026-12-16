@@ -635,15 +635,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             models:async()=>(await models.catalog({allowChatGPT})).models});
           return json(res,200,{preview});
         }
-        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/EpiWeave\/import-apply$/i);
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/EpiWeave\/(import-apply|import-auto)$/i);
         if(match&&req.method==='POST'){
           const gid=match[1],body=await payload(req);
           if(autoRollover.isBusy(gid))throw requestError('Finish automatic Session rollover before importing Global Knowledge',409);
-          if(!enableUnderstandingLifecycle)return json(res,200,await knowledgeIngestion.apply(gid,body));
+          const automatic=match[2]==='import-auto';
+          const apply=()=>automatic?knowledgeIngestion.importAutomatically(gid,body,{chat:requestChat,
+            models:async()=>(await models.catalog({allowChatGPT})).models}):knowledgeIngestion.apply(gid,body);
+          if(!enableUnderstandingLifecycle&&!automatic)return json(res,200,await apply());
           if(activeGroupChat(gid)||summaryBusy.has(gid)||deletingGroups.has(gid)||safeRollover.isBusy(gid))
             throw requestError('SessionGroup is busy',409);
           summaryBusy.add(gid);
-          try{return json(res,200,await knowledgeIngestion.apply(gid,body));}
+          try{return json(res,200,await apply());}
           finally{summaryBusy.delete(gid);}
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)$/i);

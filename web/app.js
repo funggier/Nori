@@ -933,15 +933,24 @@ function appendKnowledgeImportControls(container,gid,getAccess){
     if(isContext&&(!Number.isInteger(maxMessages)||maxMessages<1||maxMessages>30||
       !Number.isInteger(offset)||offset<0||offset>100000))
       return toast('จำนวนข้อความหรือค่าข้ามข้อความไม่ถูกต้อง');
+    const automatic=getAccess().permissions?.EpiWeave==='allow';
+    const importBody=isContext?
+      {model,source:'session_context',sessionId:selectedSessionId,maxMessages,offset,messageRoles}:{model};
     const question=isContext?
       'ให้โมเดลอ่านข้อความใน Session ที่เลือก (ประเภท '+contextRoles.selectedOptions[0].textContent+', '+maxMessages+' ข้อความ, ข้ามล่าสุด '+offset+' ข้อความ จากประวัติ Session ทั้งหมด) เพื่อเสนอ Knowledge Claims หรือไม่? คำตอบ AI อาจผิดหรือมีลิงก์อ้างอิงที่ไม่ได้ตรวจสอบ จะไม่บันทึกจนกว่าจะตรวจและยืนยัน':
       'ให้โมเดลวิเคราะห์ Evidence / Decisions / Requirements จาก OngoingUnderstanding ของ SessionGroup นี้ เพื่อเสนอ Knowledge Claims หรือไม่? ขั้นนี้ยังไม่บันทึกความรู้';
-    if(!window.confirm(question))return;
+    if(!automatic&&!window.confirm(question))return;
     extract.disabled=true;
     extractContext.disabled=true;
     try{
-      const response=await api('/api/groups/'+gid+'/plugins/EpiWeave/import-preview','POST',
-        isContext?{model,source:'session_context',sessionId:selectedSessionId,maxMessages,offset,messageRoles}:{model});
+      const importBase='/api/groups/'+gid+'/plugins/EpiWeave/';
+      if(automatic){
+        const result=await api(importBase+'import-auto','POST',importBody);
+        toast(result.status==='no_grounded_entries'?'Nori ไม่พบข้อความต้นทางที่เหมาะกับการบันทึก':
+          'EpiWeave บันทึก '+result.savedCount+' รายการ · ซ้ำ '+result.duplicateCount+' รายการ');
+        return;
+      }
+      const response=await api(importBase+'import-preview','POST',importBody);
       const proposal=response.preview;
       openModal('EpiWeave · ตรวจความรู้ก่อนนำเข้า',container=>{
         const label=document.createElement('div');label.className='hint';
@@ -1024,8 +1033,11 @@ function appendKnowledgeImportControls(container,gid,getAccess){
     }catch(e){toast(e.message)}
     finally{extract.disabled=false;extractContext.disabled=!state.sessionId;}
   };
-  const extract=btn('วิเคราะห์ความรู้จาก OngoingUnderstanding','secondary',()=>reviewKnowledge('understanding'));
-  const extractContext=btn('วิเคราะห์ข้อความจาก Session ปัจจุบัน','secondary',()=>reviewKnowledge('session_context'));
+  const automatic=getAccess().permissions?.EpiWeave==='allow';
+  const extract=btn(automatic?'ให้ Nori อัปเดตความรู้จาก OngoingUnderstanding':'วิเคราะห์ความรู้จาก OngoingUnderstanding',
+    'secondary',()=>reviewKnowledge('understanding'));
+  const extractContext=btn(automatic?'ให้ Nori อัปเดตความรู้จาก Session ปัจจุบัน':'วิเคราะห์ข้อความจาก Session ปัจจุบัน',
+    'secondary',()=>reviewKnowledge('session_context'));
   const contextControls=document.createElement('div');
   contextControls.className='hint';
   const contextRolesLabel=document.createElement('label');
