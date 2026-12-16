@@ -83,7 +83,7 @@ test('experimental Manager promotes two copies of actual Nori Core only after it
   assert.equal(verified.status,'blocked');
   assert.match(verified.resolution,/Previous dismissal/);
   const promoted=await manager.switchTo('CoreB');
-  assert.equal(promoted.promoted,true);
+  assert.equal(promoted.promoted,true,promoted.reason);
   assert.equal(promoted.slot,'CoreB');
   assert.notEqual(promoted.pid,launched.pid);
   const actual=await health(testPort);

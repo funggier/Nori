@@ -49,7 +49,7 @@ if ((Test-Path -LiteralPath (Join-Path $webVendor 'package-lock.json')) -and -no
   try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Web Access dependencies installation failed'} }
   finally { Pop-Location }
 }
-$items = @('src','web','Plugins','Config','docs','scripts','tests','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Build-Portable.ps1')
+$items = @('src','web','Plugins','Config','docs','scripts','tests','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Build-Portable.ps1','.gitignore')
 foreach($item in $items) {
   $source = Join-Path $root $item
   if (-not (Test-Path -LiteralPath $source)) { throw "Required source not found: $item" }

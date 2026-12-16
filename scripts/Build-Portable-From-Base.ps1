@@ -106,7 +106,7 @@ Copy-Item -LiteralPath (Join-Path $root 'Plugins\SearXNG') -Destination (Join-Pa
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SelfEvolution') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\WorkingMindset') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Config') | Out-Null
-foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Build-Portable.ps1','Config\Local.example.cmd','Config\README.md')){
+foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Build-Portable.ps1','.gitignore','Config\Local.example.cmd','Config\README.md')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
 }
 Copy-Item -LiteralPath (Join-Path $root 'third_party\searxng') -Destination (Join-Path $stage 'third_party') -Recurse -Force

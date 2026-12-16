@@ -86,7 +86,7 @@ function databaseInfo(database,relativePath){
  return {path:relativePath,userVersion,applicationId};
 }
 function inspectDatabase(filename,relativePath){
- const database=new DatabaseSync(filename,{readOnly:true});
+ const database=new DatabaseSync(path.toNamespacedPath(filename),{readOnly:true});
  try{return databaseInfo(database,relativePath);}
  finally{database.close();}
 }
@@ -104,10 +104,10 @@ async function makeStandaloneDatabases(copied,entries,staging){
   const output=path.join(staging,crypto.randomUUID()+'.sqlite');
   // Open only the staged copy. The backup can recover committed WAL pages
   // without checkpointing, creating handles or changing the original Data.
-  const database=new DatabaseSync(filename);
-  try{await backup(database,output);}
+  const database=new DatabaseSync(path.toNamespacedPath(filename));
+  try{await backup(database,path.toNamespacedPath(output));}
   finally{database.close();}
-  const standalone=new DatabaseSync(output);
+  const standalone=new DatabaseSync(path.toNamespacedPath(output));
   try{
    const mode=standalone.prepare('PRAGMA journal_mode=DELETE').get().journal_mode;
    if(mode!=='delete')throw new Error('SQLite backup is not standalone: '+relativePath);
