@@ -42,7 +42,7 @@ function validateDatabase(db,{full=true}={}){
  return true;
 }
 function inspectFile(file){
- const db=new DatabaseSync(file,{readOnly:true});
+ const db=new DatabaseSync(path.toNamespacedPath(file),{readOnly:true});
  try{return validateDatabase(db)}finally{db.close()}
 }
 const recoveryDir=dir=>path.join(dir,'Recovery');
@@ -89,7 +89,8 @@ export function createRecoveryBackup(store,{force=false,intervalMs=60000,retain=
  fs.mkdirSync(folder,{recursive:true});
  const file='backup-'+Date.now()+'-'+crypto.randomUUID()+'.sqlite',temp=path.join(folder,file+'.tmp'),target=path.join(folder,file);
  try{
-  store.db.prepare('VACUUM INTO ?').run(temp);
+  // SQLite opens the destination itself, so pass the extended Windows path to its VFS.
+  store.db.prepare('VACUUM INTO ?').run(path.toNamespacedPath(temp));
   syncFile(temp);inspectFile(temp);
   const manifest={file,sha256:fileHash(temp),revision,workRevision,createdAt:new Date().toISOString()};
   fs.renameSync(temp,target);atomicJson(target+'.json',manifest);

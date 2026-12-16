@@ -27,6 +27,7 @@ try{
   const answer=events.findLast(e=>e.kind==='done')?.data.assistant?.content;
   console.log(JSON.stringify({model,content,phases,answer,events:events.filter(e=>['understanding_update','understanding_warning','error'].includes(e.kind)),elapsedMs:Math.round(performance.now()-start)}));
   assert.ok(answer,'No final answer');
+  assert.ok(!events.some(e=>e.kind==='understanding_warning'&&e.data.message?.startsWith('Understanding backup failed')),'Backup must succeed during the real-model turn');
   assert.equal(phases[0].phase,'analyzing');assert.ok(phases.some(x=>x.phase==='acting'));
   assert.equal(phases.at(-1).phase,'completed','Semantic consolidation must succeed with real model');
   return answer;
@@ -37,6 +38,7 @@ try{
  assert.match(answer,/Blue Orchid/i);
  const result=await app.memory.lifecycleView(group.id);
  assert.equal(result.previous.phase,'completed');
+ assert.ok(result.backups.length>=2,'Initial and consolidated Understanding backups must both be available');
  assert.equal((await app.memory.verify(group.id)).valid,true);
  console.log('REAL_UNDERSTANDING_PASS',JSON.stringify({model,revision:(await app.memory.read(group.id)).revision,backups:result.backups.length}));
 }finally{

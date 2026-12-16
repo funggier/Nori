@@ -99,7 +99,7 @@ export class UnderstandingStore {
   constructor({ dataDir } = {}) {
     this.dataDir = path.resolve(dataDir ?? path.join(import.meta.dirname, "..", "data"));
     fs.mkdirSync(this.dataDir, { recursive: true });
-    this.db = new DatabaseSync(path.join(this.dataDir, "understanding.sqlite"), { timeout: 5000 });
+    this.db = new DatabaseSync(path.toNamespacedPath(path.join(this.dataDir, "understanding.sqlite")), { timeout: 5000 });
     try{
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;");
     this.db.exec(`

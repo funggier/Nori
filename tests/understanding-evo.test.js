@@ -80,6 +80,25 @@ test('EVO R4: corrupt recent backup is never reused and rotation retains valid o
   assert.ok(fs.existsSync(path.join(folder,newest.backup.file)),'Damaged copies remain available for investigation');
  }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });
+test('Understanding backup, verify and recovery work in deeply relocated Windows data folders',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-deep-portable-'));
+ const folder=path.join(root,'Moved Nori '+ 'x'.repeat(Math.max(12,185-root.length)));
+ const store=createStore(folder),gid=store.createGroup('Deep Portable').id;
+ const memory=createUnderstandingManager({store});
+ t.after(async()=>{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})});
+ const first=await memory.read(gid);
+ await memory.save(gid,{expectedRevision:0,understanding:{...first.understanding,current_state:'Recover from a long path'}});
+ const backup=await memory.backup(gid,{force:true});
+ assert.equal(backup.created,true);
+ const dir=path.join(folder,'SessionGroups',gid,'OngoingUnderstanding');
+ assert.ok(path.join(dir,'Recovery',backup.backup.file).length>260);
+ await memory.closeGroup(gid);
+ fs.writeFileSync(path.join(dir,'understanding.sqlite'),'damaged fixture');
+ const recovered=await memory.read(gid);
+ assert.equal(recovered.understanding.current_state,'Recover from a long path');
+ assert.equal((await memory.lifecycleView(gid)).recovery.state,'review_required');
+ assert.equal((await memory.verify(gid)).valid,true);
+});
 test('EVO R4: missing main database with unusable backup metadata fails closed',()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-evo-missing-'));
  try{
