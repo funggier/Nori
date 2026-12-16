@@ -193,6 +193,12 @@ export function createDurableTasks({store}){
  }
  return{
    takeStartupCheckpoints(){return checkpointTasks.splice(0)},
+   exportForUnderstanding(gid){
+     return [...taskFiles(gid)].map(({filePath,task})=>{
+       if(task.groupId!==gid||!uuid(task.id)||path.basename(path.dirname(filePath))!==task.id||!Array.isArray(task.actions))throw fail('Invalid legacy Task source; preserve it for inspection',409);
+       return shallow(task);
+     });
+   },
    countUnresolvedToolReceipts(){
      let count=0;
      for(const group of store.listGroups()){

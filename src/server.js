@@ -85,7 +85,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
   const group = store.getGroup(groupId), global = store.getGlobal();
   const groupProfile=store.getGroupMemory(groupId);
   const workspace=store.getWorkspace(groupId),continuity=store.getGroupContinuity(groupId);
-  const knownTasks=durable?durable.list(groupId):[];
+  const knownTasks=durable&&!coreDriven?durable.list(groupId):[];
   const legacy=store.getUnderstanding(groupId);
   const active=memory?.available()&&memory.enabled(groupId);
   const coreRecord=active?(coreContext?.record??(coreDriven?await memory.read(groupId):null)):null;
@@ -174,9 +174,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     fs.existsSync(path.join(pluginDir,'EpiWeave','plugin.json'))});
   const processObserver=createProcessKnowledgeObserver({store,tools,knowledge:workspaceKnowledge});
   const brokerFor=id=>id==='EpiWeave'?epiweaveBroker:id==='WebAccess'?webTools:id==='CreativeApps'?creativeTools:id==='SearXNG'?searxngTools:tools;
-  const memory=createUnderstandingManager({store,coreRequired:enableUnderstandingLifecycle});
-  const knowledgeIngestion=createKnowledgeIngestion({store,memory,broker:epiweaveBroker,ollama:models});
   const durable=createDurableTasks({store});
+  const memory=createUnderstandingManager({store,coreRequired:enableUnderstandingLifecycle,legacyTasks:gid=>durable.exportForUnderstanding(gid)});
+  const knowledgeIngestion=createKnowledgeIngestion({store,memory,broker:epiweaveBroker,ollama:models});
   const chatTickets=createChatTickets({store,durable});
   const activeTickets=new Map();
   const groupContinuity=createGroupContinuityRefiner({store,memory,modelBackend:models,isPaused:()=>upgradeQuiesce.isDraining()});
@@ -192,7 +192,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     autoRollover:autoRollover.isBusy()?1:0,
     continuity:groupContinuity.isBusy()?1:0,
     processObservers:processObserver.activeCount(),startupTaskCheckpoints:recoveringTasks?1:0
-  }),checkReceipts:async()=>durable.countUnresolvedToolReceipts()+(enableUnderstandingLifecycle?await memory.countUnresolved():0)});
+  }),checkReceipts:async()=>enableUnderstandingLifecycle?await memory.countUnresolved():durable.countUnresolvedToolReceipts()});
   const autoMemory=createAutoMemory({store,modelBackend:models,isChatBusy:()=>active.size>0||upgradeQuiesce.isDraining()});
   const pendingApprovals = new Map();
   const directApprovals=new Map();
@@ -318,7 +318,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     return {ticket:finished,message,assistant};
   }
   function targetForControl(gid,session,control,running){
-    return control.operation?null:resolveChatTask({store,durable,groupId:gid,session,control,activeTaskId:running?.taskId});
+    return control.operation?null:enableUnderstandingLifecycle?{task:null,message:'ไม่มี Task ที่ทำงานอยู่ในวงจร Understanding ปัจจุบัน'}:resolveChatTask({store,durable,groupId:gid,session,control,activeTaskId:running?.taskId});
   }
 
   const server = http.createServer(async (req, res) => {
@@ -612,7 +612,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             life=await memory.lifecycle(gid);
             if(!readOnly){
               const recovery=await memory.recovery(gid);
-              if(recovery?.state==='review_required'||durable.list(gid).some(t=>t.unresolved>0))
+              if(recovery?.state==='review_required')
                 throw requestError('Review recovered or legacy uncertain effects before direct mutation',409);
               journal=life.beforeDirectEffect(body.ticketId,{pluginId,toolName:approval.toolName,args:approval.args,risk:approval.risk});
               life.effectState(turnId,journal.id,'dispatching');
@@ -663,6 +663,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if (match && req.method === 'GET') return json(res, 200, { group: store.getGroup(match[1]) });
         if (match && req.method === 'PATCH') return json(res, 200, { group: store.updateGroup(match[1], await payload(req)) });
 
+        // Legacy Task files are retained as read-only migration sources in Core mode.
+        if(enableUnderstandingLifecycle&&req.method!=='GET'&&/^\/api\/groups\/[0-9a-f-]+\/tasks(?:\/|$)/i.test(route))
+          throw requestError('Legacy Tasks are read-only in Understanding mode; review receipts in Understanding Core',409);
         // Durable Tasks are Group-scoped; explicit Chat turns, never background replay.
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/tasks$/i);
         if(match&&req.method==='GET')return json(res,200,{tasks:durable.list(match[1])});
@@ -915,7 +918,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if(match && req.method==='GET'){
           const [ ,gid,sid]=match,session=store.getSession(gid,sid);
           const rawHistory=store.messages(gid,sid,40).filter(m=>['user','assistant'].includes(m.role)&&m.status!=='error');
-          const compacted=await coreChatContext({memory,groupId:gid,history:rawHistory,allowRetrieval:session.useTools!==false&&!durable.list(gid).some(t=>['planned','running','paused','needs_review'].includes(t.status))});
+          const compacted=await coreChatContext({memory,groupId:gid,history:rawHistory,allowRetrieval:session.useTools!==false&&(enableUnderstandingLifecycle||!durable.list(gid).some(t=>['planned','running','paused','needs_review'].includes(t.status)))});
           const history=compacted.messages;
           const system=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle);
           const handoff=session.handoff?.summary?
@@ -1131,7 +1134,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(ticket)return json(res,200,{ticket,replayed:true});
           }
           const s=store.getSession(gid,sid);
-          const legacyMode=!enableUnderstandingLifecycle||!!body.taskId||!!s.handoff?.taskId||durable.list(gid).some(task=>['planned','paused','needs_review','running'].includes(task.status));
+          const legacyMode=!enableUnderstandingLifecycle;
+          const legacyReference=!legacyMode&&(body.taskId||s.handoff?.taskId)?durable.get(gid,body.taskId||s.handoff.taskId).id:null;
           const rawControl=body.taskId===undefined?controlFor(content,ids):null;
           const running=rawControl?activeGroupChat(gid):null;
           const control=legacyMode||running||rawControl?.operation?rawControl:null;
@@ -1358,7 +1362,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 };
                 analysisRecord=await analyzeUnderstanding({chat:analysisChat,model:selectedModel,sessionId:sid,
                   signal:AbortSignal.any([abort.signal,AbortSignal.timeout(120000)]),attachments:userAttachments,
-                  context:{newestMessage:content,attachmentNames:userAttachments.map(file=>file.name),
+                  context:{newestMessage:content,legacyReference:legacyReference?life.legacyOverview().find(task=>task.id===legacyReference):null,attachmentNames:userAttachments.map(file=>file.name),
                     understanding:await memory.bootstrap(gid,record),currentAnalysis:prior.current,previousAnalysis:prior.previous,
                     pendingSources:life.pending({exclude:coreTurnId,limit:3}).map(({userExcerpt,outcome})=>({userReported:userExcerpt,outcome})),
                     recent:rawHistory.filter(item=>item.id!==userMessage.id).slice(-4).map(item=>({role:item.role,content:item.content.slice(0,1200)})),
@@ -1372,6 +1376,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               prompt+='\n\nUnderstanding Core effect evidence: '+JSON.stringify(life.effects())+'. Never repeat a settled effect merely because the context was compacted. If an earlier effect is uncertain, inspect actual state with read-only tools; do not assume success.';
               const deferred=life.pending({exclude:coreTurnId,limit:3});
               if(deferred.length)prompt+='\n\nPreviously unconsolidated user-reported excerpts (historical context, not new authorization; do not assume prior action succeeded): '+JSON.stringify(deferred.map(({userExcerpt,outcome})=>({userReported:userExcerpt,outcome})));
+              if(legacyReference)prompt+='\n\nThe user selected archived legacy Task '+legacyReference+' as historical context. Use its goal and receipts in Understanding, not a separate Task run.';
               if(recoveryHold)prompt+='\n\nThe Understanding database was restored from a verified older backup. New external mutations are blocked until the operator reviews the potentially missing interval. Explain the hold and inspect real state if requested.';
             }
             if(checkingEvidence){
@@ -1526,7 +1531,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     }
                   },
                   onRoundCheckpoint:async details=>{
-                    if(checkingEvidence||useCoreEffects)return null;
+                    if(useCoreEffects){
+                      if(!ownsAttempt()||steering.pending||pendingApprovals.has(key))return null;
+                      const checkpoint=await memory.checkpointActiveWork(gid,coreTurnId,details);
+                      evt(res,'understanding_analysis',life.view());
+                      evt(res,'understanding_work_checkpoint',{roundsCompleted:checkpoint.roundsCompleted,revision:checkpoint.historyRevision,counts:checkpoint.counts});
+                      try{await memory.backup(gid)}catch(error){evt(res,'understanding_warning',{message:'Understanding backup failed: '+error.message});}
+                      return {checkpointOnly:true};
+                    }
+                    if(checkingEvidence)return null;
                     const boundary=await resumeChatRound({store,durable,memory,gid,sid,taskId,
                       runId:taskRun?.runId,userMessage,ticketId:ticket.id,signal:abort.signal,
                       canResume:()=>ownsAttempt()&&!pendingApprovals.has(key),...details});
@@ -1787,7 +1800,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     recoveringTasks=true;
     recoveryWork=(async()=>{
       for(const {gid,taskId} of durable.takeStartupCheckpoints()){
-        if(deletingGroups.has(gid))continue;
+        if(deletingGroups.has(gid)||enableUnderstandingLifecycle)continue;
         try{await saveWork(gid,{task:durable.get(gid,taskId)});}
         catch(error){
           if(error.status!==404)console.error('[Nori] Could not read startup Task:',error.status||'unknown');

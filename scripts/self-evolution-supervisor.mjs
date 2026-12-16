@@ -255,7 +255,7 @@ export function createSlotSupervisor({root,port,node=process.execPath,startupTim
   try{
    readiness=await sendUpgradeCommand(child,'drain',drainTimeoutMs);
    if(Number.isSafeInteger(readiness?.unresolvedToolReceipts)&&readiness.unresolvedToolReceipts>0)
-    throw new Error(`Core has ${readiness.unresolvedToolReceipts} unresolved Task Tool receipt(s)`);
+    throw new Error(`Core has ${readiness.unresolvedToolReceipts} unresolved Tool receipt(s)`);
    if(readiness?.drained!==true||readiness?.idle!==true||
       readiness?.totalBusy!==0)throw new Error('Core still has pending or uncertain work');
   }catch(error){

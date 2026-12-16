@@ -451,7 +451,7 @@ export async function runAgentTurn({
       const checkpoint=await onRoundCheckpoint({usage,trace,recentResults,roundsCompleted});
       raiseIfAborted(signal);
       if(checkpoint){
-        transcript.splice(0,transcript.length,...checkpoint.messages,...(steering?.messages()??[]));
+        if(!checkpoint.checkpointOnly)transcript.splice(0,transcript.length,...checkpoint.messages,...(steering?.messages()??[]));
         checkpointedTraceLength=trace.length;
       }
     }

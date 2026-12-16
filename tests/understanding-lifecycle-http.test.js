@@ -73,7 +73,7 @@ async function fixture(t,{badAnalysis=false,uncertain=false,onAction=null,onCons
   const text=await response.text();assert.equal(response.status,200,text);return text;
  }
  async function view(gid=group.id){return (await (await fetch(base+'/api/groups/'+gid+'/understanding/lifecycle')).json()).lifecycle}
- return {app,group,other,sid,chat,view,phases,captured,base,get invoked(){return invoked}};
+ return {app,group,other,sid,chat,view,phases,captured,base,root,get invoked(){return invoked}};
 }
 test('Default lifecycle: analyze -> action -> persisted understanding -> final response, no new Task',async t=>{
  const f=await fixture(t);
@@ -205,4 +205,60 @@ test('Live input cancels an obsolete mutation draft before dispatch and reanalyz
   assert.equal((await f.view()).current.phase,'completed');
   assert.equal((await f.app.memory.lifecycle(f.group.id)).pendingCount(),0);
  }finally{release.resolve();await chatPromise.catch(()=>{});}
+});
+
+test('Existing legacy tasks migrate to Core receipts and normal continuation never resumes a Task run',async t=>{
+ const f=await fixture(t),{app,group,sid,root}=f;
+ const task=app.durable.create(group.id,{goal:'Legacy fixture goal',sessionId:sid,steps:['Commit fixture','Inspect next change']});
+ const run=app.durable.startTurn(group.id,task.id,sid);
+ const action={pluginId:'LocalComputer',toolName:'git_commit',risk:'git-mutation',args:{message:'Fixture',repo_path:root}};
+ const first=app.durable.beforeAction(group.id,task.id,run.runId,action);
+ app.durable.actionState(group.id,task.id,run.runId,first.id,'dispatching');
+ app.durable.actionState(group.id,task.id,run.runId,first.id,'succeeded',{externalActionId:crypto.randomUUID()});
+ const second=app.durable.beforeAction(group.id,task.id,run.runId,{...action,args:{repo_path:root,message:'Unknown'}});
+ app.durable.actionState(group.id,task.id,run.runId,second.id,'dispatching');
+ app.durable.finishTurn(group.id,task.id,run.runId,{result:'interrupted'});
+ const original=app.durable.get(group.id,task.id);
+ let view=await f.view();
+ assert.equal(view.legacyTasks.length,1);
+ assert.equal(view.legacyTasks[0].goal,'Legacy fixture goal');
+ assert.equal(view.unresolved[0].id,second.id);
+ assert.equal(view.unresolved[0].legacyTaskId,task.id);
+ assert.equal((await f.view(f.other.id)).legacyTasks.length,0);
+ await f.chat('ทำต่อ');assert.equal(f.invoked,0);
+ assert.match(f.captured.at(-1).understanding,/Legacy fixture goal/);
+ const review=await fetch(f.base+'/api/groups/'+group.id+'/understanding/effects/'+second.id+'/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({status:'not_executed',note:'Operator verified no second commit occurred'})});
+ assert.equal(review.status,200);
+ await f.chat('ทำต่อ');assert.equal(f.invoked,0,'Imported completed receipt blocks canonical duplicate');
+ assert.deepEqual(app.durable.get(group.id,task.id),original,'Legacy source remains unchanged');
+ assert.equal((await f.view()).unresolved.length,0);
+ assert.equal(await app.memory.countUnresolved(),0);
+ const create=await fetch(f.base+'/api/groups/'+group.id+'/tasks',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({goal:'New legacy task'})});
+ assert.equal(create.status,409);
+ assert.equal(app.durable.list(group.id).length,1);
+});
+
+test('Long Core interaction checkpoints work before final response without restarting or creating a Task',async t=>{
+ let readCount=0,checkpointSeen=false;
+ const f=await fixture(t,{onAgentAction:async(options,n)=>{
+  if(n===0)return tool('nori_find_plugins',{query:'local computer'});
+  if(n===1)return tool('nori_read_skill',{pluginId:'LocalComputer'});
+  if(n===2)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_status'});
+  if(n<13){readCount++;return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_status',arguments:{repo_path:'fixture'}});}
+  const view=await f.view();
+  assert.equal(view.current.phase,'acting');
+  assert.equal(view.current.workCheckpoint.roundsCompleted,12);
+  const work=await f.app.memory.readWork(f.group.id);
+  assert.equal(work.exists,true);
+  assert.match(work.understanding.evidence.at(-1).claim,/not proof of project completion/);
+  checkpointSeen=true;
+  return {content:'Reviewed long interaction',tool_calls:[]};
+ }});
+ const output=await f.chat('Inspect repeatedly for testing');
+ assert.equal(readCount,10);
+ assert.ok(checkpointSeen);
+ assert.match(output,/event: understanding_work_checkpoint/);
+ assert.match(output,/Reviewed long interaction/);
+ assert.equal(f.app.durable.list(f.group.id).length,0);
+ assert.equal((await f.view()).current.workCheckpoint.roundsCompleted,12);
 });

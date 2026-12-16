@@ -23,7 +23,10 @@ export function createUnderstandingLifecycle(store){
  external_id TEXT, managed_session TEXT, resolution TEXT);
  CREATE INDEX IF NOT EXISTS understanding_effects_state ON understanding_effects(state,created_at);
  CREATE INDEX IF NOT EXISTS understanding_effects_fingerprint ON understanding_effects(fingerprint,created_at);
- CREATE TABLE IF NOT EXISTS understanding_pending(turn_id TEXT PRIMARY KEY, body TEXT NOT NULL, digest TEXT NOT NULL, created_at TEXT NOT NULL);`);
+ CREATE TABLE IF NOT EXISTS understanding_pending(turn_id TEXT PRIMARY KEY, body TEXT NOT NULL, digest TEXT NOT NULL, created_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS legacy_task_archive(id TEXT PRIMARY KEY, source_digest TEXT NOT NULL, body TEXT NOT NULL, digest TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS legacy_effect_keys(effect_id TEXT PRIMARY KEY REFERENCES understanding_effects(id), task_id TEXT NOT NULL REFERENCES legacy_task_archive(id), args_digest TEXT NOT NULL, canonical_digest TEXT);
+ CREATE INDEX IF NOT EXISTS legacy_effect_digest ON legacy_effect_keys(canonical_digest,args_digest);`);
  function slot(n){
   const r=db.prepare('SELECT body,digest FROM analysis_slots WHERE slot=?').get(n);
   if(!r)return null;
@@ -37,12 +40,48 @@ export function createUnderstandingLifecycle(store){
   db.prepare('INSERT INTO analysis_slots(slot,body,digest) VALUES(?,?,?) ON CONFLICT(slot) DO UPDATE SET body=excluded.body,digest=excluded.digest').run(n,body,hash(body));
  }
  function view(){return {current:slot(1),previous:slot(2)};}
+ const validId=id=>typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+ const validHash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+ function importLegacy(tasks){
+  if(!Array.isArray(tasks))throw fail('Invalid legacy Task archive source',503);
+  return store.transact(()=>{
+   let imported=0;
+   for(const task of tasks){
+    if(!validId(task.id)||!Number.isSafeInteger(task.revision)||!Array.isArray(task.actions))throw fail('Invalid legacy Task archive source',503);
+    const sourceDigest=hash(JSON.stringify(canonicalArgs(task)));
+    const existing=db.prepare('SELECT * FROM legacy_task_archive WHERE id=?').get(task.id);
+    if(existing){
+     if(hash(existing.body)!==existing.digest||existing.source_digest!==sourceDigest)throw fail('Legacy Task source changed after migration; review the retained original before continuing',503);
+     continue;
+    }
+    const overview={id:task.id,revision:task.revision,status:clean(task.status,60),goal:clean(task.goal,1600),summary:clean(task.summary,1600),updatedAt:task.updatedAt,sourceMessageId:validId(task.source?.messageId)?task.source.messageId:null,steps:(task.steps??[]).map(s=>({title:clean(s.title,400),status:clean(s.status,60)})),stages:(task.workflow?.stages??[]).map(s=>({id:clean(s.id,80),title:clean(s.title,400),status:clean(s.status,60)}))};
+    const body=JSON.stringify(overview);
+    db.prepare('INSERT INTO legacy_task_archive(id,source_digest,body,digest) VALUES(?,?,?,?)').run(task.id,sourceDigest,body,hash(body));
+    for(const a of task.actions){
+     if(isReadOnlyAction(a.risk))continue;
+     if(!validId(a.id)||!validHash(a.argsSha256)||(a.canonicalArgsSha256!==undefined&&!validHash(a.canonicalArgsSha256))||!['awaiting_approval','dispatching','succeeded','denied','blocked','uncertain','dismissed'].includes(a.status)||typeof a.pluginId!=='string'||typeof a.toolName!=='string')throw fail('Malformed legacy effect; migration stopped without replay',503);
+     const status=a.status==='dispatching'?'uncertain':a.status==='awaiting_approval'?'blocked':a.status;
+     const rb=a.readback&&['file_sha256','remote_ref'].includes(a.readback.kind)&&validHash(a.readback.target)&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(a.readback.expected)?{kind:a.readback.kind,target:a.readback.target,expected:a.readback.expected}:null;
+     const stamp=typeof a.createdAt==='string'?a.createdAt:now(),managed=typeof a.managedSessionId==='string'&&/^proc-\d{1,20}-\d{1,12}$/.test(a.managedSessionId)?a.managedSessionId:null;
+     db.prepare('INSERT INTO understanding_effects(id,turn_id,plugin,tool,risk,fingerprint,readback,state,created_at,updated_at,external_id,managed_session,resolution) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(a.id,'legacy:'+task.id+':'+String(a.runId??'unknown'),clean(a.pluginId,96),clean(a.toolName,160),clean(a.risk,60)||'unknown',hash(JSON.stringify(['legacy',task.id,a.id])),rb?JSON.stringify(rb):null,status,stamp,typeof a.updatedAt==='string'?a.updatedAt:stamp,clean(a.externalActionId,120)||null,managed,'Imported legacy receipt; original Task retained');
+     db.prepare('INSERT INTO legacy_effect_keys(effect_id,task_id,args_digest,canonical_digest) VALUES(?,?,?,?)').run(a.id,task.id,a.argsSha256,a.canonicalArgsSha256??null);
+    }
+    imported++;
+   }return imported;
+  });
+ }
+ function legacyOverview(){
+  const rows=db.prepare('SELECT * FROM legacy_task_archive').all();
+  const tasks=rows.map(row=>{if(hash(row.body)!==row.digest)throw fail('Legacy Task archive checksum mismatch',503);return JSON.parse(row.body)});
+  return tasks.sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)));
+ }
  const publicEffect=r=>({id:r.id,turnId:r.turn_id,pluginId:r.plugin,toolName:r.tool,risk:r.risk,status:r.state,
-  createdAt:r.created_at,updatedAt:r.updated_at,externalActionId:r.external_id,managedSessionId:r.managed_session,resolution:r.resolution});
+  createdAt:r.created_at,updatedAt:r.updated_at,externalActionId:r.external_id,managedSessionId:r.managed_session,resolution:r.resolution,...(r.turn_id.startsWith('legacy:')?{legacyTaskId:r.turn_id.split(':')[1]}:{})});
  function effects(){
   const unresolved=db.prepare("SELECT * FROM understanding_effects WHERE state IN ('dispatching','uncertain') ORDER BY created_at").all().map(publicEffect);
   const recent=db.prepare("SELECT * FROM understanding_effects ORDER BY created_at DESC,rowid DESC LIMIT 24").all().map(publicEffect);
-  return {unresolved,recent};
+  const dismissed=db.prepare("SELECT * FROM understanding_effects WHERE state='dismissed' ORDER BY created_at").all().map(publicEffect);
+  return {unresolved,recent,dismissed};
  }
  function countUnresolved(){return db.prepare("SELECT count(*) n FROM understanding_effects WHERE state IN ('dispatching','uncertain','dismissed')").get().n;}
  function recover(){
@@ -152,7 +191,9 @@ export function createUnderstandingLifecycle(store){
    if(db.prepare("SELECT id FROM understanding_effects WHERE fingerprint=? AND state='awaiting_approval' LIMIT 1").get(fingerprint))
     throw fail('The same effect already has a pending approval');
    const matches=db.prepare("SELECT * FROM understanding_effects WHERE fingerprint=? AND state IN ('succeeded','dismissed') ORDER BY created_at DESC").all(fingerprint);
-   const prior=matches.find(x=>x.state==='dismissed'||x.turn_id===turnId||(!direct&&current.analysis.continuation));
+   const rawDigest=hash(JSON.stringify(action.args??{})),canonicalDigest=hash(JSON.stringify(canonicalArgs(action.args??{})));
+   const legacyMatches=db.prepare("SELECT e.* FROM understanding_effects e JOIN legacy_effect_keys k ON k.effect_id=e.id WHERE e.plugin=? AND e.tool=? AND e.state IN ('succeeded','dismissed') AND (k.canonical_digest=? OR k.args_digest=? OR k.args_digest=?) ORDER BY e.created_at DESC").all(action.pluginId,action.toolName,canonicalDigest,rawDigest,canonicalDigest);
+   const prior=[...matches,...legacyMatches].find(x=>x.state==='dismissed'||x.turn_id===turnId||(!direct&&current.analysis.continuation));
    if(prior&&!(prior.state!=='dismissed'&&action.pluginId==='LocalComputer'&&action.toolName==='start_process'&&prior.turn_id!==turnId&&prior.managed_session&&action.closedProcessSessions?.has(prior.managed_session)))
     throw fail('The same effect is already recorded in this interaction or continued work. Inspect the existing receipt instead of repeating it.');
    const id=crypto.randomUUID(),stamp=now(),readback=readbackRecord(action.pluginId,action.toolName,action.args);
@@ -196,10 +237,26 @@ export function createUnderstandingLifecycle(store){
   if(!['verified_succeeded','verified_failed','not_executed','dismissed'].includes(status)||typeof note!=='string'||!note.trim())throw fail('Explicit review and a reason are required',400);
   return store.transact(()=>{
    const row=db.prepare('SELECT * FROM understanding_effects WHERE id=?').get(id);
-   if(!row||row.state!=='uncertain')throw fail('Effect is not pending review',404);
+   if(!row||!['uncertain','dismissed'].includes(row.state)||row.state==='dismissed'&&status==='dismissed')throw fail('Effect is not pending review',404);
    const state=status==='verified_succeeded'?'succeeded':status==='dismissed'?'dismissed':'blocked';
-   db.prepare('UPDATE understanding_effects SET state=?,updated_at=?,resolution=? WHERE id=?').run(state,now(),'Operator review: '+status+' · '+clean(note,500),id);
+   const prior=row.state==='dismissed'?' · Previous dismissal: '+clean(row.resolution,500):'';
+   db.prepare('UPDATE understanding_effects SET state=?,updated_at=?,resolution=? WHERE id=?').run(state,now(),'Operator review: '+status+' · '+clean(note,500)+prior,id);
    return publicEffect(db.prepare('SELECT * FROM understanding_effects WHERE id=?').get(id));
+  });
+ }
+ function workCheckpoint(turnId,{roundsCompleted,trace=[]}={}){
+  if(!Number.isSafeInteger(roundsCompleted)||roundsCompleted<1||!Array.isArray(trace))throw fail('Invalid Understanding work checkpoint',400);
+  return store.transact(()=>{
+   const current=slot(1);
+   if(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis)throw fail('Work checkpoint requires the active Understanding Analysis');
+   if((current.workCheckpoint?.roundsCompleted??0)>=roundsCompleted)return current.workCheckpoint;
+   const counts={};
+   for(const row of db.prepare('SELECT state,count(*) n FROM understanding_effects WHERE turn_id=? GROUP BY state').all(turnId))counts[row.state]=row.n;
+   const latest=db.prepare('SELECT * FROM understanding_effects WHERE turn_id=? ORDER BY created_at DESC,rowid DESC LIMIT 8').all(turnId).map(publicEffect);
+   const readReceipts=trace.filter(item=>item.readOnly===true&&item.status==='success'&&validId(item.actionId)).slice(-8).map(item=>({id:item.actionId,toolName:clean(item.toolName,160)}));
+   const checkpoint={roundsCompleted,recordedAt:now(),counts,effectIds:latest.map(x=>x.id),readReceipts};
+   put(1,{...current,workCheckpoint:checkpoint,updatedAt:now()});
+   return checkpoint;
   });
  }
  function settle(turnId){
@@ -209,5 +266,5 @@ export function createUnderstandingLifecycle(store){
    return effects();
   });
  }
- return {view,begin,update,recover,effects,countUnresolved,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
+ return {view,begin,update,recover,effects,countUnresolved,importLegacy,legacyOverview,workCheckpoint,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
 }

@@ -35,6 +35,10 @@ function validateDatabase(db,{full=true}={}){
   if(crypto.createHash('sha256').update(row.body).digest('hex')!==row.digest)throw failure('Understanding pending source checksum mismatch');
   if(JSON.parse(row.body).turnId!==row.turn_id)throw failure('Understanding pending source checksum mismatch');
  }
+ const archive=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='legacy_task_archive'").get();
+ if(archive)for(const row of db.prepare('SELECT id,body,digest FROM legacy_task_archive').all()){
+  if(crypto.createHash('sha256').update(row.body).digest('hex')!==row.digest||JSON.parse(row.body).id!==row.id)throw failure('Legacy Task archive checksum mismatch');
+ }
  return true;
 }
 function inspectFile(file){
@@ -78,16 +82,16 @@ function intactBackups(dir,entries=listBackups(dir)){
 }
 export function createRecoveryBackup(store,{force=false,intervalMs=60000,retain=3}={}){
  const dir=store.dataDir,folder=recoveryDir(dir);
- const revision=store.readCurrent('sessiongroup').revision;
+ const revision=store.readCurrent('sessiongroup').revision,workRevision=store.readCurrent('work-checkpoints').revision;
  const candidates=listBackups(dir),existing=intactBackups(dir,candidates);
- if(!force&&existing.length===candidates.length&&existing.length&&Date.now()-Date.parse(existing[0].createdAt)<intervalMs&&revision>=existing[0].revision&&revision-existing[0].revision<3&&!(existing[0].revision===0&&revision>0))
+ if(!force&&existing.length===candidates.length&&existing.length&&Date.now()-Date.parse(existing[0].createdAt)<intervalMs&&workRevision===(existing[0].workRevision??0)&&revision>=existing[0].revision&&revision-existing[0].revision<3&&!(existing[0].revision===0&&revision>0))
   return {created:false,backup:existing[0]};
  fs.mkdirSync(folder,{recursive:true});
  const file='backup-'+Date.now()+'-'+crypto.randomUUID()+'.sqlite',temp=path.join(folder,file+'.tmp'),target=path.join(folder,file);
  try{
   store.db.prepare('VACUUM INTO ?').run(temp);
   syncFile(temp);inspectFile(temp);
-  const manifest={file,sha256:fileHash(temp),revision,createdAt:new Date().toISOString()};
+  const manifest={file,sha256:fileHash(temp),revision,workRevision,createdAt:new Date().toISOString()};
   fs.renameSync(temp,target);atomicJson(target+'.json',manifest);
   // Corrupt copies do not count against the retention quota; preserve them for inspection.
   const valid=intactBackups(dir),keep=new Set([file,...valid.filter(x=>x.name!==file).slice(0,Math.max(2,retain)-1).map(x=>x.name)]);

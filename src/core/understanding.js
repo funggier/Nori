@@ -17,7 +17,7 @@ const emptySnapshot=group=>({
   requirements:[],decisions:[],current_state:'',open_questions:[],next_steps:[],evidence:[]
 });
 
-export function createUnderstandingManager({store,coreRequired=false}){
+export function createUnderstandingManager({store,coreRequired=false,legacyTasks=null}){
   const connections=new Map(),opening=new Map(),lifecycles=new WeakMap();
   async function open(groupId){
     const group=store.getGroup(groupId); // Rejects unknown/invalid IDs before any filesystem access.
@@ -41,7 +41,11 @@ export function createUnderstandingManager({store,coreRequired=false}){
             source_refs:['legacy:understanding.json'],request_id:'nori-legacy-understanding-v1'
           });
         }
-        const lifecycle=createUnderstandingLifecycle(database);lifecycle.recover();lifecycles.set(database,lifecycle);
+        const lifecycle=createUnderstandingLifecycle(database);lifecycle.recover();
+        if(coreRequired&&legacyTasks)lifecycle.importLegacy(legacyTasks(groupId));
+        // Rebuild the history projection from the durable slot before it can rotate.
+        if(enabled(groupId)){const slots=lifecycle.view();for(const entry of [slots.previous,slots.current]){if(entry?.workCheckpoint)persistWork(database,describeWork(entry.turnId,entry.workCheckpoint));}}
+        lifecycles.set(database,lifecycle);
         connections.set(groupId,database);
         return database;
       }catch(error){database.close();throw error}
@@ -155,6 +159,9 @@ export function createUnderstandingManager({store,coreRequired=false}){
   async function saveWork(groupId,checkpoint){
     const database=await open(groupId);
     if(!enabled(groupId))throw httpError('OngoingUnderstanding is disabled for this SessionGroup',403);
+    return persistWork(database,checkpoint);
+  }
+  function persistWork(database,checkpoint){
     const current=database.readCurrent(workProject);
     const previous=current.understanding||{
       ...emptySnapshot({goal:'Retain source-linked Core work checkpoints for this SessionGroup'}),
@@ -185,6 +192,11 @@ export function createUnderstandingManager({store,coreRequired=false}){
       throw httpError('The work checkpoint could not be verified after saving',409);
     return {revision:persisted.revision,hash:persisted.hash};
   }
+  function describeWork(turnId,checkpoint){
+    const refs=['analysis:'+turnId,...checkpoint.effectIds.map(id=>'effect:'+id),...checkpoint.readReceipts.map(x=>'broker-read:'+x.id)];
+    const claim='Interaction '+turnId+' reached '+checkpoint.roundsCompleted+' model rounds. Tool receipt states: '+JSON.stringify(checkpoint.counts)+'. Read-only broker successes in recent trace: '+checkpoint.readReceipts.length+'. This is recorded activity, not proof of project completion.';
+    return {key:'understanding-turn:'+turnId,sequence:checkpoint.roundsCompleted,claim,status:checkpoint.counts.uncertain||checkpoint.counts.dispatching?'unknown':'observed',refs};
+  }
   async function bootstrap(groupId,loadedRecord=null){
     if(!enabled(groupId))return '';
     const record=loadedRecord??await read(groupId),u=record.understanding;
@@ -208,7 +220,9 @@ export function createUnderstandingManager({store,coreRequired=false}){
           entries.join('\n').slice(0,5000);
       }
     }catch(error){console.error('[Nori] Work checkpoint read failed:',error.code||error.status||'unknown');}
-    return [content.slice(0,15000),work].filter(Boolean).join('\n\n');
+    const archived=coreRequired?(await open(groupId),lifecycles.get(connections.get(groupId)).legacyOverview()):[];
+    const legacyContext=archived.length?'Migrated legacy work goals and historical plan metadata (not current permission or proof of completion): '+JSON.stringify(archived.slice(0,12)).slice(0,4500):'';
+    return [content.slice(0,15000),work,legacyContext].filter(Boolean).join('\n\n');
   }
   return {
     available:()=>true,
@@ -217,9 +231,15 @@ export function createUnderstandingManager({store,coreRequired=false}){
     accessRevision:gid=>store.getPluginAccess(gid).revision,
     read,save,view,updateLegacyView,note,bootstrap,readWork,saveWork,
     async lifecycle(gid){const db=await open(gid);return lifecycles.get(db)},
+    async checkpointActiveWork(gid,turnId,details){
+      const db=await open(gid),life=lifecycles.get(db);
+      const checkpoint=life.workCheckpoint(turnId,details);
+      const revision=persistWork(db,describeWork(turnId,checkpoint));
+      return {...checkpoint,historyRevision:revision.revision,historyHash:revision.hash};
+    },
     async countUnresolved(){let count=0;for(const group of store.listGroups()){const db=await open(group.id),life=lifecycles.get(db);count+=life.countUnresolved();if(recoveryState(db.dataDir)?.state==='review_required')count++;}return count;},
 
-    async lifecycleView(gid){const db=await open(gid),life=lifecycles.get(db);return {...life.view(),...life.effects(),pendingCount:life.pendingCount(),...backupStatus(db.dataDir)}},
+    async lifecycleView(gid){const db=await open(gid),life=lifecycles.get(db);return {...life.view(),...life.effects(),pendingCount:life.pendingCount(),legacyTasks:life.legacyOverview().map(({id,status,goal,revision})=>({id,status,goal,revision})),...backupStatus(db.dataDir)}},
     async backup(gid,options){return createRecoveryBackup(await open(gid),options)},
     async recovery(gid){return recoveryState((await open(gid)).dataDir)},
     async acknowledgeRecovery(gid,note){return acknowledgeRecovery((await open(gid)).dataDir,note)},

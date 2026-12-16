@@ -67,22 +67,21 @@ test('experimental Manager promotes two copies of actual Nori Core only after it
   assert.equal(path.resolve((await health(testPort)).instanceRoot),path.resolve(a));
   assert.equal(manager.getActiveProcess().pid,launched.pid);
   const taskRoute='/api/groups/'+group.id+'/tasks/'+task.id;
-  let recovered=(await requestJson(testPort,taskRoute)).task;
+  const recovered=(await requestJson(testPort,taskRoute)).task;
   assert.equal(recovered.actions[0].status,'uncertain');
-  await assert.rejects(manager.switchTo('CoreB'),/1 unresolved Task Tool receipt/);
+  const coreRoute='/api/groups/'+group.id+'/understanding';
+  const view=()=>requestJson(testPort,coreRoute+'/lifecycle').then(x=>x.lifecycle);
+  const review=(status,note)=>requestJson(testPort,coreRoute+'/effects/'+call.id+'/review','POST',{status,note}).then(x=>x.effect);
+  assert.equal((await view()).unresolved[0].id,call.id);
+  await assert.rejects(manager.switchTo('CoreB'),/1 unresolved Tool receipt/);
   assert.equal((await health(testPort)).processId,launched.pid);
-  recovered=(await requestJson(testPort,taskRoute+'/reconcile','POST',{
-   expectedRevision:recovered.revision,actionId:call.id,outcome:'dismissed'
-  })).task;
-  assert.equal(recovered.actions[0].status,'dismissed');
-  await assert.rejects(manager.switchTo('CoreB'),/1 unresolved Task Tool receipt/);
-  const verified=(await requestJson(testPort,taskRoute+'/reconcile','POST',{
-   expectedRevision:recovered.revision,actionId:call.id,outcome:'not_executed',
-   note:'Synthetic fixture never dispatched this Tool.'
-  })).task;
-  assert.equal(verified.actions[0].status,'blocked');
-  assert.equal(verified.actions[0].reconciliation.previousDismissal.outcome,'dismissed');
-  assert.match(verified.pauseReason,/All uncertain outcomes reconciled/);
+  const dismissed=await review('dismissed','Temporarily defer review of this fixture');
+  assert.equal(dismissed.status,'dismissed');
+  assert.equal((await view()).dismissed[0].id,call.id);
+  await assert.rejects(manager.switchTo('CoreB'),/1 unresolved Tool receipt/);
+  const verified=await review('not_executed','Synthetic fixture never dispatched this Tool.');
+  assert.equal(verified.status,'blocked');
+  assert.match(verified.resolution,/Previous dismissal/);
   const promoted=await manager.switchTo('CoreB');
   assert.equal(promoted.promoted,true);
   assert.equal(promoted.slot,'CoreB');
@@ -91,7 +90,8 @@ test('experimental Manager promotes two copies of actual Nori Core only after it
   assert.equal(path.resolve(actual.instanceRoot),path.resolve(b));
   assert.equal(actual.processId,promoted.pid);
   assert.equal(actual.ok,true);
-  assert.deepEqual((await requestJson(testPort,taskRoute)).task,verified);
+  assert.deepEqual((await requestJson(testPort,taskRoute)).task,recovered);
+  assert.equal((await view()).recent.find(x=>x.id===call.id).status,'blocked');
  }finally{
   await manager.stop().catch(()=>{});
   fs.rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});

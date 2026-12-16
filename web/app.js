@@ -349,6 +349,7 @@ function panelAnalysis(id,entry){
   container.append(status);
   if(!entry)return;
   for(const [label,key] of [['ความเข้าใจข้อความ','interpretation'],['เป้าหมาย','goal'],['บริบทที่เกี่ยวข้อง','context'],['สิ่งที่ยังไม่แน่ใจ','uncertainty'],['แนวทางดำเนินการ','approach']])panelLine(container,label,entry.analysis?.[key]);
+  if(entry.workCheckpoint)panelLine(container,'Checkpoint ระหว่างงาน','รอบโมเดล '+entry.workCheckpoint.roundsCompleted+' · '+escapeTime(entry.workCheckpoint.recordedAt));
   if(entry.notice)panelLine(container,'สถานะ',entry.notice);
 }
 function renderUnderstandingSidebar(){
@@ -363,12 +364,13 @@ function renderUnderstandingSidebar(){
     panelLine(core,'หลักฐานล่าสุด',(u.evidence||[]).slice(-8).map(e=>e.claim+' ['+e.status+']'));
   }else core.textContent='เลือก SessionGroup เพื่อดู Understanding';
   const effects=$('understandingEffects');effects.replaceChildren();
-  for(const entry of data?.unresolved||[]){
+  for(const entry of [...(data?.unresolved||[]),...(data?.dismissed||[])]){
     const box=document.createElement('div');box.className='understandingWarn';
-    box.textContent='ผลเครื่องมือยังไม่ยืนยัน: '+entry.pluginId+' / '+entry.toolName;
+    box.textContent=(entry.status==='dismissed'?'พักการตรวจทาน (ยังไม่ยืนยัน): ':'ผลเครื่องมือยังไม่ยืนยัน: ')+entry.pluginId+' / '+entry.toolName;
     box.append(btn('ตรวจทานผล','secondary compact',()=>reviewUnderstandingEffect(entry,state.groupId)));effects.append(box);
   }
   panelLine(effects,'ผลเครื่องมือล่าสุด',(data?.recent||[]).slice(0,6).map(e=>e.toolName+' · '+e.status));
+  if(data?.legacyTasks?.length)panelLine(effects,'งานเดิมที่นำเข้า Core (ประวัติ)',data.legacyTasks.slice(0,5).map(t=>t.goal+' · '+t.status));
   const recovery=$('understandingRecovery');recovery.replaceChildren();
   if(data?.recovery?.state==='review_required'){
     const box=document.createElement('div');box.className='understandingWarn';
