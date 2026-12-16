@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {createApp} from '../src/server.js';
 import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-process.env.PLAYWRIGHT_BROWSERS_PATH=path.join(root,'Runtime','Browsers');
+process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(root,'Runtime','Browsers');
 const require=createRequire(path.join(root,'Plugins','WebAccess','vendor','package.json'));
 const {chromium}=require('playwright-core');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-ui-'));
