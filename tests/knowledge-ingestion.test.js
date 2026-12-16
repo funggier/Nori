@@ -91,6 +91,24 @@ test('Allow All imports reported source text without a preview or manual selecti
  app.store.setPluginPermission(a.id,'EpiWeave','ask',app.store.getPluginAccess(a.id).revision);
  assert.equal((await request(base+'/import-auto','POST',{model:'mock-model',acknowledgedGlobalSharing:true})).status,403);
 });
+test('Automatic import skips partial, sensitive and inferred records before model extraction',async t=>{
+ const {request,base,app,a}=await fixture(t);
+ await app.memory.save(a.id,{expectedRevision:1,changeReason:'Synthetic mixed source fixture',understanding:{
+  ...snapshot,decisions:[],evidence:[
+   {claim:'AuralWeave uses inferred settings',source:'model interpretation',status:'inferred'},
+   {claim:'Temporary example password: synthetic value',source:'synthetic input',status:'reported'},
+   {claim:'AuralWeave: '+'x'.repeat(1100),source:'long report',status:'reported'}
+  ]
+ }});
+ let called=false;
+ const original=app.ollama.chat;
+ app.ollama.chat=(...args)=>{called=true;return original(...args)};
+ const result=await request(base+'/import-auto','POST',{model:'mock-model'});
+ assert.equal(result.status,200,JSON.stringify(result.data));
+ assert.equal(result.data.status,'no_grounded_entries');
+ assert.equal(called,false);
+ assert.deepEqual(await find(app,a.id,'AuralWeave'),[]);
+});
 test('OngoingUnderstanding import preview, origin, manual selected-claim approval, no hallucinated verification',async t=>{
  const {app,a,b,request,base}=await fixture(t);
  app.store.setPluginPermission(a.id,'EpiWeave','ask',app.store.getPluginAccess(a.id).revision);

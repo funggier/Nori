@@ -68,8 +68,21 @@ try{
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({viewport:innerWidth,docWidth:document.documentElement.scrollWidth}));
  if(mobile.docWidth>mobile.viewport+1)throw Error('Mobile UI overflow: '+JSON.stringify(mobile));
+ app.store.setPluginPermission(group.id,'EpiWeave','allow',app.store.getPluginAccess(group.id).revision,true);
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>!!document.querySelector('#modelSelect')?.value,null,{timeout:9000});
+ await page.locator('#pluginsBtn').click();
+ let dialogs=0;
+ page.on('dialog',()=>{dialogs++;});
+ await page.getByRole('button',{name:'ให้ Nori อัปเดตความรู้จาก OngoingUnderstanding'}).click();
+ await page.waitForFunction(()=>document.querySelector('#toast')?.textContent?.includes('EpiWeave บันทึก'),null,{timeout:9000});
+ const automatic=await app.epiweaveBroker.execute(other.id,
+   (await app.epiweaveBroker.prepare(other.id,'epiweave_search',{query:'Nori'})).ticketId,true);
+ if(!automatic.result.structuredContent.result.some(claim=>claim.predicate==='reports'&&claim.verification==='reported'))
+  throw Error('Automatic import did not store the reported source');
+ if(dialogs||await page.locator('[data-proposal-index]').count())throw Error('Allow All opened a review step');
  if(errors.length)throw Error('Browser errors: '+errors.join('; '));
- console.log('KNOWLEDGE_IMPORT_UI_REAL '+JSON.stringify({success:true,previewOnly:true,reviewed:true,modelVerificationDowngraded:true,globalRead:true,claims:claims.length}));
+ console.log('KNOWLEDGE_IMPORT_UI_REAL '+JSON.stringify({success:true,previewOnly:true,reviewed:true,modelVerificationDowngraded:true,automatic:true,globalRead:true,claims:claims.length}));
 }finally{
  if(context)await context.close().catch(()=>{});
  if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
