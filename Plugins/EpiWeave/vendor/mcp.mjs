@@ -19,7 +19,7 @@ const tools=[
  {name:'epiweave_stats',description:'Show global knowledge store counts and lifecycle policy.',inputSchema:{type:'object',properties:{}}}
 ];
 const dispatch={
- epiweave_record:a=>store.record(a),epiweave_ingest:a=>store.ingest(a.claims,a.expectedStore),epiweave_search:a=>store.search(a.query,a),
+ epiweave_record:a=>store.record(a),epiweave_ingest:a=>store.ingest(a.claims,a.expectedStore,a.receiptId),epiweave_import_receipt:a=>store.importReceipt(a.id),epiweave_search:a=>store.search(a.query,a),
  epiweave_neighbors:a=>store.neighbors(a.entity,a),epiweave_history:a=>store.history(a.entity,a),
  epiweave_claim:a=>store.claim(a.id),epiweave_timeline:a=>store.timeline(a),epiweave_stats:()=>store.stats()
 };

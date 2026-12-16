@@ -68,6 +68,7 @@ try{
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({viewport:innerWidth,docWidth:document.documentElement.scrollWidth}));
  if(mobile.docWidth>mobile.viewport+1)throw Error('Mobile UI overflow: '+JSON.stringify(mobile));
+ await page.setViewportSize({width:1100,height:800});
  app.store.setPluginPermission(group.id,'EpiWeave','allow',app.store.getPluginAccess(group.id).revision,true);
  await page.reload({waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>!!document.querySelector('#modelSelect')?.value,null,{timeout:9000});

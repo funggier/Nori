@@ -52,6 +52,7 @@ export class KnowledgeStore {
       "CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT,event_type TEXT NOT NULL,entity_id TEXT REFERENCES entities(id),claim_id TEXT REFERENCES claims(id),recorded_at TEXT NOT NULL,details_json TEXT NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS ingest_dedupe (dedupe_key TEXT PRIMARY KEY,claim_id TEXT NOT NULL REFERENCES claims(id));" +
+      "CREATE TABLE IF NOT EXISTS import_receipts (id TEXT PRIMARY KEY,results_json TEXT NOT NULL);" +
       "CREATE INDEX IF NOT EXISTS idx_claim_subject ON claims(subject_id,recorded_at);" +
       "CREATE INDEX IF NOT EXISTS idx_claim_object ON claims(object_entity_id);" +
       "CREATE INDEX IF NOT EXISTS idx_claim_recorded ON claims(recorded_at);" +
@@ -147,7 +148,7 @@ export class KnowledgeStore {
     return {id,subject:subject.name,predicate,object:objectEntity?.name || object.value,verification:state,confidence:conf,recordedAt:timestamp,sourceGroup:group,evidenceCount:evidence.length};
   }
   record(claim){return this.transaction(()=>this._record(claim));}
-  ingest(claims,expectedStore) {
+  ingest(claims,expectedStore,receiptId) {
     CHECK(Array.isArray(claims) && claims.length>0 && claims.length<=20,'claims must be an array with 1–20 items');
     return this.transaction(()=>{
       if(expectedStore!==undefined){
@@ -158,8 +159,18 @@ export class KnowledgeStore {
         if(generation!==expectedStore.generation||eventsCount!==expectedStore.eventsCount)
           return {status:'stale_store'};
       }
-      return claims.map(x=>this._record(x));
+      const results=claims.map(x=>this._record(x));
+      if(receiptId!==undefined){
+        const id=clean(receiptId,'import receipt ID',100);
+        const receipt=results.map(({id,duplicate})=>({id,duplicate:duplicate===true}));
+        this.db.prepare('INSERT INTO import_receipts(id,results_json) VALUES(?,?)').run(id,JSON.stringify(receipt));
+      }
+      return results;
     });
+  }
+  importReceipt(id){
+    const row=this.db.prepare('SELECT results_json FROM import_receipts WHERE id=?').get(clean(id,'import receipt ID',100));
+    return row?JSON.parse(row.results_json):null;
   }
   _details(row){
     const evidence=this.db.prepare('SELECT id,kind,ref,excerpt,observed_at AS observedAt,recorded_at AS recordedAt FROM evidence WHERE claim_id=? ORDER BY rowid').all(row.id);
@@ -227,7 +238,7 @@ export class KnowledgeStore {
       const before=this.stats().counts;
       // Logical deletion in the SAME DB connection/transaction: safe while an MCP server
       // and Nori are running. No filesystem unlink, no cross-Group cascade.
-      for(const table of ['evidence','claim_links','ingest_dedupe','claim_search','events','claims','entities']){
+      for(const table of ['evidence','claim_links','ingest_dedupe','import_receipts','claim_search','events','claims','entities']){
         this.db.exec('DELETE FROM '+table);
       }
       const generation=randomUUID(),when=NOW();

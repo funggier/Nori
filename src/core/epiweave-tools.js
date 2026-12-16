@@ -9,6 +9,7 @@ const short=(v,n=400)=>String(v??'').slice(0,n);
 const READ_ONLY=new Set(['epiweave_search','epiweave_neighbors','epiweave_history','epiweave_claim','epiweave_timeline','epiweave_stats']);
 const WRITE=new Set(['epiweave_record','epiweave_ingest']);
 const ALLOWED=new Set([...READ_ONLY,...WRITE]);
+const receiptIdPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 // A real MCP stdio client; instantiated lazily to keep normal Nori chats untouched.
 class EpiWeaveMcp {
@@ -198,6 +199,10 @@ export function createEpiWeaveToolBroker({pluginDir,store}){
       purge();
       if(tickets.size>=1000)throw failure('Too many pending approvals',429);
       const prepared=WRITE.has(toolName)?stamp(gid,args,sessionId):JSON.parse(serialized);
+      if(Object.hasOwn(prepared,'receiptId')){
+        if(toolName!=='epiweave_ingest'||!receiptIdPattern.test(prepared.receiptId))throw failure('Invalid EpiWeave import receipt ID');
+        prepared.receiptId=gid+':'+prepared.receiptId;
+      }
       const id=crypto.randomUUID(),now=Date.now(),ticket={
         id,gid,toolName,args:prepared,revision:settings.revision,
         expires:now+120000,risk:READ_ONLY.has(toolName)?'knowledge-read':'global-knowledge-write'
@@ -233,6 +238,13 @@ export function createEpiWeaveToolBroker({pluginDir,store}){
           risk:ticket.risk,permission,confirmed:confirmed===true,startedAt,finishedAt:new Date().toISOString(),
           success,message});
       }
+    },
+    async readImportReceipt(gid,receiptId){
+      enabled(gid);
+      if(!receiptIdPattern.test(receiptId))throw failure('Invalid EpiWeave import receipt ID');
+      const result=await runtime().invoke('epiweave_import_receipt',{id:gid+':'+receiptId});
+      if(result?.isError)throw failure('EpiWeave import receipt unavailable',502);
+      return result?.structuredContent?.result;
     },
     discard(gid,ticketId){if(tickets.get(ticketId)?.gid===gid)tickets.delete(ticketId);},
     async close(){

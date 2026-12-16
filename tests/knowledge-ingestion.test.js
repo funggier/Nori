@@ -251,6 +251,48 @@ test('Core records a pending review when an import commits but its response is l
  assert.equal(effects.recent[0].status,'succeeded');
  assert.match(effects.recent[0].externalActionId,/^[0-9a-f-]{36}$/);
 });
+test('Nori reads back an automatic import that committed before its reply was lost',async t=>{
+ const {request,base,app,a,b}=await fixture(t,undefined,{enableUnderstandingLifecycle:true});
+ const broker=app.epiweaveBroker,execute=broker.execute.bind(broker);
+ broker.execute=async(...args)=>{
+  const result=await execute(...args);
+  if(result.toolName==='epiweave_ingest')throw new Error('Response lost after commit');
+  return result;
+ };
+ const response=await request(base+'/import-auto','POST',{model:'mock-model'});
+ assert.equal(response.status,200,JSON.stringify(response.data));
+ assert.equal(response.data.recovered,true);
+ assert.equal(response.data.savedCount,2);
+ const life=await app.memory.lifecycleView(a.id);
+ assert.equal(life.unresolved.length,0);
+ assert.equal(life.recent[0].status,'succeeded');
+ assert.equal(await broker.readImportReceipt(b.id,life.recent[0].externalActionId),null);
+});
+test('Pending automatic import is verified on the next action when readback becomes available',async t=>{
+ const {request,base,app,a}=await fixture(t,undefined,{enableUnderstandingLifecycle:true});
+ const broker=app.epiweaveBroker,execute=broker.execute.bind(broker),read=broker.readImportReceipt.bind(broker);
+ let loseReply=true,readbackOnline=false;
+ broker.execute=async(...args)=>{
+  const result=await execute(...args);
+  if(loseReply&&result.toolName==='epiweave_ingest'){loseReply=false;throw new Error('Response lost after commit');}
+  return result;
+ };
+ broker.readImportReceipt=(...args)=>{
+  if(!readbackOnline)throw new Error('Readback unavailable');
+  return read(...args);
+ };
+ assert.equal((await request(base+'/import-auto','POST',{model:'mock-model'})).status,502);
+ const pending=(await app.memory.lifecycleView(a.id)).unresolved[0];
+ assert.match(pending.externalActionId,/^[a-f0-9-]{36}$/);
+ readbackOnline=true;
+ const next=await request(base+'/import-auto','POST',{model:'mock-model'});
+ assert.equal(next.status,200,JSON.stringify(next.data));
+ assert.equal(next.data.savedCount,0);
+ assert.equal(next.data.duplicateCount,2);
+ const checked=await app.memory.lifecycleView(a.id);
+ assert.equal(checked.unresolved.length,0);
+ assert.match(checked.recent.find(effect=>effect.id===pending.id).resolution,/read back by Nori/);
+});
 test('a global write between preview validation and ingest leaves the selected claims untouched',async t=>{
  const {app,a,b,request,base}=await fixture(t,undefined,{enableUnderstandingLifecycle:true});
  const preview=(await request(base+'/import-preview','POST',{model:'mock-model'})).data.preview;

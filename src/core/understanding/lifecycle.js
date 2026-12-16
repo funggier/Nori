@@ -233,6 +233,15 @@ export function createUnderstandingLifecycle(store){
    return matched;
   });
  }
+ function confirmKnowledgeImport(effectId,receiptId){
+  return store.transact(()=>{
+   const row=db.prepare("SELECT * FROM understanding_effects WHERE id=? AND plugin='EpiWeave' AND tool='epiweave_ingest' AND state='uncertain' AND external_id=?").get(effectId,receiptId);
+   if(!row)return false;
+   db.prepare("UPDATE understanding_effects SET state='succeeded',updated_at=?,resolution=? WHERE id=?")
+    .run(now(),'Committed EpiWeave import receipt read back by Nori',effectId);
+   return true;
+  });
+ }
  function resolve(id,{status,note}){
   if(!['verified_succeeded','verified_failed','not_executed','dismissed'].includes(status)||typeof note!=='string'||!note.trim())throw fail('Explicit review and a reason are required',400);
   return store.transact(()=>{
@@ -284,5 +293,5 @@ export function createUnderstandingLifecycle(store){
    return effects();
   });
  }
- return {view,begin,update,recover,effects,countUnresolved,importLegacy,legacyOverview,workCheckpoint,rolloverEvidence,transferSession,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
+ return {view,begin,update,recover,effects,countUnresolved,importLegacy,legacyOverview,workCheckpoint,rolloverEvidence,transferSession,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,confirmKnowledgeImport,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
 }

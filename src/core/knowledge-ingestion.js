@@ -158,6 +158,14 @@ export function createKnowledgeIngestion({store,memory,broker,ollama,trackEffect
     const ticket=await broker.prepare(groupId,name,args);
     return resultOf(await broker.execute(groupId,ticket.ticketId,true));
   }
+  const validResults=(results,count)=>Array.isArray(results)&&results.length>0&&
+    (count===undefined||results.length===count)&&results.every(item=>typeof item?.id==='string'&&!!item.id);
+  async function committedImport(groupId,receiptId){
+    try{
+      const results=await broker.readImportReceipt(groupId,receiptId);
+      return validResults(results)?results:null;
+    }catch{return null;}
+  }
   function checkGlobalSnapshot(baseline,current){
     if(current.generation!==baseline.generation)
       throw error('Knowledge store was reset; regenerate preview before importing',409);
@@ -288,21 +296,31 @@ export function createKnowledgeIngestion({store,memory,broker,ollama,trackEffect
             citedUrls,sourceTruncated,...claim}=preview.claims[i];
           return claim;
         });
-        const args={claims,expectedStore:{generation:preview.generation,eventsCount:preview.eventsCount}};
+        const receiptId=preview.automatic?crypto.randomUUID():undefined;
+        const args={claims,expectedStore:{generation:preview.generation,eventsCount:preview.eventsCount},
+          ...(receiptId?{receiptId}:{})};
         const ticket=await broker.prepare(groupId,'epiweave_ingest',args,{sessionId:preview.sourceSessionId});
         const turnId='direct:'+ticket.ticketId;
-        let life,journal,dispatched=false,settled=false,results;
+        let life,journal,dispatched=false,settled=false,recovered=false,results;
         try{
           if(trackEffects){
             life=await memory.lifecycle(groupId);
             if((await memory.recovery(groupId))?.state==='review_required')
               throw error('Review recovered or legacy uncertain effects before importing Global Knowledge',409);
+            if(preview.automatic){
+              for(const effect of life.effects().unresolved){
+                if(effect.pluginId==='EpiWeave'&&effect.toolName==='epiweave_ingest'&&effect.externalActionId&&
+                  await committedImport(groupId,effect.externalActionId)){
+                  life.confirmKnowledgeImport(effect.id,effect.externalActionId);
+                }
+              }
+            }
           }
           await checkSource(groupId,preview);
           if(life){
             journal=life.beforeDirectEffect(ticket.ticketId,{pluginId:'EpiWeave',toolName:ticket.toolName,
               args:{claims:ticket.arguments.claims},risk:ticket.risk});
-            life.effectState(turnId,journal.id,'dispatching');
+            life.effectState(turnId,journal.id,'dispatching',{externalActionId:receiptId});
           }
           previews.delete(token);
           dispatched=true;
@@ -313,22 +331,31 @@ export function createKnowledgeIngestion({store,memory,broker,ollama,trackEffect
             settled=true;
             throw error('Global Knowledge changed since preview; regenerate it before importing',409);
           }
-          if(!Array.isArray(results)||results.length!==claims.length||
-            results.some(item=>typeof item?.id!=='string'||!item.id))
+          if(!validResults(results,claims.length))
             throw error('EpiWeave returned an incomplete import result',502);
-          if(journal)life.effectState(turnId,journal.id,'succeeded',{externalActionId:run.actionId});
+          if(journal)life.effectState(turnId,journal.id,'succeeded',{externalActionId:receiptId??run.actionId});
           settled=true;
         }catch(cause){
-          if(journal&&!settled)try{life.effectState(turnId,journal.id,dispatched?'uncertain':'blocked')}catch{}
-          if(!dispatched)broker.discard(groupId,ticket.ticketId);
-          if(dispatched&&!settled)
-            throw error('EpiWeave import outcome uncertain; check Global Knowledge before retrying',502);
-          throw cause;
+          if(dispatched&&!settled&&receiptId){
+            results=await committedImport(groupId,receiptId);
+            if(validResults(results,claims.length)){
+              if(journal)life.effectState(turnId,journal.id,'succeeded',{externalActionId:receiptId});
+              recovered=true;
+            }
+          }
+          if(!recovered){
+            if(journal&&!settled)try{life.effectState(turnId,journal.id,dispatched?'uncertain':'blocked',{externalActionId:receiptId})}catch{}
+            if(!dispatched)broker.discard(groupId,ticket.ticketId);
+            if(dispatched&&!settled)
+              throw error(receiptId?'Nori has retained the import receipt for automatic verification when EpiWeave is available.':
+                'EpiWeave import outcome uncertain; check Global Knowledge before retrying',502);
+            throw cause;
+          }
         }
         return {savedCount:results.filter(x=>!x.duplicate).length,duplicateCount:results.filter(x=>x.duplicate).length,
           claimIds:results.map(x=>x.id),sourceRevision:preview.revision,
           sourceSessionId:preview.sourceSessionId,
-          status:'imported',scope:'global_all_sessiongroups'};
+          status:'imported',scope:'global_all_sessiongroups',...(recovered?{recovered:true}:{})};
       });
     },
     clearGroup(groupId){
