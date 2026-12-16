@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { toolMetadata } from './modules/tool-surface.mjs';
+export { invokeScopedFilesystemTool as invokeScopedLocalComputer } from './modules/filesystem.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 let client=null, transport=null, connectPromise=null;

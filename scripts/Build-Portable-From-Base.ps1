@@ -85,6 +85,10 @@ foreach($name in @('LocalComputer','CreativeApps')){
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
   }
 }
+foreach($relative in @('modules\filesystem.mjs','modules\scoped-filesystem.mjs')){
+  $file=Join-Path 'Plugins\LocalComputer\vendor' $relative
+  Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
+}
 foreach($relative in @('gateway.js','provider-settings.js','provider-settings.d.ts',
                        'provider-connections.js','provider-connections.d.ts','providers\manager.js')){
   $file=Join-Path 'Plugins\CreativeApps\vendor\dist' $relative

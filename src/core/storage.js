@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import {createProfileMemory} from './profile-memory.js';
 import {groupToolPluginIds} from './plugins.js';
 import {providerForModel} from './model-providers.js';
+import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 import {tailMessages,pageMessages as readMessagePage,messageById as readMessageById,contextWindow as readContextWindow,reverseMessages} from './message-pages.js';
 
 const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i.test(id);
@@ -26,10 +27,12 @@ const trustedPermissions=trustedAgent?{LocalComputer:'allow',CreativeApps:'allow
 const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true,...trustedTools});
 const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow',...trustedPermissions});
 const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,thinkMode:'auto',
+  reasoningEffort:defaultReasoningEffort,
   contextWindow:null,agentRoundLimit:null,agentToolCallLimit:null,agentRules:'',
   autoRollover:{enabled:true,revision:0,thresholdPercent:85,model:''},
   updatedAt:now()});
 const ensurePolicy = p => ({...groupPolicyDefaults(),...p,
+  reasoningEffort:(p?.thinkMode!=='off'&&supportedReasoningEfforts([p?.reasoningEffort])[0])||defaultReasoningEffort,
   autoRollover:{...groupPolicyDefaults().autoRollover,...p?.autoRollover}});
 const rolloverSettings = s => ({enabled:!Number.isInteger(s.autoRollover?.revision)||s.autoRollover.revision===0
   ? true:s.autoRollover?.enabled===true,
@@ -73,13 +76,14 @@ export function createStore(baseDir) {
     const policy=ensurePolicy(latest?{
       model:clean(latest.model||'',200),useTools:latest.useTools!==false,
       thinkMode:['auto','on','off'].includes(latest.thinkMode)?latest.thinkMode:'auto',
+      reasoningEffort:latest.reasoningEffort,
       contextWindow:latest.contextWindow||null,
       autoRollover:{...rolloverSettings(latest)}}:{});
     writeJson(file,policy);
     return policy;
   };
-  const policyFields=['model','thinkMode','useTools','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules'];
-  const checkPolicyChanges=changes=>{
+  const policyFields=['model','thinkMode','reasoningEffort','useTools','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules'];
+  const checkPolicyChanges=(before,changes)=>{
     const patch={};
     for(const key of policyFields){
       if(!(key in changes))continue;
@@ -90,6 +94,8 @@ export function createStore(baseDir) {
       }else if(key==='thinkMode'){
         if(!['auto','on','off'].includes(value))throw httpError('Invalid Group thinking mode');
         patch.thinkMode=value;
+      }else if(key==='reasoningEffort'){
+        patch.reasoningEffort=validateReasoningEffort(value,{think:(patch.thinkMode??before.thinkMode)!=='off'});
       }else if(key==='useTools'){
         if(typeof value!=='boolean')throw httpError('Group useTools must be boolean');
         patch.useTools=value;
@@ -106,6 +112,9 @@ export function createStore(baseDir) {
         patch.agentRules=value.trim();
       }
     }
+    if(!Object.hasOwn(patch,'reasoningEffort')&&(patch.thinkMode==='off'||
+      (Object.hasOwn(patch,'model')&&patch.model!==before.model)))
+      patch.reasoningEffort=defaultReasoningEffort;
     return patch;
   };
   const touchGroup = gid => {
@@ -216,7 +225,7 @@ export function createStore(baseDir) {
     updateWorkspace(gid,{expectedRevision,...changes}={}){
       const before=policyFor(gid);
       if(expectedRevision!==before.revision)throw httpError('SessionGroup policy revision conflict',409);
-      const patch=checkPolicyChanges(changes);
+      const patch=checkPolicyChanges(before,changes);
       if('autoRollover' in changes)throw httpError('Use autoRolloverEnabled for Group policy');
       if('autoRolloverEnabled' in changes){
         if(typeof changes.autoRolloverEnabled!=='boolean')
@@ -231,8 +240,8 @@ export function createStore(baseDir) {
     },
     // Core may synchronize UI controls in any Session, but they are Group rules.
     applyWorkspace(gid,changes={}){
-      const patch=checkPolicyChanges(changes),keys=Object.keys(patch);
       const before=policyFor(gid);
+      const patch=checkPolicyChanges(before,changes),keys=Object.keys(patch);
       if(!keys.length||keys.every(k=>before[k]===patch[k]))return before;
       const next={...before,...patch,revision:before.revision+1,updatedAt:now()};
       writeJson(path.join(groupPath(gid),'workspace.json'),next);touchGroup(gid);
@@ -243,7 +252,7 @@ export function createStore(baseDir) {
       return fs.readdirSync(dir, { withFileTypes: true }).filter(x => x.isDirectory())
         .map(x => readJson(path.join(dir, x.name, 'session.json'))).filter(Boolean)
         .map(s=>({...s,model:policy.model||s.model,provider:providerForModel(policy.model||s.model),
-          useTools:policy.useTools,thinkMode:policy.thinkMode,
+          useTools:policy.useTools,thinkMode:policy.thinkMode,reasoningEffort:policy.reasoningEffort,
           contextWindow:policy.contextWindow,autoRollover:policy.autoRollover}))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
@@ -253,7 +262,7 @@ export function createStore(baseDir) {
       fs.mkdirSync(dir, { recursive: true });
       const selected=policy.model||clean(model,200);
       const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider:providerForModel(selected), model:selected, thinkMode: policy.thinkMode, useTools: policy.useTools,
-        contextWindow:policy.contextWindow,lastUsage:null,autoRollover:policy.autoRollover,
+        reasoningEffort:policy.reasoningEffort,contextWindow:policy.contextWindow,lastUsage:null,autoRollover:policy.autoRollover,
         createdAt:now(),updatedAt:after?new Date(Math.max(Date.now(),Date.parse(after)+1)).toISOString():now(),
         status,...(handoff?{handoff}:{}) };
       fs.writeFileSync(path.join(dir, 'messages.jsonl'), '');
@@ -265,7 +274,7 @@ export function createStore(baseDir) {
     getSession(gid, sid) {
       const s=readJson(path.join(sessionPath(gid,sid),'session.json')),p=policyFor(gid);
       return {...s,model:p.model||s.model,provider:providerForModel(p.model||s.model),useTools:p.useTools,thinkMode:p.thinkMode,
-        contextWindow:p.contextWindow,autoRollover:p.autoRollover};
+        reasoningEffort:p.reasoningEffort,contextWindow:p.contextWindow,autoRollover:p.autoRollover};
     },
     // An explicit, user-approved handoff creates a clean Session. It does NOT
     // duplicate conversation, checkpoint, approvals or prior Tool execution.
@@ -338,7 +347,7 @@ export function createStore(baseDir) {
         if (!['auto', 'on', 'off'].includes(changes.thinkMode)) throw httpError('Invalid thinking mode');
         s.thinkMode = changes.thinkMode;
       }
-      this.applyWorkspace(gid,changes);
+      s.reasoningEffort=this.applyWorkspace(gid,changes).reasoningEffort;
       if ('title' in changes) s.title = clean(changes.title, 160) || s.title;
       if ('status' in changes) s.status = clean(changes.status, 32);
       s.updatedAt = now();writeJson(f,s);touchGroup(gid);return this.getSession(gid,sid);

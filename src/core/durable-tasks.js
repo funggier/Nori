@@ -15,15 +15,63 @@ const reconciliationStatuses={
  verified_succeeded:'succeeded',verified_failed:'blocked',not_executed:'blocked',dismissed:'dismissed'
 };
 const shallow=x=>JSON.parse(JSON.stringify(x));
-const hashArgs=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
+const hashArgs=value=>hash(JSON.stringify(value));
 // Persist only a digest of a file target, never the raw path or file data.
+function absoluteTarget(value){
+ if(typeof value!=='string'||!value.trim())return null;
+ const target=value.trim();
+ if(/^(?:[a-z]:[\\/]|\\\\)/i.test(target))return path.win32.normalize(target).replace(/\\/g,'/').toLowerCase();
+ return path.posix.isAbsolute(target)?path.posix.normalize(target):null;
+}
 function fileWriteTargetHash(pluginId,toolName,args){
- if(pluginId!=='LocalComputer'||toolName!=='write_file'||typeof args?.path!=='string')return null;
- const target=args.path.trim();if(!target)return null;
- const windows=path.win32.isAbsolute(target),posix=path.posix.isAbsolute(target);
- if(!windows&&!posix)return null;
- const normalized=windows?path.win32.normalize(target).replace(/\\/g,'/').toLowerCase():path.posix.normalize(target);
- return crypto.createHash('sha256').update('LocalComputer/write_file\u0000'+normalized).digest('hex');
+ if(pluginId!=='LocalComputer'||toolName!=='write_file')return null;
+ const pathInput=args?.path;
+ if(typeof pathInput!=='string'||!pathInput.trim())return null;
+ const input=pathInput.trim();
+ const target=path.win32.isAbsolute(input)?path.win32.normalize(input).replace(/\\/g,'/').toLowerCase():
+  path.posix.isAbsolute(input)?path.posix.normalize(input):null;
+ return target?hash('LocalComputer/write_file\u0000'+target):null;
+}
+function remoteTargetHash(repo,remote,ref){
+ const target=absoluteTarget(repo);
+ if(!target||typeof remote!=='string'||!remote||typeof ref!=='string'||!ref.startsWith('refs/'))return null;
+ return hashArgs([target,remote,ref]);
+}
+const exactCommit=value=>typeof value==='string'&&/^([a-f0-9]{40}|[a-f0-9]{64})$/i.test(value);
+function readbackRecord(pluginId,toolName,args){
+ if(pluginId!=='LocalComputer')return;
+ if(toolName==='write_file'&&typeof args?.content==='string'){
+  const target=absoluteTarget(args.path);
+  if(target)return {kind:'file_sha256',target:hash(target),expected:hash(args.content)};
+ }
+ if(toolName==='git_push_ref'&&exactCommit(args?.source)){
+  const target=remoteTargetHash(args.repo_path,args.remote,args.destination);
+  if(target)return {kind:'remote_ref',target,expected:args.source.toLowerCase()};
+ }
+}
+function extractReadback({pluginId,execution,args}){
+ if(pluginId!=='LocalComputer'||execution?.success!==true||!uuid(execution.actionId)||execution.result?.isError)return null;
+ const names=['file_hash','git_remote_ref'];
+ if(!names.includes(execution.toolName))return null;
+ const result=execution.result?.structuredContent;
+ let observed=result?.result??result;
+ if(!observed){
+  const block=execution.result?.content?.find(item=>item.type==='text'&&typeof item.text==='string');
+  if(!block||block.text.length>150000)return null;
+  try{observed=JSON.parse(block.text);}catch{return null;}
+ }
+ if(execution.toolName==='file_hash'){
+  if(observed?.algorithm!=='sha256'||observed.stability?.stable_observed!==true||
+   observed.stability.path_identity_stable!==true||!observed.digest||!/^[a-f0-9]{64}$/i.test(observed.digest))return null;
+  const target=absoluteTarget(args?.path);
+  if(!target||target!==absoluteTarget(observed.path))return null;
+  return {kind:'file_sha256',target:hash(target),expected:observed.digest.toLowerCase()};
+ }
+ if(observed?.found!==true||!exactCommit(observed.sha))return null;
+ const target=remoteTargetHash(args?.repo_path,args?.remote,args?.ref);
+ if(!target||target!==remoteTargetHash(observed.repo_root,observed.remote,observed.ref))return null;
+ return {kind:'remote_ref',target,expected:observed.sha.toLowerCase()};
 }
 function canonicalArgs(value){
  if(Array.isArray(value))return value.map(canonicalArgs);
@@ -81,6 +129,14 @@ export function createDurableTasks({store}){
    if(!Number.isInteger(revision)||task.revision!==revision)throw fail('Task revision conflict',409);
  }
  function unsettled(task){return task.actions.some(x=>x.status==='dispatching'||x.status==='uncertain')}
+ function settleControl(task){
+   const {action,at}=task.chatControl;
+   const uncertain=unsettled(task);
+   task.chatControl={action,at};
+   task.status=uncertain?'needs_review':action==='stop'?'cancelled':'paused';
+   task.pauseReason=uncertain?'Tool outcome remains unconfirmed':
+     action==='stop'?'Stopped by the user in Chat':'Paused by the user in Chat';
+ }
  function* taskFiles(gid){
    const dir=rootDir(gid);
    let entries;
@@ -109,12 +165,13 @@ export function createDurableTasks({store}){
        dirty=true;
      }
    }
-   if(task.status==='running'||(unsettled(task)&&(task.status!=='needs_review'||task.runId||task.runningSessionId))){
+   if(task.chatControl?.pending||task.status==='running'||(unsettled(task)&&(task.status!=='needs_review'||task.runId||task.runningSessionId))){
      task.status=unsettled(task)?'needs_review':'paused';
      task.runningSessionId=null;task.runId=null;
      task.pauseReason=task.status==='needs_review'
        ?'One or more external Tool outcomes require review; no action was automatically replayed.'
        :'Nori Core restarted; resume must be explicitly requested.';
+     if(task.chatControl?.pending)settleControl(task);
      task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:iso()};
      dirty=true;
    }
@@ -168,10 +225,47 @@ export function createDurableTasks({store}){
        .flatMap(x=>{try{const p=path.join(dir,x.name,'task.json');return fs.existsSync(p)?[read(p)]:[]}catch{return[]}})
        .map(x=>({id:x.id,goal:x.goal,status:x.status,revision:x.revision,
          updatedAt:x.updatedAt,actionCount:x.actions.length,unresolved:x.actions.filter(a=>a.status==='uncertain').length,
-         originSessionId:x.originSessionId,runningSessionId:x.runningSessionId}))
+         originSessionId:x.originSessionId,runningSessionId:x.runningSessionId,
+         ...(x.chatControl?.action==='stop'?{stoppedByOperator:true}:{})}))
        .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
    },
    get(gid,tid){return shallow(load(gid,tid))},
+   control(gid,tid,{expectedRevision,action,runId}={}){
+     if(!['pause','stop'].includes(action))throw fail('Invalid Chat Task control');
+     const task=load(gid,tid);expect(task,expectedRevision);
+     if(runId!==undefined&&runId!==task.runId)throw fail('Task run changed before Chat control',409);
+     if(['completed','cancelled'].includes(task.status)||task.chatControl?.action==='stop')
+       return shallow(task);
+     if(task.chatControl?.action===action)return shallow(task);
+     const active=Boolean(task.runId);
+     task.chatControl={action,at:iso(),...(active?{pending:true,runId:task.runId}:{})};
+     if(active)return save(gid,task);
+     settleControl(task);
+     task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:iso()};
+     return save(gid,task);
+   },
+   reconcileFromRead(gid,tid,observation){
+     const task=load(gid,tid);
+     if(task.runId||task.status==='running')return null;
+     const observed=extractReadback(observation);
+     if(!observed)return null;
+     const matches=task.actions.filter(action=>action.status==='uncertain'&&
+       action.pluginId==='LocalComputer'&&action.readback?.kind===observed.kind&&
+       action.readback.target===observed.target&&action.readback.expected===observed.expected);
+     // A single observation cannot identify two indistinguishable writes.
+     if(matches.length!==1)return null;
+     const [action]=matches;
+     const at=iso();
+     action.status='succeeded';action.updatedAt=at;
+     action.reconciliation={outcome:'verified_succeeded',kind:'live_readback',at,
+       observationActionId:observation.execution.actionId,observationTool:observation.execution.toolName};
+     if(!unsettled(task)){
+       task.status=task.chatControl?.action==='stop'?'cancelled':'paused';
+       task.pauseReason='A read-only check verified the requested external state';
+       task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:at};
+     }
+     return save(gid,task);
+   },
    update(gid,tid,{expectedRevision,goal,summary,steps,status,note}={}){
      const task=load(gid,tid);expect(task,expectedRevision);
      if(task.status==='running')throw fail('Cannot edit Task while a Chat turn is executing',409);
@@ -269,6 +363,7 @@ export function createDurableTasks({store}){
      const task=load(gid,tid);
      if(expectedRevision!==undefined)expect(task,expectedRevision);
      if(task.status==='running')throw fail('Task already has a running Chat turn',409);
+     if(task.chatControl?.action==='stop')throw fail('Task was stopped by the user',409);
      if(task.status==='needs_review'&&recoverLegacyLocationRejection(task,rootDir(gid),read)){
        if(!unsettled(task))task.status='paused';
        save(gid,task);
@@ -277,6 +372,7 @@ export function createDurableTasks({store}){
        fail('Task contains unresolved tool outcomes. Reconcile first; never replay automatically.',409),{code:'TASK_NEEDS_REVIEW'});
      if(['completed','cancelled'].includes(task.status))throw fail('Task is closed; create another Task to continue',409);
      const runId=crypto.randomUUID();
+     delete task.chatControl;
      task.status='running';task.runId=runId;task.runningSessionId=sid;
      task.pauseReason=null;task.checkpoint={status:'running',reason:'Chat turn started',updatedAt:iso(),runId};
      return{task:save(gid,task),runId};
@@ -344,17 +440,19 @@ export function createDurableTasks({store}){
    beforeAction(gid,tid,runId,{pluginId,toolName,args,risk='unknown',closedProcessSessions}={}){
      const task=load(gid,tid);
      if(task.status!=='running'||task.runId!==runId)throw fail('Task run no longer owns this Tool call',409);
+     if(task.chatControl?.pending)throw fail('Chat operator requested a pause or stop',409);
      const digest=hashArgs(args??{}),canonicalDigest=hashArgs(canonicalArgs(args??{}));
-      const fileTargetSha256=fileWriteTargetHash(pluginId,toolName,args);
-      // A model must not rewrite a file already written in this same Run's
-      // source Session merely because context was compacted and transferred.
-      // Deliberate edits in a later user Chat turn have a separate runId.
-      const transferAt=task.checkpoint?.continuation?.at;
+     const fileTargetSha256=fileWriteTargetHash(pluginId,toolName,args);
+     const readback=readbackRecord(pluginId,toolName,args);
+     // A model must not rewrite a file already written in this same Run's
+     // source Session merely because context was compacted and transferred.
+     // Deliberate edits in a later user Chat turn have a separate runId.
+     const transferAt=task.checkpoint?.continuation?.at;
      const checkpointActionIds=task.checkpoint?.roundContinuation?.actionIds||[];
-      if(fileTargetSha256&&(transferAt||checkpointActionIds.length)&&task.actions.some(a=>a.runId===runId&&
-        a.pluginId===pluginId&&a.toolName===toolName&&a.status==='succeeded'&&
-        a.fileTargetSha256===fileTargetSha256&&(checkpointActionIds.includes(a.id)||(transferAt&&a.createdAt<=transferAt))))
-        throw fail('This file was already written successfully before automatic Session continuation. Do not replay the write; continue remaining steps or request an explicit edit.',409);
+     if(fileTargetSha256&&(transferAt||checkpointActionIds.length)&&task.actions.some(a=>a.runId===runId&&
+       a.pluginId===pluginId&&a.toolName===toolName&&a.status==='succeeded'&&
+       a.fileTargetSha256===fileTargetSha256&&(checkpointActionIds.includes(a.id)||(transferAt&&a.createdAt<=transferAt))))
+       throw fail('This file was already written successfully before automatic Session continuation. Do not replay the write; continue remaining steps or request an explicit edit.',409);
      const safeRisk=truncate(risk,60);
      const readOnly=isReadOnlyAction(safeRisk);
      if(!readOnly){
@@ -373,7 +471,8 @@ export function createDurableTasks({store}){
      }
      const action={id:crypto.randomUUID(),runId,pluginId:truncate(pluginId,96),toolName:truncate(toolName,160),
        risk:safeRisk,argsSha256:digest,canonicalArgsSha256:canonicalDigest,
-        ...(fileTargetSha256?{fileTargetSha256}:{}),status:'awaiting_approval',createdAt:iso(),updatedAt:iso(),note:null,externalActionId:null};
+       ...(fileTargetSha256?{fileTargetSha256}:{}),...(readback?{readback}:{}),
+       status:'awaiting_approval',createdAt:iso(),updatedAt:iso(),note:null,externalActionId:null};
      task.actions.push(action);save(gid,task);
      return shallow(action);
    },
@@ -381,6 +480,7 @@ export function createDurableTasks({store}){
      if(!ACTIONS.has(status))throw fail('Invalid Task Tool action status');
      const task=load(gid,tid);
      if(task.runId!==runId||task.status!=='running')throw fail('Task run no longer owns this Tool call',409);
+     if(status==='dispatching'&&task.chatControl?.pending)throw fail('Chat operator requested a pause or stop',409);
      const action=task.actions.find(x=>x.id===aid&&x.runId===runId);
      if(!action)throw fail('Task action not found',404);
      const allowed={
@@ -426,6 +526,7 @@ export function createDurableTasks({store}){
        :result==='tool_limit'?'Tool call limit reached; continue from the recorded Tool receipts'
        :result==='workflow_incomplete'?'Continue the next pending workflow stage'
         :'Chat turn complete; Task remains open until explicitly marked complete';
+     if(task.chatControl?.pending)settleControl(task);
      task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:iso(),runId};
      task.lastAnswer=answer?truncate(answer,6000):null;
      if(summary!==undefined&&typeof summary==='string'&&summary.length<=12000)task.summary=summary;
@@ -455,7 +556,7 @@ export function createDurableTasks({store}){
      const pausedByDismissal=task.status==='paused'&&previousDismissal&&
        task.pauseReason==='Tool review dismissed by user; explicit user resume required';
      if((task.status==='needs_review'||pausedByDismissal)&&!unsettled(task)){
-       task.status='paused';
+       task.status=task.chatControl?.action==='stop'?'cancelled':'paused';
        task.pauseReason=dismissed?'Tool review dismissed by user; explicit user resume required':
          'All uncertain outcomes reconciled; explicit user resume required';
        task.checkpoint={...task.checkpoint,status:task.status,reason:task.pauseReason,updatedAt:at};

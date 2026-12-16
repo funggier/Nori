@@ -1,4 +1,5 @@
 import {providerError,readServerEvents} from './chat-completions.js';
+import {defaultReasoningEffort,validateReasoningEffort} from './reasoning-effort.js';
 
 function toInput(message,chatGPTPlan){
   if(message.role==='tool')return [{
@@ -78,6 +79,8 @@ export function chatResponses(request,route,options,headers,protocol={}){
   if(format)input.unshift({role:chatGPTPlan?'developer':'system',content:'Return only valid JSON.'+
     (typeof format==='object'?' JSON Schema: '+JSON.stringify(format):'')});
   const body={model,input,stream:chatGPTPlan||(stream&&!returnMessage),store:false};
+  const effort=validateReasoningEffort(options.reasoningEffort,{think:options.think});
+  if(effort!==defaultReasoningEffort)body.reasoning={effort};
   if(!chatGPTPlan&&Number.isInteger(numPredict)&&numPredict>0)body.max_output_tokens=numPredict;
   if(tools?.length){
     const functions=tools.map(({function:fn})=>({...fn,type:'function',strict:false}));

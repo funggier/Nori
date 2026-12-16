@@ -320,7 +320,7 @@ test('An admitted resume reports an unresolved Tool effect in Chat without a Tas
  assert.match(messages[1].content,/ยังยืนยันผล/u);
  const duplicate=await (await post(url,intent)).json();
  assert.equal(duplicate.ticket.id,ticket.id);
- assert.equal(modelCalls,2);
+ assert.equal(modelCalls,1,'Exact resume does not require a model call to pick the linked Task');
  assert.equal(f.app.durable.get(f.group.id,task.id).actions.length,1);
 });
 
@@ -570,6 +570,9 @@ test('Legacy Creative Apps path validation rejection is recovered via a unique m
  };
  const badPath=create('Invalid path');
  const receipt=entry(badPath,'An executable path must refer to an existing file');
+ // Ledger and audit timestamps have millisecond precision. Keep the two
+ // synthetic command windows disjoint so the receipt has one valid owner.
+ await new Promise(resolve=>setTimeout(resolve,10));
  const unknown=create('Timeout');
  entry(unknown,'Adapter timed out');
  const resumed=f.app.durable.startTurn(f.group.id,badPath.task.id,f.session.id);

@@ -2,8 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import {classifyLocalBlocker,createLocalPathGrants,localBlocker,scopedReadTools,absoluteScopePath} from './local-scope.js';
 
-const err=(message,status=400)=>Object.assign(new Error(message),{status});
+const err=(message,status=400,blocker)=>Object.assign(new Error(message),{status,...(blocker?{blocker}:{})});
+const blocked=(kind,status)=>{const blocker=localBlocker(kind);return err(blocker.message,status,blocker);};
+function canGrantToolPath(adapter,name,requested){
+  if(typeof adapter.invokeScopedLocalComputer!=='function'||!scopedReadTools.includes(name))return false;
+  try{absoluteScopePath(requested);return true;}catch{return false;}
+}
 const isObject=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const lookupTool={
   name:'local_process_lookup',
@@ -36,28 +42,35 @@ function processQuery(args){
 export function createToolBroker({pluginDir,store,adapter:injectedAdapter}){
   const root=path.resolve(pluginDir);
   const tickets=new Map();
+  const grants=createLocalPathGrants(store.baseDir);
   let adapterPromise=null;
   async function adapter(){
     if(injectedAdapter)return injectedAdapter;
     if(!adapterPromise){
       const file=path.join(root,'LocalComputer','vendor','nori-client.mjs');
-      if(!fs.existsSync(file))throw err('Local Computer runtime is not installed',503);
-      adapterPromise=import(pathToFileURL(file).href).catch(e=>{adapterPromise=null;throw e;});
+      if(!fs.existsSync(file))throw blocked('tool_unavailable',503);
+      adapterPromise=import(pathToFileURL(file).href).catch(()=>{adapterPromise=null;throw blocked('connector_unavailable',503);});
     }
     return adapterPromise;
   }
   function ensureEnabled(groupId,pluginId='LocalComputer'){
-    if(pluginId!=='LocalComputer')throw err('Plugin tool execution not yet supported for '+pluginId,501);
-    if(!store.getPluginAccess(groupId).enabled?.[pluginId])throw err('Local Computer is disabled for this SessionGroup',403);
+    if(pluginId!=='LocalComputer')throw blocked('tool_unavailable',501);
+    if(!store.getPluginAccess(groupId).enabled?.[pluginId])throw blocked('plugin_disabled',403);
   }
   const registered=()=>fs.existsSync(path.join(root,'LocalComputer','plugin.json'));
   const availableTools=async(groupId)=>{
     // Discovery is intentionally available without Tool permission.
     // Reading a tool name, description or schema must not grant execution rights.
     store.getPluginAccess(groupId);
-    if(!registered())throw err('Local Computer Plugin is not installed',404);
+    if(!registered())throw blocked('tool_unavailable',404);
     const a=await adapter();
-    const result=await a.listLocalComputerTools();
+    let result;
+    try{result=await a.listLocalComputerTools();}
+    catch(error){
+      const blocker=classifyLocalBlocker(error)||localBlocker('connector_unavailable');
+      throw err(blocker.message,503,blocker);
+    }
+    if(!Array.isArray(result))throw blocked('connector_unavailable',503);
     return [...(result.some(tool=>Object.values(lookupRoutes).includes(tool.name))?[lookupTool]:[]),...result];
   };
   function purge(){
@@ -71,6 +84,24 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter}){
     fs.appendFileSync(path.join(base,'audit.jsonl'),JSON.stringify(entry)+'\n','utf8');
   }
   return {
+    // The HTTP Chat entrypoint may call these only for an explicit operator command.
+    async grantPath(groupId,root){
+      ensureEnabled(groupId);
+      const a=await adapter();
+      if(typeof a.invokeScopedLocalComputer!=='function')
+        throw blocked('tool_unavailable',501);
+      try{return await grants.grant(groupId,root,()=>ensureEnabled(groupId));}
+      catch(error){
+        if(error.status)throw error;
+        const blocker=classifyLocalBlocker(error);
+        throw err(blocker?.message||error.message,blocker?.kind==='os_permission'?403:400,blocker);
+      }
+    },
+    revokePath(groupId,root){
+      store.getPluginAccess(groupId);
+      try{return grants.revoke(groupId,root);}
+      catch(error){throw err(error.message,400);}
+    },
     async tools(groupId,query=''){
       const list=await availableTools(groupId);
       const q=String(query).trim().toLowerCase();
@@ -108,11 +139,11 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter}){
       if(serialized.length>30000)throw err('Tool arguments too large',413);
       const tools=await availableTools(groupId);
       const found=tools.find(t=>t.name===toolName);
-      if(!found)throw err('Unknown Local Computer tool',404);
+      if(!found)throw blocked('tool_unavailable',404);
       if(toolName===lookupTool.name){
         const route=processQuery(args);
         if(!tools.some(tool=>tool.name===route.toolName&&tool.metadata?.safety==='read-only'))
-          throw err('This process lookup is unavailable in the local MCP runtime',503);
+          throw blocked('tool_unavailable',503);
       }
       purge();
       if(tickets.size>1000)throw err('Too many pending tool approvals',429);
@@ -129,30 +160,41 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter}){
     async execute(groupId,ticketId,confirmed){
       ensureEnabled(groupId);
       const permission=store.getPluginAccess(groupId).permissions?.LocalComputer === 'allow' ? 'allow' : 'ask';
-      if(permission==='ask' && confirmed!==true)throw err('Explicit confirmation is required by SessionGroup permission',403);
+      if(permission==='ask' && confirmed!==true)throw blocked('approval_required',403);
       purge();
       const ticket=tickets.get(ticketId);
       if(!ticket||ticket.groupId!==groupId)throw err('Approval expired or not found',404);
       if(ticket.accessRevision!==store.getPluginAccess(groupId).revision){tickets.delete(ticketId);throw err('Plugin permission changed; prepare a new tool request',409);}
       tickets.delete(ticketId); // single-use even on tool error
       const actionId=crypto.randomUUID(),start=new Date().toISOString();
-      const a=await adapter();
-      let result,success=false,message='';
+      let result,success=false,message='',blocker=null,grant=null;
+      let scopeSupported=false;
+      const route=ticket.toolName===lookupTool.name?processQuery(ticket.args):ticket;
+      const requestedPath=route.args.path;
       try{
-        const route=ticket.toolName===lookupTool.name?processQuery(ticket.args):ticket;
-        result=await a.invokeLocalComputer(route.toolName,route.args,30000);
-        success=!result?.isError;
-        message=success?'completed':'tool returned isError';
+        const a=await adapter();
+        scopeSupported=canGrantToolPath(a,route.toolName,requestedPath);
+        if(scopeSupported)grant=grants.matching(groupId,route.toolName,requestedPath);
+        result=grant?await a.invokeScopedLocalComputer(route.toolName,route.args,grant.root):
+          await a.invokeLocalComputer(route.toolName,route.args,30000);
+        if(!isObject(result))throw blocked('connector_unavailable',503);
+        success=!result.isError;
+        blocker=success?null:classifyLocalBlocker(result,{scopeSupported:scopeSupported&&!grant,requestedPath});
+        message=success?'completed':blocker?.kind||'tool returned isError';
+        if(blocker)result={isError:true,content:[{type:'text',text:blocker.message}]};
         const body=JSON.stringify(result);
         if(body.length>150000)result={isError:!!result.isError,content:[{type:'text',text:body.slice(0,130000)+'\n[RESULT_TRUNCATED]'}]};
-        return {actionId,toolName:ticket.toolName,success,result};
-      }catch(e){
-        message=String(e.message||e).slice(0,400);
-        throw e;
+        return {actionId,toolName:ticket.toolName,success,result,...(blocker?{blocker}:{})};
+      }catch(error){
+        blocker=error.blocker||classifyLocalBlocker(error,{scopeSupported:scopeSupported&&!grant,requestedPath});
+        message=blocker?.kind||'tool invocation failed';
+        if(blocker)throw err(blocker.message,error.status||503,blocker);
+        throw error;
       }finally{
         toAudit(groupId,{actionId,groupId,toolName:ticket.toolName,risk:ticket.risk,permission,
           confirmed:confirmed===true,startedAt:start,
-          finishedAt:new Date().toISOString(),success,message});
+          finishedAt:new Date().toISOString(),success,message,
+          ...(grant?{pathGrantId:grant.id}:{})});
       }
     },
     discard(groupId,ticketId){const ticket=tickets.get(ticketId);if(ticket?.groupId===groupId)tickets.delete(ticketId)},

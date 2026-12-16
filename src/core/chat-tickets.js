@@ -100,9 +100,10 @@ export function createChatTickets({store,durable}){
    return save(db,{...ticket,...patch,updatedAt:now()});
   });
  }
- function fingerprint({content,model,thinkMode,useTools,maxTokens,taskId,attachmentIds}){
+ function fingerprint({content,model,thinkMode,useTools,maxTokens,taskId,attachmentIds,reasoningEffort}){
   const parts=[content,model,thinkMode,useTools,maxTokens,taskId];
   if(attachmentIds?.length)parts.push(attachmentIds);
+  if(reasoningEffort!==undefined&&reasoningEffort!=='default')parts.push({reasoningEffort});
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
  }
  function findRequest(db,gid,requestId,input){

@@ -1,11 +1,13 @@
 import http from 'node:http';
 import https from 'node:https';
+import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 
 const limitError = (message, status = 502) => Object.assign(new Error(message), { status });
 
 export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.0.1:11434') {
   const base = url.replace(/\/$/, '');
   const endpoint = suffix => base + suffix;
+  const thinkingByModel=new Map();
   async function request(path, body, timeout = 45000, signal) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
@@ -20,9 +22,24 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
       throw limitError('Cannot reach Ollama at ' + base + ': ' + e.message, 503);
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); }
   }
+  async function reasoningEfforts(model,{signal,refresh=false}={}){
+    signal?.throwIfAborted();
+    if(typeof model!=='string'||!model)return [];
+    const cached=thinkingByModel.get(model);
+    if(!refresh&&cached?.expires>Date.now())return cached.levels;
+    const response=await request('/api/show',{model},6000,signal);
+    const details=await response.json();
+    // Named controls are explicit in /api/show. Boolean-only or unknown
+    // models continue to use the existing Think switch and provider default.
+    const levels=supportedReasoningEfforts(details?.thinking?.values);
+    thinkingByModel.set(model,{levels,expires:Date.now()+60000});
+    return levels;
+  }
   return {
     base,
-    async models() {
+    reasoningEfforts,
+    async models({refresh=false}={}) {
+      if(refresh)thinkingByModel.clear();
       const res = await request('/api/tags', null, 6000);
       const out = await res.json();
       return (out.models || []).map(m => ({ id: m.name, name: m.name, size: m.size ?? null, details: m.details || {} }));
@@ -49,11 +66,16 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
         return Number.isInteger(length)&&length>=1024&&length<=1048576?length:null;
       }catch{return null;}
     },
-    async chat({model,messages,onToken,onThinking,onUsage,signal,stream=true,think,numPredict,numCtx,tools,returnMessage=false,streamToolRounds=false,format}){
+    async chat({model,messages,onToken,onThinking,onUsage,signal,stream=true,think,reasoningEffort,numPredict,numCtx,tools,returnMessage=false,streamToolRounds=false,format}){
       if(!model)throw limitError('Select an Ollama model',400);
+      const effort=validateReasoningEffort(reasoningEffort,{think});
+      if(effort!==defaultReasoningEffort){
+        validateReasoningEffort(effort,{supported:await reasoningEfforts(model,{signal})});
+        think=effort;
+      }
       const streaming=returnMessage?streamToolRounds:stream;
       const body={model,messages,stream:streaming,...(format?{format}:{}),...(Array.isArray(tools)?{tools}:{}),
-        ...(typeof think==='boolean'?{think}:{}),options:{
+        ...(typeof think==='boolean'||effort!==defaultReasoningEffort?{think}:{}),options:{
           ...(Number.isInteger(numPredict)&&numPredict>0?{num_predict:numPredict}:{}),
           ...(Number.isInteger(numCtx)&&numCtx>=1024?{num_ctx:numCtx}:{})
         }};

@@ -1,6 +1,7 @@
 import {providerError} from './chat-completions.js';
 import {chatGPTResource} from './chatgpt-auth.js';
 import {chatResponses} from './responses.js';
+import {supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 
 const knownErrors={
   subscription_sharing_user_not_eligible:[403,'บัญชีหรือ Workspace นี้ยังใช้แพ็กเกจ ChatGPT กับ Nori ไม่ได้'],
@@ -26,11 +27,14 @@ function chatGPTError(status,detail,requestId){
 function modelEntry(item){
   if(item?.visibility!=='list'||typeof item.slug!=='string'||
     item.slug.length<1||item.slug.length>190||/[\s\x00-\x1f\x7f]/.test(item.slug))return null;
+  const levels=Array.isArray(item.supported_reasoning_levels)
+    ?item.supported_reasoning_levels.map(level=>level?.effort):[];
   return {id:item.slug,name:typeof item.display_name==='string'&&item.display_name.trim()
     ?item.display_name.slice(0,200):item.slug,
     contextLength:Number.isInteger(item.context_window)&&item.context_window>=1024?item.context_window:null,
     toolsAvailable:typeof item.supports_tools==='boolean'?item.supports_tools:null,
     reasoningAvailable:typeof item.supports_reasoning==='boolean'?item.supports_reasoning:null,
+    reasoningEfforts:item.supports_reasoning===false?[]:supportedReasoningEfforts(levels),
     visionAvailable:Array.isArray(item.input_modalities)?item.input_modalities.includes('image'):true
   };
 }
@@ -79,13 +83,14 @@ export function createChatGPT({auth,fetchImpl=fetch}){
   return {
     get configured(){return auth.visible().sharing;},
     async models(options){return list(await auth.credentials(),options);},
-    async modelInfo(id,options){return selected(id,await auth.credentials(),options);},
+    async modelInfo(id,options){return selected(id,await auth.credentials(options?.chatGPTProfileId),options);},
     async chat(options){
       options.signal?.throwIfAborted();
       if(typeof options.chatGPTProfileId!=='string')
         throw providerError('การใช้แพ็กเกจ ChatGPT ต้องเริ่มจากคำขอใน Nori ของเจ้าของบัญชี',403);
       const credentials=await auth.credentials(options.chatGPTProfileId);
-      await selected(options.model,credentials,{signal:options.signal});
+      const model=await selected(options.model,credentials,{signal:options.signal});
+      validateReasoningEffort(options.reasoningEffort,{think:options.think,supported:model.reasoningEfforts});
       return chatResponses((route,requestOptions,read)=>request(route,{...requestOptions,credentials},read),
         '/responses',options,{},{
           label:'ChatGPT',chatGPTPlan:true,

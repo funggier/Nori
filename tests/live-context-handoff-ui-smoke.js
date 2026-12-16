@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {createApp} from '../src/server.js';
-import {uncertainToolNotice} from '../src/core/chat-tickets.js';
 const runtime=process.env.NORI_TEST_BROWSER_DIR||path.resolve('Runtime/Browsers');
 if(!fs.existsSync(runtime)){console.log('CONTEXT_HANDOFF_UI_SKIPPED browser runtime not installed');process.exit(0)}
 process.env.PLAYWRIGHT_BROWSERS_PATH=runtime;
@@ -128,18 +127,21 @@ try{
  app.durable.actionState(gid,t.id,taskRun.runId,action.id,'dispatching');
  app.durable.actionState(gid,t.id,taskRun.runId,action.id,'uncertain');
  app.durable.finishTurn(gid,t.id,taskRun.runId,{result:'interrupted'});
- const reviewText=uncertainToolNotice;
+ const receipt=page.getByText(/ยังยืนยันผลคำสั่ง 1 รายการของงาน “Confirm previous browser action” ไม่ได้ \(#1 WebAccess \/ web_browser_click\)/);
  await page.locator('#agentTools').check();
  await page.locator('#messageInput').fill('ทำต่อครับ');
  const recovery=page.waitForResponse(r=>r.url().endsWith('/'+target.id+'/chat')&&r.request().method()==='POST');
  await send.click();
  if(!(await recovery).ok())throw Error('The evidence check did not start through Chat');
- await page.getByText(reviewText,{exact:true}).waitFor({timeout:15000});
+ await receipt.waitFor({timeout:15000});
+ const actions=app.durable.get(gid,t.id).actions;
+ if(actions.length!==1||actions[0].id!==action.id||actions[0].status!=='uncertain')
+   throw Error('Evidence check must preserve the unresolved browser receipt without replay');
  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  if(await page.locator('#messageInput').inputValue())throw Error('Recorded request was restored as an unsent draft');
  await page.reload({waitUntil:'domcontentloaded'});
  await page.getByText('ทำต่อครับ',{exact:true}).waitFor({timeout:15000});
- await page.getByText(reviewText,{exact:true}).waitFor({timeout:15000});
+ await receipt.waitFor({timeout:15000});
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({viewport:innerWidth,docWidth:document.documentElement.scrollWidth,
    actionsClient:document.querySelector('#topbar .topActions').clientWidth,

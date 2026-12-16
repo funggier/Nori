@@ -1,4 +1,5 @@
 import {isReadOnlyAction} from './durable-tasks.js';
+import {parseTaskControl,resolveChatTask} from './chat-task-control.js';
 
 const maybeSecret=/(?:https?:\/\/[^/\s]+@|\b(?:sk-[\w-]{12,}|gh[oprsu]_[a-z0-9]{12,}|AKIA[A-Z0-9]{16}|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b|\b(?:password|secret|credential|bearer|api[_ -]?key|token)\b|\b\d[\d -]{10,24}\d\b|รหัสผ่าน|โทเคน)/iu;
 const effectPlugins=new Set(['LocalComputer','CreativeApps','WebAccess']);
@@ -38,10 +39,17 @@ const taskRoutingPrompt=[
 
 export async function taskForChat({session,taskId,content,useTools,store,durable,groupId,modelBackend,model,signal,admittedMessageId}){
  if(taskId!==undefined&&taskId!==null&&taskId!=='')return {id:String(taskId)};
+ const control=parseTaskControl(content);
+ if(control?.action==='resume'){
+  const selected=resolveChatTask({store,durable,groupId,session,control,admittedMessageId});
+  if(!selected.task)throw Object.assign(new Error(selected.message),{status:409});
+  if(!useTools)throw Object.assign(new Error('เปิด Tools และเลือกโมเดลที่รองรับเครื่องมือเพื่อทำงานนี้ต่อ'),{status:409});
+  return {id:selected.task.id,revision:selected.task.revision};
+ }
  if(!useTools)return null;
 
  const previous=session.automaticTaskId||session.handoff?.taskId;
- const open=durable.list(groupId).filter(task=>openTaskStatuses.has(task.status));
+ const open=durable.list(groupId).filter(task=>openTaskStatuses.has(task.status)&&!task.stoppedByOperator);
  if(!open.length)return null;
  const offered=open.slice(0,12);
  const sessionMessages=store.messages(groupId,session.id,admittedMessageId?7:6)

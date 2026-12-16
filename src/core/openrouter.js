@@ -1,4 +1,5 @@
 import {createChatCompletions,providerError as fail} from './chat-completions.js';
+import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 
 const base = 'https://openrouter.ai/api/v1';
 const validModel = id => typeof id === 'string' && id.length <= 187 &&
@@ -19,10 +20,14 @@ function modelRecord(item) {
   if(architecture?.input_modalities && !architecture.input_modalities.includes('text'))return null;
   if(architecture?.output_modalities && !architecture.output_modalities.includes('text'))return null;
   const parameters=Array.isArray(item.supported_parameters)?item.supported_parameters:null;
+  const advertised=item.reasoning?.supported_efforts;
+  // An explicitly null list means OpenRouter accepts all gateway effort levels.
+  const reasoningEfforts=supportedReasoningEfforts(advertised===null?['low','medium','high','xhigh']:advertised);
   return {id:item.id,name:asText(item.name).slice(0,200)||item.id,
     contextLength:Number.isInteger(item.context_length)&&item.context_length>=1024?item.context_length:null,
     toolsAvailable:parameters?.includes('tools')??null,
     reasoningAvailable:parameters?.includes('reasoning')??null,
+    reasoningEfforts,
     parameters:parameters||[]};
 }
 
@@ -54,13 +59,15 @@ export function createOpenRouter({apiKey,fetchImpl}={}){
     const hasTools=Array.isArray(tools)&&tools.length>0;
     if(hasTools&&selected.toolsAvailable===false)throw fail('โมเดล OpenRouter นี้ไม่รองรับ Tools',400);
     const extensions={};
-    if(typeof think==='boolean'&&selected.reasoningAvailable)extensions.reasoning={enabled:think};
+    const effort=validateReasoningEffort(options.reasoningEffort,{think,supported:selected.reasoningEfforts});
+    if(effort!==defaultReasoningEffort)extensions.reasoning={effort};
+    else if(typeof think==='boolean'&&selected.reasoningAvailable)extensions.reasoning={enabled:think};
     if(format&&typeof format==='object'&&selected.parameters.includes('structured_outputs')){
       extensions.response_format={type:'json_schema',json_schema:{name:'nori_response',schema:format}};
     }else if(format&&selected.parameters.includes('response_format')){
       extensions.response_format={type:'json_object'};
     }
-    if(hasTools||extensions.response_format)extensions.provider={require_parameters:true};
+    if(hasTools||extensions.response_format||effort!==defaultReasoningEffort)extensions.provider={require_parameters:true};
     return chat('/chat/completions',options,{extensions});
   }};
 }

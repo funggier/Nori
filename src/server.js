@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './core/storage.js';
 import {createModelProviders,providerForModel,providerLabel} from './core/model-providers.js';
+import {validateReasoningEffort} from './core/reasoning-effort.js';
 import {createChatGPTAuth} from './core/chatgpt-auth.js';
 import { createPluginRegistry, groupToolPluginIds, isPluginEnabled, mentionedSkillGuidance, pluginMode, resolvePluginAccess } from './core/plugins.js';
 import { createToolBroker } from './core/plugin-tools.js';
@@ -27,6 +28,8 @@ import {chatWorkProgress,planStages,readyWorkStages} from './core/work-plan.js';
 import {liveTaskContinuation,resumeChatRound} from './core/task-continuation.js';
 import {createChatTickets, uncertainToolNotice} from './core/chat-tickets.js';
 import {createChatSteering} from './core/chat-steering.js';
+import {parseTaskControl,resolveChatTask,applyChatTaskControl,formatTaskReceiptStatus} from './core/chat-task-control.js';
+import {parseLocalScopeCommand} from './core/local-scope.js';
 import {createChatAttachments,attachmentIds} from './core/chat-attachments.js';
 import {automaticTaskGoal,taskForChat,taskOriginalRequest,tracksWorkEffect} from './core/automatic-chat-task.js';
 import {createWorkspaceKnowledge} from './core/workspace-knowledge.js';
@@ -254,6 +257,55 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     });
   }
 
+  const controlFor=(content,attachments)=>attachments.length?null:
+    parseTaskControl(content)??parseLocalScopeCommand(content);
+  const activeGroupChat=gid=>[...activeTickets.values()].find(chat=>chat.groupId===gid);
+  async function replyToControl({gid,sid,requestId,intent,control,target,running}){
+    const {ticket,created}=chatTickets.accept(gid,sid,requestId,intent);
+    if(!created)return {ticket,replayed:true,
+      message:ticket.userMessageId?store.messageById(gid,ticket.sessionId,ticket.userMessageId):null};
+    const message=store.addMessage(gid,sid,'user',intent.content,
+      {chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
+    chatTickets.update(gid,ticket.id,ticket.attemptId,{userMessageId:message.id,content:undefined});
+    let answer,status='complete';
+    try{
+      if(control.operation){
+        const grant=control.operation==='grant'
+          ?await tools.grantPath(gid,control.root):await tools.revokePath(gid,control.root);
+        answer=control.operation==='grant'
+          ?'อนุญาตให้อ่าน '+grant.root+' ใน Workspace นี้แล้ว พิมพ์ “ทำต่อ” เพื่อกลับไปทำงาน'
+          :grant.revoked?'ถอนสิทธิ์อ่าน '+grant.root+' จาก Workspace นี้แล้ว':grant.root+' ไม่มีสิทธิ์อ่านที่บันทึกไว้ใน Workspace นี้';
+      }else if(control.action==='resume'){
+        answer=running?'มีงานกำลังทำอยู่ใน Workspace นี้':target.message;
+      }else if(['pause','stop'].includes(control.action)&&running&&
+          (target.task?.id===running.taskId||(!control.target&&!running.taskId))){
+        if(target.task?.runId)durable.control(gid,target.task.id,{
+          expectedRevision:target.task.revision,action:control.action,runId:target.task.runId
+        });
+        const activeTicket=chatTickets.stop(gid,running.requestId,running.attemptId);
+        if(activeTicket?.status==='stopping')running.abort.abort();
+        answer=control.action==='pause'?'กำลังพักงานนี้ ระบบจะเก็บผลของคำสั่งที่ส่งไปแล้ว':
+          'กำลังหยุดงานนี้ ระบบจะเก็บผลของคำสั่งที่ส่งไปแล้ว';
+      }else if(control.action==='status'&&running&&!target.task&&!control.target){
+        answer='กำลังทำงานใน Workspace นี้ ยังไม่มีสถานะงานที่บันทึกไว้';
+      }else{
+        answer=target.task?applyChatTaskControl({durable,groupId:gid,task:target.task,control}).message:target.message;
+      }
+    }catch(error){
+      status='error';
+      answer=error.blocker?.message||(error.status&&error.status<500?error.message:'ทำคำสั่งนี้ไม่สำเร็จ กรุณาลองอีกครั้ง');
+    }
+    const assistant=store.addMessage(gid,sid,'assistant',answer,{status,
+      ...(target?.task?{taskId:target.task.id}:{}),chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
+    const finished=chatTickets.finish(gid,ticket.id,ticket.attemptId,{
+      status:status==='complete'?'completed':'failed',reason:status==='error'?'control_failed':null,
+      assistantId:assistant.id,taskId:target?.task?.id??null});
+    return {ticket:finished,message,assistant};
+  }
+  function targetForControl(gid,session,control,running){
+    return control.operation?null:resolveChatTask({store,durable,groupId:gid,session,control,activeTaskId:running?.taskId});
+  }
+
   const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -278,6 +330,32 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return chatGPTAccount.activeId;
         };
         const requestChat=options=>models.chat({...options,chatGPTProfileId:assertChatGPTAccess(options.model)});
+        const effortsFor=(model,signal)=>models.reasoningEfforts(model,{
+          signal,chatGPTProfileId:assertChatGPTAccess(model)
+        });
+        async function reasoningSelection(model,thinkMode,value,{explicit=false,signal}={}){
+          const effort=validateReasoningEffort(value);
+          if(effort==='default')return {reasoningEffort:effort};
+          const think=thinkMode==='off'?false:undefined;
+          let supported=[];
+          if(think!==false&&model){
+            try{supported=await effortsFor(model,signal);}
+            catch(error){if(explicit||signal?.aborted)throw error;}
+          }
+          if(!explicit&&!supported.includes(effort))
+            return {reasoningEffort:'default',reasoningEffortReset:true};
+          return {reasoningEffort:validateReasoningEffort(effort,{think,supported})};
+        }
+        async function reasoningPatch(current,body){
+          if(!body||typeof body!=='object'||Array.isArray(body))throw requestError('Invalid settings');
+          if(!Object.hasOwn(body,'reasoningEffort')&&!Object.hasOwn(body,'model')&&!Object.hasOwn(body,'thinkMode'))
+            return {patch:body,reset:false};
+          const {reasoningEffort,reasoningEffortReset}=await reasoningSelection(
+            body.model??current.model,body.thinkMode??current.thinkMode,
+            Object.hasOwn(body,'reasoningEffort')?body.reasoningEffort:current.reasoningEffort,
+            {explicit:Object.hasOwn(body,'reasoningEffort')});
+          return {patch:{...body,reasoningEffort},reset:!!reasoningEffortReset};
+        }
         const targetGroup=route.match(/^\/api\/groups\/([0-9a-f-]+)(?:\/|$)/i)?.[1];
         if(targetGroup&&deletingGroups.has(targetGroup))
           throw requestError('SessionGroup deletion is in progress',409);
@@ -299,6 +377,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: appVersion, processId: process.pid, instanceRoot: projectDir, api: true, ollama: models.base || 'backend-adapter' });
         if(req.method==='GET'&&route==='/api/models')
           return json(res,200,await models.catalog({refresh:url.searchParams.get('refresh')==='1',allowChatGPT}));
+        if(req.method==='GET'&&route==='/api/models/reasoning-efforts'){
+          const model=url.searchParams.get('model');
+          if(!model||model.length>200)throw requestError('Select a model first');
+          return json(res,200,{model,reasoningEfforts:await effortsFor(model)});
+        }
         if(req.method==='GET'&&route==='/api/providers')return json(res,200,{providers:[
           ...models.definitionsForUi({allowChatGPT}),
           {id:'openai',label:'openai',available:false,reason:'Adapter not implemented'}
@@ -347,12 +430,16 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const gid=groupPolicyMatch[1],body=await payload(req);
           if([...active.keys()].some(k=>k.startsWith(gid+':'))||autoRollover.isBusy(gid)||safeRollover.isBusy(gid))
             throw requestError('SessionGroup is currently active; update its policy after the current work finishes',409);
-          return json(res,200,{workspace:store.updateWorkspace(gid,body)});
+          const {patch,reset}=await reasoningPatch(store.getWorkspace(gid),body);
+          if([...active.keys()].some(k=>k.startsWith(gid+':'))||autoRollover.isBusy(gid)||safeRollover.isBusy(gid))
+            throw requestError('SessionGroup is currently active; update its policy after the current work finishes',409);
+          return json(res,200,{workspace:store.updateWorkspace(gid,patch),...(reset?{reasoningEffortReset:true}:{})});
         }
         if (req.method === 'POST' && route === '/api/chat/session') {
-          const {groupId,model} = await payload(req);
-          if (typeof model !== 'string' || !model.trim() || model.length > 200)
-            throw requestError('Choose a model before starting a chat',400);
+          const {groupId,model,controlText} = await payload(req);
+          const requestedModel=typeof model==='string'&&model.length<=200?model.trim():'';
+          const offlineControl=groupId&&typeof controlText==='string'&&controlText.length<=2000&&controlFor(controlText,[]);
+          if(!requestedModel&&!offlineControl)throw requestError('Choose a model before starting a chat',400);
           let group;
           if (groupId != null) {
             group = store.getGroup(groupId);
@@ -364,7 +451,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             group = store.createGroup('Workspace');
           }
           const existing = store.listSessions(group.id)[0];
-          const session = existing || store.createSession(group.id,'New Session',model);
+          const session = existing || store.createSession(group.id,'New Session',requestedModel);
           return json(res,existing?200:201,{group,session});
         }
         if (req.method === 'GET' && route === '/api/groups') return json(res, 200, { groups: store.listGroups() });
@@ -747,8 +834,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return json(res,200,{session,...(running?{activeWork:chatWorkProgress(durable.get(gid,running.id))}:{})});
         }
         if (match && req.method === 'PATCH') {
-          if(active.has(match[1]+':'+match[2]))throw requestError('Cannot change a Session while Chat is active',409);
-          return json(res, 200, { session: store.updateSession(match[1], match[2], await payload(req)) });
+          const [,gid,sid]=match,key=gid+':'+sid;
+          if(active.has(key))throw requestError('Cannot change a Session while Chat is active',409);
+          const body=await payload(req),current=store.getSession(gid,sid);
+          const {patch,reset}=await reasoningPatch(current,body);
+          const latest=store.getSession(gid,sid);
+          if(active.has(key)||['model','thinkMode','reasoningEffort'].some(field=>latest[field]!==current[field]))
+            throw requestError('การตั้งค่า Session เปลี่ยนแล้ว กรุณาลองอีกครั้ง',409);
+          return json(res,200,{session:store.updateSession(gid,sid,patch),...(reset?{reasoningEffortReset:true}:{})});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/context$/i);
         if(match && req.method==='GET'){
@@ -894,6 +987,19 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const ticket=chatTickets.findRequest(gid,requestId);
           if(!ticket)throw requestError('Chat Ticket not found',404);
           const chat=activeTickets.get(ticket.id);
+          const control=controlFor(content,ids);
+          if(control){
+            const intent={content,attachmentIds:[]};
+            const replay=chatTickets.findRequest(gid,body.inputId,intent);
+            if(replay)return json(res,200,{ticket:replay,replayed:true,assistant:replay.assistant});
+            if(body.attemptId&&body.attemptId!==ticket.attemptId)
+              throw requestError('รอบการทำงานเปลี่ยนแล้ว ส่งคำสั่งอีกครั้งจากแชทปัจจุบัน',409);
+            const session=store.getSession(gid,ticket.sessionId);
+            const running=chat?.abort.signal.aborted?null:chat;
+            if(control.action!=='resume'||running)
+              return json(res,200,await replyToControl({gid,sid:session.id,requestId:body.inputId,intent,
+                control,target:targetForControl(gid,session,control,running),running}));
+          }
           if(ticket.status!=='running'||!ticket.userMessageId||!chat||chat.abort.signal.aborted||
             (body.attemptId&&body.attemptId!==ticket.attemptId))
             throw requestError('รอบนี้สิ้นสุดแล้ว กดส่งอีกครั้งเพื่อเริ่มรอบใหม่',409);
@@ -942,17 +1048,31 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const content = String(body.content ?? '').trim();
           const ids=attachmentIds(body.attachmentIds);
           if ((!content&&!ids.length) || content.length > 20000) throw requestError('Provide a message or an attachment');
-          const intent={content,model:body.model,thinkMode:body.thinkMode,useTools:body.useTools,maxTokens:body.maxTokens,taskId:body.taskId,attachmentIds:ids};
+          const intent={content,model:body.model,thinkMode:body.thinkMode,reasoningEffort:body.reasoningEffort,useTools:body.useTools,maxTokens:body.maxTokens,taskId:body.taskId,attachmentIds:ids};
           if(deletingGroups.has(gid))throw requestError('Workspace is being deleted',409);
           if(body.requestId!==undefined){
             const ticket=chatTickets.findRequest(gid,requestId,intent);
             if(ticket)return json(res,200,{ticket,replayed:true});
           }
+          const s=store.getSession(gid,sid);
+          const control=body.taskId===undefined?controlFor(content,ids):null,running=control?activeGroupChat(gid):null;
+          const target=control?targetForControl(gid,s,control,running):null;
+          if(control&&(control.action!=='resume'||!target.task||running||body.useTools===false||
+            (body.useTools===undefined&&s.useTools===false))){
+            if(control.action==='resume'&&target?.task&&!running)target.message+='\nเปิด Tools เพื่อให้ Nori ตรวจผลเดิมและทำงานต่อ';
+            const reply=await replyToControl({gid,sid,requestId,intent,control,target,running});
+            if(body.requestId===undefined&&control.action==='resume'&&!target.task)
+              return json(res,409,{...reply,error:reply.assistant.content});
+            return json(res,200,reply);
+          }
           if ([...active.keys()].some(k => k.startsWith(gid + ':'))||summaryBusy.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid))
             throw requestError('Another Chat or Understanding refresh is already running in this group',409);
-          const s = store.getSession(gid, sid);
           const userAttachments=attachments.shareable(gid,sid,ids);
           const selectedModel = String(body.model || s.model || '').trim();
+          if(!selectedModel&&control?.action==='resume'){
+            target.message+='\nเลือกโมเดลเพื่อทำงานต่อ';
+            return json(res,200,await replyToControl({gid,sid,requestId,intent,control,target,running}));
+          }
           if (!selectedModel || selectedModel.length > 200) throw requestError('Select a model first');
           const selectedProvider=providerForModel(selectedModel);
           assertChatGPTAccess(selectedModel);
@@ -974,11 +1094,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           };
           const ownsAttempt=()=>activeTickets.get(ticket.id)?.abort===abort&&!abort.signal.aborted;
           const steering=createChatSteering();
-          const runningChat={requestId,attemptId:ticket.attemptId,abort,steering};
+          const runningChat={groupId:gid,requestId,attemptId:ticket.attemptId,abort,steering};
           activeTickets.set(ticket.id,runningChat);
           autoMemory.chatStarted();
           active.set(key, abort); // Reserve the Group before model-based routing or execution.
           let taskId=null,taskRun=null,toolsForTurn=useTools,userMessage=null,checkingEvidence=false,modelLacksTools=false;
+          let reasoningEffort='default',reasoningEffortReset=false;
+          let evidenceRecovered=false,keepEvidenceBatchReadOnly=false;
           const persistUserMessage=()=>{
             userMessage=store.addMessage(gid,sid,'user',content,{chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,
               ...(userAttachments.length?{attachments:userAttachments}:{})});
@@ -986,18 +1108,21 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           };
           try{
             if(body.requestId!==undefined||userAttachments.length)persistUserMessage();
+            ({reasoningEffort,reasoningEffortReset}=await reasoningSelection(selectedModel,thinkMode,
+              body.reasoningEffort===undefined?s.reasoningEffort:body.reasoningEffort,
+              {explicit:body.reasoningEffort!==undefined,signal:abort.signal}));
             const providerModel=await models.modelInfo(selectedModel,{signal:abort.signal});
             modelLacksTools=providerModel?.toolsAvailable===false;
             if(modelLacksTools)toolsForTurn=false;
             const legacyHandoffTaskId=body.requestId===undefined&&s.handoff?.provenance?.automaticTask!==true
               ?s.handoff?.taskId:undefined;
             const routingContent=content||'แนบไฟล์ '+userAttachments.map(file=>file.name).join(', ');
-            const selection=await taskForChat({session:s,taskId:body.taskId??legacyHandoffTaskId,content:routingContent,useTools:toolsForTurn,store,durable,
+            const selection=await taskForChat({session:s,taskId:target?.task?.id??body.taskId??legacyHandoffTaskId,content:routingContent,useTools:toolsForTurn,store,durable,
               groupId:gid,modelBackend:{...models,chat:requestChat},model:selectedModel,signal:abort.signal,admittedMessageId:userMessage?.id});
             if(abort.signal.aborted)throw requestError('Stopped by user',409);
             if(selection?.discussionOnly)toolsForTurn=false;
             else if(selection){
-              taskId=selection.id;
+              taskId=runningChat.taskId=selection.id;
               updateTicket({taskId});
               if(durable.get(gid,taskId).workflow)setExecutionMode('staged');
               try{taskRun=durable.startTurn(gid,taskId,sid,selection.revision);}
@@ -1037,15 +1162,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const chatModel={
             ...models,
             async chat(options){
+              keepEvidenceBatchReadOnly=false;
               const needsVision=['ollama','chatgpt'].includes(selectedProvider)&&options.messages.some(message=>
                 message.role==='user'&&message.attachments?.some(file=>file.kind==='image'));
               if(needsVision&&vision===undefined)vision=await models.visionAvailable(options.model,options.signal);
-              const guidance=skillMentions();
+              const guidance=[skillMentions(),evidenceRecovered
+                ?'Nori has verified the earlier effect and recorded the outcome. Continue the remaining authorized work using existing receipts. Never replay a settled action.':''
+              ].filter(Boolean).join('\n\n');
               const [system,...history]=options.messages;
               const modelMessages=guidance&&system?.role==='system'
                 ?[{...system,content:system.content+'\n\n'+guidance},...history]:options.messages;
               const messages=await attachments.prepareMessages(gid,modelMessages,{provider:selectedProvider,vision,signal:options.signal});
-              return requestChat({...options,messages});
+              return requestChat({...options,messages,reasoningEffort});
             }
           };
           const attachedOutput=async(key,perform)=>{
@@ -1095,7 +1223,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const publishWork=()=>{const progress=currentWork();if(progress)evt(res,'work_progress',progress);};
           const turnTools=[];
           try {
-            store.updateSession(gid, sid, { model: selectedModel, thinkMode, useTools, status: 'running' });
+            store.updateSession(gid,sid,{model:selectedModel,thinkMode,reasoningEffort,useTools,status:'running'});
             // Model/Tools/Thinking are Group policy. Any Session changes the
             // common workspace policy so later Sessions use the same rules.
             store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,useTools:toolsForTurn});
@@ -1106,12 +1234,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               ...(m.attachments?.length?{attachments:m.attachments}:{})}));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             evt(res,'start',{model:selectedModel,provider:selectedProvider,useTools:toolsForTurn,ticketId:ticket.id,attemptId:ticket.attemptId});
+            if(reasoningEffortReset)evt(res,'reasoning_effort_reset',{});
             runningChat.notifyInput=message=>evt(res,'chat_input',{message});
             publishWork();
             let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins);
             if(checkingEvidence){
               evt(res,'checking_evidence',{taskId});
-              prompt+='\n\nA previous Tool effect was not confirmed. Inspect current state with permitted read-only tools when possible. Report what the observed evidence actually supports. Do not repeat the action or claim the earlier attempt succeeded. Do not propose unrelated changes.';
+              prompt+='\n\nA previous Tool effect was not confirmed. Inspect current state with permitted read-only tools when possible. Report what the observed evidence actually supports. Never replay the uncertain action. If Nori records a verified outcome, continue only the remaining authorized steps. If the earlier outcome is still unknown, report the blocked step and continue any independent read-only checks.';
             }
             if(!useTools)prompt+='\n\nTool calling is off in the Chat settings for this turn. Report the saved Plugin modes separately and do not claim to have called a tool.';
             if(modelLacksTools)prompt+='\n\nThe selected model cannot call tools in this turn. Answer what can be answered in chat, and explain when the request needs a model that supports Tools. Do not claim you executed a tool.';
@@ -1184,7 +1313,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               try{
                 const task=durable.create(gid,{goal:automaticTaskGoal(userMessage.content),sessionId:sid},
                   {kind:'chat-tool',messageId:userMessage.id});
-                taskId=task.id;
+                taskId=runningChat.taskId=task.id;
                 updateTicket({taskId});
                 taskRun=durable.startTurn(gid,taskId,sid);
                 store.bindAutomaticTask(gid,sid,taskId);
@@ -1219,11 +1348,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   webBroker:webTools,epiweaveBroker,searxngBroker:searxngTools,
                   groupId:gid,sessionId:sid,signal:abort.signal,memory:memory.available()?memory:null,workspaceKnowledge,
                   isPluginEnabled:p=>isPluginEnabled(p,store.getPluginAccess(gid)),
-                  think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
+                  think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:s.contextWindow,
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,
                   onUsage:usage=>{latestUsage=usage;},onEvent,steering,
                   beforeToolRound:details=>checkingEvidence?null:continuation?.(details),
-                  evidenceOnly:()=>checkingEvidence,
+                  evidenceOnly:()=>checkingEvidence||keepEvidenceBatchReadOnly,
                   workflow:{
                     current:()=>taskRun?durable.get(gid,taskId).workflow:null,
                     plan:(titles,dependencies)=>{
@@ -1275,6 +1404,17 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   },
                   onExecution:({pluginId,execution,args})=>{
                     try{
+                      if(checkingEvidence&&taskId&&!taskRun&&ownsAttempt()){
+                        const recovered=durable.reconcileFromRead(gid,taskId,{pluginId,execution,args});
+                        if(recovered?.status==='paused'){
+                          taskRun=durable.startTurn(gid,taskId,sid,recovered.revision);
+                          checkingEvidence=false;
+                          evidenceRecovered=keepEvidenceBatchReadOnly=true;
+                          continuation=makeContinuation();
+                          evt(res,'task_evidence_confirmed',{taskId});
+                          publishWork();
+                        }
+                      }
                       const saved=workspaceKnowledge.observe(gid,{sessionId:sid,taskId,pluginId,execution,args});
                       if(saved&&(execution.toolName==='run_tests'||execution.toolName==='run_build'))
                         processObserver.track(gid,execution.actionId);
@@ -1320,14 +1460,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   pauseReason='tool_outcome_uncertain';
                   const uncertain=agentTrace.findIndex(item=>item.status==='uncertain'||(!item.readOnly&&item.status==='tool_error'));
                   const observations=agentTrace.slice(uncertain+1).some(item=>item.readOnly&&item.status==='success');
-                  text=observations&&text?text+'\n\n'+uncertainToolNotice:uncertainToolNotice;
+                  const notice=formatTaskReceiptStatus(durable.get(gid,taskId))||uncertainToolNotice;
+                  text=observations&&text?text+'\n\n'+notice:notice;
                 }
               }else{
                 const messages=[{role:'system',content:prompt},...history];
                 for(;;){
                   steering.appendTo(messages);
                   const draft=await steering.watch(abort.signal,signal=>chatModel.chat({model:selectedModel,sessionId:sid,messages,
-                    signal,think:thinkMode==='auto'?undefined:thinkMode==='on',numPredict:maxTokens,numCtx:s.contextWindow,
+                    signal,think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:s.contextWindow,
                     onUsage:usage=>{if(!signal.aborted)latestUsage=usage;},
                     onThinking:value=>{if(!signal.aborted)recordThinking(value);},
                     onToken:delta=>{if(!signal.aborted){entire+=delta;evt(res,'token',{text:delta});}}}));

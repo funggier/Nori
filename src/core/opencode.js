@@ -1,12 +1,14 @@
 import {randomUUID} from 'node:crypto';
 import {createChatCompletions,providerError as fail} from './chat-completions.js';
 import {chatResponses} from './responses.js';
+import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 
 const base='https://opencode.ai';
 const tiers=[
-  {id:'console',namespace:'opencode',label:'Console',path:'/inference/openai/v1/chat/completions'},
-  {id:'go',namespace:'opencode-go',label:'Go',path:'/inference/go/openai/v1/chat/completions'}
+  {id:'console',namespace:'opencode',label:'Console',path:'/inference/openai/v1'},
+  {id:'go',namespace:'opencode-go',label:'Go',path:'/inference/go/openai/v1'}
 ];
+const protocolPaths={'chat-completions':'chat/completions',responses:'responses'};
 const statusMessages={
   400:'ตรวจสอบโมเดลและตัวเลือกของ OpenCode',
   401:'ตรวจสอบ API key ของ OpenCode ใน Settings',
@@ -31,18 +33,37 @@ function consoleFreeModel(model){
   return /(?:[:.-]free)$/i.test(model.id)||(zero(input?.price)&&zero(output?.price));
 }
 
-function chatRecord(id,label,model,route,protocol='chat-completions'){
+function chatRecord(id,label,model,route,protocol='chat-completions',reasoningChannel=null,capabilities=model.capabilities){
+  const reasoning=capabilities?.reasoning;
+  const reasoningEfforts=reasoningChannel&&reasoning?.supported===true
+    ?supportedReasoningEfforts(reasoning.effort):[];
   return {id,slug:model.id,route,protocol,
     name:label+' · '+(typeof model.name==='string'&&model.name?model.name.slice(0,180):model.id),
     contextLength:Number.isInteger(model.limit?.context)&&model.limit.context>=1024?model.limit.context:null,
     toolsAvailable:model.capabilities?.tools?.supported??null,
-    reasoningAvailable:false};
+    reasoningAvailable:reasoningEfforts.length>0,
+    reasoningEfforts,reasoningChannel};
 }
 
-function fromCatalog(tier,models){
+function nativeBuiltinChannel(tier,model){
+  // The normal tier adapter still uses the translated Chat Completions route.
+  // Only an explicit effort uses the native protocol advertised by this tier.
+  for(const [protocol,suffix] of Object.entries(protocolPaths)){
+    const advertised=model.api?.[protocol]?.base_url;
+    if(advertised===base+tier.path||advertised===base+tier.path+'/')
+      return {protocol,route:tier.path+'/'+suffix};
+  }
+  return null;
+}
+
+function fromCatalog(tier,models,workspaceModels){
+  const workspaceById=new Map(Object.values(workspaceModels||{}).map(model=>[model?.id,model]));
   return Object.values(models||{}).filter(model=>canChat(model)&&
-    (tier.id==='go'||!consoleFreeModel(model))).map(model=>
-    chatRecord(tier.id+'/'+model.id,tier.label,model,tier.path));
+    (tier.id==='go'||!consoleFreeModel(model))).map(model=>{
+    const metadata=workspaceById.get(model.id)||model;
+    return chatRecord(tier.id+'/'+model.id,tier.label,model,tier.path+'/chat/completions',
+      'chat-completions',nativeBuiltinChannel(tier,metadata),metadata.capabilities);
+  });
 }
 
 function freeConsoleCatalog(...sources){
@@ -71,13 +92,12 @@ function workspaceCatalog(namespace,provider){
     if(!canChat(model))continue;
     const id='connected/'+namespace+'/'+model.id;
     if(id.length>189)continue;
-    const endpoints={'chat-completions':'chat/completions',responses:'responses'};
     const preference=[model.recommended_api,'chat-completions','responses'];
     for(const protocol of new Set(preference)){
-      if(!Object.hasOwn(endpoints,protocol))continue;
-      const route=workspaceRoute(model.api?.[protocol]?.base_url,endpoints[protocol]);
+      if(!Object.hasOwn(protocolPaths,protocol))continue;
+      const route=workspaceRoute(model.api?.[protocol]?.base_url,protocolPaths[protocol]);
       if(!route)continue;
-      result.push(chatRecord(id,label,model,route,protocol));
+      result.push(chatRecord(id,label,model,route,protocol,{protocol,route}));
       break;
     }
   }
@@ -105,7 +125,7 @@ export function createOpenCode({apiKey,fetchImpl}={}){
     const consoleModels=hasInferenceCatalog?inference.data:denied?[]:workspaceConsole;
     const builtin=new Set(tiers.map(tier=>tier.namespace));
     const entries=[
-      ...fromCatalog(consoleTier,consoleModels),
+      ...fromCatalog(consoleTier,consoleModels,workspaceConsole),
       ...fromCatalog(goTier,payload[goTier.namespace]?.models),
       ...Object.entries(payload).filter(([id])=>!builtin.has(id)).flatMap(([id,provider])=>workspaceCatalog(id,provider))
     ];
@@ -129,12 +149,15 @@ export function createOpenCode({apiKey,fetchImpl}={}){
     const {model,sessionId,signal,tools}=options;
     const selected=await modelInfo(model,{signal});
     if(tools?.length&&selected.toolsAvailable===false)throw fail('โมเดล OpenCode นี้ไม่รองรับ Tools',400);
+    const effort=validateReasoningEffort(options.reasoningEffort,{think:options.think,supported:selected.reasoningEfforts});
     // Go requires a session header. Only use Nori session UUIDs in the header.
     const id=typeof sessionId==='string'&&/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(sessionId)?
       sessionId:randomUUID();
     const headers={'x-opencode-session':'ses_'+id.replaceAll('-','')};
     const input={...options,model:selected.slug};
-    return selected.protocol==='responses'?chatResponses(request,selected.route,input,headers):
-      chat(selected.route,input,{headers});
+    const explicit=effort!==defaultReasoningEffort;
+    const {protocol,route}=explicit?selected.reasoningChannel:selected;
+    return protocol==='responses'?chatResponses(request,route,input,headers):
+      chat(route,input,{headers,...(explicit?{extensions:{reasoning_effort:effort}}:{})});
   }};
 }

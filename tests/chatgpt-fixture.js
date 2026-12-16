@@ -60,7 +60,7 @@ export function fixture(){
     assert.equal(url.origin,apiOrigin);
     assert.match(options.headers.Authorization,/^Bearer test-secret-access(-2)?$/);
     if(url.pathname==='/v1/models')return Response.json({models:[
-      {slug:'gpt-mock',display_name:'GPT test fixture',visibility:'list',context_window:128000},
+      {slug:'gpt-mock',display_name:'GPT test fixture',visibility:'list',context_window:128000,supported_reasoning_levels:[{effort:'low'},{effort:'high'}]},
       {slug:'hidden-model',display_name:'Hidden',visibility:'hide'}
     ]});
     assert.equal(url.pathname,'/v1/responses');

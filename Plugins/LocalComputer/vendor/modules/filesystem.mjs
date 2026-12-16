@@ -3,6 +3,8 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
+import { makeExistingPathGuard } from "./path-utils.mjs";
+import { readScopedText, resolveScopedRead, scopedReadTools } from "./scoped-filesystem.mjs";
 
 function normalizeCompare(value) {
   const resolved = path.resolve(value).replace(/[\\/]+$/, "");
@@ -37,6 +39,93 @@ function makePathGuard(fullMachineAccess, allowedDirectories) {
 
 function textResult(text, isError = false) {
   return { content: [{ type: "text", text: String(text) }], ...(isError ? { isError: true } : {}) };
+}
+
+function filesystemError(error) {
+  const result = textResult(error.message, true);
+  if (typeof error.code === "string") result._meta = { noriFsError: error.code };
+  return result;
+}
+
+const textSchema = {
+  path: z.string().min(1),
+  head: z.number().int().min(1).optional(),
+  tail: z.number().int().min(1).optional(),
+  max_chars: z.number().int().min(1).max(2000000).optional(),
+};
+
+async function readText({ path: inputPath, head, tail, max_chars = 200000 }, resolveAllowed, readTextFile) {
+  if (head && tail) throw new Error("Use either head or tail, not both.");
+  const text = readTextFile ? await readTextFile(inputPath) : await fsp.readFile(await resolveAllowed(inputPath), "utf8");
+  let selected = text;
+  if (head) selected = text.split(/\r?\n/).slice(0, head).join("\n");
+  if (tail) selected = text.split(/\r?\n/).slice(-tail).join("\n");
+  if (selected.length > max_chars) {
+    return textResult(selected.slice(0, max_chars) + `\n...[truncated at ${max_chars} chars]`);
+  }
+  return textResult(selected);
+}
+
+async function listDirectory({ path: inputPath, max_entries = 2000 }, resolveAllowed) {
+  const dirPath = await resolveAllowed(inputPath);
+  const entries = await fsp.readdir(dirPath, { withFileTypes: true });
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  const shown = entries.slice(0, max_entries);
+  const lines = shown.map((e) => `[${e.isDirectory() ? "DIR" : "FILE"}] ${e.name}`);
+  if (entries.length > shown.length) lines.push(`...[truncated: ${shown.length}/${entries.length} entries]`);
+  return textResult(lines.join("\n"));
+}
+
+async function getFileInfo({ path: inputPath }, resolveAllowed) {
+  const filePath = await resolveAllowed(inputPath);
+  const stat = await fsp.stat(filePath);
+  return textResult(JSON.stringify({
+    path: path.resolve(inputPath),
+    type: stat.isDirectory() ? "directory" : stat.isFile() ? "file" : "other",
+    size: stat.size,
+    created: stat.birthtime.toISOString(),
+    modified: stat.mtime.toISOString(),
+    accessed: stat.atime.toISOString(),
+    mode: stat.mode,
+  }, null, 2));
+}
+
+const boundedTools = {
+  read_text_file: {
+    description: "Read a text file with optional head/tail selection and a bounded text result.",
+    schema: textSchema, run: readText,
+  },
+  read_file: {
+    description: "Deprecated compatibility alias of read_text_file; use read_text_file for new workflows.",
+    schema: textSchema, run: readText,
+  },
+  list_directory: {
+    description: "List files and directories in one directory with a bounded entry count.",
+    schema: { path: z.string().min(1), max_entries: z.number().int().min(1).max(10000).optional() },
+    run: listDirectory,
+  },
+  get_file_info: {
+    description: "Return metadata for a file or directory.",
+    schema: { path: z.string().min(1) }, run: getFileInfo,
+  },
+};
+
+async function runBoundedTool(name, args, resolveAllowed, readTextFile) {
+  try {
+    return await boundedTools[name].run(args, resolveAllowed, readTextFile);
+  } catch (error) {
+    return filesystemError(error);
+  }
+}
+
+// Called only by the Nori broker with an operator-approved, group-scoped root.
+// Ordinary MCP invocations continue to use the configured LConnect path scope.
+export async function invokeScopedFilesystemTool(name, args, root) {
+  if (!scopedReadTools.includes(name)) return textResult("This tool cannot use a local path grant", true);
+  const parsed = z.object(boundedTools[name].schema).safeParse(args);
+  if (!parsed.success) return textResult("Invalid arguments for scoped filesystem tool", true);
+  return runBoundedTool(name, parsed.data, (requested) => resolveScopedRead(requested, root),
+    (requested) => readScopedText(requested, root));
 }
 
 function formatBytes(bytes) {
@@ -114,6 +203,7 @@ function mimeFor(filePath) {
 
 export function registerFilesystemTools(server, config) {
   const resolveAllowed = makePathGuard(config.fullMachineAccess, config.allowedDirectories);
+  const resolveExisting = makeExistingPathGuard(config);
 
   server.tool("list_allowed_directories", "Returns the current LConnect filesystem access scope.", {}, async () =>
     textResult(
@@ -123,32 +213,13 @@ export function registerFilesystemTools(server, config) {
     )
   );
 
-  const readTextHandler = async ({ path: inputPath, head, tail, max_chars = 200000 }) => {
-    try {
-      if (head && tail) throw new Error("Use either head or tail, not both.");
-      const filePath = resolveAllowed(inputPath);
-      const text = await fsp.readFile(filePath, "utf8");
-      let selected = text;
-      if (head) selected = text.split(/\r?\n/).slice(0, head).join("\n");
-      if (tail) selected = text.split(/\r?\n/).slice(-tail).join("\n");
-      if (selected.length > max_chars) {
-        return textResult(selected.slice(0, max_chars) + `\n...[truncated at ${max_chars} chars]`);
-      }
-      return textResult(selected);
-    } catch (error) {
-      return textResult(error.message, true);
-    }
-  };
-
-  const readSchema = {
-    path: z.string().min(1),
-    head: z.number().int().min(1).optional(),
-    tail: z.number().int().min(1).optional(),
-    max_chars: z.number().int().min(1).max(2000000).optional(),
-  };
-
-  server.tool("read_text_file", "Read a text file with optional head/tail selection and a bounded text result.", readSchema, readTextHandler);
-  server.tool("read_file", "Deprecated compatibility alias of read_text_file; use read_text_file for new workflows.", readSchema, readTextHandler);
+  function registerBoundedTool(name) {
+    const tool = boundedTools[name];
+    server.tool(name, tool.description, tool.schema, (args) => runBoundedTool(name, args,
+      async (inputPath) => (await resolveExisting(inputPath)).real));
+  }
+  registerBoundedTool("read_text_file");
+  registerBoundedTool("read_file");
 
   server.tool("read_multiple_files", "Read multiple text files in one call with per-file and total output bounds.", {
     paths: z.array(z.string().min(1)).min(1).max(100),
@@ -263,22 +334,7 @@ export function registerFilesystemTools(server, config) {
     }
   });
 
-  server.tool("list_directory", "List files and directories in one directory with a bounded entry count.", {
-    path: z.string().min(1),
-    max_entries: z.number().int().min(1).max(10000).optional(),
-  }, async ({ path: inputPath, max_entries = 2000 }) => {
-    try {
-      const dirPath = resolveAllowed(inputPath);
-      const entries = await fsp.readdir(dirPath, { withFileTypes: true });
-      entries.sort((a, b) => a.name.localeCompare(b.name));
-      const shown = entries.slice(0, max_entries);
-      const lines = shown.map((e) => `[${e.isDirectory() ? "DIR" : "FILE"}] ${e.name}`);
-      if (entries.length > shown.length) lines.push(`...[truncated: ${shown.length}/${entries.length} entries]`);
-      return textResult(lines.join("\n"));
-    } catch (error) {
-      return textResult(error.message, true);
-    }
-  });
+  registerBoundedTool("list_directory");
 
   server.tool("list_directory_with_sizes", "List directory entries with file sizes and a bounded entry count.", {
     path: z.string().min(1),
@@ -453,24 +509,5 @@ export function registerFilesystemTools(server, config) {
     }
   });
 
-  server.tool("get_file_info", "Return metadata for a file or directory.", {
-    path: z.string().min(1),
-  }, async ({ path: inputPath }) => {
-    try {
-      const filePath = resolveAllowed(inputPath);
-      const stat = await fsp.stat(filePath);
-      const info = {
-        path: filePath,
-        type: stat.isDirectory() ? "directory" : stat.isFile() ? "file" : "other",
-        size: stat.size,
-        created: stat.birthtime.toISOString(),
-        modified: stat.mtime.toISOString(),
-        accessed: stat.atime.toISOString(),
-        mode: stat.mode,
-      };
-      return textResult(JSON.stringify(info, null, 2));
-    } catch (error) {
-      return textResult(error.message, true);
-    }
-  });
+  registerBoundedTool("get_file_info");
 }

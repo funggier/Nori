@@ -78,7 +78,7 @@ function managedProcessRecord(result){
 export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, searxngBroker, groupId, sessionId=null, memory, workspaceKnowledge,
   isPluginEnabled=()=>true,
-  think, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
+  think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, onRoundCheckpoint=null, onExecution=null, workflow=null, evidenceOnly=()=>false,steering=null,
   maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null
 }){
@@ -105,7 +105,7 @@ export async function runAgentTurn({
     steering?.appendTo(transcript);
     let usage=null,streamedThinking=false;
     const generate=modelSignal=>modelBackend.chat({
-      model,messages:transcript,sessionId,stream:false,streamToolRounds:true,think,numPredict,numCtx,
+      model,messages:transcript,sessionId,stream:false,streamToolRounds:true,think,reasoningEffort,numPredict,numCtx,
       onUsage:reported=>{usage=reported;onUsage(reported);},
       onThinking:text=>{
         if(modelSignal?.aborted||typeof text!=='string'||!text)return;
@@ -397,11 +397,13 @@ export async function runAgentTurn({
                 execution.success?'succeeded':readOnly?'blocked':'uncertain',
                 {externalActionId:execution.actionId,managedSessionId:startedProcess?processRecord?.session_id:undefined,
                  note:execution.success?'Broker reported success':'Broker reported tool error; partial effects may require review'});
+              const blocker=execution.blocker;
               result={status:execution.success?'success':'tool_error',actionId:execution.actionId,
-                pluginId,toolName:execution.toolName,output:limited(JSON.stringify(execution.result),10000)};
+                pluginId,toolName:execution.toolName,
+                ...(blocker?{blocker,error:blocker.message}:{output:limited(JSON.stringify(execution.result),10000)})};
               if(execution.success&&onExecution)await onExecution({pluginId,execution,args:args.arguments});
               onEvent('tool_result',{toolName:approval.toolName,success:execution.success,
-                status:result.status,actionId:execution.actionId,readOnly});
+                status:result.status,actionId:execution.actionId,readOnly,...(blocker?{blocker}:{})});
               trace.push({pluginId,toolName:approval.toolName,status:result.status,actionId:execution.actionId,
                 readOnly,journaled:!!journalAction});
             }
@@ -419,8 +421,9 @@ export async function runAgentTurn({
               catch{/* Preserve original error; write-ahead record still needs review on restart. */}
             }
             if(signal?.aborted)throw error;
-            result={error:limited(error.message,350),status};
-            onEvent('tool_result',{toolName:limited(args.name,100),success:false,status,readOnly});
+            const blocker=error.blocker;
+            result={error:blocker?.message||limited(error.message,350),status,...(blocker?{blocker}:{})};
+            onEvent('tool_result',{toolName:limited(args.name,100),success:false,status,readOnly,...(blocker?{blocker}:{})});
             trace.push({pluginId,toolName:limited(args.name,100),status,readOnly,journaled:!!journalAction});
           }
         }

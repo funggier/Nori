@@ -94,7 +94,7 @@ export function createModelProviders({
     try{
       const result=adapter.catalog?await adapter.catalog({refresh}):
         {models:await adapter.models({refresh}),unavailableModels:[]};
-      const toPublic=({parameters,route,slug,protocol,...item})=>({...item,
+      const toPublic=({parameters,route,slug,protocol,reasoningChannel,...item})=>({...item,
         id:definitions[id].prefix+item.id,provider:id});
       const models=result.models.map(toPublic);
       const unavailableModels=result.unavailableModels.map(toPublic);
@@ -124,6 +124,11 @@ export function createModelProviders({
     async modelInfo(model,options){
       const {id,adapter,name}=adapterFor(model);
       return id==='ollama'?null:await adapter.modelInfo(name,options);
+    },
+    async reasoningEfforts(model,options){
+      const {id,adapter,name}=adapterFor(model);
+      if(id==='ollama')return await adapter.reasoningEfforts?.(name,options)??[];
+      return (await adapter.modelInfo(name,options)).reasoningEfforts??[];
     },
     visionAvailable(model,signal){
       const {id,adapter,name}=adapterFor(model);

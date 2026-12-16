@@ -66,6 +66,50 @@ function escapeTime(value) { return value ? new Date(value).toLocaleString('th-T
 const providerName=id=>state.providers.find(item=>item.id===id)?.label||
   ({ollama:'Ollama',openrouter:'OpenRouter',opencode:'OpenCode',chatgpt:'ChatGPT'})[id]||id;
 const modelCountText=({modelCount})=>modelCount+' โมเดล';
+const effortLabels={default:'Provider default',low:'Low',medium:'Medium',high:'High',xhigh:'Extra High'};
+const effortBox=$('reasoningEffort');
+let selectedEffort='default',supportedEfforts=[],effortRequest=0,effortLoading=false;
+const effortResetNotice='ใช้ Provider default เพราะระดับ Reasoning effort เดิมใช้กับโมเดลหรือ Think mode ที่เลือกไม่ได้';
+function showEffortOptions(note){
+  effortBox.replaceChildren();
+  for(const value of ['default',...supportedEfforts]){
+    const option=document.createElement('option');
+    option.value=value;option.textContent=effortLabels[value];
+    effortBox.append(option);
+  }
+  effortBox.value=supportedEfforts.includes(selectedEffort)?selectedEffort:'default';
+  effortBox.title=note||'Reasoning effort';
+  effortBox.setAttribute('aria-description',effortBox.title);
+}
+async function refreshEfforts({resetOnSwitch=false}={}){
+  const request=++effortRequest,model=ui.select.value;
+  supportedEfforts=[];
+  effortLoading=!!model;
+  showEffortOptions(model?'กำลังตรวจระดับ Reasoning effort':'เลือกโมเดลเพื่อดูระดับ Reasoning effort');
+  enableControls();
+  if(!model)return;
+  let note='';
+  try{
+    const item=state.models.find(choice=>choice.id===model);
+    const levels=item?.reasoningEfforts??(await api('/api/models/reasoning-efforts?model='+encodeURIComponent(model))).reasoningEfforts;
+    if(request!==effortRequest)return;
+    supportedEfforts=levels.filter(value=>value!=='default'&&Object.hasOwn(effortLabels,value));
+    if(selectedEffort!=='default'&&!supportedEfforts.includes(selectedEffort)){
+      selectedEffort='default';toast(effortResetNotice);
+    }
+    if(!supportedEfforts.length)note='โมเดลและผู้ให้บริการนี้ใช้ค่าเริ่มต้นของระบบ';
+  }catch{
+    if(request!==effortRequest)return;
+    if(resetOnSwitch&&selectedEffort!=='default'){selectedEffort='default';toast(effortResetNotice);}
+    note='ตรวจระดับ Reasoning effort ของโมเดลนี้ไม่สำเร็จ';
+  }finally{
+    if(request===effortRequest){
+      effortLoading=false;
+      showEffortOptions($('thinkMode').value==='off'?'เปิด Think mode เพื่อเลือกระดับ Reasoning effort':note);
+      enableControls();
+    }
+  }
+}
 function enableControls() {
   const ready = state.viewReady;
   const selected=state.models.find(model=>model.id===ui.select.value);
@@ -76,6 +120,7 @@ function enableControls() {
   const canBrowseModels=state.models.some(model=>model.provider===state.modelProvider);
   ui.select.disabled=!ready||state.busy||!canBrowseModels;
   $('thinkMode').disabled=!ready||state.busy||selected?.reasoningAvailable===false;
+  effortBox.disabled=!ready||state.busy||effortLoading||!supportedEfforts.length||$('thinkMode').value==='off';
   const tools=$('agentTools');
   tools.disabled=!ready||state.busy||selected?.toolsAvailable===false;
   tools.closest('label').title=selected?.toolsAvailable===false?'โมเดลนี้ไม่รองรับ Tools':
@@ -90,7 +135,7 @@ function enableControls() {
   ui.send.setAttribute('aria-label',label);
   ui.send.title=label;
   ui.send.disabled=state.stopPending||(stopping?!state.chatStopUrl:
-    !ready||!hasInput||state.steeringPending||(state.busy?!state.chatStopUrl:!state.online||!modelAvailable));
+    !ready||!hasInput||state.steeringPending||(state.busy?!state.chatStopUrl:!(state.sessionId||(state.groupId&&ui.input.value.trim())||(state.online&&modelAvailable))));
   $('workspaceMenu').disabled = !ready || !state.groupId || state.busy;
 }
 function appendThinking(bubble,text,live=false){
@@ -332,8 +377,10 @@ function setComposerModel(preferred='',provider='ollama'){
   $('connectionText').textContent=connection?.online?
     (chatGPT?'Using ChatGPT plan':name+' เชื่อมต่อแล้ว')+' · '+modelCountText(connection):
     name+' · '+(connection?.error||connection?.reason||'ยังไม่เชื่อมต่อ');
+  void refreshEfforts();
 }
 function applyComposerPolicy(policy={}){
+  selectedEffort=policy.reasoningEffort||'default';
   $('thinkMode').value=policy.thinkMode||'auto';
   $('agentTools').checked=policy.useTools!==false;
   setComposerModel(policy.model);
@@ -1896,13 +1943,27 @@ $('modelProvider').onchange=()=>{
   renderContextUsage(null);
   enableControls();
 };
+async function saveComposerSetting(patch){
+  if(!state.groupId||!state.sessionId)return false;
+  const gid=state.groupId,sid=state.sessionId;
+  const result=await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',patch);
+  if(gid!==state.groupId||sid!==state.sessionId)return false;
+  selectedEffort=result.session.reasoningEffort||'default';
+  if(result.reasoningEffortReset)toast(effortResetNotice);
+  return true;
+}
 ui.select.onchange=async()=>{
-  if(!ui.select.value)return;
-  state.preferredModel=ui.select.value;
+  const model=ui.select.value;
+  if(!model)return;
+  state.preferredModel=model;
+  const request=++effortRequest;
+  effortLoading=true;
   enableControls();
-  if(!state.sessionId)return;
-  try{const gid=state.groupId,sid=state.sessionId;await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{model:ui.select.value});await refreshContextUsage(gid,sid);}
-  catch(e){toast(e.message);}
+  try{
+    const saved=await saveComposerSetting({model});
+    if(request===effortRequest)await refreshEfforts({resetOnSwitch:!saved});
+    if(saved)await refreshContextUsage(state.groupId,state.sessionId);
+  }catch(e){toast(e.message);await showSession();}
 };
 $('agentTools').onchange=async()=>{
   if(!state.groupId||!state.sessionId)return;
@@ -1910,9 +1971,17 @@ $('agentTools').onchange=async()=>{
   catch(e){toast(e.message);}
 };
 $('thinkMode').onchange=async()=>{
-  if(!state.groupId||!state.sessionId)return;
-  try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{thinkMode:$('thinkMode').value});}
-  catch(e){toast(e.message);}
+  const thinkMode=$('thinkMode').value;
+  try{
+    const saved=await saveComposerSetting({thinkMode});
+    if(!saved&&thinkMode==='off'&&selectedEffort!=='default'){selectedEffort='default';toast(effortResetNotice);}
+    await refreshEfforts();
+  }catch(e){toast(e.message);await showSession();}
+};
+effortBox.onchange=async()=>{
+  selectedEffort=effortBox.value;
+  try{await saveComposerSetting({reasoningEffort:selectedEffort});}
+  catch(e){toast(e.message);await showSession();}
 };
 ui.input.oninput=enableControls;
 ui.input.onkeydown=e=>{
@@ -2033,7 +2102,15 @@ async function sendChatInput(){
     state.steeringDraft={inputId,url,content,key};
     const result=await api(url,'POST',{inputId,content,attemptId:state.chatAttemptId,attachmentIds,
       ...(attachmentIds.length?{attachmentSessionId:sid}:{})});
-    if(state.busy)renderChatInput(result.message);
+    if(state.busy){
+      renderChatInput(result.message);
+      if(result.assistant&&!result.replayed){
+        const pending=state.activeBubble?.parentElement;
+        createMessage('assistant',result.assistant.content,'',result.assistant.status,[],
+          pending?.parentElement===ui.messages?pending:null);
+        scrollBottom();
+      }
+    }
     if(ui.input.value===draft)ui.input.value='';
     fileDraft.consume(picked);
     state.steeringDraft=null;
@@ -2054,15 +2131,14 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
 async function sendMessage(){
   if(state.stopPending||!state.viewReady)return;
   if(state.busy)return sendChatInput();
-  if(!state.online)return;
   const draft=ui.input.value,content=draft.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
   const picked=fileDraft.snapshot();
-  if((!content&&!picked.length)||!state.models.some(choice=>choice.id===model))return;
+  if((!content&&!picked.length)||(!state.sessionId&&!state.groupId&&!state.models.some(choice=>choice.id===model)))return;
   let gid=state.groupId,sid=state.sessionId;
   state.busy=true;enableControls();
   if(!sid){
     try{
-      const {group,session}=await api('/api/chat/session','POST',{groupId:gid,model});
+      const {group,session}=await api('/api/chat/session','POST',{groupId:gid,model:model||undefined,...(!model?{controlText:content}:{})});
       gid=state.groupId=group.id;sid=state.sessionId=session.id;
       fileDraft.setScope(gid,sid,{carry:true});
       const sessions=state.sessionLists.get(gid)||[];
@@ -2096,7 +2172,7 @@ async function sendMessage(){
   state.chatStopUrl=ticketUrl+'/stop';
   enableControls();scrollBottom();
   try {
-    const response=await fetch(chatUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId,content,model,thinkMode,useTools,attachmentIds})});
+    const response=await fetch(chatUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId,content,model:model||undefined,thinkMode,reasoningEffort:selectedEffort,useTools,attachmentIds})});
     if(!response.ok){
       const error=await response.json();
       if(error.ticket?.userMessageId&&error.ticket?.assistantId){
@@ -2129,6 +2205,7 @@ async function sendMessage(){
       let item={};try{item=JSON.parse(data);}catch{return;}
       if(type==='start'){state.chatAttemptId=item.attemptId;enableControls();}
       if(type==='chat_input')renderChatInput(item.message);
+      if(type==='reasoning_effort_reset')toast(effortResetNotice);
       if(type==='attachment'){
         const files=item.attachment?[item.attachment]:item.attachments;
         renderMessageAttachments(bubble,files,gid,sid,{append:true});scrollBottom();
@@ -2139,6 +2216,7 @@ async function sendMessage(){
       }
       if(type==='round_continued')showAgentEvent('ทำต่อจากจุดที่บันทึกไว้');
       if(type==='checking_evidence')showAgentEvent('กำลังตรวจหลักฐานของคำสั่งก่อนหน้า');
+      if(type==='task_evidence_confirmed')showAgentEvent('ตรวจผลคำสั่งเดิมแล้ว · ทำงานส่วนที่เหลือต่อ');
       if(type==='work_progress'&&bubble.parentElement)renderWorkProgress(bubble.parentElement,item,bubble);
       if(type==='workflow_planned')showAgentEvent('แบ่งงานเป็น '+item.stageCount+' ช่วง');
       if(type==='workflow_checkpoint')showAgentEvent('บันทึกความคืบหน้าช่วง '+item.stage+' จาก '+item.stageCount);
@@ -2156,7 +2234,13 @@ async function sendMessage(){
       if(type==='thinking'&&item.text){appendThinking(bubble,item.text,true);scrollBottom();}
       if(type==='agent_step'){showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
       if(type==='tool_proposed'){showAgentEvent('Nori เตรียมใช้: '+item.toolName+' · '+item.permission);}
-      if(type==='tool_result'){showAgentEvent((item.success?'สำเร็จ: ':'ไม่สำเร็จ: ')+item.toolName+' · '+item.status);}
+      if(type==='tool_result'){
+        const blocker=item.blocker;
+        if(blocker){
+          const pathHint=blocker.scopeSupported?' · พิมพ์ “อนุญาตพาธ” ตามด้วยพาธโฟลเดอร์ที่ต้องการให้อ่าน':'';
+          showAgentEvent(item.toolName+' · '+blocker.message+pathHint);
+        }else showAgentEvent((item.success?'สำเร็จ: ':'ไม่สำเร็จ: ')+item.toolName+' · '+item.status);
+      }
       if(type==='approval_required'){showApproval(gid,sid,item);}
       if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();}
       if(type==='work_checkpoint_error')toast('บันทึกงานลง OngoingUnderstanding ไม่สำเร็จ');

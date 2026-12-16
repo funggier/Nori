@@ -15,6 +15,11 @@ const {chromium}=require('playwright-core');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-or-ui-'));
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const local=http.createServer((req,res)=>{
+  if(req.url==='/api/show'){
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({capabilities:['completion']}));
+    return;
+  }
   assert.equal(req.url,'/api/tags');
   res.setHeader('Content-Type','application/json');
   res.end(JSON.stringify({models:[{name:'changed-local-model'}]}));
@@ -207,11 +212,24 @@ try{
   await provider.selectOption('chatgpt');
   await models.selectOption('chatgpt://gpt-mock');
   assert.equal(await page.locator('#chatGPTManageUsage').isVisible(),true);
+  const effort=page.locator('#reasoningEffort');
+  await effort.selectOption('high');
+  await page.waitForFunction(()=>document.querySelector('#reasoningEffort')?.value==='high');
   await page.locator('#agentTools').setChecked(false);
   await page.locator('#messageInput').fill('Test the ChatGPT provider');
   await page.locator('#sendBtn').click();
   await page.getByText('Nori ChatGPT works',{exact:true}).waitFor();
+  assert.equal(chatGPT.infer.at(-1).reasoning.effort,'high');
   await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor();
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.querySelector('#reasoningEffort')?.value==='high');
+  await provider.selectOption('openrouter');
+  await models.selectOption('openrouter://vendor/chat');
+  await page.getByText(/ใช้ Provider default เพราะระดับ Reasoning effort เดิม/).waitFor();
+  assert.equal(await effort.inputValue(),'default');
+  await provider.selectOption('chatgpt');
+  await models.selectOption('chatgpt://gpt-mock');
+  await page.waitForFunction(()=>!document.querySelector('#reasoningEffort')?.disabled);
   for(let number=0;number<90;number++)
     app.store.addMessage(group.id,session.id,number%2?'assistant':'user','History for scroll test '+number);
   await page.reload({waitUntil:'domcontentloaded'});
@@ -268,7 +286,7 @@ try{
   assert.ok(Math.abs(await area.evaluate(node=>node.scrollTop)-beforeCompletion)<=3);
   assert.deepEqual(errors,[]);
   console.log('MODEL_PROVIDERS_UI_PASS '+JSON.stringify({
-    settings:true,liveEndpointChange:true,openRouter:true,openCodeConsole:true,openCodeFreeHidden:true,openCodeGo:true,openCodeWorkspace:true,chatGPT:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true,scrollWhileStreaming:true
+    settings:true,liveEndpointChange:true,openRouter:true,openCodeConsole:true,openCodeFreeHidden:true,openCodeGo:true,openCodeWorkspace:true,chatGPT:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true,scrollWhileStreaming:true,reasoningEffort:true
   }));
 }finally{
   if(context)await context.close().catch(()=>{});
