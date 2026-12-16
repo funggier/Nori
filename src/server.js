@@ -20,7 +20,7 @@ import {coreChatContext} from './core/understanding/context.js';
 import {analyzeUnderstanding} from './core/understanding/analysis.js';
 import { createDurableTasks, isReadOnlyAction } from './core/durable-tasks.js';
 import { summarizeContext,rolloverAdvice } from './core/context-budget.js';
-import {createContextTelemetry} from './core/context-telemetry.js';
+import {createContextTelemetry,createContextPublisher} from './core/context-telemetry.js';
 import {promptEvidence} from './core/profile-evidence.js';
 import {createAutoMemory} from './core/auto-profile-memory.js';
 import {createSafeRollover} from './core/safe-rollover.js';
@@ -1307,25 +1307,31 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               if(selectedProvider==='ollama'||!telemetryWindow)await refreshWindow();
               const telemetry=createContextTelemetry({messages,tools:options.tools,understanding:[understandingText,roundUnderstanding,analysisBegun&&analysisRecord?JSON.stringify(analysisRecord):''],
                 windowTokens:telemetryWindow,windowSource:telemetryWindowSource,provider:selectedProvider,model:selectedModel,round:executionRound});
-              let lastSent=0;const isBase=!baseContext;
+              const isBase=!baseContext;
+              const publisher=createContextPublisher({
+                active:()=>!options.signal?.aborted&&ownsAttempt(),
+                update:snapshot=>{latestContext=runningChat.contextUsage=snapshot;},
+                emit:snapshot=>evt(res,'context_usage_live',snapshot)
+              });
               const publish=(force=false)=>{
                 if(options.signal?.aborted||!ownsAttempt())return;
-                if(!force&&Date.now()-lastSent<150)return;
-                lastSent=Date.now();const snapshot={...telemetry.snapshot(),windowTokens:telemetryWindow,windowSource:telemetryWindowSource,phase:'execution'};
+                const snapshot={...telemetry.snapshot(),windowTokens:telemetryWindow,windowSource:telemetryWindowSource,phase:'execution'};
                 if(isBase)baseContext={tokens:snapshot.promptTokens,estimated:snapshot.estimated};
                 const free=snapshot.windowTokens&&baseContext?Math.max(0,snapshot.windowTokens-baseContext.tokens):null;
-                latestContext={...snapshot,basePromptTokens:baseContext?.tokens??null,baseEstimated:baseContext?.estimated??true,freshHeadroomTokens:free};runningChat.contextUsage=latestContext;
-                evt(res,'context_usage_live',latestContext);
+                publisher.publish({...snapshot,basePromptTokens:baseContext?.tokens??null,baseEstimated:baseContext?.estimated??true,freshHeadroomTokens:free},force);
               };
               const append=delta=>{telemetry.append(delta);publish();};
               publish(true);
-              const answer=await requestChat({...options,messages,reasoningEffort,
-                onToken:delta=>{append(delta);options.onToken?.(delta);},
-                onThinking:delta=>{append(delta);options.onThinking?.(delta);},
-                onProgress:append,
-                onUsage:usage=>{telemetry.reconcile(usage);options.onUsage?.(usage);publish(true);}});
-              if(selectedProvider==='ollama')await refreshWindow();
-              publish(true);
+              let answer;
+              try{
+                answer=await requestChat({...options,messages,reasoningEffort,
+                  onToken:delta=>{append(delta);options.onToken?.(delta);},
+                  onThinking:delta=>{append(delta);options.onThinking?.(delta);},
+                  onProgress:append,
+                  onUsage:usage=>{telemetry.reconcile(usage);options.onUsage?.(usage);publish(true);}});
+                if(selectedProvider==='ollama')await refreshWindow();
+                publish(true);
+              }finally{publisher.close();}
               return answer;
             }
           };

@@ -21,3 +21,25 @@ export function createContextTelemetry({messages=[],tools=[],understanding=[],wi
   }
  };
 }
+
+// Keep the latest snapshot observable immediately, while coalescing SSE
+// bursts. A trailing update is required when generation pauses mid-stream.
+export function createContextPublisher({update,emit,active=()=>true,interval=150,clock=Date.now,schedule=setTimeout,cancel=clearTimeout}){
+ let sent=-Infinity,pending=null,closed=false,latest;
+ const clear=()=>{if(pending!==null){cancel(pending);pending=null;}};
+ const flush=()=>{
+  clear();
+  if(closed||!active())return;
+  sent=clock();emit(latest);
+ };
+ return {
+  publish(snapshot,force=false){
+   if(closed||!active())return;
+   latest=snapshot;update(snapshot);
+   const remaining=interval-(clock()-sent);
+   if(force||remaining<=0)flush();
+   else if(pending===null)pending=schedule(()=>{pending=null;flush();},remaining);
+  },
+  close(){closed=true;clear();}
+ };
+}
