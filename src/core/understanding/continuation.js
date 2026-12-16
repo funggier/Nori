@@ -29,9 +29,12 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
    store.autoRolloverSettings(gid,sid).enabled;
   const progress=safeExcerpt(request?.progress,1200),nextStep=safeExcerpt(request?.nextStep,600);
   const handoff=progress||nextStep?{progress,nextStep}:null;
-  const checkpoint=await memory.checkpointActiveWork(gid,turnId,{roundsCompleted,trace,handoff});
-  const saved=await memory.readWork(gid,checkpoint.historyRevision);
-  if(saved.hash!==checkpoint.historyHash||!saved.source_refs.includes('analysis:'+turnId))return pause('checkpoint_integrity','Automatic continuation stopped: the saved Understanding checkpoint could not be verified.');
+  let checkpoint,saved;
+  try{checkpoint=await memory.checkpointActiveWork(gid,turnId,{roundsCompleted,trace,handoff});}
+  catch{return signal.aborted?null:pause('checkpoint_write','Automatic continuation stopped: the Understanding checkpoint write could not be confirmed. Inspect durable state before resuming.');}
+  try{saved=await memory.readWork(gid,checkpoint.historyRevision);}
+  catch{return signal.aborted?null:pause('checkpoint_integrity','Automatic continuation stopped: the saved Understanding checkpoint could not be read back.');}
+  if(!saved||saved.hash!==checkpoint.historyHash||!saved.source_refs?.includes('analysis:'+turnId))return pause('checkpoint_integrity','Automatic continuation stopped: the saved Understanding checkpoint could not be verified.');
   const evidenceIds=new Set(receipts.map(r=>r.externalActionId).filter(Boolean));
   const excerpts=recentResults.filter(x=>evidenceIds.has(x.actionId)).map(x=>({receipt:x.actionId,toolName:x.toolName,untrustedExcerpt:safeExcerpt(x.excerpt,1100)}));
   const [system,...history]=baseMessages;

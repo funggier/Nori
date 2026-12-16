@@ -3,21 +3,22 @@ import assert from 'node:assert/strict';
 import {createCoreContinuation} from '../src/core/understanding/continuation.js';
 import {createContextTelemetry} from '../src/core/context-telemetry.js';
 
-function fixture({windowTokens=8192}={}){
+function fixture({windowTokens=8192,checkpointError=false,readError=false,backupError=false,changeAccess=false,abortOnBackup=false,unsettled=false,badHash=false}={}){
  const trace=[{actionId:'receipt-1',status:'success',readOnly:true},{actionId:'receipt-2',status:'success',readOnly:true}];
  const receipts=trace.map(x=>({externalActionId:x.actionId,toolName:'inspect',readOnly:true}));
  const calls={moves:[],pressures:[],backups:0};
+ let accessRevision=1;const abort=new AbortController();
  const memory={
-  async checkpointActiveWork(gid,turnId,{handoff}){return {historyRevision:1,historyHash:'verified',handoff};},
-  async readWork(){return {hash:'verified',source_refs:['analysis:turn']};},
-  async backup(){calls.backups++;}
+  async checkpointActiveWork(gid,turnId,{handoff}){if(checkpointError)throw Error('fixture write failure');return {historyRevision:1,historyHash:'verified',handoff};},
+  async readWork(){if(readError)throw Error('fixture read failure');return {hash:badHash?'wrong':'verified',source_refs:['analysis:turn']};},
+  async backup(){calls.backups++;if(changeAccess)accessRevision++;if(abortOnBackup)abort.abort();if(backupError)throw Error('fixture backup failure');}
  };
  const record={sessionId:'session',analysis:{goal:'Inspect the project'}};
  const continuation=createCoreContinuation({
-  store:{autoRolloverSettings:()=>({enabled:true,thresholdPercent:85}),getWorkspace:()=>({revision:1}),getPluginAccess:()=>({revision:1})},
-  memory,life:{view:()=>({current:record}),rolloverEvidence:()=>receipts},
+  store:{autoRolloverSettings:()=>({enabled:true,thresholdPercent:85}),getWorkspace:()=>({revision:1}),getPluginAccess:()=>({revision:accessRevision})},
+  memory,life:{view:()=>({current:record}),rolloverEvidence:()=>unsettled?null:receipts},
   modelBackend:{activeContextWindow:async()=>windowTokens},gid:'group',turnId:'turn',model:'fixture',
-  signal:new AbortController().signal,currentSession:()=> 'session',canMove:()=>true,
+  signal:abort.signal,currentSession:()=> 'session',canMove:()=>true,
   onMove:data=>calls.moves.push(data),onPressure:data=>calls.pressures.push(data)
  });
  const recentResults=trace.map((x,i)=>({actionId:x.actionId,toolName:'inspect',excerpt:'detail-'+i+' '+('x'.repeat(1050))}));
@@ -61,4 +62,36 @@ test('Renewal retains both optional result excerpts when the full prompt fits',a
  assert.match(result.messages[0].content,/detail-1/);
  assert.doesNotMatch(result.messages[0].content,/optional result excerpts omitted/);
  assert.equal(calls.moves.length,1);assert.equal(calls.backups,1);
+});
+
+const baseMessages=[{role:'system',content:'Original Understanding'},{role:'user',content:'Inspect the project'}];
+for(const [label,settings,reason] of [
+ ['checkpoint write failure',{checkpointError:true},'checkpoint_write'],
+ ['checkpoint read failure',{readError:true},'checkpoint_integrity'],
+ ['checkpoint hash mismatch',{badHash:true},'checkpoint_integrity'],
+ ['backup failure',{backupError:true},'checkpoint_backup'],
+ ['permissions changed during backup',{changeAccess:true},'state_changed'],
+ ['unsettled effect',{unsettled:true},'unsettled_evidence'],
+ ['explicit renewal with unknown window',{windowTokens:null},'unknown_context_window']
+]){
+ test('Renewal fails closed: '+label,async()=>{
+  const {continuation,calls,input}=fixture({windowTokens:32768,...settings});
+  const result=await continuation({...input,baseMessages});
+  assert.equal(result.pause,true);
+  assert.equal(calls.pressures.at(-1).reason,reason);
+  assert.equal(calls.moves.length,0);
+ });
+}
+test('Stop during backup never publishes a new execution round',async()=>{
+ const {continuation,calls,input}=fixture({windowTokens:32768,abortOnBackup:true});
+ assert.equal(await continuation({...input,baseMessages}),null);
+ assert.equal(calls.moves.length,0);
+});
+test('A second renewal without new settled work pauses rather than looping',async()=>{
+ const {continuation,calls,input}=fixture({windowTokens:32768});
+ assert.ok(!(await continuation({...input,baseMessages})).pause);
+ const second=await continuation({...input,roundsCompleted:2,baseMessages});
+ assert.equal(second.pause,true);
+ assert.equal(calls.pressures.at(-1).reason,'no_progress');
+ assert.equal(calls.moves.length,1);
 });
