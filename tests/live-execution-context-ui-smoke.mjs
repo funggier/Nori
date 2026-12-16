@@ -6,17 +6,17 @@ import {createRequire} from 'node:module';
 import {createApp} from '../src/server.js';
 import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const require=createRequire(path.resolve('Plugins/WebAccess/vendor/package.json'));
-const {chromium}=require('playwright-core');
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.resolve('Runtime/Browsers');
+const {chromium}=require('playwright-core');
 const home=fs.mkdtempSync(path.join(os.tmpdir(),'nori-execution-context-ui-'));
-const gate=Promise.withResolvers();let started=false;
+const gate=Promise.withResolvers();let started=false,activeOptions;
 const model={base:'mock://context-ui',models:async()=>[{id:'mock',name:'Mock'}],activeContextWindow:async()=>32768,
  async chat(options){
  const system=options.messages[0]?.content||'';
  if(system.includes('pre-action Understanding Analysis module'))return JSON.stringify({interpretation:'Work',goal:'Check live usage',context:'Existing context',uncertainty:'None',approach:'Respond',continuation:false});
  if(system.includes('Maintain the CURRENT understanding'))return JSON.stringify({summary:'Context UI tested',nextSteps:[],userQuotes:[]});
  if(options.format)return JSON.stringify({summary:'fixture',facts:[],decisions:[],nextSteps:[]});
- started=true;options.onThinking?.('Thinking about the current context. '.repeat(100));
+ activeOptions=options;started=true;options.onThinking?.('Thinking about the current context. '.repeat(100));
  await gate.promise;
  options.onUsage?.({promptTokens:10000,completionTokens:120});
  return 'Context status updated';
@@ -41,6 +41,13 @@ try{
  assert.match(during,/≈/);assert.match(understanding,/≈/);
  const api=await fetch('http://127.0.0.1:'+app.server.address().port+'/api/groups/'+group.id+'/sessions/'+session.id+'/context').then(r=>r.json());
  assert.equal(api.liveUsage.estimated,true);assert.ok(api.liveUsage.understandingTokens>0);
+ // Reload during an active request. Polling must continue receiving updates
+ // even though the original SSE connection no longer exists.
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>document.querySelector('#contextUsageText')?.textContent.includes('≈'),null,{timeout:15000});
+ const beforeReloadDelta=await page.locator('#contextUsageText').innerText();
+ activeOptions.onThinking?.('More live output. '.repeat(500));
+ await page.waitForFunction(previous=>document.querySelector('#contextUsageText')?.textContent!==previous&&document.querySelector('#contextUsageText')?.textContent.includes('≈'),beforeReloadDelta,{timeout:5000});
  gate.resolve();
  await page.waitForFunction(()=>document.querySelector('#contextUsageText')?.textContent.includes('10,120 / 32,768'),null,{timeout:15000});
  const persisted=app.store.getSession(group.id,session.id);

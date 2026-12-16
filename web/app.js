@@ -2166,7 +2166,8 @@ function newChatRequestId(){
 async function waitForChatTicket(url,ticket){
   while(!ticket||['running','stopping'].includes(ticket.status)){
     if(ticket)await new Promise(resolve=>setTimeout(resolve,1100));
-    ticket=(await api(url)).ticket;
+    const result=await api(url);ticket=result.ticket;
+    if(result.liveUsage&&state.sessionId===ticket.sessionId&&url===chatRequestUrl(state.groupId,ticket.requestId)){contextRequestId++;renderContextUsage(result.liveUsage);}
     state.chatAttemptId=ticket.attemptId;
     state.chatStopUrl=ticket.status==='running'?url+'/stop':null;
     enableControls();

@@ -1117,7 +1117,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if(match&&!match[3]&&req.method==='GET'){
           const ticket=chatTickets.findRequest(match[1],match[2]);
           if(!ticket)throw requestError('Chat Ticket not found',404);
-          return json(res,200,{ticket});
+          const running=activeTickets.get(ticket.id);
+          const liveUsage=running?.attemptId===ticket.attemptId?running.contextUsage??null:null;
+          return json(res,200,{ticket,liveUsage});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/chat\/stop$/i);
         if (match && req.method === 'POST') {
