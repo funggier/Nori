@@ -23,7 +23,7 @@ dependencies have become project-owned.
 | --- | --- | --- | --- |
 | Local Computer Plugin | [funggier/LConnect](https://github.com/funggier/LConnect) | 1.3.2 (Nori adaptation) | **MIT**, see [Plugins/LocalComputer/vendor/LICENSE](Plugins/LocalComputer/vendor/LICENSE) |
 | Creative Apps Plugin | [funggier/VGate](https://github.com/funggier/VGate) | 0.1.5 (Nori adaptation) | **MIT**, see [Plugins/CreativeApps/vendor/LICENSE](Plugins/CreativeApps/vendor/LICENSE) |
-| OngoingUnderstanding SQLite store | [funggier/OngoingUnderstanding](https://github.com/funggier/OngoingUnderstanding) | 0.2.0 (Nori adaptation) | **MIT**, see [Plugins/OngoingUnderstanding/vendor/LICENSE](Plugins/OngoingUnderstanding/vendor/LICENSE) |
+| OngoingUnderstanding SQLite store | [funggier/OngoingUnderstanding](https://github.com/funggier/OngoingUnderstanding) | 0.2.0 (Nori adaptation) | **MIT**, see [src/core/understanding/LICENSE](src/core/understanding/LICENSE) |
 
 Although the upstream projects share the same owner, their previously
 published MIT copyright notices and license grants remain in force.

@@ -267,7 +267,7 @@ function renderSidebar() {
     row.append(disclosure);
     const title=btn(group.name,'groupTitle',()=>openGroup(group.id),'เปิด SessionGroup');
     if(state.groupId===group.id)title.setAttribute('aria-current','true');
-    row.append(title);
+    row.append(title,btn('🗑','icon destructiveIcon groupDelete',()=>confirmDeleteGroup(group.id),'ลบ SessionGroup ถาวร'));
     section.append(row);
     if(isExpanded) {
       const sessions=document.createElement('div');sessions.className='groupSessions';

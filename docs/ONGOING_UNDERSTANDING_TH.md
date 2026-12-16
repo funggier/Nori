@@ -2,7 +2,7 @@
 
 ## สรุปความสามารถที่ทำงานได้จริง
 
-Nori ใช้ **OngoingUnderstanding v0.2.0 SQLite revision store ของต้นฉบับจริง** (โค้ด MIT ที่คัดลอกไว้ภายใน `Plugins/OngoingUnderstanding/vendor/store.mjs`) เพื่อเก็บความเข้าใจ **แยกตาม SessionGroup** และนำมาใช้ต่อในหลาย Session ได้ โดยไม่จำเป็นต้องเปิดโปรแกรม OngoingUnderstanding เดิมหรือ OpenAI Tunnel
+Nori ใช้ **OngoingUnderstanding v0.2.0 SQLite revision store ของต้นฉบับจริง** (โค้ด MIT ที่คัดลอกไว้ภายใน `src/core/understanding/store.mjs`) เพื่อเก็บความเข้าใจ **แยกตาม SessionGroup** และนำมาใช้ต่อในหลาย Session ได้ โดยไม่จำเป็นต้องเปิดโปรแกรม OngoingUnderstanding เดิมหรือ OpenAI Tunnel
 
 - Global Memory: `Data/Global/memory.json` เก็บความชอบ/สไตล์ผู้ใช้ที่ทุก Group ใช้ร่วมกัน (ไม่ย้ายเข้า Understanding)
 - SessionGroup A: `Data/SessionGroups/<group-id-A>/OngoingUnderstanding/understanding.sqlite`

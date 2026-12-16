@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {createProfileMemory} from './profile-memory.js';
+import {searchChatHistory} from './understanding/history.js';
 import {groupToolPluginIds} from './plugins.js';
 import {providerForModel} from './model-providers.js';
 import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
@@ -432,6 +433,10 @@ export function createStore(baseDir) {
     messages(gid, sid, limit = 200) {
       return tailMessages(path.join(sessionPath(gid,sid),'messages.jsonl'),
        Math.min(Math.max(Number.isInteger(limit)?limit:200,1),500));
+    },
+    searchChatHistory(gid,options){
+      return searchChatHistory({...options,sessions:this.listSessions(gid),
+        readMessages:sid=>reverseMessages(path.join(sessionPath(gid,sid),'messages.jsonl'))});
     },
     attachmentReferenced(gid,id){
       for(const session of this.listSessions(gid)){

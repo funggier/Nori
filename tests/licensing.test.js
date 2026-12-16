@@ -19,9 +19,9 @@ test('Nori root includes complete official Apache-2.0 terms and attribution',()=
  assert.match(read('THIRD_PARTY_LICENSES.md'),/Apache-2\.0/);
 });
 
-test('Preserve MIT licenses and attribution for three copied upstream Plugins',()=>{
+test('Preserve MIT licenses and attribution for copied upstream modules',()=>{
  for(const name of ['LocalComputer','CreativeApps','OngoingUnderstanding']){
-  const license=read('Plugins/'+name+'/vendor/LICENSE');
+  const license=read(name==='OngoingUnderstanding'?'src/core/understanding/LICENSE':'Plugins/'+name+'/vendor/LICENSE');
   assert.match(license,/MIT License/);
   assert.match(license,/Copyright \(c\) 2026 funggier/);
   const manifest=JSON.parse(read('Plugins/'+name+'/plugin.json'));

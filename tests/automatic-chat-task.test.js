@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -70,7 +71,7 @@ async function fixture(t,options={}){
  const app=createApp({dataDir:dir,modelBackend:b.model,toolAdapter:b.adapter,enableAutomaticMemory:false});
  const group=app.store.createGroup('A'),other=app.store.createGroup('B'),session=app.store.createSession(group.id,'Source',modelName);
  app.store.setPluginAccess(group.id,'LocalComputer',true,0);b.bind(app,group);
- await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ await listenFetchSafe(app.server);
  const origin='http://127.0.0.1:'+app.server.address().port,base=origin+'/api/groups/'+group.id,sessionUrl=base+'/sessions/'+session.id;
  t.after(async()=>{
   const sessions=app.store.listGroups().some(item=>item.id===group.id)?app.store.listSessions(group.id):[];

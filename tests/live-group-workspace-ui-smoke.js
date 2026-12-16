@@ -124,6 +124,19 @@ try{
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth}));
  assert.ok(mobile.width<=mobile.viewport+1,'mobile overflow');
+ // Group deletion is directly accessible from its own sidebar row, not the Workspace dialog.
+ await page.setViewportSize({width:1280,height:800});
+ const groupRow=page.locator('.groupRow').filter({hasText:'Isolated B'});
+ await groupRow.locator('.groupDelete').click();
+ await page.locator('#deleteConfirmation').fill('wrong name');
+ await page.locator('#dialogSave').click();
+ assert.ok(app.store.listGroups().some(group=>group.id===b.id));
+ await page.locator('#deleteConfirmation').fill('Isolated B');
+ await page.locator('#dialogSave').click();
+ await page.waitForFunction(()=>document.querySelectorAll('.groupTitle').length===1);
+ assert.ok(!app.store.listGroups().some(group=>group.id===b.id));
+ assert.ok(app.store.listGroups().some(group=>group.id===a.id));
+ assert.equal(await page.locator('#workspaceMenu').count(),1);
  assert.deepEqual(errors,[]);
  console.log('GROUP_WORKSPACE_UI_PASS '+JSON.stringify({groupPolicyInBothSessions:true,
   allOldSessionsDeleted:true,freshSessionInherited:true,pluginAllowRetained:true,

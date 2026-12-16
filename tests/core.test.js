@@ -73,7 +73,7 @@ test('HTTP API serves web, groups, Ollama models and streaming messages',async()
       return 'สวัสดีครับ';
     }
   };
-  const {server}=createApp({dataDir:path.join(folder,'Data'),pluginDir:path.join(folder,'Plugins'),modelBackend:fake});
+  const {server,memory,groupContinuity,autoRollover}=createApp({dataDir:path.join(folder,'Data'),pluginDir:path.join(folder,'Plugins'),modelBackend:fake});
   try{
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const root='http://127.0.0.1:'+server.address().port;
@@ -101,5 +101,5 @@ test('HTTP API serves web, groups, Ollama models and streaming messages',async()
     assert.equal(understand.status,200);assert.equal(understand.data.understanding.summary,'Persistent work');
     assert.equal((await request('/api/groups/'+group.id+'/understanding')).data.understanding.revision,1);
     assert.equal((await request('/api/groups/../../etc')).status,404);
-  } finally {await new Promise(resolve=>server.close(resolve));remove(folder);}
+  } finally {await new Promise(resolve=>server.close(resolve));await groupContinuity.close();await autoRollover.close();await memory.close();remove(folder);}
 });

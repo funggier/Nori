@@ -1,7 +1,5 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
-import {pathToFileURL} from 'node:url';
+import {UnderstandingStore} from './understanding/store.mjs';
 
 const httpError=(message,status=400)=>Object.assign(new Error(message),{status});
 const now=()=>new Date().toISOString();
@@ -18,20 +16,15 @@ const emptySnapshot=group=>({
   requirements:[],decisions:[],current_state:'',open_questions:[],next_steps:[],evidence:[]
 });
 
-export function createUnderstandingManager({store,pluginDir}){
-  const vendor=path.join(path.resolve(pluginDir),'OngoingUnderstanding','vendor','store.mjs');
+export function createUnderstandingManager({store}){
   const connections=new Map(),opening=new Map();
-  let upstream=null;
   async function open(groupId){
     const group=store.getGroup(groupId); // Rejects unknown/invalid IDs before any filesystem access.
     if(connections.has(groupId))return connections.get(groupId);
     if(opening.has(groupId))return opening.get(groupId);
     const promise=(async()=>{
-      if(!fs.existsSync(vendor))throw httpError('OngoingUnderstanding Plugin is not installed',503);
-      const module=upstream||await import(pathToFileURL(vendor).href);
-      upstream=module;
       const dataDir=path.join(store.baseDir,'SessionGroups',groupId,'OngoingUnderstanding');
-      const database=new module.UnderstandingStore({dataDir});
+      const database=new UnderstandingStore({dataDir});
       try{
         const original=store.getUnderstanding(groupId);
         const existing=database.readCurrent('sessiongroup');
@@ -188,9 +181,9 @@ export function createUnderstandingManager({store,pluginDir}){
       throw httpError('The work checkpoint could not be verified after saving',409);
     return {revision:persisted.revision,hash:persisted.hash};
   }
-  async function bootstrap(groupId){
+  async function bootstrap(groupId,loadedRecord=null){
     if(!enabled(groupId))return '';
-    const record=await read(groupId),u=record.understanding;
+    const record=loadedRecord??await read(groupId),u=record.understanding;
     const content=record.exists?[
       'SessionGroup OngoingUnderstanding revision '+record.revision+' (persistent across Sessions):',
       u.goal?'Group goal: '+u.goal:'',
@@ -198,6 +191,7 @@ export function createUnderstandingManager({store,pluginDir}){
       u.requirements.length?'Requirements: '+u.requirements.join('; '):'',
       u.decisions.length?'Decisions: '+u.decisions.join('; '):'',
       u.next_steps.length?'Next steps: '+u.next_steps.join('; '):'',
+      u.open_questions.length?'Open questions: '+u.open_questions.join('; '):'',
       u.evidence.length?'Previously reported/observed evidence (check provenance): '+u.evidence.map(e=>e.claim+' ['+e.status+']').join('; '):''
     ].filter(Boolean).join('\n'):'';
     let work='';
@@ -213,7 +207,7 @@ export function createUnderstandingManager({store,pluginDir}){
     return [content.slice(0,15000),work].filter(Boolean).join('\n\n');
   }
   return {
-    available:()=>fs.existsSync(vendor),
+    available:()=>true,
     enabled,
     permission:gid=>store.getPluginAccess(gid).permissions?.OngoingUnderstanding==='allow'?'allow':'ask',
     accessRevision:gid=>store.getPluginAccess(gid).revision,

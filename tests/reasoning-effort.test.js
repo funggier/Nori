@@ -5,6 +5,7 @@ import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import {runAgentTurn} from '../src/core/agent.js';
 import {createChatGPT} from '../src/core/chatgpt.js';
 import {createModelProviders} from '../src/core/model-providers.js';
@@ -31,8 +32,7 @@ test('Ollama uses named /api/show values for explicit effort and preserves boole
     res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify(reply));
   });
-  server.listen(0,'127.0.0.1');
-  await once(server,'listening');
+  await listenFetchSafe(server);
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const adapter=createOllama('http://127.0.0.1:'+server.address().port);
   const registry=createModelProviders({store:{readModelProviderSettings:()=>({})},ollama:adapter});
