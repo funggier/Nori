@@ -375,6 +375,7 @@ function renderUnderstandingSidebar(){
     box.textContent='กู้คืนจาก Backup R'+data.recovery.restoredRevision+' · ระงับการแก้ไขภายนอกจนกว่าจะตรวจทานผลที่อาจขาดหาย';
     box.append(btn('ยืนยันการตรวจทาน','secondary compact',()=>reviewRecovery(state.groupId)));recovery.append(box);
   }
+  if(data?.damagedBackups?.length)panelLine(recovery,'Backup เสียหาย (เก็บไฟล์ไว้ตรวจสอบ)',String(data.damagedBackups.length));
   if(data?.pendingCount)panelLine(recovery,'รายการรอสังเคราะห์',String(data.pendingCount));
   const backup=data?.backups?.[0];
   if(backup)panelLine(recovery,'Backup ล่าสุด','R'+backup.revision+' · '+escapeTime(backup.createdAt));

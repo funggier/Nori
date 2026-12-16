@@ -9,7 +9,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,uncertain=false}={}){
+async function fixture(t,{badAnalysis=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -24,6 +24,7 @@ async function fixture(t,{badAnalysis=false,uncertain=false}={}){
   if(system.includes('Maintain the CURRENT understanding')){
    phases.push('consolidation');
    const payload=JSON.parse(options.messages[1].content);
+   if(onConsolidation)await onConsolidation(payload);
    assert.equal(payload.analysis.goal,analysis.goal);
    const source=payload.recent.at(-1);
    assert.equal(app.store.messages(group.id,source.sourceSessionId,1).at(-1).role,'user','Draft not published before consolidation');
@@ -32,9 +33,11 @@ async function fixture(t,{badAnalysis=false,uncertain=false}={}){
   if(options.format)return JSON.stringify({summary:'Other memory',facts:[],decisions:[],nextSteps:[]});
   assert.match(system,/Observable pre-action Understanding Analysis/);
   phases.push('action');
-  if(!options.returnMessage){options.onToken?.('Hello from Nori');return 'Hello from Nori';}
+  if(!options.returnMessage){if(onAction)return onAction(options);options.onToken?.('Hello from Nori');return 'Hello from Nori';}
   assert.ok(!options.tools.some(x=>x.function.name==='nori_plan_work'),'New chats must not expose legacy Task workflow tools');
   const n=options.messages.filter(x=>x.role==='tool').length;
+  if(onAgentAction){const custom=await onAgentAction(options,n);if(custom)return custom;}
+  assert.doesNotMatch(system,/use nori_plan_work before changing state/);
   if(!n)return tool('nori_find_plugins',{query:'local computer'});
   if(n===1)return tool('nori_read_skill',{pluginId:'LocalComputer'});
   if(n===2)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
@@ -132,4 +135,74 @@ test('Direct broker calls reserve the group, journal mutation before dispatch an
  const read=await post(f.group.id,'prepare',{toolName:'git_status',arguments:{repo_path:'fixture'}});
  assert.equal((await post(f.group.id,'execute',{ticketId:read.body.approval.ticketId,confirmed:true})).status,200);
  assert.deepEqual(f.app.durable.list(f.group.id),[]);
+});
+
+test('Live steering is durable, reanalyzed in the same turn and fenced during final consolidation', {timeout:10000},async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers(),consolidating=Promise.withResolvers(),finish=Promise.withResolvers();
+ let calls=0,seen;
+ const f=await fixture(t,{
+  onAction:async options=>{
+   if(++calls===1){entered.resolve();await release.promise;return 'Stale draft';}
+   assert.match(options.messages[0].content,/Understand: Keep Windows only/);
+   assert.equal(options.messages.at(-1).content,'Keep Windows only');
+   return 'Revised response';
+  },
+  onConsolidation:async payload=>{seen=payload;consolidating.resolve();await finish.promise;}
+ });
+ const requestId=crypto.randomUUID(),groupPath=f.base+'/api/groups/'+f.group.id;
+ const chatPromise=fetch(groupPath+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Make it portable',model:'mock',useTools:false})}).then(r=>r.text());
+ async function input(content,id=crypto.randomUUID()){const response=await fetch(groupPath+'/chat/requests/'+requestId+'/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content,inputId:id})});return {status:response.status,body:await response.json()};}
+ try{
+  await entered.promise;
+  const firstView=await f.view(),inputId=crypto.randomUUID();
+  const accepted=await input('Keep Windows only',inputId);
+  assert.equal(accepted.status,202);
+  assert.equal((await input('Keep Windows only',inputId)).status,200,'Idempotent live input');
+  const life=await f.app.memory.lifecycle(f.group.id);
+  assert.equal(life.pendingInputs(firstView.current.turnId).length,1);
+  assert.equal(life.pendingInputs(firstView.current.turnId)[0].userId,accepted.body.message.id);
+  release.resolve();
+  await consolidating.promise;
+  assert.equal((await input('Too late')).status,409);
+  const view=await f.view();
+  assert.equal(view.current.turnId,firstView.current.turnId);
+  assert.equal(view.previous,null);
+  assert.equal(view.current.phase,'consolidating');
+  assert.equal(view.current.analysis.interpretation,'Understand: Keep Windows only');
+  assert.equal(seen.recent.at(-1).userReported,'Keep Windows only');
+  assert.equal(seen.recent.at(-1).outcome,'considered_in_interaction');
+  finish.resolve();
+  const output=await chatPromise;
+  assert.match(output,/Revised response/);
+  assert.doesNotMatch(output,/Stale draft/);
+  assert.equal((await f.view()).current.phase,'completed');
+  assert.equal(life.pendingCount(),0);
+  assert.deepEqual(f.phases,['analysis','action','analysis','action','consolidation']);
+  assert.ok((await f.app.memory.read(f.group.id)).source_refs.includes('user-message:'+accepted.body.message.id));
+ }finally{release.resolve();finish.resolve();await chatPromise.catch(()=>{});}
+});
+
+test('Live input cancels an obsolete mutation draft before dispatch and reanalyzes the revised goal', {timeout:10000},async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ let proposals=0;
+ const f=await fixture(t,{onAgentAction:async(options,n)=>{
+  if(n!==3)return null;
+  if(++proposals===1){entered.resolve();await release.promise;return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:'fixture',message:'Obsolete'}});}
+  assert.match(options.messages[0].content,/Understand: Do not commit/);
+  return {content:'Commit cancelled by updated request.',tool_calls:[]};
+ }});
+ const requestId=crypto.randomUUID(),groupPath=f.base+'/api/groups/'+f.group.id;
+ const chatPromise=fetch(groupPath+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Make the fixture commit',model:'mock',useTools:true})}).then(r=>r.text());
+ try{
+  await entered.promise;
+  const response=await fetch(groupPath+'/chat/requests/'+requestId+'/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'Do not commit',inputId:crypto.randomUUID()})});
+  assert.equal(response.status,202);
+  release.resolve();
+  const output=await chatPromise;
+  assert.match(output,/Commit cancelled by updated request/);
+  assert.equal(f.invoked,0);
+  assert.equal(f.captured.at(-1).newestMessage,'Do not commit');
+  assert.equal((await f.view()).current.phase,'completed');
+  assert.equal((await f.app.memory.lifecycle(f.group.id)).pendingCount(),0);
+ }finally{release.resolve();await chatPromise.catch(()=>{});}
 });

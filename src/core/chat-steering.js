@@ -40,6 +40,7 @@ export function createChatSteering(){
   messages(){
    return [...entries.values()].slice(0,applied).map(modelInput);
   },
+  appliedEntries(){return [...entries.values()].slice(0,applied);},
   async watch(signal,run){
    signal?.throwIfAborted();
    if(entries.size>applied)return {changed:true};

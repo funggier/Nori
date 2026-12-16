@@ -67,6 +67,20 @@ export function createUnderstandingLifecycle(store){
  function pending({limit=3,exclude=null}={}){
   return db.prepare('SELECT * FROM understanding_pending WHERE turn_id<>? ORDER BY created_at,rowid LIMIT ?').all(exclude??'',Math.max(1,Math.min(20,limit))).map(pendingEntry);
  }
+ function captureInput({turnId,sessionId,userMessage}){
+  if(typeof turnId!=='string'||!turnId||typeof sessionId!=='string'||typeof userMessage?.id!=='string')throw fail('Invalid Understanding input identity',400);
+  const inputKey=turnId+':input:'+userMessage.id;
+  return store.transact(()=>{
+   const existing=db.prepare('SELECT * FROM understanding_pending WHERE turn_id=?').get(inputKey);
+   if(existing)return pendingEntry(existing);
+   const raw=typeof userMessage.content==='string'?userMessage.content:'',userExcerpt=safeExcerpt(raw,1600);
+   const entry={turnId:inputKey,parentTurnId:turnId,sessionId,userId:userMessage.id,userExcerpt,userComplete:userExcerpt===raw.trim(),assistantId:null,assistantExcerpt:'',assistantComplete:false,outcome:'not_completed',toolActivity:false,createdAt:now()};
+   putPending(entry);return entry;
+  });
+ }
+ function pendingInputs(turnId,{limit=2}={}){
+  return db.prepare("SELECT * FROM understanding_pending WHERE json_extract(body,'$.parentTurnId')=? ORDER BY created_at DESC,rowid DESC LIMIT ?").all(turnId,Math.max(1,Math.min(20,limit))).map(pendingEntry).reverse();
+ }
  function pendingCount(){return db.prepare('SELECT count(*) n FROM understanding_pending').get().n;}
  function finishPending(turnId,details){
   return store.transact(()=>{
@@ -195,5 +209,5 @@ export function createUnderstandingLifecycle(store){
    return effects();
   });
  }
- return {view,begin,update,recover,effects,countUnresolved,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,resolve,settle,pending,pendingCount,finishPending,markConsolidated};
+ return {view,begin,update,recover,effects,countUnresolved,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
 }
