@@ -7,6 +7,7 @@ export { invokeScopedFilesystemTool as invokeScopedLocalComputer } from './modul
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const connections=new Map();
+const catalogs=new WeakMap();
 const timeout = n=>Math.max(1000,Math.min(60000,Number(n)||20000));
 export const getToolMetadata = name => toolMetadata(name);
 export function hostFullAccess({authorized=false}={}){
@@ -42,14 +43,30 @@ export async function connectLocalComputer(options={}) {
  })();
  return entry.promise;
 }
-export async function listLocalComputerTools() {
-  const mcp=await connectLocalComputer();
-  const response=await mcp.listTools(undefined,{timeout:15000});
-  return (response.tools||[]).map(t=>({
+async function readCatalog(mcp){
+  const tools=[],cursors=new Set();
+  let cursor;
+  do{
+    const page=await mcp.listTools(cursor?{cursor}:undefined,{timeout:15000});
+    tools.push(...page.tools);
+    cursor=page.nextCursor;
+    if(cursor&&cursors.has(cursor))throw new Error('LocalComputer runtime repeated a catalog cursor');
+    if(cursor)cursors.add(cursor);
+  }while(cursor);
+  return tools.map(t=>({
     name:t.name,description:t.description||'',
     inputSchema:t.inputSchema||{type:'object',properties:{}},
     metadata:toolMetadata(t.name)||{family:'unknown',safety:'unknown',status:'unknown'}
   }));
+}
+export async function listLocalComputerTools(){
+  const mcp=await connectLocalComputer();
+  let catalog=catalogs.get(mcp);
+  if(!catalog){
+    catalog=readCatalog(mcp).catch(error=>{catalogs.delete(mcp);throw error;});
+    catalogs.set(mcp,catalog);
+  }
+  return catalog;
 }
 export async function invokeLocalComputer(name,args={},timeMs=20000,options={}) {
   const mcp=await connectLocalComputer(options);

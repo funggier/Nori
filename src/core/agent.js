@@ -3,6 +3,7 @@ import {isReadOnlyAction} from './durable-tasks.js';
 import {readyWorkStages} from './work-plan.js';
 import {CreativeLocationRejected} from './creative-tools.js';
 import {understandingReadView} from './understanding/projection.js';
+import {localToolOverview} from './local-tool-catalog.js';
 
 const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
@@ -36,7 +37,7 @@ export const DISCOVERY_TOOLS=[
     {kind:{type:'string',enum:['fact','decision','next_step','state'],description:'Kind of durable memory update'},
      text:{type:'string',description:'Concise supported statement, max 1400 characters'},
      expectedRevision:{type:'integer',description:'Revision obtained from nori_read_understanding'}},['kind','text','expectedRevision']),
-  definition('nori_read_skill','Read a discovered Plugin skill.md with usage guidance. Read-only.',
+  definition('nori_read_skill','Read a discovered Plugin skill.md. For LocalComputer this also loads the complete live tool catalog automatically. Read-only.',
     {pluginId:{type:'string',description:'Exact ID returned by nori_find_plugins'}},['pluginId']),
   definition('nori_read_plugin_file','Read one additional reference or asset file from a discovered and inspected Plugin. The file path must exactly match a listed reference. This is documentation only, not execution.',
     {pluginId:{type:'string',description:'Exact Plugin ID already inspected with nori_read_skill'},
@@ -49,12 +50,12 @@ export const DISCOVERY_TOOLS=[
     {stage:{type:'integer',minimum:1,maximum:8},summary:{type:'string',maxLength:400}},['stage','summary']),
   definition('nori_reopen_work_stage','Reopen a checkpointed stage when a fresh observation shows its outcome no longer holds. Dependent steps become pending while independent steps are retained.',
     {stage:{type:'integer',minimum:1,maximum:8},summary:{type:'string',maxLength:400}},['stage','summary']),
-  definition('nori_find_tools','Search callable Tool metadata (name, description, JSON input schema) from an inspected Plugin. CreativeApps connects to editors; WebAccess reads web pages; SearXNG searches multiple engines; EpiWeave to the shared temporal knowledge graph. Discover and read its skill.md first. Metadata discovery does not grant execution.',
+  definition('nori_find_tools','Search live callable Tool metadata by plugin ID or exact tool name. CreativeApps connects to editors; WebAccess reads web pages; SearXNG searches multiple engines; EpiWeave queries the shared temporal graph. Call directly. LocalComputer includes the complete catalog on the first search. Reading skill.md is optional. Discovery does not grant execution.',
     {pluginId:{type:'string',description:'Exact Plugin ID: WebAccess, SearXNG, CreativeApps, EpiWeave or LocalComputer. Defaults to LocalComputer for backward compatibility.'},
      query:{type:'string',description:'Search by purpose or exact name, e.g. local_process_lookup for PID/port/name, vgate_provider_connections for editor MCP, searxng_search, web_read, list_directory.'}},['query']),
   definition('nori_use_tool','Invoke a discovered Web Access, Local Computer, Creative Apps or EpiWeave tool with its validated arguments. A user can tell you where a program is installed in normal conversation; for Creative Apps select creative_set_program_location and supply the absolute path the user gave. Requires per-Group Plugin enablement and Ask/Allow permission.',
     {pluginId:{type:'string',description:'Plugin ID: WebAccess, SearXNG, CreativeApps, EpiWeave or LocalComputer; defaults LocalComputer'},
-     name:{type:'string',description:'Exact tool name returned by nori_find_tools'},
+     name:{type:'string',description:'Exact tool name in the live catalog or returned by nori_find_tools'},
      arguments:{type:'object',description:'Tool input arguments matching its schema, e.g. {"path":"T:\\Space"}'}},['name','arguments'])
 ];
 const parseArgs=(value)=>{
@@ -86,9 +87,29 @@ export async function runAgentTurn({
   maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
-  let previousSuccessfulTool=null;
+  function discoverToolPlugin(id){
+    const plugin=discovered.get(id)||registry.discover('').find(t=>t.id===id);
+    if(plugin)discovered.set(plugin.id,plugin);
+    return plugin;
+  }
+  let previousSuccessfulTool=null,localCatalog=null;
   const brokers={LocalComputer:broker,CreativeApps:creativeBroker,WebAccess:webBroker,EpiWeave:epiweaveBroker,SearXNG:searxngBroker};
+  const observableTools=(pluginId,tools)=>evidenceOnly()
+    ?tools.filter(t=>canObserve(pluginId,t.name,t.metadata?.safety)):tools;
+  function includeLocalCatalog(result,tools){
+    localCatalog=localToolOverview(tools,14500-reply(result).length);
+    result.localCatalog=localCatalog;
+    if(localCatalog.groups)tools.forEach(t=>visibleTools.set('LocalComputer:'+t.name,t));
+  }
   const transcript=[...messages];
+  function renewTranscript(continuation){
+    transcript.splice(0,transcript.length,...continuation.messages,...(steering?.messages()??[]));
+    if(!localCatalog)return;
+    const content='LocalComputer catalog already read in this interaction. '+reply(localCatalog);
+    if(transcript[0]?.role==='system'&&typeof transcript[0].content==='string')
+      transcript[0]={...transcript[0],content:transcript[0].content+'\n\n'+content};
+    else transcript.unshift({role:'system',content});
+  }
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
   const toolDefinitions=[...definitions,...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool]:[])];
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
@@ -154,7 +175,7 @@ export async function runAgentTurn({
       if(continuation){
         if(allowEmptyContinuation)renewedAtTraceLength=trace.length;
         sessionId=continuation.sessionId;
-        transcript.splice(0,transcript.length,...continuation.messages,...(steering?.messages()??[]));
+        renewTranscript(continuation);
         continue;
       }
       return {content:'The model reached its output token limit before completing this work. No truncated tool proposal was executed. Increase the output limit or use a suitable model.',trace,tooling,reason:'context_pressure'};
@@ -199,7 +220,7 @@ export async function runAgentTurn({
       if(continuation){
         if(allowEmptyContinuation)renewedAtTraceLength=trace.length;
         sessionId=continuation.sessionId;
-        transcript.splice(0,transcript.length,...continuation.messages,...(steering?.messages()??[]));
+        renewTranscript(continuation);
         // Start from fresh instructions. The old, unexecuted model draft is discarded.
         continue;
       }
@@ -231,6 +252,14 @@ export async function runAgentTurn({
           else{
             inspected.add(id);inspectedSkills.set(id,plugin);
             result={pluginId:id,content:limited(plugin.content,14000),references:plugin.references||[],capabilities:plugin.capabilities};
+            if(id==='LocalComputer'&&broker){
+              try{
+                const tools=await broker.tools(groupId,'');
+                includeLocalCatalog(result,observableTools(id,tools));
+              }catch(error){
+                result.catalogError=error.blocker||{message:limited(error.message,350)};
+              }
+            }
             onEvent('agent_step',{step:'read_skill',pluginId:id});
           }
         }
@@ -378,29 +407,51 @@ export async function runAgentTurn({
       }else if(name==='nori_find_tools'){
         const pluginId=typeof args.pluginId==='string'?args.pluginId:'LocalComputer';
         if(!Object.hasOwn(brokers,pluginId))result={error:'Plugin does not provide supported executable Tool Broker'};
-        else if(!inspected.has(pluginId))result={error:'Discover and read '+pluginId+' skill.md before searching Tools'};
         else if(!brokers[pluginId])result={error:pluginId+' Broker is not installed'};
-        else{
+        else try{
           const query=limited(args.query,160),selected=brokers[pluginId];
-          const matched=await selected.tools(groupId,query);
+          const firstLocalSearch=pluginId==='LocalComputer'&&!localCatalog?.groups;
+          const localTools=firstLocalSearch?observableTools(pluginId,await selected.tools(groupId,'')):null;
+          const plugin=discoverToolPlugin(pluginId);
+          const firstSearch=!inspectedSkills.has(pluginId);
+          if(firstSearch)inspectedSkills.set(pluginId,plugin?registry.readSkill(pluginId):null);
+          const matched=query||!localTools?await selected.tools(groupId,query):localTools;
           // An imprecise query can fall back to the first metadata page.
           const fallback=['CreativeApps','WebAccess','EpiWeave','SearXNG'].includes(pluginId)&&matched.length===0;
           const tools=fallback?await selected.tools(groupId,''):matched;
-          const available=evidenceOnly()?tools.filter(tool=>canObserve(pluginId,tool.name,tool.metadata?.safety)):tools;
+          const available=observableTools(pluginId,tools);
           const subset=available.slice(0,12);
-          subset.forEach(t=>visibleTools.set(pluginId+':'+t.name,t));
           result={pluginId,tools:subset.map(t=>{
             let experience=[];
-            if(toolExperience&&isPluginEnabled(discovered.get(pluginId)))try{
+            if(toolExperience&&plugin&&isPluginEnabled(plugin))try{
               experience=toolExperience.recall({pluginId,groupId,skill:inspectedSkills.get(pluginId),tool:t});
             }catch{/* Optional memory cannot block current metadata discovery. */}
             return {name:t.name,description:limited(t.description,1400),inputSchema:t.inputSchema,risk:t.metadata?.safety,
               ...(experience.length?{experience,experienceNotice:'Previously successful parameter shapes and observed tool order, not argument values, proof of task completion or permission. Use the live schema and current authorization.'}:{})};
           }),
-            total:available.length,queryFallback:fallback,notice:'Tool metadata is visible regardless of execution permission; actual invocation requires enabling this Plugin for the SessionGroup.'};
+            total:available.length,queryFallback:fallback,
+            ...(firstSearch&&inspectedSkills.get(pluginId)&&!firstLocalSearch
+              ?{guidance:limited(inspectedSkills.get(pluginId).content,1800)}:{}),
+            notice:'Metadata is read-only. Execution requires Plugin enablement and the SessionGroup tool permission.'};
           // Experience must never displace the live schema in the bounded response.
           if(reply(result).length>14500)for(const item of result.tools){delete item.experience;delete item.experienceNotice;}
-          onEvent('agent_step',{step:'discover_tools',pluginId,query,count:subset.length});
+          const schemaBudget=firstLocalSearch?5000:14500;
+          while(result.tools.length>1&&reply(result).length>schemaBudget)result.tools.pop();
+          if(reply(result).length>14500){
+            result={pluginId,error:'This tool schema exceeds the model metadata budget.',total:available.length};
+          }else{
+            for(const t of subset.slice(0,result.tools.length))visibleTools.set(pluginId+':'+t.name,t);
+          }
+          if(firstLocalSearch){
+            if(result.tools?.length&&reply(result).length>schemaBudget){
+              result={pluginId,total:available.length,notice:'The exact schema is available by repeating nori_find_tools with the tool name.'};
+            }
+            includeLocalCatalog(result,localTools);
+          }
+          onEvent('agent_step',{step:'discover_tools',pluginId,query,count:result.tools?.length??0});
+        }catch(error){
+          if(signal?.aborted)throw error;
+          result={pluginId,error:limited(error.message,350),...(error.blocker?{blocker:error.blocker}:{})};
         }
       }else if(name==='nori_use_tool'){
         const pluginId=typeof args.pluginId==='string'?args.pluginId:'LocalComputer';
@@ -410,8 +461,8 @@ export async function runAgentTurn({
           result={error:'Tool invocation limit reached for this user message'};
         }
         else if(!selected)result={error:'No executable broker for this Plugin'};
-        else if(!inspected.has(pluginId))result={error:'Read '+pluginId+' skill.md first'};
-        else if(!visibleTools.has(pluginId+':'+args.name))result={error:'Discover the requested tool with nori_find_tools before calling it'};
+        else if(discoverToolPlugin(pluginId)&&!isPluginEnabled(discovered.get(pluginId)))result={error:disabledSkill(pluginId)};
+        else if(!visibleTools.has(pluginId+':'+args.name))result={error:'Use a tool name from the live catalog or request its exact schema with nori_find_tools'};
         else{
           actionCount++;
           let journalAction=null,dispatched=false,approval=null,readOnly=false;
