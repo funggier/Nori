@@ -16,7 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.37.0 (Windows x64)
+## Status — 0.38.0 (Windows x64)
+
+- **v0.38.0** Improves execution reliability, large Understanding retrieval and live Context updates; learns reusable tool parameter patterns from successful broker calls. [Thai tool experience guide](docs/TOOL_EXPERIENCE_TH.md) · [Thai release notes](docs/RELEASE_NOTES_v0.38.0_TH.md).
 
 - **v0.37.0** Renews execution contexts within the same Session, shows live Context and Understanding usage, and preserves source-linked checkpoints and effect receipts across rounds. [Thai guide and limits](docs/EXECUTION_ROUNDS_TH.md) · [Thai release notes](docs/RELEASE_NOTES_v0.37.0_TH.md).
 
