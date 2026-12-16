@@ -249,6 +249,11 @@ export async function runAgentTurn({
               if(name==='nori_output_folder')result=chatAttachments.folder();
               else if(name==='nori_publish_attachment')result=await chatAttachments.publish(args.name);
               else result=await chatAttachments.createText(args.name,args.content);
+              if(result.effect){
+                const {effect,...output}=result;
+                trace.push({...effect,status:'success',readOnly:false,journaled:true});
+                result=output;
+              }
             }
           }catch(error){result={error:limited(error.message,350)};}
         }

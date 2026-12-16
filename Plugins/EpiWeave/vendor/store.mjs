@@ -147,9 +147,19 @@ export class KnowledgeStore {
     return {id,subject:subject.name,predicate,object:objectEntity?.name || object.value,verification:state,confidence:conf,recordedAt:timestamp,sourceGroup:group,evidenceCount:evidence.length};
   }
   record(claim){return this.transaction(()=>this._record(claim));}
-  ingest(claims) {
+  ingest(claims,expectedStore) {
     CHECK(Array.isArray(claims) && claims.length>0 && claims.length<=20,'claims must be an array with 1–20 items');
-    return this.transaction(()=>claims.map(x=>this._record(x)));
+    return this.transaction(()=>{
+      if(expectedStore!==undefined){
+        CHECK(typeof expectedStore?.generation==='string'&&Number.isSafeInteger(expectedStore.eventsCount)&&
+          expectedStore.eventsCount>=0,'invalid expected knowledge store state');
+        const generation=this.db.prepare("SELECT value FROM store_meta WHERE key='generation'").get()?.value;
+        const eventsCount=this.db.prepare('SELECT count(*) AS n FROM events').get().n;
+        if(generation!==expectedStore.generation||eventsCount!==expectedStore.eventsCount)
+          return {status:'stale_store'};
+      }
+      return claims.map(x=>this._record(x));
+    });
   }
   _details(row){
     const evidence=this.db.prepare('SELECT id,kind,ref,excerpt,observed_at AS observedAt,recorded_at AS recordedAt FROM evidence WHERE claim_id=? ORDER BY rowid').all(row.id);

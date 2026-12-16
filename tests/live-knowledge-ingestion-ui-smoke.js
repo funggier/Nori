@@ -5,6 +5,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {createApp} from '../src/server.js';
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const browserRuntime=process.env.NORI_TEST_BROWSER_DIR||path.join(root,'Runtime','Browsers');
@@ -28,11 +29,12 @@ try{
  const group=app.store.createGroup('Knowledge UI Group');
  app.store.createSession(group.id,'Knowledge Session','mock-model');
  app.store.setPluginAccess(group.id,'EpiWeave',true,0);
+ app.store.setPluginPermission(group.id,'EpiWeave','ask',app.store.getPluginAccess(group.id).revision);
  await app.memory.save(group.id,{expectedRevision:0,understanding:{
   goal:'Nori knowledge integration',requirements:[],decisions:[],current_state:'',open_questions:[],next_steps:[],
   evidence:[{claim:'Nori includes the EpiWeave plugin',source:'user-approved document',status:'reported'}]
  },changeReason:'Real browser acceptance'});
- await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
+ await listenFetchSafe(app.server);
  const url='http://127.0.0.1:'+app.server.address().port;
  context=await chromium.launchPersistentContext(path.join(folder,'Profile'),{
   headless:true,serviceWorkers:'block',acceptDownloads:false,args:['--no-first-run','--disable-extensions']
@@ -55,6 +57,9 @@ try{
  await page.locator('#epiweaveReviewGlobalConsent').check();
  await page.locator('#dialogSave').click();
  await page.waitForFunction(()=>document.querySelector('#toast')?.textContent?.includes('EpiWeave บันทึก'),null,{timeout:9000});
+ const lifecycle=await app.memory.lifecycleView(group.id);
+ if(lifecycle.unresolved.length||!lifecycle.recent.some(effect=>effect.toolName==='epiweave_ingest'&&effect.status==='succeeded'))
+  throw Error('Approved import is missing a settled Understanding receipt');
  const other=app.store.createGroup('Knowledge Shared Group');
  app.store.setPluginAccess(other.id,'EpiWeave',true,0);
  const after=await app.epiweaveBroker.execute(other.id,(await app.epiweaveBroker.prepare(other.id,'epiweave_search',{query:'Nori'})).ticketId,true);

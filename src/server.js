@@ -177,7 +177,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const brokerFor=id=>id==='EpiWeave'?epiweaveBroker:id==='WebAccess'?webTools:id==='CreativeApps'?creativeTools:id==='SearXNG'?searxngTools:tools;
   const durable=createDurableTasks({store});
   const memory=createUnderstandingManager({store,coreRequired:enableUnderstandingLifecycle,legacyTasks:gid=>durable.exportForUnderstanding(gid)});
-  const knowledgeIngestion=createKnowledgeIngestion({store,memory,broker:epiweaveBroker,ollama:models});
+  const knowledgeIngestion=createKnowledgeIngestion({store,memory,broker:epiweaveBroker,ollama:models,trackEffects:enableUnderstandingLifecycle});
   const chatTickets=createChatTickets({store,durable});
   const activeTickets=new Map();
   const groupContinuity=createGroupContinuityRefiner({store,memory,modelBackend:models,isPaused:()=>upgradeQuiesce.isDraining()});
@@ -637,9 +637,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/EpiWeave\/import-apply$/i);
         if(match&&req.method==='POST'){
-          if(autoRollover.isBusy(match[1]))throw requestError('Finish automatic Session rollover before importing Global Knowledge',409);
-          const result=await knowledgeIngestion.apply(match[1],await payload(req));
-          return json(res,200,{...result});
+          const gid=match[1],body=await payload(req);
+          if(autoRollover.isBusy(gid))throw requestError('Finish automatic Session rollover before importing Global Knowledge',409);
+          if(!enableUnderstandingLifecycle)return json(res,200,await knowledgeIngestion.apply(gid,body));
+          if(activeGroupChat(gid)||summaryBusy.has(gid)||deletingGroups.has(gid)||safeRollover.isBusy(gid))
+            throw requestError('SessionGroup is busy',409);
+          summaryBusy.add(gid);
+          try{return json(res,200,await knowledgeIngestion.apply(gid,body));}
+          finally{summaryBusy.delete(gid);}
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)$/i);
         if(match && req.method==='DELETE'){
@@ -1280,21 +1285,46 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               return requestChat({...options,messages,reasoningEffort});
             }
           };
-          const attachedOutput=async(key,perform)=>{
-            if(outputReceipts.has(key))return {attachment:outputReceipts.get(key),alreadyAttached:true};
+          const attachedOutput=async(toolName,args,perform)=>{
+            const outputKey=JSON.stringify([sid,toolName,args]);
+            if(outputReceipts.has(outputKey))return {attachment:outputReceipts.get(outputKey),alreadyAttached:true};
             if(outputAttachments.length>=16)throw requestError('A reply can attach up to 16 files',413);
-            const attachment=await perform();
+            if(useCoreEffects&&recoveryHold)throw requestError('Review recovered Understanding before publishing attachments',409);
+            let journal,attachmentId,dispatched=false,attachment;
+            try{
+              attachment=await perform(({id})=>{
+                // Copy and validate in staging first. Only the atomic publication is an effect.
+                if(!ownsAttempt()||steering.pending)throw requestError('The attachment proposal was superseded before publication',409);
+                if(!useCoreEffects)return;
+                attachmentId=id;
+                journal=life.beforeEffect(coreTurnId,{pluginId:'ChatAttachments',toolName,
+                  args:{ticketId:ticket.id,sessionId:sid,...args},risk:'chat-attachment-write'});
+                life.effectState(coreTurnId,journal.id,'dispatching',{externalActionId:id});
+                evt(res,'understanding_effects',life.effects());
+                dispatched=true;
+              });
+              if(journal)life.effectState(coreTurnId,journal.id,'succeeded',{externalActionId:attachment.id});
+            }catch(error){
+              if(journal){
+                try{life.effectState(coreTurnId,journal.id,dispatched?'uncertain':'blocked',{externalActionId:attachmentId})}catch{}
+                evt(res,'understanding_effects',life.effects());
+              }
+              throw error;
+            }
             outputAttachments.push(attachment);
-            outputReceipts.set(key,attachment);
-            return {attachment};
+            outputReceipts.set(outputKey,attachment);
+            if(journal)evt(res,'understanding_effects',life.effects());
+            return {attachment,...(journal?{effect:{pluginId:'ChatAttachments',toolName,actionId:attachment.id}}:{})};
           };
           const chatAttachmentTools={
             folder:()=>({folder:attachments.outputFolder(gid,sid,ticket.id)}),
-            publish:name=>attachedOutput('file:'+sid+':'+name,()=>attachments.publish(gid,sid,ticket.id,name)),
+            publish:name=>attachedOutput('nori_publish_attachment',{name},
+              beforeCommit=>attachments.publish(gid,sid,ticket.id,name,beforeCommit)),
             createText:(name,value)=>{
               if(typeof value!=='string'||Buffer.byteLength(value)>100000)throw requestError('Provide at most 100000 bytes of text');
-              const fingerprint=crypto.createHash('sha256').update(value).digest('hex');
-              return attachedOutput('text:'+sid+':'+name+':'+fingerprint,()=>attachments.createText(gid,sid,name,value));
+              const contentHash=crypto.createHash('sha256').update(value).digest('hex');
+              return attachedOutput('nori_create_text_attachment',{name,contentHash},
+                beforeCommit=>attachments.createText(gid,sid,name,value,beforeCommit));
             },
             read:async({id,offset=0,query=''},transcript)=>{
               const ref=[...transcript.flatMap(message=>message.attachments??[]),...outputAttachments].find(file=>file.id===id);

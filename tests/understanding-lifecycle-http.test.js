@@ -137,6 +137,61 @@ test('Direct broker calls reserve the group, journal mutation before dispatch an
  assert.deepEqual(f.app.durable.list(f.group.id),[]);
 });
 
+test('Generated Chat output returns one verified receipt and one file per proposal',async t=>{
+ const args={name:'summary.md',content:'# Work summary'};
+ const f=await fixture(t,{onAgentAction:(options,n)=>{
+  const outputs=options.messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
+  if(!n)return tool('nori_publish_attachment',{name:'missing.md'});
+  if(n===1){assert.ok(outputs[0].error);return tool('nori_create_text_attachment',args);}
+  if(n===2){assert.ok(outputs[1].attachment?.id);return tool('nori_create_text_attachment',args);}
+  assert.equal(outputs[2].alreadyAttached,true);
+  assert.deepEqual(outputs[2].attachment,outputs[1].attachment);
+  return {content:'Summary attached',tool_calls:[]};
+ }});
+ const result=await f.chat('Create and attach a summary');
+ assert.match(result,/event: done/);
+ const state=await f.view();
+ assert.equal(state.unresolved.length,0);
+ assert.equal(state.recent.length,1,'Missing source and repeated publication must not create receipts');
+ const [receipt]=state.recent;
+ assert.equal(receipt.toolName,'nori_create_text_attachment');
+ assert.equal(receipt.status,'succeeded');
+ const answer=f.app.store.messages(f.group.id,f.sid).at(-1);
+ assert.equal(answer.attachments.length,1);
+ assert.equal(answer.attachments[0].id,receipt.externalActionId);
+ assert.match(await (await fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+f.sid+
+  '/attachments/'+receipt.externalActionId+'/download')).text(),/^# Work summary$/);
+});
+
+test('Unconfirmed Chat attachment publication leaves the file identifiable and blocks replay',async t=>{
+ const args={name:'summary.md',content:'# Pending summary'};
+ const f=await fixture(t,{onAgentAction:(options,n)=>n<2?tool('nori_create_text_attachment',args):
+  {content:'Attempted publication',tool_calls:[]}});
+ const rename=fs.promises.rename;
+ let publications=0;
+ t.mock.method(fs.promises,'rename',async(source,target)=>{
+  if(!path.basename(source).startsWith('.upload-'))return rename(source,target);
+  publications++;
+  const state=await f.view();
+  assert.equal(state.unresolved[0].status,'dispatching');
+  assert.equal(state.unresolved[0].externalActionId,path.basename(target));
+  await rename(source,target);
+  throw new Error('Publication acknowledgement lost after atomic rename');
+ });
+ const result=await f.chat('Create and attach a summary');
+ assert.match(result,/event: failed/);
+ const state=await f.view();
+ assert.equal(state.unresolved.length,1);
+ const [receipt]=state.unresolved;
+ assert.equal(receipt.status,'uncertain');
+ assert.equal(receipt.pluginId,'ChatAttachments');
+ assert.equal(publications,1);
+ const response=await fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+f.sid+
+  '/attachments/'+receipt.externalActionId+'/download');
+ assert.equal(response.status,200);
+ assert.equal(await response.text(),args.content);
+ assert.equal(f.app.store.messages(f.group.id,f.sid).at(-1).attachments,undefined);
+});
 test('Live steering is durable, reanalyzed in the same turn and fenced during final consolidation', {timeout:10000},async t=>{
  const entered=Promise.withResolvers(),release=Promise.withResolvers(),consolidating=Promise.withResolvers(),finish=Promise.withResolvers();
  let calls=0,seen;

@@ -171,7 +171,7 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
    return {dir,metadata,file};
   }catch(error){errorIfNotFound(error);}
  }
- async function put(gid,sid,name,source,declaredSize){
+ async function put(gid,sid,name,source,declaredSize,beforeCommit){
   fileName(name);
   if(Number.isFinite(declaredSize)&&(declaredSize<=0||declaredSize>maximum))
     throw fail(declaredSize>maximum?'Attachment exceeds the configured file size':'Attachment is empty',declaredSize>maximum?413:400);
@@ -196,6 +196,7 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
     if(Number.isFinite(declaredSize)&&declaredSize!==total)throw fail('Incomplete attachment');
     const metadata={id,name,groupId:gid,sessionId:sid,size:total,...classify(name,sample)};
     await fsp.writeFile(path.join(temporary,'metadata.json'),JSON.stringify(metadata),{flag:'wx'});
+    beforeCommit?.(publicMeta(metadata));
     await fsp.rename(temporary,final);
     return publicMeta(metadata);
    }finally{await fsp.rm(temporary,{recursive:true,force:true}).catch(()=>{});}
@@ -323,7 +324,7 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
   fs.mkdirSync(directory,{recursive:true});
   return directory;
  }
- async function publish(gid,sid,ticketId,name){
+ async function publish(gid,sid,ticketId,name,beforeCommit){
   fileName(name);
   const base=outputDirectory(gid,sid,ticketId),file=path.join(base,name);
   let real,stat;
@@ -331,9 +332,9 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
   catch(error){errorIfNotFound(error);}
   if(!stat.isFile()||path.relative(base,real)!==name)
     throw fail('Only regular files directly in the current Chat output folder can be attached',403);
-  return put(gid,sid,name,fs.createReadStream(file),stat.size);
+  return put(gid,sid,name,fs.createReadStream(file),stat.size,beforeCommit);
  }
- async function createText(gid,sid,name,value){
+ async function createText(gid,sid,name,value,beforeCommit){
   fileName(name);
   const ext=path.extname(name).slice(1).toLowerCase()||name.toLowerCase();
   if(!(codeExt.has(ext)||['txt','md','csv','tsv','svg','log','rtf'].includes(ext)))
@@ -341,7 +342,7 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
   if(typeof value!=='string'||Buffer.byteLength(value)>100000)
     throw fail('Provide a text file of at most 100000 bytes');
   const bytes=Buffer.from(value);
-  return put(gid,sid,name,Readable.from([bytes]),bytes.length);
+  return put(gid,sid,name,Readable.from([bytes]),bytes.length,beforeCommit);
  }
  async function prepareMessages(gid,messages,{provider,vision=false,signal}={}){
   // Load bounded material from the latest attached turns, even across a live handoff.

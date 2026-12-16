@@ -5,6 +5,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 import {createApp} from '../src/server.js';
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 const browserRuntime=process.env.NORI_TEST_BROWSER_DIR||path.join(root,'Runtime','Browsers');
@@ -25,7 +26,12 @@ const app=createApp({dataDir:path.join(temp,'Data'),attachmentRuntimeDir,enableA
   base:'mock://attachments-ui',
   models:async()=>[{id:modelId}],
   async chat(options){
-    if(options.format)return JSON.stringify({intent:'reply',taskLabel:'unspecified'});
+    const system=options.messages[0]?.content??'';
+    if(system.includes('pre-action Understanding Analysis module'))
+      return JSON.stringify({interpretation:'Review the current attachment request',goal:'Handle files in Chat',
+        approach:'Read the attachments and publish the requested output',continuation:false});
+    if(system.includes('Maintain the CURRENT understanding'))
+      return JSON.stringify({summary:'The user is testing Chat attachments.',nextSteps:[],userQuotes:[]});
     const lastUser=options.messages.findLast(message=>message.role==='user');
     if(String(lastUser?.content).startsWith('Start work')&&!generating){
       generating=true;options.onThinking?.('Waiting for a live attachment');
@@ -74,7 +80,7 @@ try{
   const session=app.store.createSession(group.id,'Attachment session',modelId);
   app.store.createSession(group.id,'Isolated session',modelId);
   app.store.setAutoRolloverSettings(group.id,session.id,{enabled:false,expectedRevision:0});
-  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  await listenFetchSafe(app.server);
   browser=await chromium.launch({headless:true});
   const context=await browser.newContext({permissions:['clipboard-read','clipboard-write']});
   const page=await context.newPage();const errors=[];

@@ -26,9 +26,9 @@ async function fixture(t,candidates=[
  {sourceIndex:0,subject:'AuralWeave',predicate:'uses',object:'RNNoise',verification:'verified',confidence:1,
   source:{kind:'repository',ref:'forged'},evidence:[{kind:'test_result',ref:'forged'}]},
  {sourceIndex:1,subject:'RNNoise',predicate:'recommendedSampleRate',object:'48 kHz',confidence:0.92}
-]){
+],{enableUnderstandingLifecycle=false}={}){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-knowledge-import-'));
- const app=createApp({enableUnderstandingLifecycle:false,dataDir:path.join(dir,'Data'),pluginDir:PLUGINS,modelBackend:backend(candidates)});
+ const app=createApp({enableUnderstandingLifecycle,dataDir:path.join(dir,'Data'),pluginDir:PLUGINS,modelBackend:backend(candidates)});
  let reachable=false;
  for(let attempt=0;attempt<8;attempt++){
    await listenFetchSafe(app.server);
@@ -169,6 +169,75 @@ test('a global knowledge change after preview invalidates stale related-claim re
    token:preview.token,selected:[0],acknowledgedGlobalSharing:true});
  assert.equal(applied.status,409,'stale prior-knowledge comparison must not be committed');
  assert.equal((await find(app,a.id,'AuralWeave')).length,1);
+});
+test('Core records a pending review when an import commits but its response is lost',async t=>{
+ const {app,a,request,base}=await fixture(t,undefined,{enableUnderstandingLifecycle:true});
+ const preview=() => request(base+'/import-preview','POST',{model:'mock-model'});
+ const apply=token=>request(base+'/import-apply','POST',{token,selected:[0]});
+ const lifecycle='/api/groups/'+a.id+'/understanding/lifecycle';
+ const broker=app.epiweaveBroker,execute=broker.execute.bind(broker);
+ const originalPrepare=broker.prepare.bind(broker),writeTickets=new Set();
+ broker.prepare=async(...args)=>{
+  const ticket=await originalPrepare(...args);
+  if(ticket.toolName==='epiweave_ingest')writeTickets.add(ticket.ticketId);
+  return ticket;
+ };
+ let dropReply=true,executions=0;
+ broker.execute=async(gid,id,confirmed)=>{
+  const result=await execute(gid,id,confirmed);
+  if(writeTickets.has(id)){
+   executions++;
+   if(dropReply){dropReply=false;throw new Error('Lost the EpiWeave response after commit');}
+  }
+  return result;
+ };
+ const initial=(await preview()).data.preview;
+ const failed=await apply(initial.token);
+ assert.equal(failed.status,502);
+ assert.match(failed.data.error,/outcome uncertain/);
+ assert.equal((await apply(initial.token)).status,404);
+ const [uncertain]=(await request(lifecycle)).data.lifecycle.unresolved;
+ assert.equal(uncertain.toolName,'epiweave_ingest');
+ assert.equal(uncertain.status,'uncertain');
+ const retry=(await preview()).data.preview;
+ assert.equal((await apply(retry.token)).status,409);
+ assert.equal(executions,1);
+ assert.equal((await find(app,a.id,'AuralWeave')).length,1);
+ const review=await request('/api/groups/'+a.id+'/understanding/effects/'+uncertain.id+'/review',
+  'POST',{status:'verified_succeeded',note:'Read back the imported AuralWeave claim'});
+ assert.equal(review.status,200);
+ const result=await apply(retry.token);
+ assert.equal(result.status,200,JSON.stringify(result.data));
+ assert.equal(result.data.savedCount,0);
+ assert.equal(result.data.duplicateCount,1);
+ assert.equal((await find(app,a.id,'AuralWeave')).length,1);
+ const effects=(await request(lifecycle)).data.lifecycle;
+ assert.equal(effects.unresolved.length,0);
+ assert.equal(effects.recent[0].status,'succeeded');
+ assert.match(effects.recent[0].externalActionId,/^[0-9a-f-]{36}$/);
+});
+test('a global write between preview validation and ingest leaves the selected claims untouched',async t=>{
+ const {app,a,b,request,base}=await fixture(t,undefined,{enableUnderstandingLifecycle:true});
+ const preview=(await request(base+'/import-preview','POST',{model:'mock-model'})).data.preview;
+ const broker=app.epiweaveBroker,execute=broker.execute.bind(broker);
+ const concurrent=await broker.prepare(b.id,'epiweave_record',{
+  subject:'Mixer',predicate:'uses',object:'Line input',source:{kind:'manual',ref:'operator note'}});
+ const prepare=broker.prepare.bind(broker);
+ broker.prepare=async(...args)=>{
+  const ticket=await prepare(...args);
+  if(ticket.toolName==='epiweave_ingest'){
+   const updated=await execute(b.id,concurrent.ticketId,true);
+   assert.equal(updated.success,true);
+  }
+  return ticket;
+ };
+ const result=await request(base+'/import-apply','POST',{token:preview.token,selected:[0]});
+ assert.equal(result.status,409,JSON.stringify(result.data));
+ assert.deepEqual(await find(app,a.id,'AuralWeave'),[]);
+ assert.equal((await find(app,a.id,'Mixer')).length,1);
+ const effects=(await request('/api/groups/'+a.id+'/understanding/lifecycle')).data.lifecycle;
+ assert.equal(effects.unresolved.length,0);
+ assert.equal(effects.recent[0].status,'blocked');
 });
 test('preview visibly warns about novel English terms not found in the cited source',async t=>{
  const {request,base}=await fixture(t,[{

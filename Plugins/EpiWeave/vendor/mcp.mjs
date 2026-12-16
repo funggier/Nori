@@ -10,7 +10,7 @@ const tools=[
  evidence:{type:'array',maxItems:20,items:{type:'object',required:['kind','ref'],properties:{kind:{type:'string',enum:['user_report','document','source_code','test_result','primary_record','observation','research']},ref:{type:'string'},excerpt:{type:'string'},observedAt:{type:'string'}}}},
  links:{type:'array',maxItems:20,items:{type:'object',required:['relation','claimId'],properties:{relation:{type:'string',enum:['supersedes','contradicts','supports']},claimId:{type:'string'}}}},
  notes:{type:'string'}}}},
- {name:'epiweave_ingest',description:'Atomically record 1–20 already-extracted claims from permitted Context/OngoingUnderstanding; this tool cannot read those sources itself.',inputSchema:{type:'object',required:['claims'],properties:{claims:{type:'array',minItems:1,maxItems:20,items:{type:'object'}}}}},
+ {name:'epiweave_ingest',description:'Atomically record 1–20 already-extracted claims from permitted Context/OngoingUnderstanding; this tool cannot read those sources itself.',inputSchema:{type:'object',required:['claims'],properties:{claims:{type:'array',minItems:1,maxItems:20,items:{type:'object'}},expectedStore:{type:'object',required:['generation','eventsCount'],properties:{generation:{type:'string'},eventsCount:{type:'integer',minimum:0}}}}}},
  {name:'epiweave_search',description:'Search the global knowledge store by meaning-bearing terms; returns provenance, evidence and supersession state.',inputSchema:{type:'object',required:['query'],properties:{query:{type:'string'},limit:{type:'integer',minimum:1,maximum:50},includeHistory:{type:'boolean'}}}},
  {name:'epiweave_neighbors',description:'Traverse relationships from one entity with bounded depth; does not fetch the whole graph.',inputSchema:{type:'object',required:['entity'],properties:{entity:{description:'Entity name, ID or {name,kind}'},depth:{type:'integer',minimum:1,maximum:3},limit:{type:'integer',minimum:1,maximum:200},includeHistory:{type:'boolean'}}}},
  {name:'epiweave_history',description:'Read claim revisions and timeline for one entity; includes superseded historical knowledge.',inputSchema:{type:'object',required:['entity'],properties:{entity:{description:'Entity name, ID or {name,kind}'},limit:{type:'integer',minimum:1,maximum:300}}}},
@@ -19,7 +19,7 @@ const tools=[
  {name:'epiweave_stats',description:'Show global knowledge store counts and lifecycle policy.',inputSchema:{type:'object',properties:{}}}
 ];
 const dispatch={
- epiweave_record:a=>store.record(a),epiweave_ingest:a=>store.ingest(a.claims),epiweave_search:a=>store.search(a.query,a),
+ epiweave_record:a=>store.record(a),epiweave_ingest:a=>store.ingest(a.claims,a.expectedStore),epiweave_search:a=>store.search(a.query,a),
  epiweave_neighbors:a=>store.neighbors(a.entity,a),epiweave_history:a=>store.history(a.entity,a),
  epiweave_claim:a=>store.claim(a.id),epiweave_timeline:a=>store.timeline(a),epiweave_stats:()=>store.stats()
 };

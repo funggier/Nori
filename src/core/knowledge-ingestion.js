@@ -129,7 +129,7 @@ function claimsFromModel(raw,entries,groupId,revision,hash,{sessionId=null,sourc
   return results;
 }
 
-export function createKnowledgeIngestion({store,memory,broker,ollama}){
+export function createKnowledgeIngestion({store,memory,broker,ollama,trackEffects=false}){
   const previews=new Map();
   const busy=new Set();
   const EXPIRES=10*60*1000;
@@ -146,14 +146,33 @@ export function createKnowledgeIngestion({store,memory,broker,ollama}){
     busy.add(groupId);
     try{return await fn()}finally{busy.delete(groupId)}
   };
-  async function tool(groupId,name,args,{sessionId=null}={}){
-    const ticket=await broker.prepare(groupId,name,args,{sessionId});
-    // A user-initiated preview or apply is its own explicit operator action.
-    // It never bypasses EpiWeave Group Enablement or revision checks.
-    const run=await broker.execute(groupId,ticket.ticketId,true);
+  function resultOf(run){
     if(!run.success||run.result?.isError)
       throw error('EpiWeave rejected the requested operation',502);
-    return run.result.structuredContent?.result;
+    return run.result?.structuredContent?.result;
+  }
+  async function readTool(groupId,name,args){
+    const ticket=await broker.prepare(groupId,name,args);
+    return resultOf(await broker.execute(groupId,ticket.ticketId,true));
+  }
+  function checkGlobalSnapshot(baseline,current){
+    if(current.generation!==baseline.generation)
+      throw error('Knowledge store was reset; regenerate preview before importing',409);
+    if(current.counts?.events!==baseline.eventsCount)
+      throw error('Global Knowledge changed since preview; regenerate it to review new related claims',409);
+  }
+  async function checkSource(groupId,preview){
+    if(preview.sourceType==='session_context'){
+      const latest=contextSnapshot(store,groupId,preview.sourceSessionId,preview.contextOptions);
+      if(latest.fingerprint!==preview.sourceFingerprint)
+        throw error('Session Chat Context changed; regenerate preview before importing',409);
+    }else{
+      const latest=await memory.read(groupId);
+      if(latest.revision!==preview.revision||latest.hash!==preview.hash)
+        throw error('Understanding changed; regenerate preview before importing',409);
+    }
+    if(access(groupId,preview.sourceType).revision!==preview.permissionRevision)
+      throw error('EpiWeave permission changed; regenerate preview',409);
   }
   return {
     isBusy:groupId=>busy.has(groupId),
@@ -195,14 +214,16 @@ export function createKnowledgeIngestion({store,memory,broker,ollama}){
         const claims=claimsFromModel(response,entries,groupId,snapshot?.revision||0,
           snapshot?.hash||context?.fingerprint||digest(JSON.stringify(snapshot.understanding)),
           {sessionId:context?.sessionId||null,sourceType:source});
-        // Show linked prior knowledge without inferring contradiction or supersession.
+        // Capture both sides of the related-claim reads so the preview describes one store state.
+        const stats=await readTool(groupId,'epiweave_stats',{});
+        const baseline={generation:stats.generation,eventsCount:stats.counts?.events};
         for(const claim of claims){
-          const old=await tool(groupId,'epiweave_search',{query:claim.subject.name,limit:20,includeHistory:false});
+          const old=await readTool(groupId,'epiweave_search',{query:claim.subject.name,limit:20,includeHistory:false});
           claim.existingClaims=(Array.isArray(old)?old:[]).filter(x=>x.subject.toLocaleLowerCase()===claim.subject.name.toLocaleLowerCase())
             .slice(0,5).map(x=>({id:x.id,subject:x.subject,predicate:x.predicate,object:x.object,verification:x.verification,
               confidence:x.confidence,sourceKind:x.sourceKind,sourceRef:x.sourceRef,recordedAt:x.recordedAt}));
         }
-        const stats=await tool(groupId,'epiweave_stats',{});
+        checkGlobalSnapshot(baseline,await readTool(groupId,'epiweave_stats',{}));
         if(context){
           const current=contextSnapshot(store,groupId,context.sessionId,{maxMessages,offset,messageRoles});
           if(current.fingerprint!==context.fingerprint)
@@ -219,7 +240,7 @@ export function createKnowledgeIngestion({store,memory,broker,ollama}){
         previews.set(token,{groupId,claims,sourceType:source,sourceSessionId:context?.sessionId||null,
           sourceFingerprint:context?.fingerprint||null,contextOptions:context?{maxMessages,offset,messageRoles}:null,
           revision:snapshot?.revision??null,hash:snapshot?.hash??null,
-          permissionRevision:state.revision,generation:stats.generation,eventsCount:stats.counts?.events,expiresAt});
+          permissionRevision:state.revision,...baseline,expiresAt});
         return {token,source:context?'Session Context':'OngoingUnderstanding',
           sourceRevision:snapshot?.revision??null,sourceSessionId:context?.sessionId||null,
           sourceMessageRoles:context?.messageRoles??null,
@@ -245,32 +266,49 @@ export function createKnowledgeIngestion({store,memory,broker,ollama}){
           new Set(selected).size!==selected.length)throw error('Select unique valid proposal indices',400);
         if(state.revision!==preview.permissionRevision)
           throw error('EpiWeave permission changed; regenerate preview',409);
-        if(preview.sourceType==='session_context'){
-          const latest=contextSnapshot(store,groupId,preview.sourceSessionId,preview.contextOptions);
-          if(latest.fingerprint!==preview.sourceFingerprint)
-            throw error('Session Chat Context changed; regenerate preview before importing',409);
-        }else{
-          const latest=await memory.read(groupId);
-          if(latest.revision!==preview.revision||latest.hash!==preview.hash)
-            throw error('Understanding changed; regenerate preview before importing',409);
-        }
-        const stats=await tool(groupId,'epiweave_stats',{});
-        if(stats.generation!==preview.generation)
-          throw error('Knowledge store was reset; regenerate preview before importing',409);
-        if(stats.counts?.events!==preview.eventsCount)
-          throw error('Global Knowledge changed since preview; regenerate it to review new related claims',409);
-        // Single-use before any external action: a network/process failure has
-        // an uncertain outcome. Stable dedupeKeys allow an intentional retry with a NEW preview.
-        previews.delete(token);
+        checkGlobalSnapshot(preview,await readTool(groupId,'epiweave_stats',{}));
         const claims=selected.map(i=>{
           const {existingClaims,groundingWarnings,sourceRole,sourceModel,sourceProvider,
             citedUrls,sourceTruncated,...claim}=preview.claims[i];
           return claim;
         });
-        const results=await tool(groupId,'epiweave_ingest',{claims},
-          {sessionId:preview.sourceType==='session_context'?preview.sourceSessionId:null});
-        if(!Array.isArray(results)||results.length!==claims.length)
-          throw error('EpiWeave result uncertain; check global Knowledge before retrying',502);
+        const args={claims,expectedStore:{generation:preview.generation,eventsCount:preview.eventsCount}};
+        const ticket=await broker.prepare(groupId,'epiweave_ingest',args,{sessionId:preview.sourceSessionId});
+        const turnId='direct:'+ticket.ticketId;
+        let life,journal,dispatched=false,settled=false,results;
+        try{
+          if(trackEffects){
+            life=await memory.lifecycle(groupId);
+            if((await memory.recovery(groupId))?.state==='review_required')
+              throw error('Review recovered or legacy uncertain effects before importing Global Knowledge',409);
+          }
+          await checkSource(groupId,preview);
+          if(life){
+            journal=life.beforeDirectEffect(ticket.ticketId,{pluginId:'EpiWeave',toolName:ticket.toolName,
+              args:{claims:ticket.arguments.claims},risk:ticket.risk});
+            life.effectState(turnId,journal.id,'dispatching');
+          }
+          previews.delete(token);
+          dispatched=true;
+          const run=await broker.execute(groupId,ticket.ticketId,true);
+          results=resultOf(run);
+          if(results?.status==='stale_store'){
+            if(journal)life.effectState(turnId,journal.id,'blocked',{externalActionId:run.actionId});
+            settled=true;
+            throw error('Global Knowledge changed since preview; regenerate it before importing',409);
+          }
+          if(!Array.isArray(results)||results.length!==claims.length||
+            results.some(item=>typeof item?.id!=='string'||!item.id))
+            throw error('EpiWeave returned an incomplete import result',502);
+          if(journal)life.effectState(turnId,journal.id,'succeeded',{externalActionId:run.actionId});
+          settled=true;
+        }catch(cause){
+          if(journal&&!settled)try{life.effectState(turnId,journal.id,dispatched?'uncertain':'blocked')}catch{}
+          if(!dispatched)broker.discard(groupId,ticket.ticketId);
+          if(dispatched&&!settled)
+            throw error('EpiWeave import outcome uncertain; check Global Knowledge before retrying',502);
+          throw cause;
+        }
         return {savedCount:results.filter(x=>!x.duplicate).length,duplicateCount:results.filter(x=>x.duplicate).length,
           claimIds:results.map(x=>x.id),sourceRevision:preview.revision,
           sourceSessionId:preview.sourceSessionId,

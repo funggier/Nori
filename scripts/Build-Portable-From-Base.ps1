@@ -37,7 +37,7 @@ New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 $sourceFolders=@('src','web','docs','scripts','tests')
 # Source-owned directories come from the checkout so deleted files cannot
 # survive an upgrade of the base archive.
-$excluded=@('Data','Backups','Manager','Development','Runtime\SearXNG','Runtime\Attachments','third_party\attachments')+$sourceFolders | ForEach-Object {Join-Path $base $_}
+$excluded=@('Data','Backups','Manager','Development','Runtime\SearXNG','Runtime\Attachments','third_party\attachments','Plugins\OngoingUnderstanding')+$sourceFolders | ForEach-Object {Join-Path $base $_}
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS /XD @excluded | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
 # Windows robocopy can return successfully while browser resource subdirectories
@@ -97,6 +97,11 @@ foreach($relative in @('gateway.js','provider-settings.js','provider-settings.d.
 $plugin=Join-Path $stage 'Plugins\EpiWeave'
 if(Test-Path -LiteralPath $plugin){Remove-Item -LiteralPath $plugin -Recurse -Force}
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\EpiWeave') -Destination $plugin -Recurse -Force
+$understandingPlugin=Join-Path $stage 'Plugins\OngoingUnderstanding'
+New-Item -ItemType Directory -Path $understandingPlugin -Force | Out-Null
+foreach($relative in @('plugin.json','README.md','skill.md','references')){
+  Copy-Item -LiteralPath (Join-Path $root ('Plugins\OngoingUnderstanding\'+$relative)) -Destination $understandingPlugin -Recurse -Force
+}
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SearXNG') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SelfEvolution') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\WorkingMindset') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
@@ -150,6 +155,8 @@ $requiredRelease=@(
   'Plugins\EpiWeave\vendor\mcp.mjs',
   'src\core\epiweave-tools.js',
   'src\core\knowledge-ingestion.js',
+  'src\core\understanding\store.mjs',
+  'src\core\understanding\LICENSE',
   'src\core\profile-memory.js',
   'src\core\auto-profile-memory.js',
   'src\core\message-pages.js',
@@ -257,6 +264,8 @@ try {
     'third_party/searxng/requirements-windows.lock.txt',
     'src/core/epiweave-tools.js',
     'src/core/knowledge-ingestion.js',
+    'src/core/understanding/store.mjs',
+    'src/core/understanding/LICENSE',
     'src/core/profile-memory.js',
     'src/core/auto-profile-memory.js',
     'src/core/message-pages.js',
