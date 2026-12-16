@@ -16,7 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.35.0 (Windows x64)
+## Status — 0.36.0 (Windows x64)
+
+- **v0.36.0** Makes Understanding Core the default Chat workflow. Nori restores project continuity across Sessions, records consequential effects before dispatch, and imports grounded knowledge with automatic receipt verification under EpiWeave Allow All. [Thai release notes](docs/RELEASE_NOTES_v0.36.0_TH.md).
 
 - **v0.35.0** Adds chat commands for task recovery, scoped read permission, and provider-advertised reasoning effort. [Thai release notes](docs/RELEASE_NOTES_v0.35.0_TH.md).
 

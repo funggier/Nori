@@ -152,12 +152,14 @@ export class KnowledgeStore {
     CHECK(Array.isArray(claims) && claims.length>0 && claims.length<=20,'claims must be an array with 1–20 items');
     return this.transaction(()=>{
       if(expectedStore!==undefined){
-        CHECK(typeof expectedStore?.generation==='string'&&Number.isSafeInteger(expectedStore.eventsCount)&&
-          expectedStore.eventsCount>=0,'invalid expected knowledge store state');
+        CHECK(typeof expectedStore?.generation==='string','invalid expected knowledge store generation');
         const generation=this.db.prepare("SELECT value FROM store_meta WHERE key='generation'").get()?.value;
-        const eventsCount=this.db.prepare('SELECT count(*) AS n FROM events').get().n;
-        if(generation!==expectedStore.generation||eventsCount!==expectedStore.eventsCount)
-          return {status:'stale_store'};
+        if(generation!==expectedStore.generation)return {status:'stale_store'};
+        if(expectedStore.eventsCount!==undefined){
+          CHECK(Number.isSafeInteger(expectedStore.eventsCount)&&expectedStore.eventsCount>=0,'invalid expected knowledge store event count');
+          const eventsCount=this.db.prepare('SELECT count(*) AS n FROM events').get().n;
+          if(eventsCount!==expectedStore.eventsCount)return {status:'stale_store'};
+        }
       }
       const results=claims.map(x=>this._record(x));
       if(receiptId!==undefined){

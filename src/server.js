@@ -639,7 +639,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if(match&&req.method==='POST'){
           const gid=match[1],body=await payload(req);
           if(autoRollover.isBusy(gid))throw requestError('Finish automatic Session rollover before importing Global Knowledge',409);
-          const automatic=match[2]==='import-auto';
+          const automatic=match[2].toLowerCase()==='import-auto';
           const apply=()=>automatic?knowledgeIngestion.importAutomatically(gid,body,{chat:requestChat,
             models:async()=>(await models.catalog({allowChatGPT})).models}):knowledgeIngestion.apply(gid,body);
           if(!enableUnderstandingLifecycle&&!automatic)return json(res,200,await apply());

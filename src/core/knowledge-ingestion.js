@@ -169,7 +169,7 @@ export function createKnowledgeIngestion({store,memory,broker,ollama,trackEffect
   function checkGlobalSnapshot(baseline,current){
     if(current.generation!==baseline.generation)
       throw error('Knowledge store was reset; regenerate preview before importing',409);
-    if(current.counts?.events!==baseline.eventsCount)
+    if(!baseline.automatic&&current.counts?.events!==baseline.eventsCount)
       throw error('Global Knowledge changed since preview; regenerate it to review new related claims',409);
   }
   async function checkSource(groupId,preview){
@@ -232,7 +232,7 @@ export function createKnowledgeIngestion({store,memory,broker,ollama,trackEffect
         if(!claims.length)return {claims};
         // Capture both sides of the related-claim reads so the preview describes one store state.
         const stats=await readTool(groupId,'epiweave_stats',{});
-        const baseline={generation:stats.generation,eventsCount:stats.counts?.events};
+        const baseline={generation:stats.generation,...(automatic?{}:{eventsCount:stats.counts?.events})};
         if(!automatic){
           for(const claim of claims){
             const old=await readTool(groupId,'epiweave_search',{query:claim.subject.name,limit:20,includeHistory:false});
@@ -297,8 +297,8 @@ export function createKnowledgeIngestion({store,memory,broker,ollama,trackEffect
           return claim;
         });
         const receiptId=preview.automatic?crypto.randomUUID():undefined;
-        const args={claims,expectedStore:{generation:preview.generation,eventsCount:preview.eventsCount},
-          ...(receiptId?{receiptId}:{})};
+        const expectedStore={generation:preview.generation,...(preview.automatic?{}:{eventsCount:preview.eventsCount})};
+        const args={claims,expectedStore,...(receiptId?{receiptId}:{})};
         const ticket=await broker.prepare(groupId,'epiweave_ingest',args,{sessionId:preview.sourceSessionId});
         const turnId='direct:'+ticket.ticketId;
         let life,journal,dispatched=false,settled=false,recovered=false,results;

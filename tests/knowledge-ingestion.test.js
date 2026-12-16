@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createApp} from '../src/server.js';
+import {KnowledgeStore} from '../Plugins/EpiWeave/vendor/store.mjs';
 
 const PLUGINS=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../Plugins');
 const snapshot={
@@ -284,6 +285,7 @@ test('Pending automatic import is verified on the next action when readback beco
  assert.equal((await request(base+'/import-auto','POST',{model:'mock-model'})).status,502);
  const pending=(await app.memory.lifecycleView(a.id)).unresolved[0];
  assert.match(pending.externalActionId,/^[a-f0-9-]{36}$/);
+ await broker.close();
  readbackOnline=true;
  const next=await request(base+'/import-auto','POST',{model:'mock-model'});
  assert.equal(next.status,200,JSON.stringify(next.data));
@@ -292,6 +294,35 @@ test('Pending automatic import is verified on the next action when readback beco
  const checked=await app.memory.lifecycleView(a.id);
  assert.equal(checked.unresolved.length,0);
  assert.match(checked.recent.find(effect=>effect.id===pending.id).resolution,/read back by Nori/);
+});
+test('Unattended import tolerates another Group appending knowledge but honors a store reset',async t=>{
+ const {request,base,app,a,b}=await fixture(t,undefined,{enableUnderstandingLifecycle:true});
+ const broker=app.epiweaveBroker,prepare=broker.prepare.bind(broker),execute=broker.execute.bind(broker);
+ const unrelated=await prepare(b.id,'epiweave_record',{
+  subject:'Mixer',predicate:'uses',object:'Line input',source:{kind:'manual',ref:'another Group'}});
+ let resetNext=false;
+ broker.prepare=async(...args)=>{
+  const ticket=await prepare(...args);
+  if(ticket.toolName==='epiweave_ingest'){
+   if(resetNext){
+    const stats=await prepare(b.id,'epiweave_stats',{});
+    const result=await execute(b.id,stats.ticketId,true);
+    const db=new KnowledgeStore(result.result.structuredContent.result.database);
+    try{db.reset();}finally{db.close();}
+   }else{
+    assert.equal((await execute(b.id,unrelated.ticketId,true)).success,true);
+   }
+  }
+  return ticket;
+ };
+ const result=await request(base+'/import-auto','POST',{model:'mock-model'});
+ assert.equal(result.status,200,JSON.stringify(result.data));
+ assert.equal(result.data.savedCount,2);
+ assert.equal((await find(app,a.id,'Mixer')).length,1);
+ resetNext=true;
+ assert.equal((await request(base+'/import-auto','POST',{model:'mock-model'})).status,409);
+ assert.deepEqual(await find(app,a.id,'AuralWeave'),[]);
+ assert.equal((await app.memory.lifecycleView(a.id)).unresolved.length,0);
 });
 test('a global write between preview validation and ingest leaves the selected claims untouched',async t=>{
  const {app,a,b,request,base}=await fixture(t,undefined,{enableUnderstandingLifecycle:true});
