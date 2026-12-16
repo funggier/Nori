@@ -22,6 +22,9 @@ const explanations={
   path_missing:'ระบบหาไฟล์หรือโฟลเดอร์ที่ระบุไม่พบ ตรวจพาธบนเครื่องที่รัน Nori',
   tool_unavailable:'เครื่องมือที่ร้องขอไม่มีในชุดเครื่องมือ LocalComputer ปัจจุบัน ค้นหาเครื่องมือที่รองรับอีกครั้ง',
   connector_unavailable:'เชื่อมต่อ Runtime ของ LocalComputer ไม่สำเร็จ ตรวจการเชื่อมต่อบนเครื่องที่รัน Nori',
+  desktop_target:'ตำแหน่งเมาส์หรือหน้าต่างเป้าหมายเปลี่ยนไป ตรวจ desktop_state และ get_window ก่อนส่งอินพุตอีกครั้ง',
+  desktop_unavailable:'เข้าถึงเดสก์ท็อป Windows ไม่ได้ ตรวจว่าบัญชีที่รัน Nori มีเซสชันเดสก์ท็อปที่ใช้งานอยู่',
+  desktop_input_rejected:'Windows ปฏิเสธอินพุต ตรวจหน้าต่างและระดับสิทธิ์ แล้วตรวจผลที่เกิดขึ้นก่อนส่งใหม่',
   timeout:'LocalComputer ไม่ตอบภายในเวลาที่กำหนด ตรวจผลคำสั่งเดิมก่อนลองใหม่'
 };
 
@@ -43,6 +46,11 @@ export function classifyLocalBlocker(error,{scopeSupported=false,requestedPath}=
   if(code==='EACCES'||code==='EPERM'||/\b(?:EACCES|EPERM|ERROR_ACCESS_DENIED|UnauthorizedAccessException|Permission denied|Access is denied)\b/i.test(message))
     return localBlocker('os_permission');
   if(code==='ENOENT'||code==='ENOTDIR'||/\b(?:ENOENT|ENOTDIR)\b/.test(message))return localBlocker('path_missing');
+  if(/\b(?:WINDOW_NOT_FOUND|WINDOW_IDENTITY_MISMATCH|FOREGROUND_NOT_ACQUIRED|FOREGROUND_CHANGED|POINT_WINDOW_MISMATCH|CURSOR_POSITION_MISMATCH)\b/.test(message))
+    return localBlocker('desktop_target');
+  if(/\b(?:INTERACTIVE_DESKTOP_UNAVAILABLE|SET_CURSOR_FAILED)\b/.test(message))
+    return localBlocker('desktop_unavailable');
+  if(/\bSEND_INPUT_FAILED\b/.test(message))return localBlocker('desktop_input_rejected');
   if(code===-32601||/^unknown tool\b/i.test(message))return localBlocker('tool_unavailable');
   if(code==='ETIMEDOUT'||code===-32001||/\b(?:timed? out|timeout)\b/i.test(message))return localBlocker('timeout');
   if(code==='ECONNREFUSED'||code==='EPIPE'||code===-32000||/\b(?:connection closed|not connected|transport closed)\b/i.test(message))

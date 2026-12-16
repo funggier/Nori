@@ -55,3 +55,30 @@ test('LocalComputer catalog errors stay in the agent loop and a disabled group c
   const result=await runAgentTurn({modelBackend,registry,broker,groupId:'fixture',messages:[],isPluginEnabled:()=>false});
   assert.equal(result.content,'Finished');
 });
+
+test('Other executable plugin catalogs also support direct search and authorized execution',async()=>{
+  for(const [id,key] of Object.entries({CreativeApps:'creativeBroker',WebAccess:'webBroker',SearXNG:'searxngBroker',EpiWeave:'epiweaveBroker'})){
+    let dispatched=0;
+    const entry={...plugin,id};
+    const broker={tools:async()=>[catalog[0]],
+      prepare:async()=>({toolName:catalog[0].name,ticketId:'ticket',requiresConfirmation:true,risk:'read-only'}),
+      execute:async(_group,_id,confirmed)=>{
+        assert.equal(confirmed,true);dispatched++;
+        return {success:true,toolName:catalog[0].name,actionId:'id',result:{}};
+      }};
+    const modelBackend={chat:async({messages})=>{
+      const results=messages.filter(m=>m.role==='tool');
+      if(!results.length)return tool('nori_find_tools',{pluginId:id,query:catalog[0].name});
+      if(results.length===1){
+        const found=JSON.parse(results[0].content);
+        assert.equal(found.pluginId,id);
+        assert.equal(found.tools[0].name,catalog[0].name);
+        return tool('nori_use_tool',{pluginId:id,name:catalog[0].name,arguments:{x:0}});
+      }
+      return done;
+    }};
+    await runAgentTurn({modelBackend,registry:{discover:()=>[entry],readSkill:()=>({...entry,content:'Optional guidance'})},
+      [key]:broker,groupId:'fixture',messages:[],requestApproval:async()=>true});
+    assert.equal(dispatched,1,id);
+  }
+});

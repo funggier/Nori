@@ -4,7 +4,7 @@
 
 ## How Nori should use it
 
-1. Discover `WebAccess` via `nori_find_plugins`. Read this `skill.md` through `nori_read_skill`.
+1. Search `nori_find_tools` directly with `pluginId: "WebAccess"`. Read this guide for details about providers or browser tools.
 2. The user must Enable Web Access in the current SessionGroup. Metadata/Skill may always be inspected while disabled.
 3. Find relevant tool schemas with `nori_find_tools({pluginId:"WebAccess",query:"search"})` or `query:"read"`, `query:"browser"`, `query:"download"`. When necessary Nori shows the complete eight-tool metadata catalog.
 4. Call `nori_use_tool({pluginId:"WebAccess",name:"web_search",arguments:{query:"...",provider:"searxng"}})`. Search provider is selectable; if no general-web search is configured, Wikipedia article-only search is available, **not equivalent to general web search**.

@@ -6,6 +6,10 @@ function textResult(value, isError = false) {
   return { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) };
 }
 
+function windowMutationResult(value) {
+  return textResult(value, value.ok === false);
+}
+
 const hwndSchema = z.string().regex(/^(?:0x[0-9a-fA-F]+|[0-9]+)$/);
 const expectedPidSchema = z.number().int().min(1).optional();
 
@@ -45,6 +49,8 @@ public static class LConnectWindowNative {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder text, int maxCount);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -59,6 +65,9 @@ public static class LConnectWindowNative {
   }
 }
 '@
+try {
+  if (-not [LConnectWindowNative]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))) { [void][LConnectWindowNative]::SetProcessDPIAware() }
+} catch { [void][LConnectWindowNative]::SetProcessDPIAware() }
 
 function Convert-ToHwnd([string]$value) {
   if ($value.StartsWith('0x', [StringComparison]::OrdinalIgnoreCase)) {
@@ -313,7 +322,7 @@ export function registerWindowControlTools(server, config) {
   });
 
   server.tool("focus_window", "Request foreground focus for a native window. Windows may reject focus stealing; actual foreground state is reported.", mutationSchema(), async ({ hwnd, expected_pid }) => {
-    try { return textResult(await mutateWindow(hwnd, expected_pid, "focus", config)); }
+    try { return windowMutationResult(await mutateWindow(hwnd, expected_pid, "focus", config)); }
     catch (error) { return textResult(error.message, true); }
   });
 
@@ -321,7 +330,7 @@ export function registerWindowControlTools(server, config) {
     x: z.number().int().min(-100000).max(100000),
     y: z.number().int().min(-100000).max(100000),
   }), async ({ hwnd, expected_pid, x, y }) => {
-    try { return textResult(await mutateWindow(hwnd, expected_pid, "move", config, { x, y })); }
+    try { return windowMutationResult(await mutateWindow(hwnd, expected_pid, "move", config, { x, y })); }
     catch (error) { return textResult(error.message, true); }
   });
 
@@ -329,24 +338,24 @@ export function registerWindowControlTools(server, config) {
     width: z.number().int().min(1).max(100000),
     height: z.number().int().min(1).max(100000),
   }), async ({ hwnd, expected_pid, width, height }) => {
-    try { return textResult(await mutateWindow(hwnd, expected_pid, "resize", config, { width, height })); }
+    try { return windowMutationResult(await mutateWindow(hwnd, expected_pid, "resize", config, { width, height })); }
     catch (error) { return textResult(error.message, true); }
   });
 
   server.tool("minimize_window", "Minimize a native window and return before/after evidence.", mutationSchema(), async ({ hwnd, expected_pid }) => {
-    try { return textResult(await mutateWindow(hwnd, expected_pid, "minimize", config)); }
+    try { return windowMutationResult(await mutateWindow(hwnd, expected_pid, "minimize", config)); }
     catch (error) { return textResult(error.message, true); }
   });
 
   server.tool("maximize_window", "Maximize a native window and return before/after evidence.", mutationSchema(), async ({ hwnd, expected_pid }) => {
-    try { return textResult(await mutateWindow(hwnd, expected_pid, "maximize", config)); }
+    try { return windowMutationResult(await mutateWindow(hwnd, expected_pid, "maximize", config)); }
     catch (error) { return textResult(error.message, true); }
   });
 
   server.tool("close_window", "Request a native window to close by posting WM_CLOSE; this does not forcibly terminate the owning process.", mutationSchema({
     wait_ms: z.number().int().min(0).max(5000).optional(),
   }), async ({ hwnd, expected_pid, wait_ms }) => {
-    try { return textResult(await mutateWindow(hwnd, expected_pid, "close", config, { waitMs: wait_ms ?? 1500 })); }
+    try { return windowMutationResult(await mutateWindow(hwnd, expected_pid, "close", config, { waitMs: wait_ms ?? 1500 })); }
     catch (error) { return textResult(error.message, true); }
   });
 }

@@ -56,7 +56,8 @@ test('Agent learns a successful tool call, recalls it in another Session, and st
  assert.deepEqual(second.tools[0].experience,[{parameters:[{name:'path',type:'string'}],previousTool:null,brokerSuccesses:1}]);
  assert.match(second.tools[0].experienceNotice,/permission/);assert.equal(executed,1);assert.equal(asked,2);
  const disabled=await turn(createToolExperience({dataDir}),'session-c',true,false);
- assert.ok(!disabled.tools);assert.equal(executed,1);assert.equal(asked,2);
+ assert.equal(disabled.tools[0].name,'inspect');assert.equal(disabled.tools[0].experience,undefined);
+ assert.equal(executed,1);assert.equal(asked,2);
 });
 
 test('Tool experience database survives a deep relocated portable Data path',t=>{

@@ -1,0 +1,9 @@
+{
+  "linux-workstation": {
+    "host": "linux-workstation.example",
+    "port": 22,
+    "user": "operator",
+    "identityFile": "id_ed25519",
+    "knownHostsFile": "known_hosts"
+  }
+}

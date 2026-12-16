@@ -33,6 +33,8 @@ import { registerBatchInspectionTool } from "./modules/batch-inspect.mjs";
 import { registerStructuredTextSearchTool } from "./modules/structured-text-search.mjs";
 import { registerFileIntegrityTools } from "./modules/file-integrity.mjs";
 import { registerGitHubTools } from "./modules/github.mjs";
+import { registerSshTools } from "./modules/ssh.mjs";
+import { registerPackageInspectionTools } from "./modules/package-inspection.mjs";
 import { installRuntimeCatalog } from "./modules/runtime-catalog.mjs";
 import { registerDeliverySnapshotTool } from "./modules/delivery-snapshot.mjs";
 import { registerStructuredDataInspectionTool } from "./modules/structured-data-inspection.mjs";
@@ -60,6 +62,8 @@ installToolTelemetry(server, config.telemetry);
 const runtimeCatalog = installRuntimeCatalog(server, { version });
 
 registerFilesystemTools(server, config);
+registerSshTools(server, config);
+registerPackageInspectionTools(server, config);
 registerShellTools(server, config);
 registerProcessTools(server, config);
 registerProcessAdvancedTools(server, config);

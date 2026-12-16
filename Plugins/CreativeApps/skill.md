@@ -5,7 +5,7 @@
 ## How to discover/use it
 
 1. Search Nori Plugins for **Creative Apps**, **Blender**, **Unity**, **Godot**, **Roblox Studio**, **MonoGame**, **CLIP STUDIO PAINT** or creative/gamedev.
-2. Read this `skill.md` to understand the gateway. You may inspect metadata without executing the Plugin.
+2. Search `nori_find_tools` directly with `pluginId: "CreativeApps"` when the Plugin ID is known. Read this guide when you need provider setup details.
 3. The user must **enable Creative Apps** separately in the current SessionGroup. The Plugin defaults to Disabled. Permission defaults to **Ask Before Use**, or the user can explicitly acknowledge risk and choose **Allow All**.
 4. Find relevant tools with `nori_find_tools({pluginId:"CreativeApps",query:"vgate_status"})`, `nori_find_tools({pluginId:"CreativeApps",query:"creative_set_program_location"})` or a provider/category name. The returned JSON input schema is authoritative.
 5. For an actual action, use `nori_use_tool({pluginId:"CreativeApps",name:"<exact tool name>",arguments:{...}})`. The Nori Core enforces enabled/permission and one-time approval in Ask mode.

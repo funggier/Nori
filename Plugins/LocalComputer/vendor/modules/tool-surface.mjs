@@ -27,12 +27,15 @@ export const PUBLIC_TOOL_NAMES = Object.freeze([
   "command_run",
   "compare_directories",
   "compare_files",
+  "copy_path",
   "cpu_info",
   "create_directory",
   "create_scheduled_task",
+  "delete_path",
   "delete_scheduled_task",
   "delivery_snapshot",
   "deployment_verification_snapshot",
+  "desktop_state",
   "detect_build_system",
   "detect_project",
   "directory_manifest",
@@ -98,11 +101,13 @@ export const PUBLIC_TOOL_NAMES = Object.freeze([
   "memory_info",
   "minimize_window",
   "mouse_click",
+  "mouse_drag",
   "mouse_move",
   "mouse_scroll",
   "move_file",
   "move_window",
   "network_interfaces",
+  "package_inspect",
   "path_list",
   "ping_host",
   "port_owner",
@@ -134,6 +139,9 @@ export const PUBLIC_TOOL_NAMES = Object.freeze([
   "search_text",
   "session_status",
   "set_service_startup",
+  "ssh_list_targets",
+  "ssh_run",
+  "ssh_transfer_file",
   "start_process",
   "start_service",
   "stop_log_follow",
@@ -176,15 +184,16 @@ const FAMILY_RULES = [
 ];
 
 const FAMILY_SETS = new Map([
-  [["list_allowed_directories","read_text_file","read_file","read_multiple_files","read_media_file","write_file","edit_file","create_directory","list_directory","list_directory_with_sizes","directory_tree","move_file","search_files","get_file_info"], "filesystem"],
+  [["list_allowed_directories","read_text_file","read_file","read_multiple_files","read_media_file","write_file","edit_file","create_directory","list_directory","list_directory_with_sizes","directory_tree","move_file","copy_path","delete_path","search_files","get_file_info"], "filesystem"],
   [["powershell_run","command_run"], "shell"],
+  [["ssh_list_targets","ssh_run","ssh_transfer_file"], "ssh"],
   [["start_process","session_status","read_process_output","read_process_events","wait_session","release_session","prune_sessions","write_process_input","terminate_process","list_sessions"], "process"],
   [["process_details","process_tree","find_process","wait_process","restart_process"], "process-advanced"],
   [["system_info","list_processes","kill_process","list_listening_ports"], "system"],
   [["list_services","get_service","start_service","stop_service","restart_service","set_service_startup"], "services"],
   [["tcp_connections","udp_endpoints","port_owner","port_test","dns_lookup","network_interfaces","ping_host"], "network"],
   [["cpu_info","memory_info","disk_info","gpu_info","storage_health","battery_info"], "hardware"],
-  [["detect_project","detect_build_system","project_info","install_dependencies","run_build","run_tests","run_lint"], "development"],
+  [["detect_project","detect_build_system","project_info","package_inspect","install_dependencies","run_build","run_tests","run_lint"], "development"],
   [["http_request","http_probe","http_headers","http_download"], "http"],
   [["tail_file","follow_log","read_log_events","search_log","stop_log_follow"], "log-tail"],
   [["watch_path","watch_events","watch_status","stop_watch"], "file-watcher"],
@@ -210,18 +219,18 @@ const READ_ONLY = new Set([
   "tail_file","read_log_events","search_log","watch_events","watch_status","list_scheduled_tasks","get_scheduled_task",
   "env_get","env_list","path_list","which","clipboard_get","list_windows","get_window","browser_tabs","browser_snapshot","browser_screenshot",
   "browser_live_tabs","browser_live_snapshot","search_text","file_hash","compare_files","github_run_list","github_commit_run_status","github_run_view","github_run_wait","github_run_failed_logs","github_release_view",
-  "delivery_snapshot","structured_data_inspect","directory_manifest","compare_directories","deployment_verification_snapshot","batch_inspect","latency_budget_status","runtime_catalog"
+  "package_inspect","desktop_state","ssh_list_targets","delivery_snapshot","structured_data_inspect","directory_manifest","compare_directories","deployment_verification_snapshot","batch_inspect","latency_budget_status","runtime_catalog"
 ]);
 
 const PROCESS_CONTROL = new Set(["start_process","release_session","prune_sessions","write_process_input","terminate_process","kill_process","restart_process","refresh_state"]);
 const SERVICE_CONTROL = new Set(["start_service","stop_service","restart_service","set_service_startup"]);
 const SCHEDULED_MUTATION = new Set(["create_scheduled_task","run_scheduled_task","stop_scheduled_task","enable_scheduled_task","disable_scheduled_task","delete_scheduled_task"]);
 const GIT_MUTATION = new Set(["git_branch","git_commit","git_fetch","git_pull","git_push","git_push_ref","git_worktree"]);
-const REMOTE_ACTION = new Set(["github_workflow_dispatch","github_release_download","http_request","http_download"]);
-const DESKTOP_INPUT = new Set(["focus_window","move_window","resize_window","minimize_window","maximize_window","close_window","key_press","key_combo","type_text","mouse_move","mouse_click","mouse_scroll","clipboard_set","clipboard_clear"]);
+const REMOTE_ACTION = new Set(["github_workflow_dispatch","github_release_download","http_request","http_download","ssh_run","ssh_transfer_file"]);
+const DESKTOP_INPUT = new Set(["focus_window","move_window","resize_window","minimize_window","maximize_window","close_window","key_press","key_combo","type_text","mouse_move","mouse_click","mouse_drag","mouse_scroll","clipboard_set","clipboard_clear"]);
 const BROWSER_MANAGED_MUTATION = new Set(["browser_start","browser_attach","browser_stop","browser_navigate","browser_click","browser_type"]);
 const LIVE_UI_MUTATION = new Set(["browser_live_attach","browser_live_click","browser_live_type","browser_live_stop"]);
-const LOCAL_MUTATION = new Set(["write_file","edit_file","create_directory","move_file","env_set","follow_log","stop_log_follow","watch_path","stop_watch","install_dependencies","run_build","run_tests","run_lint","tool_telemetry","latency_round_start"]);
+const LOCAL_MUTATION = new Set(["write_file","edit_file","create_directory","move_file","copy_path","delete_path","env_set","follow_log","stop_log_follow","watch_path","stop_watch","install_dependencies","run_build","run_tests","run_lint","tool_telemetry","latency_round_start"]);
 const LONG_RUNNING = new Set(["start_process","install_dependencies","run_build","run_tests","run_lint","follow_log","watch_path","browser_start"]);
 
 function familyFor(name) {
@@ -234,7 +243,7 @@ function familyFor(name) {
   if (name.startsWith("git_")) return "git";
   if (name.startsWith("clipboard_")) return "clipboard";
   if (["list_windows","get_window","focus_window","move_window","resize_window","minimize_window","maximize_window","close_window"].includes(name)) return "window";
-  if (["key_press","key_combo","type_text","mouse_move","mouse_click","mouse_scroll"].includes(name)) return "desktop-input";
+  if (["desktop_state","key_press","key_combo","type_text","mouse_move","mouse_click","mouse_drag","mouse_scroll"].includes(name)) return "desktop-input";
   return "other";
 }
 
@@ -260,6 +269,7 @@ function moduleFor(name, family) {
     latency_round_start: "modules/latency-budget.mjs",
     latency_budget_status: "modules/latency-budget.mjs",
     batch_inspect: "modules/batch-inspect.mjs",
+    package_inspect: "modules/package-inspection.mjs",
     deployment_verification_snapshot: "modules/deployment-verification.mjs",
     structured_data_inspect: "modules/structured-data-inspection.mjs",
     search_text: "modules/structured-text-search.mjs",
@@ -273,6 +283,7 @@ function moduleFor(name, family) {
   const familyModule = {
     filesystem: "modules/filesystem.mjs",
     shell: "modules/shell.mjs",
+    ssh: "modules/ssh.mjs",
     process: "modules/process.mjs",
     "process-advanced": "modules/process-advanced.mjs",
     system: "modules/system.mjs",

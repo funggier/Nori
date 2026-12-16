@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { runProcess } from "./runtime.mjs";
+import { getRuntimeRequestBudget, runProcess } from "./runtime.mjs";
 
 function textResult(value, isError = false) {
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
@@ -8,6 +8,8 @@ function textResult(value, isError = false) {
 
 const hwndSchema = z.string().regex(/^(?:0x[0-9a-fA-F]+|[0-9]+)$/);
 const expectedPidSchema = z.number().int().min(1).optional();
+const coordinate = z.number().int().min(-100000).max(100000);
+const buttonSchema = z.enum(["left", "right", "middle"]).optional();
 
 const KEY_CODES = new Map([
   ["BACKSPACE", 0x08], ["TAB", 0x09], ["ENTER", 0x0D], ["RETURN", 0x0D],
@@ -107,6 +109,9 @@ public static class LConnectInputNative {
   [DllImport("user32.dll", SetLastError=true)]
   public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
@@ -150,6 +155,9 @@ public static class LConnectInputNative {
   }
 }
 '@
+try {
+  if (-not [LConnectInputNative]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))) { [void][LConnectInputNative]::SetProcessDPIAware() }
+} catch { [void][LConnectInputNative]::SetProcessDPIAware() }
 
 function Convert-ToHwnd([string]$value) {
   if ($value.StartsWith('0x', [StringComparison]::OrdinalIgnoreCase)) {
@@ -169,6 +177,14 @@ function Get-CursorEvidence {
   $p = New-Object LConnectInputNative+POINT
   $ok = [LConnectInputNative]::GetCursorPos([ref]$p)
   [pscustomobject]@{ available = [bool]$ok; x = if ($ok) { [int]$p.X } else { $null }; y = if ($ok) { [int]$p.Y } else { $null } }
+}
+
+function Set-CheckedCursor([int]$x, [int]$y) {
+  if (-not [LConnectInputNative]::SetCursorPos($x, $y)) { throw 'SET_CURSOR_FAILED' }
+  $p = Get-CursorEvidence
+  if (-not $p.available -or $p.x -ne $x -or $p.y -ne $y) {
+    throw ('CURSOR_POSITION_MISMATCH requested={0},{1} actual={2},{3}' -f $x, $y, $p.x, $p.y)
+  }
 }
 
 function Get-RootWindowAtPoint([int]$x, [int]$y) {
@@ -249,8 +265,10 @@ async function runInputJson(body, config, timeoutSeconds = 10) {
   requireWindows();
   const result = await runProcess(
     "powershell.exe",
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", nativePrelude() + "\n" + body],
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+      "[Console]::OutputEncoding=[Text.Encoding]::UTF8; & ([ScriptBlock]::Create([Console]::In.ReadToEnd()))"],
     {
+      stdinText: nativePrelude() + "\n" + body,
       timeoutSeconds: Math.min(timeoutSeconds, config.shell.maxTimeoutSeconds),
       maxOutputChars: Math.max(8192, Math.min(config.shell.maxOutputChars, 1000000)),
     }
@@ -258,7 +276,7 @@ async function runInputJson(body, config, timeoutSeconds = 10) {
 
   if (result.error) throw new Error(`Failed to launch PowerShell input worker: ${result.error}`);
   if (result.timedOut) throw new Error("Input operation timed out.");
-  if (result.code) {
+  if (result.code !== 0) {
     const detail = (result.stderr || result.stdout || "").trim();
     throw new Error(`Input operation failed (exit ${result.code})${detail ? `: ${detail}` : ""}`);
   }
@@ -294,22 +312,33 @@ async function keyPress(hwnd, expectedPid, key, config) {
 
 async function keyCombo(hwnd, expectedPid, keys, config) {
   const parsed = keys.map(parseKey);
-  const lines = [...targetPrelude(hwnd, expectedPid), "$sent = 0"];
-  for (const item of parsed) {
-    lines.push(`$n = [LConnectInputNative]::SendKey([uint16]${item.vk}, $false); if ($n -ne 1) { throw 'SEND_INPUT_FAILED key_down' }; $sent += $n`);
-  }
-  for (const item of [...parsed].reverse()) {
-    lines.push(`$n = [LConnectInputNative]::SendKey([uint16]${item.vk}, $true); if ($n -ne 1) { throw 'SEND_INPUT_FAILED key_up' }; $sent += $n`);
-  }
-  const names = JSON.stringify(parsed.map((x) => x.name)).replace(/'/g, "''");
-  lines.push(
-    `[pscustomobject]@{ ok = $true; action = 'key_combo'; keys_json = '${names}'; sent_inputs = [int]$sent; target = $target } | ConvertTo-Json -Compress -Depth 4`
-  );
-  const raw = await runInputJson(lines.join("\n"), config);
-  return { ...raw, keys: JSON.parse(raw.keys_json), keys_json: undefined };
+  if (new Set(parsed.map(item=>item.vk)).size !== parsed.length) throw new Error("A key combination cannot contain duplicate keys.");
+  const lines = [
+    ...targetPrelude(hwnd, expectedPid),
+    `$keys = @(${parsed.map(item=>item.vk).join(",")})`,
+    "$pressed = [Collections.Generic.List[uint16]]::new()",
+    "$releaseFailed = $false",
+    "try {",
+    "  foreach ($vk in $keys) {",
+    "    if ([LConnectInputNative]::SendKey([uint16]$vk, $false) -ne 1) { throw 'SEND_INPUT_FAILED key_down' }",
+    "    $pressed.Add([uint16]$vk)",
+    "  }",
+    "} finally {",
+    "  for ($i = $pressed.Count - 1; $i -ge 0; $i--) {",
+    "    if ([LConnectInputNative]::SendKey($pressed[$i], $true) -ne 1) { $releaseFailed = $true }",
+    "  }",
+    "}",
+    "if ($releaseFailed) { throw 'SEND_INPUT_FAILED key_up' }",
+    "[pscustomobject]@{ ok = $true; action = 'key_combo'; sent_inputs = 2 * $pressed.Count; target = $target } | ConvertTo-Json -Compress -Depth 4",
+  ];
+  return {...await runInputJson(lines.join("\n"), config),keys:parsed.map(item=>item.name)};
 }
 
 async function typeText(hwnd, expectedPid, text, intervalMs, config) {
+  const seconds = Math.min(config.shell.maxTimeoutSeconds, getRuntimeRequestBudget());
+  if (text.length * intervalMs > Math.max(0, seconds - 4) * 1000) {
+    throw new Error("Typing interval exceeds the input request budget. Reduce interval_ms or split the text.");
+  }
   const encoded = Buffer.from(text, "utf8").toString("base64");
   const lines = [
     ...targetPrelude(hwnd, expectedPid),
@@ -317,6 +346,7 @@ async function typeText(hwnd, expectedPid, text, intervalMs, config) {
     "$value = [Text.Encoding]::UTF8.GetString($bytes)",
     "$sent = 0",
     "foreach ($ch in $value.ToCharArray()) {",
+    "  if ([LConnectInputNative]::GetForegroundWindow() -ne $h) { throw ('FOREGROUND_CHANGED sent_inputs={0}' -f $sent) }",
     "  $n1 = [LConnectInputNative]::SendUnicodeChar($ch, $false)",
     "  $n2 = [LConnectInputNative]::SendUnicodeChar($ch, $true)",
     "  if ($n1 -ne 1 -or $n2 -ne 1) { throw ('SEND_INPUT_FAILED unicode={0}' -f [int]$ch) }",
@@ -331,11 +361,11 @@ async function typeText(hwnd, expectedPid, text, intervalMs, config) {
 async function mouseMove(x, y, config) {
   const lines = [
     "$before = Get-CursorEvidence",
-    `$ok = [bool][LConnectInputNative]::SetCursorPos(${x}, ${y})`,
+    `Set-CheckedCursor ${x} ${y}`,
     "Start-Sleep -Milliseconds 20",
     "$after = Get-CursorEvidence",
     `$window = Get-RootWindowAtPoint ${x} ${y}`,
-    "[pscustomobject]@{ ok = $ok; action = 'mouse_move'; before = $before; after = $after; window_at_point = Convert-HwndString $window } | ConvertTo-Json -Compress -Depth 4",
+    "[pscustomobject]@{ ok = $true; action = 'mouse_move'; before = $before; after = $after; window_at_point = Convert-HwndString $window } | ConvertTo-Json -Compress -Depth 4",
   ];
   return runInputJson(lines.join("\n"), config);
 }
@@ -353,9 +383,11 @@ async function mouseClick(x, y, button, clicks, expectedHwnd, config) {
     "$before = Get-CursorEvidence",
     `$expectedHwnd = ${expected}`,
     `$pointWindow = Assert-PointTarget ${x} ${y} $expectedHwnd`,
-    `if (-not [LConnectInputNative]::SetCursorPos(${x}, ${y})) { throw 'SET_CURSOR_FAILED' }`,
+    `Set-CheckedCursor ${x} ${y}`,
     "$sent = 0",
     `for ($i = 0; $i -lt ${clicks}; $i++) {`,
+    `  Set-CheckedCursor ${x} ${y}`,
+    `  $pointWindow = Assert-PointTarget ${x} ${y} $expectedHwnd`,
     `  $n1 = [LConnectInputNative]::SendMouse([LConnectInputNative]::${flags.down}, 0)`,
     `  $n2 = [LConnectInputNative]::SendMouse([LConnectInputNative]::${flags.up}, 0)`,
     "  if ($n1 -ne 1 -or $n2 -ne 1) { throw 'SEND_INPUT_FAILED mouse_click' }",
@@ -376,13 +408,66 @@ async function mouseScroll(x, y, delta, horizontal, expectedHwnd, config) {
     "$before = Get-CursorEvidence",
     `$expectedHwnd = ${expected}`,
     `$pointWindow = Assert-PointTarget ${x} ${y} $expectedHwnd`,
-    `if (-not [LConnectInputNative]::SetCursorPos(${x}, ${y})) { throw 'SET_CURSOR_FAILED' }`,
+    `Set-CheckedCursor ${x} ${y}`,
     `$sent = [LConnectInputNative]::SendMouse([LConnectInputNative]::${flag}, [uint32]${data})`,
     "if ($sent -ne 1) { throw 'SEND_INPUT_FAILED mouse_scroll' }",
     "$after = Get-CursorEvidence",
     `[pscustomobject]@{ ok = $true; action = 'mouse_scroll'; delta = ${delta}; horizontal = ${horizontal ? "$true" : "$false"}; x = ${x}; y = ${y}; sent_inputs = [int]$sent; point_window = $pointWindow; before = $before; after = $after } | ConvertTo-Json -Compress -Depth 4`,
   ];
   return runInputJson(lines.join("\n"), config);
+}
+
+async function desktopState(config) {
+  return runInputJson(`
+$cursor = Get-CursorEvidence
+if (-not $cursor.available) { throw 'INTERACTIVE_DESKTOP_UNAVAILABLE' }
+$foreground = [LConnectInputNative]::GetForegroundWindow()
+[uint32]$processId = 0
+if ($foreground -ne [IntPtr]::Zero) { [void][LConnectInputNative]::GetWindowThreadProcessId($foreground, [ref]$processId) }
+[pscustomobject]@{
+  cursor = $cursor
+  foreground_hwnd = Convert-HwndString $foreground
+  foreground_pid = if ($processId) { [int]$processId } else { $null }
+  virtual_screen = @{
+    x = [LConnectInputNative]::GetSystemMetrics(76)
+    y = [LConnectInputNative]::GetSystemMetrics(77)
+    width = [LConnectInputNative]::GetSystemMetrics(78)
+    height = [LConnectInputNative]::GetSystemMetrics(79)
+  }
+} | ConvertTo-Json -Compress -Depth 4
+`, config);
+}
+
+async function mouseDrag({from_x,from_y,to_x,to_y,button="left",duration_ms=400,expected_hwnd,expected_destination_hwnd},config) {
+  if (from_x===to_x && from_y===to_y) throw new Error("Drag start and destination must differ.");
+  const flags=mouseFlags(button);
+  const source=expected_hwnd==null?"$null":psLiteral(expected_hwnd);
+  const destination=expected_destination_hwnd==null?"$null":psLiteral(expected_destination_hwnd);
+  const steps=Math.max(3,Math.ceil(duration_ms/25));
+  const lines=[
+    `$source = Assert-PointTarget ${from_x} ${from_y} ${source}`,
+    `$destination = Assert-PointTarget ${to_x} ${to_y} ${destination}`,
+    `Set-CheckedCursor ${from_x} ${from_y}`,
+    `$source = Assert-PointTarget ${from_x} ${from_y} ${source}`,
+    "$pressed = $false",
+    "$released = 0",
+    "try {",
+    `  if ([LConnectInputNative]::SendMouse([LConnectInputNative]::${flags.down}, 0) -ne 1) { throw 'SEND_INPUT_FAILED drag_down' }`,
+    "  $pressed = $true",
+    `  for ($i = 1; $i -le ${steps}; $i++) {`,
+    `    Start-Sleep -Milliseconds ${Math.round(duration_ms/steps)}`,
+    `    $x = [int][Math]::Round(${from_x} + (${to_x-from_x}) * $i / ${steps})`,
+    `    $y = [int][Math]::Round(${from_y} + (${to_y-from_y}) * $i / ${steps})`,
+    "    Set-CheckedCursor $x $y",
+    "  }",
+    `  $destination = Assert-PointTarget ${to_x} ${to_y} ${destination}`,
+    "} finally {",
+    `  if ($pressed) { $released = [LConnectInputNative]::SendMouse([LConnectInputNative]::${flags.up}, 0) }`,
+    "}",
+    "if ($released -ne 1) { throw 'SEND_INPUT_FAILED drag_up' }",
+    "[pscustomobject]@{ ok = $true; action = 'mouse_drag'; source_window = $source; destination_window = $destination; cursor = Get-CursorEvidence; sent_inputs = 2 } | ConvertTo-Json -Compress -Depth 4",
+  ];
+  return runInputJson(lines.join("\n"),config);
 }
 
 export function registerInputControlTools(server, config) {
@@ -415,17 +500,17 @@ export function registerInputControlTools(server, config) {
   });
 
   server.tool("mouse_move", "Move the Windows cursor to virtual-desktop screen coordinates and report cursor/window evidence.", {
-    x: z.number().int().min(-100000).max(100000),
-    y: z.number().int().min(-100000).max(100000),
+    x: coordinate,
+    y: coordinate,
   }, async ({ x, y }) => {
     try { return textResult(await mouseMove(x, y, config)); }
     catch (error) { return textResult(error.message, true); }
   });
 
   server.tool("mouse_click", "Click at virtual-desktop screen coordinates with optional exact root-HWND point guard.", {
-    x: z.number().int().min(-100000).max(100000),
-    y: z.number().int().min(-100000).max(100000),
-    button: z.enum(["left", "right", "middle"]).optional(),
+    x: coordinate,
+    y: coordinate,
+    button: buttonSchema,
     clicks: z.number().int().min(1).max(3).optional(),
     expected_hwnd: hwndSchema.optional(),
   }, async ({ x, y, button = "left", clicks = 1, expected_hwnd }) => {
@@ -433,9 +518,28 @@ export function registerInputControlTools(server, config) {
     catch (error) { return textResult(error.message, true); }
   });
 
+  server.tool("desktop_state", "Read the cursor position, foreground window HWND/PID, and virtual desktop pixel bounds on Windows.", {}, async () => {
+    try { return textResult(await desktopState(config)); }
+    catch (error) { return textResult(error.message, true); }
+  });
+
+  server.tool("mouse_drag", "Drag between Windows virtual-desktop screen coordinates. Optional HWND guards verify both endpoint windows. Reports sent input and final cursor position.", {
+    from_x: coordinate,
+    from_y: coordinate,
+    to_x: coordinate,
+    to_y: coordinate,
+    button: buttonSchema,
+    duration_ms: z.number().int().min(100).max(2000).optional(),
+    expected_hwnd: hwndSchema.optional(),
+    expected_destination_hwnd: hwndSchema.optional(),
+  }, async (args) => {
+    try { return textResult(await mouseDrag(args, config)); }
+    catch (error) { return textResult(error.message, true); }
+  });
+
   server.tool("mouse_scroll", "Send vertical or horizontal wheel input at screen coordinates with optional exact root-HWND point guard.", {
-    x: z.number().int().min(-100000).max(100000),
-    y: z.number().int().min(-100000).max(100000),
+    x: coordinate,
+    y: coordinate,
     delta: z.number().int().min(-12000).max(12000).refine((v) => v !== 0, "delta must not be zero"),
     horizontal: z.boolean().optional(),
     expected_hwnd: hwndSchema.optional(),

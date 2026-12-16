@@ -205,6 +205,19 @@ export function registerFilesystemTools(server, config) {
   const resolveAllowed = makePathGuard(config.fullMachineAccess, config.allowedDirectories);
   const resolveExisting = makeExistingPathGuard(config);
 
+  // Resolve the parent without following the final directory entry. Deleting
+  // a link removes the link itself, while copying a link is refused.
+  async function entryPath(inputPath) {
+    const requested = resolveAllowed(inputPath);
+    if (requested === path.parse(requested).root) throw new Error('A filesystem root cannot be a mutation target.');
+    const parent = await resolveExisting(path.dirname(requested));
+    const target = path.join(parent.real, path.basename(requested));
+    if (!config.fullMachineAccess && config.allowedDirectories.some(root => normalizeCompare(requested) === normalizeCompare(root))) {
+      throw new Error('The configured filesystem scope root cannot be a mutation target.');
+    }
+    return target;
+  }
+
   server.tool("list_allowed_directories", "Returns the current LConnect filesystem access scope.", {}, async () =>
     textResult(
       config.fullMachineAccess
@@ -413,6 +426,64 @@ export function registerFilesystemTools(server, config) {
       return textResult(`Moved ${src} -> ${dst}`);
     } catch (error) {
       return textResult(error.message, true);
+    }
+  });
+
+  server.tool('copy_path', 'Copy one regular file or directory to an exact new path. The parent must exist. Set recursive=true for directories. Existing destinations and symbolic links are refused.', {
+    source: z.string().min(1),
+    destination: z.string().min(1),
+    recursive: z.boolean().optional(),
+  }, async ({ source, destination, recursive = false }) => {
+    let target, copyingDirectory = false;
+    try {
+      const sourceEntry = await entryPath(source);
+      const stat = await fsp.lstat(sourceEntry);
+      if (!stat.isFile() && !stat.isDirectory()) throw new Error('The source must be a regular file or directory.');
+      target = await entryPath(destination);
+      if (stat.isFile()) {
+        await fsp.copyFile(sourceEntry, target, fs.constants.COPYFILE_EXCL);
+      } else {
+        if (!recursive) throw new Error('Set recursive=true to copy this directory.');
+        if (isWithin(target, sourceEntry)) throw new Error('A directory cannot be copied into itself.');
+        copyingDirectory = true;
+        await fsp.cp(sourceEntry, target, {
+          recursive: true, force: false, errorOnExist: true,
+          async filter(item) {
+            const entry = await fsp.lstat(item);
+            if (!entry.isFile() && !entry.isDirectory()) throw new Error('Unsupported entry in source tree: '+item);
+            await resolveExisting(item);
+            return true;
+          },
+        });
+      }
+      const copied = await fsp.lstat(target);
+      if (stat.isFile() && (!copied.isFile() || copied.size !== stat.size)) throw new Error('Copied file size verification failed. Inspect the destination.');
+      return textResult(JSON.stringify({source:sourceEntry,destination:target,type:stat.isFile()?'file':'directory',...(stat.isFile()?{size:copied.size}:{})}));
+    } catch (error) {
+      if (copyingDirectory) error.message += `\nA partial destination may exist at ${target}. Inspect it before retrying.`;
+      return filesystemError(error);
+    }
+  });
+
+  server.tool('delete_path', 'Permanently delete one exact file, link, or empty directory. Set recursive=true only when deleting the contents of a nonempty directory was requested.', {
+    path: z.string().min(1),
+    recursive: z.boolean().optional(),
+  }, async ({ path: inputPath, recursive = false }) => {
+    try {
+      const target = await entryPath(inputPath);
+      const stat = await fsp.lstat(target);
+      if (!stat.isDirectory()) await fsp.unlink(target);
+      else if (!recursive) await fsp.rmdir(target);
+      else await fsp.rm(target, {recursive:true});
+      try {
+        await fsp.lstat(target);
+        throw new Error('Deletion could not be verified because the path still exists.');
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      return textResult(JSON.stringify({path:target,removed:true,type:stat.isDirectory()?'directory':stat.isSymbolicLink()?'link':'file'}));
+    } catch (error) {
+      return filesystemError(error);
     }
   });
 

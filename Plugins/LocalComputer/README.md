@@ -17,3 +17,7 @@ Default filesystem scope is limited to Nori's own folder by the copied server co
 
 ## Original license and attribution
 LConnect (c) its respective authors; see `vendor/LICENSE`. Original repository: https://github.com/funggier/LConnect.
+
+## Desktop, file management and remote targets
+
+Search tools by purpose or exact name in chat. The first LocalComputer search includes the live catalog. See the [Thai v0.39.0 notes](../../docs/RELEASE_NOTES_v0.39.0_TH.md) for SSH profile setup and the new desktop, file and package tools.

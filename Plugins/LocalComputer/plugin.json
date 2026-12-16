@@ -1,9 +1,9 @@
 {
   "id": "LocalComputer",
   "name": "Local Computer",
-  "version": "0.2.0",
-  "description": "Manage the Windows host running Nori. Find processes by PID, local port or name, inspect files and logs, run commands, manage processes and services, control windows, and inspect Git. ค้นโปรเซส เจ้าของพอร์ต และจัดการเครื่อง Windows ผ่าน MCP.",
-  "keywords": ["windows process", "process lookup", "port owner", "pid", "โปรเซส", "โพรเซส", "พอร์ต"],
+  "version": "0.3.0",
+  "description": "Inspect and manage the host running Nori: files, folders, packages, processes, hardware, network and Windows desktop input. Run SSH commands and transfer files to configured Linux or Unix hosts.",
+  "keywords": ["windows", "linux", "ssh", "sftp", "file", "folder", "package", "hardware", "network", "keyboard", "mouse", "windows process", "process lookup", "port owner", "pid", "โปรเซส", "โพรเซส", "พอร์ต", "ไฟล์", "โฟลเดอร์", "เมาส์", "คีย์บอร์ด", "เครือข่าย"],
   "capabilities": {
     "skill": true,
     "tools": true

@@ -11,7 +11,7 @@
    - **Ask Before Use** (ค่าเริ่มต้น): AI ค้นหาเครื่องมือและขอใช้ได้ แต่การ Execute แต่ละครั้งต้องกด **อนุญาตครั้งนี้** หรือ **ไม่อนุญาต** จากข้อความในแชท
    - **Allow All**: ต้องกดยอมรับความเสี่ยงตอนเปลี่ยนค่า เมื่อ Plugin Enabled แล้ว AI สามารถใช้ Tool ได้โดยไม่ต้องกดยืนยันทุกครั้ง (ยังมี Core Authorization, Revision Guard และ Audit)
 5. ในช่องแชท เปิด checkbox **Tools**, เลือก Ollama Model ที่รองรับ Tool Calling แล้วส่งคำขอ เช่น `ตรวจสอบรายชื่อไฟล์ในโฟลเดอร์ Nori`
-6. Nori ค้น Plugin จาก Description ก่อน แล้วอ่าน `skill.md` เมื่อพบ Plugin; สำหรับ Skill-only Plugins สามารถอ่าน `references/` หรือ `assets/` เฉพาะที่ประกาศใน Manifest ตามจำเป็น โดยไม่เรียก Tool; สำหรับ Plugin ที่มี Tool จึงค่อยค้น Schema เฉพาะที่เกี่ยวข้องก่อนเรียก ไม่ยัด 154 Tools เข้า Context ตั้งแต่ต้น
+6. Nori ค้นเครื่องมือด้วย `nori_find_tools` ได้ทันทีเมื่อทราบ Plugin ID และใช้ `nori_find_plugins` เมื่อต้องค้นหาปลั๊กอิน การอ่าน `skill.md` และเอกสารอ้างอิงใช้เมื่อต้องการคำแนะนำเพิ่มเติม การค้น LocalComputer ครั้งแรกแสดงรายการเครื่องมือทั้งหมดของ Runtime พร้อม schema ของเครื่องมือที่ตรงคำค้น
 7. สำหรับ **Creative Apps** (Nori 0.6.0) เปิด Plugin ราย SessionGroup แล้วบอกตำแหน่งโปรแกรม/โฟลเดอร์โปรเจกต์ให้ AI ในแชทได้โดยตรง Nori ใช้ Tool `creative_set_program_location` ผ่าน Ask/Allow เช่นเดียวกับ Local Computer ดู [CREATIVE_APPS_TH.md](CREATIVE_APPS_TH.md)
 8. ช่องแชทแสดงความคืบหน้า, คำขออนุญาต, ผล Tool และคำตอบท้ายสุด; รายการ Tools ที่ใช้จะแสดงประกอบข้อความ Assistant เมื่อเปิดแชทใหม่
 
@@ -30,7 +30,7 @@ Streaming SSE ใน Tool-enabled Chat จะมี `agent_step`, `tool_proposed
 
 - Metadata, `skill.md` และ Tool Schema ดูได้เสมอ ไม่จำเป็นต้องเปิดสิทธิ์ Execute
 - Execution ต้องผ่าน Plugin Enabled และ Tool Permission ของ SessionGroup โดยบังคับที่ Core, ไม่ใช่ UI เพียงอย่างเดียว
-- Agent ต้องใช้ลำดับ Discover Plugin → Read Skill → Find Tool Schema ก่อน Use Tool; ไม่ยอมรับคำสั่ง Tool ที่ไม่ได้ค้นพบในรอบงาน
+- Agent ใช้ชื่อเครื่องมือจากผลค้นหาหรือแค็ตตาล็อกที่ได้รับในรอบงาน พร้อมตรวจสิทธิ์ SessionGroup ก่อนเรียกใช้
 - Ask Before Use: เมื่อรออนุมัติจะบันทึก Checkpoint เป็น `pending_approval`, ใช้ Ticket อายุสองนาที, ช่วงรอใน Core จำกัดประมาณ 110 วินาที ไม่ยืนยันภายในเวลาที่กำหนดถือว่าไม่อนุญาต
 - ขณะรอ Approval ปิด Browser หรือ Refresh ได้และกลับมาดู Pending ที่ Core ยังถืออยู่ได้ แต่ **การ Restart Nori Core จะยกเลิกการรอ** และทำเครื่องหมาย `interrupted`, **ไม่ Replay คำสั่งโดยอัตโนมัติ**
 - เหตุการณ์ Agent บันทึกใน `Data/SessionGroups/<gid>/Sessions/<sid>/agent-events.jsonl` (ข้อมูลย่อไม่มี Arguments/Output) และ Tool Audit ของ Plugin แยกอยู่ใต้ `Data/SessionGroups/<gid>/Tools/audit.jsonl`

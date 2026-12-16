@@ -3,7 +3,7 @@
 EpiWeave uses **one global knowledge database across ALL Nori SessionGroups**. When a Session or SessionGroup is deleted, the graph and history remain. Each originating Group/Session ID is stored as provenance, not as a storage boundary. The database is stored under Nori/Data/Global/EpiWeave; it is separate from OngoingUnderstanding and from Nori's group Session folders.
 
 ## Use only when useful
-Discover EpiWeave with nori_find_plugins and read this skill through nori_read_skill. To work with the knowledge tools discover the exact schema with nori_find_tools(pluginId="EpiWeave") then call nori_use_tool(pluginId="EpiWeave"). This requires EpiWeave enabled in the current Group, and a per-group Ask/Allow permission. Knowledge writing is potentially shared across other SessionGroups and must be intentional.
+Search `nori_find_tools` directly with `pluginId: "EpiWeave"` to obtain the exact knowledge-tool schema, then call `nori_use_tool`. EpiWeave must be enabled in the current SessionGroup, with its Ask or Allow permission. A knowledge write may be shared across SessionGroups and must be intentional.
 
 ## Supported MCP tools
 - epiweave_search: find relevant claims, provenance and evidence

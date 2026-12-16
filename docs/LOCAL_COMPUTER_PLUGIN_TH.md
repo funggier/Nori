@@ -61,4 +61,4 @@ Nori จัดเก็บ `Data/SessionGroups/<group-id>/plugins.json` เป�
 - `POST /api/groups/:groupId/plugins/LocalComputer/prepare` (toolName + arguments)
 - `POST /api/groups/:groupId/plugins/LocalComputer/execute` (ticketId + confirmed:true)
 
-ทดสอบด้วย `node tests/local-computer-live-smoke.js` ซึ่งจะสร้างข้อมูล Group แบบชั่วคราว, ตรวจสิทธิ์, ดึง 154 MCP tools และเรียก read-only tool จริง ก่อนลบข้อมูลทดสอบ
+ทดสอบเส้นทาง HTTP ด้วย `node tests/local-computer-live-smoke.js` และเครื่องมือจริงด้วย `node tests/local-computer-capabilities-smoke.mjs` บน Windows ที่มีเดสก์ท็อปสำหรับทดสอบ ให้เพิ่ม `--desktop` เพื่อทดสอบเมาส์และคีย์บอร์ดกับหน้าต่างทดสอบ ดูการตั้งค่า SSH และรายการเครื่องมือใหม่ใน [บันทึกรุ่น v0.39.0](RELEASE_NOTES_v0.39.0_TH.md)
