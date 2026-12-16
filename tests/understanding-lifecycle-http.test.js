@@ -465,3 +465,17 @@ test('Output-token limit below context threshold pauses instead of claiming comp
  assert.doesNotMatch(output,/event: round_continued/);
  assert.equal(round,1);
 });
+
+test('Fresh context pressure includes real tool schema overhead, not a fixed small allowance',async t=>{
+ let round=0;
+ const f=await fixture(t,{activeWindow:8192,onAgentAction:async options=>{
+  round++;
+  if(round===1)return tool('nori_continue_execution',{progress:'Reviewed request',nextStep:'Inspect current files'});
+  return {content:'A renewal that should not fit',tool_calls:[]};
+ }});
+ const output=await f.chat('Inspect and finish within limited context');
+ assert.ok(output.includes('event: context_pressure')&&output.includes('fresh_context_pressure'),'Fresh round must count the actual exposed tool schemas');
+ assert.ok(!output.includes('event: round_continued'));
+ assert.equal(round,1);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+});

@@ -142,7 +142,7 @@ export async function runAgentTurn({
       // A provider-truncated answer is not a completed interaction or an
       // executable tool proposal. Only verified context pressure can renew it.
       const continuation=allowEmptyContinuation&&beforeToolRound&&usage&&round+1<roundLimit&&actionCount<actionLimit
-        ?await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages}):null;
+        ?await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:toolDefinitions}):null;
       raiseIfAborted(signal);
       if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
       if(continuation){
@@ -174,7 +174,7 @@ export async function runAgentTurn({
     tooling=true;
     const continuationCall=allowEmptyContinuation?response.tool_calls.find(call=>call?.function?.name==='nori_continue_execution'):null;
     if(beforeToolRound&&(usage||continuationCall)&&(trace.length||allowEmptyContinuation)&&round+1<roundLimit&&actionCount<actionLimit){
-      const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,requested:!!continuationCall,request:parseArgs(continuationCall?.function?.arguments)});
+      const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:toolDefinitions,requested:!!continuationCall,request:parseArgs(continuationCall?.function?.arguments)});
       raiseIfAborted(signal);
       if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
       if(continuation){

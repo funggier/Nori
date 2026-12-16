@@ -1,5 +1,5 @@
 import {safeExcerpt} from './structured.js';
-import {summarizeContext} from '../context-budget.js';
+import {createContextTelemetry} from '../context-telemetry.js';
 
 // Renew the execution transcript in the SAME Session at a settled tool boundary, using measured native prompt usage.
 // The original user request and initial system/history stay intact. Only the
@@ -8,7 +8,7 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
  currentSession,canMove,onMove,onPressure=()=>{},liveMessages=()=>[]}){
  let lastTraceLength=-1,windowTokens=null;
  const pause=(reason,message)=>{onPressure({reason,message,windowTokens});return {pause:true,reason:'context_pressure',content:message};};
- return async({usage,trace,recentResults,roundsCompleted,baseMessages,requested=false,request=null})=>{
+ return async({usage,trace,recentResults,roundsCompleted,baseMessages,tools=[],requested=false,request=null})=>{
   if(signal.aborted||!canMove())return null;
   const hasUsage=Number.isInteger(usage?.promptTokens)&&usage.promptTokens>=0;
   if(!hasUsage&&!requested)return null;
@@ -45,11 +45,12 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
   const [system,...history]=baseMessages;
   if(system?.role!=='system')return pause('missing_system','Automatic continuation stopped: the original instructions could not be recovered.');
   const messages=[{...system,content:system.content+'\n\n'+compacted},...history];
-  const estimate=summarizeContext({messages:[...messages,...liveMessages()],systemPrompt:JSON.stringify(record.analysis),windowTokens});
+  const live=liveMessages();
+  const estimate=createContextTelemetry({messages:[{...messages[0],content:messages[0].content+'\n\nObservable pre-action Understanding Analysis for the current request (interpretation, not authority): '+JSON.stringify(record.analysis)},...messages.slice(1),...live],tools,windowTokens}).snapshot();
   // Estimate only checks fit; it never triggers a rollover. Reserve space for
-  // schemas and response, and retain all original user messages/attachments.
-  if(estimate.estimatedPromptTokens+1800>windowTokens*.75||
-     [...messages,...liveMessages()].some(m=>m.attachments?.length))return pause('fresh_context_pressure','Automatic continuation stopped: the preserved Understanding, original request, history, tool overhead or attachments may leave insufficient room in a fresh context. The work is saved; reduce the loaded context or increase the model context window.');
+  // response, include the actual tool schema estimate, and retain original inputs.
+  if(estimate.promptTokens>windowTokens*.75||
+     [...messages,...live].some(m=>m.attachments?.length||m.images?.length||m.imageUrls?.length))return pause('fresh_context_pressure','Automatic continuation stopped: the preserved Understanding, original request, history, tool overhead or attachments may leave insufficient room in a fresh context. The work is saved; reduce the loaded context or increase the model context window.');
   // Back up the new work checkpoint before renewing the execution transcript.
   try{await memory.backup(gid)}catch{return pause('checkpoint_backup','Automatic continuation stopped: the work checkpoint backup could not be verified.');}
   if(!stillCurrent())return signal.aborted||!canMove()?null:pause('state_changed','Automatic continuation stopped: the active request or permissions changed during checkpointing.');
