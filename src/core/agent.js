@@ -177,6 +177,18 @@ export async function runAgentTurn({
     if(beforeToolRound&&(usage||continuationCall)&&(trace.length||allowEmptyContinuation)&&round+1<roundLimit&&actionCount<actionLimit){
       const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:toolDefinitions,requested:!!continuationCall,request:parseArgs(continuationCall?.function?.arguments)});
       raiseIfAborted(signal);
+      if(continuation?.controlAcknowledgment&&continuationCall){
+        for(const call of response.tool_calls){
+          const name=call?.function?.name;
+          const result=name==='nori_continue_execution'
+            ?{status:'already_continued',message:continuation.content}
+            :{status:'blocked',error:'Co-proposed action was not dispatched with the redundant continuation request. Re-propose only if needed and authorized.'};
+          transcript.push({role:'tool',tool_name:typeof name==='string'?name:'invalid',content:reply(result),
+            ...(typeof call.id==='string'?{tool_call_id:call.id}:{})});
+        }
+        onEvent('agent_step',{step:'continuation_control_acknowledged'});
+        continue;
+      }
       if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
       if(continuation){
         sessionId=continuation.sessionId;

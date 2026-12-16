@@ -425,6 +425,8 @@ test('Model-requested renewal persists a bounded work handoff and resumes the or
   if(round===1)return tool('nori_continue_execution',{progress:'Reviewed requirements',nextStep:'Inspect current files'});
   assert.equal(options.sessionId,f.sid);
   assert.match(options.messages[0].content,/Reviewed requirements/);
+  assert.match(options.messages[0].content,/explicit nori_continue_execution control request has already SUCCEEDED/);
+  assert.match(options.messages[0].content,/any instruction to call nori_continue_execution for the previous context has been fulfilled/);
   assert.match(options.messages[0].content,/Inspect current files/);
   assert.match(options.messages[0].content,/unverified interpretation/);
   const current=(await f.view()).current;
@@ -536,4 +538,70 @@ test('A length-limited semantic consolidation retains pending sources and the la
  assert.equal((await f.app.memory.read(f.group.id)).revision,0);
  const life=await f.app.memory.lifecycle(f.group.id);
  assert.equal(life.pendingCount(),1);
+});
+
+test('Sustained same-session execution renews more than twelve times without replaying settled effects',async t=>{
+ const count=14;
+ let generation=0,renewalsObserved=0,settled=0;
+ const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
+  generation++;
+  const system=options.messages[0].content;
+  if(generation===1)return tool('nori_find_plugins',{query:'local computer'});
+  if(generation===2)return tool('nori_read_skill',{pluginId:'LocalComputer'});
+  if(generation===3)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
+  if(generation===4){
+   settled++;options.onUsage?.({promptTokens:2500,completionTokens:20});
+   return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Synthetic change '+settled}});
+  }
+  if(generation%2===1){
+   options.onUsage?.({promptTokens:30000,completionTokens:20});
+   return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Discarded proposal '+generation}});
+  }
+  renewalsObserved++;
+  assert.match(system,/Verified work checkpoint R/);
+  assert.equal(options.sessionId,f.sid);
+  assert.equal(options.messages.filter(m=>m.role==='tool').length,0);
+  if(renewalsObserved===count)return {content:'All synthetic changes verified',tool_calls:[]};
+  settled++;options.onUsage?.({promptTokens:2500,completionTokens:20});
+  return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Synthetic change '+settled}});
+ }});
+ const output=await f.chat('Perform fourteen isolated synthetic changes and verify them');
+ assert.equal((output.match(/event: round_continued/g)||[]).length,count);
+ assert.equal(f.invoked,count);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+ assert.equal((await f.view()).current.phase,'completed');
+ assert.equal(f.app.store.getSession(f.group.id,f.sid).lastContext.round,count+1);
+ assert.match(output,/event: done/);
+ assert.equal((await f.app.memory.verify(f.group.id)).valid,true);
+});
+
+test('A redundant explicit renewal gets one control acknowledgment without opening another context',async t=>{
+ let round=0;
+ const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
+  round++;options.onUsage?.({promptTokens:4600,completionTokens:50});
+  if(round<=2)return tool('nori_continue_execution',{progress:'Reviewed request',nextStep:'Return the answer'});
+  const last=options.messages.at(-1);
+  assert.equal(last.role,'tool');
+  assert.equal(JSON.parse(last.content).status,'already_continued');
+  return {content:'Completed after control acknowledgment',tool_calls:[]};
+ }});
+ const output=await f.chat('Inspect and finish');
+ assert.equal((output.match(/event: round_continued/g)||[]).length,1);
+ assert.equal(round,3);
+ assert.match(output,/event: done/);
+ assert.equal(f.invoked,0);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+});
+test('Repeated redundant control after acknowledgment pauses without further renewal or external dispatch',async t=>{
+ let round=0;
+ const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
+  round++;options.onUsage?.({promptTokens:4600,completionTokens:50});
+  return tool('nori_continue_execution',{progress:'Same request',nextStep:'No new work'});
+ }});
+ const output=await f.chat('Inspect and finish');
+ assert.equal((output.match(/event: round_continued/g)||[]).length,1);
+ assert.equal(round,3);
+ assert.match(output,/no_progress/);
+ assert.match(output,/event: paused/);
+ assert.equal(f.invoked,0);
 });
