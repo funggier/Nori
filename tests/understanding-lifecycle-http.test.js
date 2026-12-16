@@ -13,7 +13,7 @@ async function fixture(t,{badAnalysis=false,uncertain=false,onAction=null,onCons
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
- const backend={base:'mock://understanding',activeContextWindow:async()=>activeWindow,models:async()=>[{id:'mock',name:'Mock'}],chat:async options=>{
+ const backend={base:'mock://understanding',activeContextWindow:async()=>typeof activeWindow==='function'?activeWindow():activeWindow,models:async()=>[{id:'mock',name:'Mock'}],chat:async options=>{
   const system=options.messages[0]?.content??'';
   if(system.includes('pre-action Understanding Analysis module')){
    phases.push('analysis');turn++;
@@ -490,4 +490,30 @@ test('Plain Chat output limit preserves partial text but does not consolidate it
  const last=f.app.store.messages(f.group.id,f.sid,1).at(-1);
  assert.equal(last.status,'paused');
  assert.match(last.content,/Partial text/);
+});
+
+test('Changed runtime window is rechecked after a prior renewal and reported in live usage',async t=>{
+ let round=0,window=32768;
+ const f=await fixture(t,{activeWindow:()=>window,onAgentAction:async options=>{
+  round++;
+  options.onUsage?.({promptTokens:round===1?30000:round===6?15000:2500,completionTokens:30});
+  if(round===1)return tool('nori_find_plugins',{query:'local computer'});
+  if(round===2)return tool('nori_find_plugins',{query:'local computer'});
+  if(round===3)return tool('nori_read_skill',{pluginId:'LocalComputer'});
+  if(round===4)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
+  if(round===5)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'First authorized change'}});
+  if(round===6){
+   window=16384;
+   return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Discard this proposal'}});
+  }
+  return {content:'Done',tool_calls:[]};
+ }});
+ const output=await f.chat('Make one fixture change and inspect it');
+ const renewed=[...output.matchAll(/event: round_continued\s+data: (.+)/g)].map(x=>JSON.parse(x[1]));
+ assert.equal(renewed.length,2,output.split("\n").filter(x=>x.includes("event:")||x.includes("context_pressure")||x.includes("tool_error")||x.includes("error:")).join("\n").slice(-4500));
+ assert.equal(renewed[1].windowTokens,16384);
+ assert.equal(f.invoked,1);
+ assert.equal(f.app.store.getSession(f.group.id,f.sid).lastContext.windowTokens,16384);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+ assert.match(output,/event: done/);
 });

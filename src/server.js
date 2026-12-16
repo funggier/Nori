@@ -1290,13 +1290,19 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               const modelMessages=guidance&&system?.role==='system'
                 ?[{...system,content:system.content+'\n\n'+guidance},...history]:options.messages;
               const messages=await attachments.prepareMessages(gid,modelMessages,{provider:selectedProvider,vision,signal:options.signal});
-              if(!telemetryWindow||telemetryWindowSource==='operator_requested'){
+              const refreshWindow=async()=>{
+                let activeWindow=null;
                 try{
-                  const activeWindow=selectedProvider==='ollama'?await models.activeContextWindow?.(selectedModel):(await models.modelInfo?.(selectedModel))?.contextLength;
-                  if(Number.isInteger(activeWindow)&&activeWindow>=1024){telemetryWindow=activeWindow;telemetryWindowSource=selectedProvider==='ollama'?'ollama_active_runtime':selectedProvider+'_model_catalog';}
-                }catch{/* No exact window available. */}
-                if(!telemetryWindow&&selectedProvider==='ollama'&&Number.isInteger(s.contextWindow)){telemetryWindow=s.contextWindow;telemetryWindowSource='operator_requested';}
-              }
+                  activeWindow=selectedProvider==='ollama'?await models.activeContextWindow?.(selectedModel):(await models.modelInfo?.(selectedModel))?.contextLength;
+                }catch{/* Optional telemetry must not fail the turn. */}
+                if(Number.isInteger(activeWindow)&&activeWindow>=1024){
+                  telemetryWindow=activeWindow;telemetryWindowSource=selectedProvider==='ollama'?'ollama_active_runtime':selectedProvider+'_model_catalog';
+                }else if(selectedProvider==='ollama'){
+                  telemetryWindow=Number.isInteger(s.contextWindow)&&s.contextWindow>=1024?s.contextWindow:null;
+                  telemetryWindowSource=telemetryWindow?'operator_requested':null;
+                }
+              };
+              if(selectedProvider==='ollama'||!telemetryWindow)await refreshWindow();
               const telemetry=createContextTelemetry({messages,tools:options.tools,understanding:[understandingText,roundUnderstanding,analysisBegun&&analysisRecord?JSON.stringify(analysisRecord):''],
                 windowTokens:telemetryWindow,windowSource:telemetryWindowSource,provider:selectedProvider,model:selectedModel,round:executionRound});
               let lastSent=0;const isBase=!baseContext;
@@ -1316,11 +1322,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 onThinking:delta=>{append(delta);options.onThinking?.(delta);},
                 onProgress:append,
                 onUsage:usage=>{telemetry.reconcile(usage);options.onUsage?.(usage);publish(true);}});
-              if(selectedProvider==='ollama'&&(!telemetryWindow||telemetryWindowSource==='operator_requested')){
-                try{const activeWindow=await models.activeContextWindow?.(selectedModel);
-                  if(Number.isInteger(activeWindow)&&activeWindow>=1024){telemetryWindow=activeWindow;telemetryWindowSource='ollama_active_runtime';}
-                }catch{/* Optional telemetry must not fail the turn. */}
-              }
+              if(selectedProvider==='ollama')await refreshWindow();
               publish(true);
               return answer;
             }

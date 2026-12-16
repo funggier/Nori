@@ -15,7 +15,6 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
   const sid=currentSession(),settings=store.autoRolloverSettings(gid,sid);
   if(!settings.enabled)return null;
   const used=hasUsage?usage.promptTokens+(Number.isInteger(usage.completionTokens)?usage.completionTokens:0):null;
-  if(!requested&&windowTokens&&used/windowTokens<settings.thresholdPercent/100)return null;
   try{windowTokens=await modelBackend.activeContextWindow(model);}catch{windowTokens=null}
   if(!Number.isInteger(windowTokens)||windowTokens<1024)return requested?pause('unknown_context_window','Automatic continuation stopped: the active model context window could not be established. The work evidence remains recorded.'):null;
   if(!requested&&used/windowTokens<settings.thresholdPercent/100)return null;
