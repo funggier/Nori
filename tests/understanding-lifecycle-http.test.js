@@ -421,7 +421,7 @@ test('Model-requested renewal persists a bounded work handoff and resumes the or
  let round=0;
  const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
   round++;
-  assert.ok(options.tools.some(x=>x.function.name==='nori_continue_execution'));
+  assert.equal(options.tools.some(x=>x.function.name==='nori_continue_execution'),round===1,'Renewal control is not advertised again without new settled work');
   if(round===1)return tool('nori_continue_execution',{progress:'Reviewed requirements',nextStep:'Inspect current files'});
   assert.equal(options.sessionId,f.sid);
   assert.match(options.messages[0].content,/Reviewed requirements/);

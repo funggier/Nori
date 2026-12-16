@@ -102,12 +102,16 @@ export async function runAgentTurn({
   const assertCurrentInput=()=>{
     if(steering?.pending)throw new Error('New user input superseded this tool proposal before dispatch.');
   };
-  let checkpointedTraceLength=0;
+  let checkpointedTraceLength=0,renewedAtTraceLength=-1;
   const closedProcessSessions=new Set();
   for(let round=0;round<roundLimit;round++){
     raiseIfAborted(signal);
     steering?.appendTo(transcript);
     let usage=null,streamedThinking=false;
+    // Do not advertise the renewal control again until settled work advances.
+    // A model can still ask for it; the Core acknowledgment/no-progress gate
+    // handles that safely. Native pressure checks remain active.
+    const availableTools=renewedAtTraceLength===trace.length?toolDefinitions.filter(x=>x.function.name!=='nori_continue_execution'):toolDefinitions;
     const generate=modelSignal=>modelBackend.chat({
       model,messages:transcript,sessionId,stream:false,streamToolRounds:true,think,reasoningEffort,numPredict,numCtx,
       onUsage:reported=>{usage=reported;onUsage(reported);},
@@ -116,7 +120,7 @@ export async function runAgentTurn({
         streamedThinking=true;
         onEvent('thinking',{text,round:round+1});
       },
-      tools:toolDefinitions,returnMessage:true,signal:modelSignal
+      tools:availableTools,returnMessage:true,signal:modelSignal
     });
     const draft=steering?await steering.watch(signal,generate):{value:await generate(signal)};
     raiseIfAborted(signal);
@@ -147,6 +151,7 @@ export async function runAgentTurn({
       raiseIfAborted(signal);
       if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
       if(continuation){
+        if(allowEmptyContinuation)renewedAtTraceLength=trace.length;
         sessionId=continuation.sessionId;
         transcript.splice(0,transcript.length,...continuation.messages,...(steering?.messages()??[]));
         continue;
@@ -191,6 +196,7 @@ export async function runAgentTurn({
       }
       if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
       if(continuation){
+        if(allowEmptyContinuation)renewedAtTraceLength=trace.length;
         sessionId=continuation.sessionId;
         transcript.splice(0,transcript.length,...continuation.messages,...(steering?.messages()??[]));
         // Start from fresh instructions. The old, unexecuted model draft is discarded.
