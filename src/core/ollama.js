@@ -98,7 +98,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
           const data=parseChat(raw);
           const message=data.message||{};
           reportUsage(data,onUsage);
-          if(returnMessage)return assistantMessage(message);
+          if(returnMessage)return data.done_reason==='length'?{...assistantMessage(message),tool_calls:[],finishReason:'length'}:assistantMessage(message);
           if(typeof message.thinking==='string'&&message.thinking)onThinking?.(message.thinking);
           return message.content||'';
         }
@@ -184,7 +184,7 @@ async function readChatStream(response,{onToken,onThinking,onUsage,onProgress,re
    else onProgress?.(data.content);
   }
   if(returnMessage&&Array.isArray(data.tool_calls)){message.tool_calls.push(...data.tool_calls);onProgress?.(JSON.stringify(data.tool_calls));}
-  if(item.done===true){done=true;reportUsage(item,onUsage);}
+  if(item.done===true){done=true;if(item.done_reason==='length'){message.finishReason='length';message.tool_calls=[];}reportUsage(item,onUsage);}
  };
  response.setEncoding('utf8');
  for await(const chunk of response){

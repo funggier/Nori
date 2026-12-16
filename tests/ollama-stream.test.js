@@ -88,3 +88,16 @@ test('Ollama honors an idle timeout longer than Node fetch defaults and reports 
   {status:504,code:'OLLAMA_IDLE_TIMEOUT'});
  assert.ok(timer.mock.calls.some(call=>call.arguments[1]===3600000));
 });
+
+test('Ollama exposes a length-terminated structured response without permitting partial tool dispatch',async t=>{
+ const adapter=await fixture(t,(request,res)=>{
+  const call={function:{name:'inspect',arguments:{path:'partial'}}};
+  if(request.stream)res.end(JSON.stringify({message:{tool_calls:[call]}})+'\n'+JSON.stringify({done:true,done_reason:'length',prompt_eval_count:29000,eval_count:1000}));
+  else res.end(JSON.stringify({message:{tool_calls:[call]},done:true,done_reason:'length',prompt_eval_count:29000,eval_count:1000}));
+ });
+ for(const streamToolRounds of [true,false]){
+  const result=await adapter.chat({model:'fixture',messages:[],returnMessage:true,streamToolRounds});
+  assert.equal(result.finishReason,'length');
+  assert.deepEqual(result.tool_calls,[]);
+ }
+});

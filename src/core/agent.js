@@ -138,6 +138,20 @@ export async function runAgentTurn({
     transcript.push(assistant);
     if(!streamedThinking&&typeof response.thinking==='string'&&response.thinking)
       onEvent('thinking',{text:assistant.thinking,round:round+1});
+    if(response.finishReason==='length'){
+      // A provider-truncated answer is not a completed interaction or an
+      // executable tool proposal. Only verified context pressure can renew it.
+      const continuation=allowEmptyContinuation&&beforeToolRound&&usage&&round+1<roundLimit&&actionCount<actionLimit
+        ?await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages}):null;
+      raiseIfAborted(signal);
+      if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
+      if(continuation){
+        sessionId=continuation.sessionId;
+        transcript.splice(0,transcript.length,...continuation.messages,...(steering?.messages()??[]));
+        continue;
+      }
+      return {content:'The model reached its output token limit before completing this work. No truncated tool proposal was executed. Increase the output limit or use a suitable model.',trace,tooling,reason:'context_pressure'};
+    }
     if(!response.tool_calls.length){
       const [pending]=readyWorkStages(workflow?.current());
       if(pending&&!evidenceOnly()){

@@ -36,6 +36,7 @@ function readChoice(payload,{onUsage,onThinking,returnMessage,allowTools},{label
   if(choice.finish_reason==='length'&&toolCalls.length)
     throw fail(label+' ตอบถึงเพดาน tokens ก่อนส่งคำสั่งเครื่องมือครบ');
 
+  if(returnMessage&&choice.finish_reason==='length')return {role:'assistant',content:asText(message.content),tool_calls:[],finishReason:'length'};
   const thinking=asText(message.reasoning);
   if(!returnMessage&&thinking)onThinking?.(thinking);
   return returnMessage?{role:'assistant',content:asText(message.content),tool_calls:toolCalls,

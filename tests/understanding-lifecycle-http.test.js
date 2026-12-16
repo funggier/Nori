@@ -437,3 +437,31 @@ test('Model-requested renewal persists a bounded work handoff and resumes the or
  assert.equal(round,2);
  assert.equal(f.app.store.listSessions(f.group.id).length,1);
 });
+
+test('Length-limited agent response renews safely instead of reporting incomplete work as done',async t=>{
+ let round=0;
+ const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
+  round++;
+  options.onUsage?.({promptTokens:round===1?30000:2000,completionTokens:20});
+  if(round===1)return {content:'Partial answer',tool_calls:[],finishReason:'length'};
+  assert.equal(options.sessionId,f.sid);
+  return {content:'Completed after renewal',tool_calls:[]};
+ }});
+ const output=await f.chat('Inspect and finish');
+ assert.match(output,/event: round_continued/);
+ assert.match(output,/event: done/);
+ assert.equal(round,2);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+});
+test('Output-token limit below context threshold pauses instead of claiming completion or looping',async t=>{
+ let round=0;
+ const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
+  round++;
+  options.onUsage?.({promptTokens:2000,completionTokens:100});
+  return {content:'Incomplete answer',tool_calls:[],finishReason:'length'};
+ }});
+ const output=await f.chat('Finish the task');
+ assert.match(output,/event: paused/);
+ assert.doesNotMatch(output,/event: round_continued/);
+ assert.equal(round,1);
+});
