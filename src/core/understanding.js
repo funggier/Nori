@@ -1,5 +1,6 @@
 import path from 'node:path';
 import {createUnderstandingLifecycle} from './understanding/lifecycle.js';
+import {understandingPreview} from './understanding/projection.js';
 import {openRecoverableUnderstanding,createRecoveryBackup,backupStatus,acknowledgeRecovery,recoveryState} from './understanding/recovery.js';
 
 const httpError=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -199,17 +200,7 @@ export function createUnderstandingManager({store,coreRequired=false,legacyTasks
   }
   async function bootstrap(groupId,loadedRecord=null){
     if(!enabled(groupId))return '';
-    const record=loadedRecord??await read(groupId),u=record.understanding;
-    const content=record.exists?[
-      'SessionGroup OngoingUnderstanding revision '+record.revision+' (persistent across Sessions):',
-      u.goal?'Group goal: '+u.goal:'',
-      u.current_state?'Current understanding (AI synthesis, not independently verified): '+u.current_state:'',
-      u.requirements.length?'Requirements: '+u.requirements.join('; '):'',
-      u.decisions.length?'Decisions: '+u.decisions.join('; '):'',
-      u.next_steps.length?'Proposed next steps (not user approval): '+u.next_steps.join('; '):'',
-      u.open_questions.length?'Open questions: '+u.open_questions.join('; '):'',
-      u.evidence.length?'Previously reported/observed evidence (check provenance): '+u.evidence.map(e=>e.claim+' ['+e.status+']').join('; '):''
-    ].filter(Boolean).join('\n'):'';
+    const record=loadedRecord??await read(groupId),content=understandingPreview(record);
     let work='';
     try{
       const checkpoints=await readWork(groupId);
@@ -222,7 +213,7 @@ export function createUnderstandingManager({store,coreRequired=false,legacyTasks
     }catch(error){console.error('[Nori] Work checkpoint read failed:',error.code||error.status||'unknown');}
     const archived=coreRequired?(await open(groupId),lifecycles.get(connections.get(groupId)).legacyOverview()):[];
     const legacyContext=archived.length?'Migrated legacy work goals and historical plan metadata (not current permission or proof of completion): '+JSON.stringify(archived.slice(0,12)).slice(0,4500):'';
-    return [content.slice(0,15000),work,legacyContext].filter(Boolean).join('\n\n');
+    return [content,work,legacyContext].filter(Boolean).join('\n\n');
   }
   return {
     available:()=>true,

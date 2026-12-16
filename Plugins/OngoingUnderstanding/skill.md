@@ -12,7 +12,7 @@ This is an **AI understanding memory Plugin** for the current SessionGroup. Unli
 ## Nori tool interface (actually supported)
 
 1. Discover the **OngoingUnderstanding** Plugin using `nori_find_plugins` and read this `skill.md` through `nori_read_skill`.
-2. To review the current durable snapshot and its revision, call `nori_read_understanding({})`.
+2. To review the current durable snapshot and its revision, call `nori_read_understanding({})`. Large snapshots return exact bounded chunks with `nextCursor`; repeat with the same query and cursor, or use `query` to retrieve matching fields/evidence. A partial preview is not a complete memory record.
 3. To persist one durable update, call `nori_record_understanding({kind, text, expectedRevision})`.
    - `kind` = `fact` / `decision` / `next_step` / `state`.
    - `expectedRevision` must equal the revision just read; a mismatch is a conflict, not permission to overwrite.
