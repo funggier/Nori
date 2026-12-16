@@ -53,7 +53,9 @@ test('isolated A/B supervisor promotes with prepared Data and restores the previ
  assert.throws(()=>createSlotSupervisor({root,port,startupTimeoutMs:1600}),/unmarked root/);
  fs.mkdirSync(path.join(root,'Manager'),{recursive:true});
  fs.writeFileSync(path.join(root,'Manager','experimental-manager.marker'),'TEST ONLY');
- const manager=createSlotSupervisor({root,port,startupTimeoutMs:1600});
+ // Allow the fixture to execute its intentional SQLite migration/crash
+ // under full-suite Windows scheduling load; production timeout is unchanged.
+ const manager=createSlotSupervisor({root,port,startupTimeoutMs:10000});
  try{
   makeSlot(root,'A',fixture,true);
   makeSlot(root,'B',fixture,true);

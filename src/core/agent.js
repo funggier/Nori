@@ -79,13 +79,14 @@ function managedProcessRecord(result){
 }
 
 export async function runAgentTurn({
-  modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, searxngBroker, groupId, sessionId=null, memory, workspaceKnowledge,searchHistory,
+  modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, searxngBroker, groupId, sessionId=null, memory, workspaceKnowledge,searchHistory,toolExperience,
   isPluginEnabled=()=>true,
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null, workflow=null, evidenceOnly=()=>false,steering=null,
   maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null
 }){
-  const discovered=new Map(), inspected=new Set(), visibleTools=new Map();
+  const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
+  let previousSuccessfulTool=null;
   const brokers={LocalComputer:broker,CreativeApps:creativeBroker,WebAccess:webBroker,EpiWeave:epiweaveBroker,SearXNG:searxngBroker};
   const transcript=[...messages];
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
@@ -228,7 +229,7 @@ export async function runAgentTurn({
           const plugin=registry.readSkill(id);
           if(!plugin)result={error:'Plugin not found'};
           else{
-            inspected.add(id);
+            inspected.add(id);inspectedSkills.set(id,plugin);
             result={pluginId:id,content:limited(plugin.content,14000),references:plugin.references||[],capabilities:plugin.capabilities};
             onEvent('agent_step',{step:'read_skill',pluginId:id});
           }
@@ -388,8 +389,17 @@ export async function runAgentTurn({
           const available=evidenceOnly()?tools.filter(tool=>canObserve(pluginId,tool.name,tool.metadata?.safety)):tools;
           const subset=available.slice(0,12);
           subset.forEach(t=>visibleTools.set(pluginId+':'+t.name,t));
-          result={pluginId,tools:subset.map(t=>({name:t.name,description:limited(t.description,1400),inputSchema:t.inputSchema,risk:t.metadata?.safety})),
+          result={pluginId,tools:subset.map(t=>{
+            let experience=[];
+            if(toolExperience&&isPluginEnabled(discovered.get(pluginId)))try{
+              experience=toolExperience.recall({pluginId,groupId,skill:inspectedSkills.get(pluginId),tool:t});
+            }catch{/* Optional memory cannot block current metadata discovery. */}
+            return {name:t.name,description:limited(t.description,1400),inputSchema:t.inputSchema,risk:t.metadata?.safety,
+              ...(experience.length?{experience,experienceNotice:'Previously successful parameter shapes and observed tool order, not argument values, proof of task completion or permission. Use the live schema and current authorization.'}:{})};
+          }),
             total:available.length,queryFallback:fallback,notice:'Tool metadata is visible regardless of execution permission; actual invocation requires enabling this Plugin for the SessionGroup.'};
+          // Experience must never displace the live schema in the bounded response.
+          if(reply(result).length>14500)for(const item of result.tools){delete item.experience;delete item.experienceNotice;}
           onEvent('agent_step',{step:'discover_tools',pluginId,query,count:subset.length});
         }
       }else if(name==='nori_use_tool'){
@@ -451,6 +461,11 @@ export async function runAgentTurn({
               result={status:execution.success?'success':'tool_error',actionId:execution.actionId,
                 pluginId,toolName:execution.toolName,
                 ...(blocker?{blocker,error:blocker.message}:{output:limited(JSON.stringify(execution.result),10000)})};
+              if(execution.success&&toolExperience&&isPluginEnabled(discovered.get(pluginId))){
+                try{toolExperience.learn({pluginId,groupId,skill:inspectedSkills.get(pluginId),tool:visibleTools.get(pluginId+':'+args.name),execution,args:args.arguments,previous:previousSuccessfulTool});}
+                catch{/* Learning is optional; never change the broker outcome. */}
+                previousSuccessfulTool={pluginId,toolName:args.name};
+              }
               if(execution.success&&onExecution)await onExecution({pluginId,execution,args:args.arguments});
               onEvent('tool_result',{toolName:approval.toolName,success:execution.success,
                 status:result.status,actionId:execution.actionId,readOnly,...(blocker?{blocker}:{})});

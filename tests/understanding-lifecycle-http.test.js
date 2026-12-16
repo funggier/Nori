@@ -9,7 +9,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null,experienceSchema=false}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -47,7 +47,7 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
   return {content:'Reported tool result; check receipt.',tool_calls:[]};
  }};
  const adapter={
-  async listLocalComputerTools(){return [{name:'git_commit',description:'Fixture git mutation',inputSchema:{type:'object'},metadata:{family:'git',safety:'git-mutation'}},{name:'git_status',description:'Fixture read',inputSchema:{type:'object'},metadata:{family:'git',safety:'read-only'}}]},
+  async listLocalComputerTools(){return [{name:'git_commit',description:'Fixture git mutation',inputSchema:{type:'object'},metadata:{family:'git',safety:'git-mutation'}},{name:'git_status',description:'Fixture read',inputSchema:experienceSchema?{type:'object',properties:{repo_path:{type:'string'}},required:['repo_path']}:{type:'object'},metadata:{family:'git',safety:'read-only'}}]},
   async invokeLocalComputer(name,args){
    if(name==='git_status')return report({status:'read only'});
    invoked++;
@@ -604,4 +604,28 @@ test('Repeated redundant control after acknowledgment pauses without further ren
  assert.match(output,/no_progress/);
  assert.match(output,/event: paused/);
  assert.equal(f.invoked,0);
+});
+
+test('HTTP Core recalls successful tool experience across Sessions without replay or leaking argument values',async t=>{
+ const observed=[];
+ const f=await fixture(t,{experienceSchema:true,onAgentAction:async(options,n)=>{
+  if(!n)return tool('nori_find_plugins',{query:'local computer'});
+  if(n===1)return tool('nori_read_skill',{pluginId:'LocalComputer'});
+  if(n===2)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_status'});
+  if(n===3){
+   observed.push(JSON.parse(options.messages.filter(x=>x.role==='tool').at(-1).content));
+   if(observed.length===1)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_status',arguments:{repo_path:f.root}});
+   return {content:'Read the remembered tool method without invoking it again.',tool_calls:[]};
+  }
+  return {content:'Observed the current fixture status.',tool_calls:[]};
+ }});
+ assert.match(await f.chat('Inspect fixture status'),/event: done/);
+ const session=f.app.store.createSession(f.group.id,'Fresh experience','mock');
+ assert.match(await f.chat('Recall the method for inspecting status',true,session.id),/event: done/);
+ const first=observed[0].tools.find(x=>x.name==='git_status'),second=observed[1].tools.find(x=>x.name==='git_status');
+ assert.equal(first.experience,undefined);
+ assert.deepEqual(second.experience,[{parameters:[{name:'repo_path',type:'string'}],previousTool:null,brokerSuccesses:1}]);
+ assert.ok(!JSON.stringify(second.experience).includes(f.root));
+ assert.equal(f.app.store.listSessions(f.group.id).length,2);
+ assert.equal(f.invoked,0,'No mutation was invoked');
 });
