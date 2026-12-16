@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {openRecoverableUnderstanding} from '../src/core/understanding/recovery.js';
 import {createStore} from '../src/core/storage.js';
 import {createUnderstandingManager} from '../src/core/understanding.js';
 import {reconcileGrounded} from '../src/core/understanding/structured.js';
@@ -59,4 +60,68 @@ test('EVO R3: provider that returns after cancellation cannot publish a stale Co
   assert.throws(()=>life.markConsolidated(['cancel']),/no matching durable/);
   assert.equal(store.getGroupContinuity(gid).summary,'');
  }finally{await refiner.close();await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
+});
+
+test('EVO R4: corrupt recent backup is never reused and rotation retains valid older copies',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-evo-backup-')),store=createStore(root),gid=store.createGroup('Backup').id;
+ const memory=createUnderstandingManager({store});
+ try{
+  const folder=path.join(root,'SessionGroups',gid,'OngoingUnderstanding','Recovery');
+  const first=await memory.read(gid);
+  await memory.save(gid,{expectedRevision:0,understanding:{...first.understanding,current_state:'Initial'}});
+  const old=await memory.backup(gid,{force:true});
+  const middle=await memory.backup(gid,{force:true});
+  const newest=await memory.backup(gid,{force:true});
+  fs.writeFileSync(path.join(folder,newest.backup.file),'corrupt backup bytes');
+  const replacement=await memory.backup(gid);
+  assert.equal(replacement.created,true,'A fresh manifest cannot certify corrupt backup bytes');
+  assert.ok(fs.existsSync(path.join(folder,old.backup.file)),'Rotation must not discard a valid older copy in favor of corrupt copies');
+  assert.ok(fs.existsSync(path.join(folder,middle.backup.file)));
+  assert.ok(fs.existsSync(path.join(folder,newest.backup.file)),'Damaged copies remain available for investigation');
+ }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
+test('EVO R4: missing main database with unusable backup metadata fails closed',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-evo-missing-'));
+ try{
+  const folder=path.join(dir,'Recovery');fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder,'backup-1700000000000-00000000-0000-0000-0000-000000000000.sqlite'),'unreadable backup');
+  assert.throws(()=>{const opened=openRecoverableUnderstanding(dir);opened.close()},/no verified backup/i);
+  assert.equal(fs.existsSync(path.join(dir,'understanding.sqlite')),false,'Do not silently initialize an empty Core');
+ }finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
+
+const evoAnalysis={interpretation:'Continue task',goal:'Improve Nori',context:'Current state',uncertainty:'None',approach:'Inspect effects',continuation:true};
+const evoAction={pluginId:'LocalComputer',toolName:'write_file',risk:'file-write',args:{path:'T:/fixture.txt',content:'one'}};
+test('EVO R5: a prepared mutation cannot dispatch after its owning Analysis changed',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-evo-fence-')),store=createStore(root),gid=store.createGroup('Fence').id,sid=store.createSession(gid).id,memory=createUnderstandingManager({store});
+ try{
+  const life=await memory.lifecycle(gid);
+  life.begin({turnId:'old',sessionId:sid,baseRevision:0});
+  life.update('old',{phase:'acting',analysis:evoAnalysis});
+  const effect=life.beforeEffect('old',evoAction);
+  life.update('old',{phase:'acting',analysis:{...evoAnalysis,approach:'Revised approach'}});
+  assert.throws(()=>life.effectState('old',effect.id,'dispatching'),/Analysis|approval/i);
+  const revised=life.beforeEffect('old',evoAction);
+  life.update('old',{phase:'consolidating'});
+  assert.throws(()=>life.effectState('old',revised.id,'dispatching'),/Analysis|approval/i);
+  assert.throws(()=>life.effectState('old',effect.id,'dispatching'),/Analysis|approval/i);
+  life.update('old',{phase:'completed'});
+  life.begin({turnId:'new',sessionId:sid,baseRevision:0});
+  life.update('new',{phase:'acting',analysis:evoAnalysis});
+  assert.throws(()=>life.effectState('old',effect.id,'dispatching'),/Analysis|approval/i);
+  assert.equal(life.effects().unresolved.length,0);
+ }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
+test('EVO R5: overlapping preparations of the same effect cannot dispatch twice',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-evo-duplicate-')),store=createStore(root),gid=store.createGroup('Duplicate').id,sid=store.createSession(gid).id,memory=createUnderstandingManager({store});
+ try{
+  const life=await memory.lifecycle(gid);
+  life.begin({turnId:'one',sessionId:sid,baseRevision:0});
+  life.update('one',{phase:'acting',analysis:evoAnalysis});
+  const first=life.beforeEffect('one',evoAction);
+  assert.throws(()=>life.beforeEffect('one',evoAction),/approval|already/i);
+  life.effectState('one',first.id,'dispatching');
+  life.effectState('one',first.id,'succeeded');
+  assert.throws(()=>life.beforeEffect('one',evoAction),/already recorded/i);
+ }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });

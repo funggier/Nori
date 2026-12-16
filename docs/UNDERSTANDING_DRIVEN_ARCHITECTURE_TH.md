@@ -70,3 +70,12 @@ Baseline R0: commit `7ce62e2`, 273/273 regression, real 4b 40.421/41.866s (still
 | R3 | R2 = prior/best; R0/R1/R2 lacked cancellation fence. Provider ignored abort: test reproduced failure, then fix checks combined abort signal at response and durable save boundary | 2/3 before fix proc-1797411122375-92; final full 276/276 proc-1797411147377-93 | Keep |
 
 Trade-offs: R1 may create revision with identical snapshot when source references changed; R2 stores potentially longer bounded evidence (not independently verified truth); R3 rejects late provider output while retaining pending sources. No new live-model benchmark for these cycles; do not compare latency against R0 or assert semantic accuracy. Legacy compatibility tests still opt out of new lifecycle. Steering, Task migration, scope permissions, provider and portable qualification remain release gates. No release or production deployment.
+
+## ThinkingEVO continuation — R4–R5 (16 ธันวาคม 2026)
+
+| Round | Compared with previous, R0 and prior best | Verified outcome | Decision |
+|---|---|---|---|
+| R4 | R3 = previous/best; R0–R3 lacked the two new recovery protections | Corrupt newest backup and missing main with unusable manifest reproduced; focused 13/13 proc-1797411529930-94 | Keep |
+| R5 | R4 = previous/best; R0–R4 lacked dispatch ownership/re-analysis and pending duplicate fences | 5/7 before fix proc-1797411591245-95; after fix full 280/280 proc-1797411632518-96 | Keep |
+
+R4 verifies backup file digest before reuse/retention/status; retains valid older copies, preserves damaged files, pins recovery reference until review acknowledged, and refuses silently initializing a blank database when recovery artifacts exist. R5 invalidates pending effect receipts on re-analysis or departure from acting phase; fences dispatch ownership and overlapping duplicate preparation; direct operator tools do not mutate during active Analysis. Both retain previous rounds' changes. Trade-offs: extra disk reads for hash verification, preserved damaged copies can consume space; prior approval becomes invalid after re-analysis. No new real-model latency benchmark or production release. Pending work: live input re-analysis, migration, permission and portable qualification.

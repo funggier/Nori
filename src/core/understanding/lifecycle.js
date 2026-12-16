@@ -98,7 +98,10 @@ export function createUnderstandingLifecycle(store){
    const current=slot(1);
    if(current?.turnId===turnId)return view();
    if(current&&active.has(current.phase))throw fail('Previous analysis is still active; review interruption before rotation');
-   if(current)put(2,current);
+   if(current){
+    db.prepare("UPDATE understanding_effects SET state='blocked',updated_at=? WHERE turn_id=? AND state='awaiting_approval'").run(now(),current.turnId);
+    put(2,current);
+   }
    const stamp=now();
    put(1,{turnId,sessionId,baseRevision,phase:'analyzing',analysis:null,startedAt:stamp,updatedAt:stamp,finalRevision:null});
    if(userMessage&&typeof userMessage.id==='string'){
@@ -117,6 +120,9 @@ export function createUnderstandingLifecycle(store){
     ...(patch.analysis?{analysis:normalizeAnalysis(patch.analysis)}:{}),
     ...(patch.notice!==undefined?{notice:clean(patch.notice,300)}:{}),
     ...(Number.isSafeInteger(patch.finalRevision)?{finalRevision:patch.finalRevision}:{}),updatedAt:now()};
+   // A pending approval belongs to the exact acting Analysis that proposed it.
+   if(next.phase!=='acting'||patch.analysis)
+    db.prepare("UPDATE understanding_effects SET state='blocked',updated_at=? WHERE turn_id=? AND state='awaiting_approval'").run(now(),turnId);
    put(1,next);
    return next;
   });
@@ -126,8 +132,11 @@ export function createUnderstandingLifecycle(store){
   return store.transact(()=>{
    const current=slot(1);
    if(!direct&&(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis))throw fail('Understanding Analysis must complete before a mutating tool is dispatched');
+   if(direct&&current&&active.has(current.phase))throw fail('Understanding Analysis is active; direct mutation must wait until the interaction ends');
    if(effects().unresolved.length)throw fail('An earlier external effect remains uncertain. Inspect actual state or resolve it in Understanding before any further mutation.');
    const fingerprint=hash(JSON.stringify([action.pluginId,action.toolName,canonicalArgs(action.args??{})]));
+   if(db.prepare("SELECT id FROM understanding_effects WHERE fingerprint=? AND state='awaiting_approval' LIMIT 1").get(fingerprint))
+    throw fail('The same effect already has a pending approval');
    const matches=db.prepare("SELECT * FROM understanding_effects WHERE fingerprint=? AND state IN ('succeeded','dismissed') ORDER BY created_at DESC").all(fingerprint);
    const prior=matches.find(x=>x.state==='dismissed'||x.turn_id===turnId||(!direct&&current.analysis.continuation));
    if(prior&&!(prior.state!=='dismissed'&&action.pluginId==='LocalComputer'&&action.toolName==='start_process'&&prior.turn_id!==turnId&&prior.managed_session&&action.closedProcessSessions?.has(prior.managed_session)))
@@ -142,8 +151,13 @@ export function createUnderstandingLifecycle(store){
   return store.transact(()=>{
    const row=db.prepare('SELECT * FROM understanding_effects WHERE id=? AND turn_id=?').get(id,turnId);
    const allowed={awaiting_approval:['dispatching','blocked','denied'],dispatching:['succeeded','blocked','uncertain']};
-   if(!row||!allowed[row.state]?.includes(state))throw fail('Invalid Understanding effect transition');
-   if(state==='dispatching'&&effects().unresolved.length)throw fail('Unresolved effect prevents dispatch');
+   if(!row||!allowed[row.state]?.includes(state))throw fail(state==='dispatching'?'Effect approval is no longer valid':'Invalid Understanding effect transition');
+   if(state==='dispatching'){
+    const current=slot(1),direct=turnId.startsWith('direct:');
+    if(direct?current&&active.has(current.phase):current?.turnId!==turnId||current.phase!=='acting'||!current.analysis)
+     throw fail('Effect approval no longer belongs to the active Understanding Analysis');
+    if(effects().unresolved.length)throw fail('Unresolved effect prevents dispatch');
+   }
    const managed=typeof details.managedSessionId==='string'&&/^proc-\d{1,20}-\d{1,12}$/.test(details.managedSessionId)?details.managedSessionId:null;
    db.prepare('UPDATE understanding_effects SET state=?,updated_at=?,external_id=?,managed_session=? WHERE id=?')
     .run(state,now(),clean(details.externalActionId,120)||null,managed,id);

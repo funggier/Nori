@@ -61,16 +61,26 @@ export function recoveryState(dir){
   !/^quarantine-[a-f0-9-]{36}$/.test(result.quarantine))throw failure('Recovery marker is invalid; manual inspection required');
  return result;
 }
-function verifyBackup(dir,entry){
+function checkBackupBytes(dir,entry){
  const file=path.join(recoveryDir(dir),entry.name);
  if(fileHash(file)!==entry.sha256)throw failure('Recovery backup digest mismatch');
- inspectFile(file);return file;
+ return file;
+}
+function verifyBackup(dir,entry){
+ const file=checkBackupBytes(dir,entry);inspectFile(file);return file;
+}
+function hasRecoveryArtifacts(dir){
+ const folder=recoveryDir(dir);
+ return fs.existsSync(folder)&&fs.readdirSync(folder).some(name=>backupName.test(name)||backupName.test(name.replace(/\.json$/,''))||/^quarantine-/.test(name));
+}
+function intactBackups(dir,entries=listBackups(dir)){
+ return entries.filter(entry=>{try{checkBackupBytes(dir,entry);return true}catch{return false}});
 }
 export function createRecoveryBackup(store,{force=false,intervalMs=60000,retain=3}={}){
  const dir=store.dataDir,folder=recoveryDir(dir);
  const revision=store.readCurrent('sessiongroup').revision;
- const existing=listBackups(dir);
- if(!force&&existing.length&&Date.now()-Date.parse(existing[0].createdAt)<intervalMs&&revision-existing[0].revision<3&&!(existing[0].revision===0&&revision>0))
+ const candidates=listBackups(dir),existing=intactBackups(dir,candidates);
+ if(!force&&existing.length===candidates.length&&existing.length&&Date.now()-Date.parse(existing[0].createdAt)<intervalMs&&revision>=existing[0].revision&&revision-existing[0].revision<3&&!(existing[0].revision===0&&revision>0))
   return {created:false,backup:existing[0]};
  fs.mkdirSync(folder,{recursive:true});
  const file='backup-'+Date.now()+'-'+crypto.randomUUID()+'.sqlite',temp=path.join(folder,file+'.tmp'),target=path.join(folder,file);
@@ -79,7 +89,11 @@ export function createRecoveryBackup(store,{force=false,intervalMs=60000,retain=
   syncFile(temp);inspectFile(temp);
   const manifest={file,sha256:fileHash(temp),revision,createdAt:new Date().toISOString()};
   fs.renameSync(temp,target);atomicJson(target+'.json',manifest);
-  for(const old of listBackups(dir).slice(Math.max(2,retain))){
+  // Corrupt copies do not count against the retention quota; preserve them for inspection.
+  const valid=intactBackups(dir),keep=new Set([file,...valid.filter(x=>x.name!==file).slice(0,Math.max(2,retain)-1).map(x=>x.name)]);
+  const marker=recoveryState(dir);
+  if(marker&&marker.state!=='acknowledged')keep.add(marker.backup);
+  for(const old of valid.filter(x=>!keep.has(x.name))){
    fs.rmSync(path.join(folder,old.name+'.json'),{force:true});fs.rmSync(path.join(folder,old.name),{force:true});
   }
   return {created:true,backup:manifest};
@@ -119,7 +133,7 @@ export function openRecoverableUnderstanding(dataDir){
  const main=path.join(dataDir,mainName);
  let store;
  try{
-  if(!fs.existsSync(main)&&listBackups(dataDir).length)throw failure('Understanding database integrity check failed: main file is missing');
+  if(!fs.existsSync(main)&&(state||hasRecoveryArtifacts(dataDir)))throw failure('Understanding database integrity check failed: main file is missing');
   store=new UnderstandingStore({dataDir});validateDatabase(store.db,{full:false});return store;
  }catch(error){
   try{store?.close()}catch{}
@@ -139,4 +153,4 @@ export function acknowledgeRecovery(dir,note){
  const next={...state,state:'acknowledged',reviewedAt:new Date().toISOString(),reviewNote:note.trim().slice(0,500)};
  atomicJson(path.join(dir,markerName),next);return next;
 }
-export function backupStatus(dir){return {recovery:recoveryState(dir),backups:listBackups(dir).map(({file,revision,createdAt,sha256})=>({file,revision,createdAt,sha256}))}}
+export function backupStatus(dir){const entries=listBackups(dir),valid=intactBackups(dir,entries),names=new Set(valid.map(x=>x.name));return {recovery:recoveryState(dir),backups:valid.map(({file,revision,createdAt,sha256})=>({file,revision,createdAt,sha256})),damagedBackups:entries.filter(x=>!names.has(x.name)).map(({file,revision})=>({file,revision}))}}
