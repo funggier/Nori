@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
+import {initWorkspaceLearning,persistWorkspaceCandidates,searchWorkspaceCandidates} from './workspace-learning.js';
 
 const fullSha=value=>typeof value==='string'&&/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(value);
 const uuid=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/i.test(value);
@@ -90,6 +91,7 @@ export function createWorkspaceKnowledge({store,isInstalled}){
     'started_at TEXT NOT NULL, finished_at TEXT, UNIQUE(group_id,process_session_id));'+
     'CREATE INDEX IF NOT EXISTS process_observations_group ON process_observations(group_id,seq DESC);');
   }catch(error){conn.close();throw error;}
+  try{initWorkspaceLearning(conn);}catch(error){conn.close();throw error;}
   db=conn;
   return db;
  }
@@ -231,5 +233,15 @@ export function createWorkspaceKnowledge({store,isInstalled}){
    '. A started process does NOT establish completion. Passed means only exit code 0 from a later completed-process receipt, not independent verification of test counts, artifacts or output assertions. Do not treat stale receipts as current state.');
   return sections.join('\n');
  }
- return {observe,list,listProcesses,query,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
+ function learn(gid,proposals,recent){
+  store.getGroup(gid);
+  if(!enabled(gid)||!Array.isArray(proposals)||!proposals.length)return {accepted:0,added:0,linked:0};
+  return persistWorkspaceCandidates(open(),gid,proposals,recent);
+ }
+ function search(gid,query,limit=8){
+  store.getGroup(gid);
+  if(!enabled(gid)||(!db&&!fs.existsSync(filename)))return [];
+  return searchWorkspaceCandidates(open(),gid,query,limit);
+ }
+ return {observe,list,listProcesses,query,learn,search,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
 }

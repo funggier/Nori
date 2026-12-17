@@ -4,6 +4,10 @@ export const analysisSchema={
  type:'object',additionalProperties:false,required:['interpretation','goal','context','uncertainty','approach','continuation'],
  properties:Object.fromEntries([...['interpretation','goal','context','uncertainty','approach'].map(key=>[key,{type:'string',maxLength:240}]),['continuation',{type:'boolean'}]])
 };
+const knowledgeFields={source:{type:'integer',minimum:0,maximum:5},role:{type:'string',enum:['user','assistant']},
+ category:{type:'string',enum:['architecture','environment','procedure','troubleshooting','constraint','design','experiment','principle']},title:{type:'string',maxLength:160},
+ insight:{type:'string',maxLength:600},quote:{type:'string',maxLength:400},conditions:{type:'string',maxLength:250}};
+export const learningSchema={type:'array',maxItems:3,items:{type:'object',additionalProperties:false,required:Object.keys(knowledgeFields),properties:knowledgeFields}};
 export const consolidationSchema={
  type:'object',additionalProperties:false,required:['summary','nextSteps','userQuotes'],
  properties:{
@@ -15,6 +19,7 @@ export const consolidationSchema={
   }}}
  }
 };
+export const learningConsolidationSchema={...consolidationSchema,required:[...consolidationSchema.required,'knowledge'],properties:{...consolidationSchema.properties,knowledge:learningSchema}};
 const secret=/(?:https?:\/\/[^\s/]+@|\b(?:sk-[\w-]{12,}|gh[oprsu]_[a-z0-9]{12,}|AKIA[A-Z0-9]{16})\b|\b(?:password|secret|credential|bearer|api[_ -]?key|token)\s*[:=]|รหัสผ่าน\s*[:=])/iu;
 export function safeExcerpt(value,max=1600){
  if(typeof value!=='string')return '';

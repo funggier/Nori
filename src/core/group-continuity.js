@@ -1,4 +1,5 @@
-import {consolidationSchema,parseConsolidation,reconcileGrounded,safeExcerpt} from './understanding/structured.js';
+import {consolidationSchema,learningConsolidationSchema,parseConsolidation,reconcileGrounded,safeExcerpt} from './understanding/structured.js';
+import {learningInstruction} from './workspace-learning.js';
 // One semantic consolidation pass; the old continuity view is a compatibility projection.
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const instruction=[
@@ -17,7 +18,7 @@ const groundedInstruction=[
  'userQuotes: select at most 4 meaningful exact contiguous quotes from the indexed userReported strings only. Each quote is verbatim, with source index and kind fact, requirement, decision or goal. Do not quote casual greetings or repeat old evidence. Empty array if no new durable statement. Never copy secrets. Return JSON only.'
 ].join(' ');
 const list=(v,max=32,len=400)=>Array.isArray(v)&&v.length<=max&&v.every(x=>typeof x==='string'&&x.trim()&&x.length<=len);
-export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused=()=>false}){
+export function createGroupContinuityRefiner({store,memory,modelBackend,workspaceKnowledge=null,isPaused=()=>false}){
   const running=new Map(),jobs=new Set();
   function schedule(groupId,model,{turn=null,chat=null,signal=null,analysis=null,effects=null,pending=null}={}){
     if(isPaused()||running.has(groupId)||typeof model!=='string'||!model.trim())return false;
@@ -46,9 +47,10 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused
       const modelSignal=signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000);
       modelSignal.throwIfAborted();
       let finishReason=null;
-      const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?consolidationSchema:'json',think:false,
-        numPredict:turn?750:1800,signal:modelSignal,onFinish:reason=>{finishReason=reason;},
-        messages:[{role:'system',content:turn?groundedInstruction:instruction},
+      const learn=!!(turn&&workspaceKnowledge?.enabled(groupId));
+      const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?(learn?learningConsolidationSchema:consolidationSchema):'json',think:false,
+        numPredict:turn?(learn?1400:750):1800,signal:modelSignal,onFinish:reason=>{finishReason=reason;},
+        messages:[{role:'system',content:turn?(groundedInstruction+(learn?' '+learningInstruction:'')):instruction},
           {role:'user',content:JSON.stringify(input)}]});
       modelSignal.throwIfAborted();
       if(finishReason==='length'||answer?.finishReason==='length')throw fail('Incomplete semantic consolidation: model output limit reached',422);
@@ -74,6 +76,11 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,isPaused
       try{store.updateGroupContinuity(groupId,{expectedRevision:state.revision,
         summary:turn?safeExcerpt(parsed.summary,1000):parsed.summary,nextSteps:turn?parsed.nextSteps.map(x=>safeExcerpt(x,180)).filter(Boolean):parsed.nextSteps,model});}
       catch(error){if(!turn||!current)throw error;console.warn('[Nori] Legacy continuity projection failed after Core save:',error.code||'unknown');}
+      // Private candidates are derived during the existing semantic pass; no extra model call.
+      // Never fail an already committed Understanding revision if the optional learning write fails.
+      if(learn&&workspaceKnowledge?.enabled(groupId)&&!modelSignal.aborted)try{
+        workspaceKnowledge.learn(groupId,parsed.knowledge,recent);
+      }catch(error){console.warn('[Nori] Workspace learning write failed:',error.code||'unknown');}
       return true;
     }).catch(error=>{
       // Existing revisions and source-linked recent checkpoints are retained on failure.
