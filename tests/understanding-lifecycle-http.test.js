@@ -9,7 +9,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -20,7 +20,7 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
    const context=JSON.parse(options.messages[1].content);captured.push(context);
    if(badAnalysis)return 'bad JSON';
    if(truncatedAnalysis)options.onFinish?.('length');
-   return JSON.stringify({...analysis,interpretation:'Understand: '+context.newestMessage,continuation:context.newestMessage==='ทำต่อ'});
+   return JSON.stringify({...analysis,interpretation:'Understand: '+context.newestMessage,continuation:context.newestMessage==='ทำต่อ',answerFirst});
   }
   if(system.includes('Maintain the CURRENT understanding')){
    phases.push('consolidation');
@@ -870,4 +870,39 @@ for(const startTool of ['start_process','run_tests'])test('Stop requests termina
  assert.deepEqual(runs,[{name:startTool,args:{program:'fixture'}},{name:'terminate_process',args:{session_id:owned}}]);
  assert.equal((await f.view()).unresolved.length,0);
  assert.equal((await f.view()).recent.find(x=>x.toolName===startTool).managedSessionId,owned);
+});
+
+test('An explicit answer-first request publishes before discovery and uses the same authorized turn',async t=>{
+ const early='I can explain the fixture now. I will check the current state next.';
+ let round=0;
+ const f=await fixture(t,{answerFirst:true,expectMilestone:true,onAgentAction:async options=>{
+  round++;
+  if(round===1){
+   assert.deepEqual(options.tools,[]);
+   assert.match(options.messages[0].content,/reply now before investigating/i);
+   assert.doesNotMatch(options.messages[0].content,/nori_find_tools/);
+   // Some providers return a proposal despite receiving an empty tool list.
+   return tool('nori_read_workspace_knowledge',{kind:'all'});
+  }
+  if(round===2){
+   assert.deepEqual(options.tools,[]);
+   assert.equal(f.app.store.messages(f.group.id,f.sid).length,1);
+   return {content:early,tool_calls:[]};
+  }
+  if(round===3){
+   assert.ok(options.tools.some(x=>x.function.name==='nori_find_tools'));
+   assert.equal(f.app.store.messages(f.group.id,f.sid).at(-1).content,early);
+   return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
+  }
+  if(round===4)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Fixture'}});
+  return {content:'The fixture operation was checked.',tool_calls:[]};
+ }});
+ const output=await f.chat('First answer briefly, then make and check the fixture commit');
+ assert.equal(round,5);
+ assert.equal(f.invoked,1);
+ assert.equal((output.match(/event: response_milestone/g)||[]).length,1);
+ assert.ok(output.indexOf('event: response_milestone')<output.indexOf('event: tool_proposed'));
+ assert.match(output,/event: done/);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+ assert.equal(f.phases.filter(phase=>phase==='analysis').length,1);
 });

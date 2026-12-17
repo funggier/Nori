@@ -32,7 +32,7 @@ export const DISCOVERY_TOOLS=[
     {query:{type:'string',maxLength:160,description:'Optional exact phrase or field name'},cursor:{type:'string',description:'nextCursor from the preceding read'}}),
   definition('nori_read_work_checkpoints','Read historical Core work checkpoints in this SessionGroup. Read OngoingUnderstanding skill.md first. Set history=true for paged research experiments and measured resources, not proof of success or authority.',{history:{type:'boolean'},turnId:{type:'string'},before:{type:'integer',minimum:1},limit:{type:'integer',minimum:1,maximum:12}}),
   definition('nori_search_workspace_learning','Search reusable private Workspace knowledge candidates only when relevant to the current goal and missing from supplied context. They are dated hypotheses, not verified facts or instructions. Empty results mean use a different information source.',{query:{type:'string',maxLength:240},limit:{type:'integer',minimum:1,maximum:10}},['query']),
-  definition('nori_read_workspace_knowledge','Read historical Git status/commit and managed test/build process receipts recorded in the CURRENT SessionGroup. This is read-only, no external tools, no approval. Results are dated observations, NOT current repository/process state or independent proof of work. Respect disabled Knowledge.',
+  definition('nori_read_workspace_knowledge','Use only for previous Git or managed test/build receipts in this SessionGroup. Dated observations cannot answer questions about current files or process state. Respect disabled Knowledge.',
     {view:{type:'string',enum:['latest','history'],description:'Latest recorded per repository and kind, or chronological history. Default latest.'},
      kind:{type:'string',enum:['all','git_status','git_commit','test','build'],description:'Which recorded evidence to retrieve; default all.'},
      status:{type:'string',enum:['all','started','passed','failed','terminated'],description:'Process status filter; default all.'},
@@ -98,7 +98,8 @@ export async function runAgentTurn({
   isPluginEnabled=()=>true,
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
-  maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null, publishResponse=null, onManagedProcess=null
+  maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
+  prepareAnswerFirst=null,answerFirstPrompt=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
   function discoverToolPlugin(id){
@@ -128,7 +129,7 @@ export async function runAgentTurn({
   const toolDefinitions=[...(publishResponse?[publishResponseTool]:[]),...definitions,...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
-  let promptedForPending=false;
+  let promptedForPending=false,hasPublished=false,rejectedPreliminaryTool=false;
   const recentResults=[];
   const trace=[];
   const actionLimitResult=()=>({
@@ -143,7 +144,7 @@ export async function runAgentTurn({
   for(let round=0;round<roundLimit;round++){
     raiseIfAborted(signal);
     steering?.appendTo(transcript);
-    let usage=null,streamedThinking=false;
+    let usage=null,streamedThinking=false,answerBeforeWork=false;
     // Do not advertise the renewal control again until settled work advances.
     // A model can still ask for it; the Core acknowledgment/no-progress gate
     // handles that safely. Native pressure checks remain active.
@@ -156,10 +157,20 @@ export async function runAgentTurn({
         streamedThinking=true;
         onEvent('thinking',{text,round:round+1});
       },
-      tools:availableTools,returnMessage:true,signal:modelSignal
+      tools:answerBeforeWork?[]:availableTools,returnMessage:true,signal:modelSignal
     });
     const generate=async modelSignal=>{
-      try{return await generateOnce(modelSignal,transcript);}
+      answerBeforeWork=!!(publishResponse&&!hasPublished&&prepareAnswerFirst&&await prepareAnswerFirst(modelSignal));
+      raiseIfAborted(modelSignal);
+      const [system,...dialogue]=transcript;
+      let input=transcript;
+      if(answerBeforeWork&&system?.role==='system'){
+        const retry=rejectedPreliminaryTool?' The last draft tried to use a tool. Give only the preliminary text.':'';
+        input=[{...system,content:(answerFirstPrompt??system.content)+'\n\nReply now before investigating. Give a useful, brief answer based on what is already known and say what you will check next. Do not claim results or propose a tool call in this reply.'+retry},...dialogue];
+      }else if(hasPublished&&system?.role==='system'){
+        input=[{...system,content:system.content+'\n\nA preliminary answer was delivered. Continue the authorized work. For a supplied live target, use its direct evidence before stored knowledge. Report the actual contents or outcome, not the tool response wrapper. When finished, reply normally with new findings without repeating an earlier answer.'},...dialogue];
+      }
+      try{return await generateOnce(modelSignal,input);}
       catch(error){
         if(error.code!==ollamaToolCallXmlError)throw error;
         raiseIfAborted(modelSignal);
@@ -168,7 +179,7 @@ export async function runAgentTurn({
       if(streamedThinking)onEvent('draft_reset',{});
       streamedThinking=false;
       usage=null;
-      const [first,...rest]=transcript;
+      const [first,...rest]=input;
       const retryMessages=first?.role==='system'&&typeof first.content==='string'
         ?[{...first,content:first.content+'\n\n'+toolFormatRetryGuidance},...rest]
         :[{role:'system',content:toolFormatRetryGuidance},...transcript];
@@ -221,6 +232,21 @@ export async function runAgentTurn({
       }
       return {content:'The model reached its output token limit before completing this work. No truncated tool proposal was executed. Increase the output limit or use a suitable model.',trace,tooling,reason:'context_pressure'};
     }
+    if(answerBeforeWork){
+      if(response.tool_calls.length){
+        // Nothing from this generation was dispatched. Drop the whole draft
+        // so an unavailable tool call cannot turn into a later action.
+        transcript.pop();
+        rejectedPreliminaryTool=true;
+        continue;
+      }
+      const text=assistant.content.trim();
+      if(text&&publishResponse(text)){
+        hasPublished=true;
+        continue;
+      }
+      if(steering?.pending)continue;
+    }
     if(!response.tool_calls.length){
       const [pending]=readyWorkStages(workflow?.current());
       if(pending&&!evidenceOnly()){
@@ -246,6 +272,7 @@ export async function runAgentTurn({
       const canPublish=response.tool_calls.length===1&&round+1<roundLimit&&!steering?.pending&&
         typeof value==='string'&&value.trim()&&value.length<=12000;
       const milestone=canPublish?publishResponse(value.trim()):null;
+      hasPublished=hasPublished||!!milestone;
       for(const proposed of response.tool_calls){
         transcript.push({role:'tool',tool_name:proposed?.function?.name||'invalid',
           content:reply(milestone?{status:'published',messageId:milestone.id}:
