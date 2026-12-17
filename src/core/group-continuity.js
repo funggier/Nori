@@ -1,5 +1,7 @@
 import {consolidationSchema,learningConsolidationSchema,parseConsolidation,reconcileGrounded,safeExcerpt} from './understanding/structured.js';
 import {learningInstruction} from './workspace-learning.js';
+import {synthesisInstruction,synthesisSchema} from './workspace-synthesis.js';
+const synthesisConsolidationSchema={...learningConsolidationSchema,required:[...learningConsolidationSchema.required,'synthesis'],properties:{...learningConsolidationSchema.properties,synthesis:synthesisSchema}};
 // One semantic consolidation pass; the old continuity view is a compatibility projection.
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const instruction=[
@@ -48,18 +50,20 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
       modelSignal.throwIfAborted();
       let finishReason=null;
       const learn=!!(turn&&workspaceKnowledge?.enabled(groupId));
-      let toolSources=[],historySources=[];
+      let toolSources=[],historySources=[],knowledgeContext=[];
       if(learn)try{
         workspaceKnowledge.queueDialogue(groupId,recent);
         workspaceKnowledge.backfill(groupId);
         toolSources=workspaceKnowledge.pendingOutcomes(groupId);
         historySources=workspaceKnowledge.pendingDialogue(groupId,recent);
+        knowledgeContext=workspaceKnowledge.related(groupId,recent);
       }catch(error){console.warn('[Nori] Workspace learning source preparation failed:',error.code||'unknown');}
+      if(knowledgeContext.length)input.knowledgeContext=knowledgeContext.map((x,index)=>({source:index,title:x.title,insight:x.insight,conditions:x.conditions,status:x.status}));
       if(historySources.length)input.historyEvidence=historySources.map((x,index)=>({source:index,role:x.role,excerpt:x.excerpt,truncated:x.truncated}));
       if(toolSources.length)input.toolEvidence=toolSources.map((x,index)=>({source:index,observedReceipt:x.excerpt}));
-      const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?(learn?learningConsolidationSchema:consolidationSchema):'json',think:false,
-        numPredict:turn?(learn?1400:750):1800,signal:modelSignal,onFinish:reason=>{finishReason=reason;},
-        messages:[{role:'system',content:turn?(groundedInstruction+(learn?' '+learningInstruction:'')):instruction},
+      const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?(learn?(knowledgeContext.length?synthesisConsolidationSchema:learningConsolidationSchema):consolidationSchema):'json',think:false,
+        numPredict:turn?(learn?(knowledgeContext.length?2200:1400):750):1800,signal:modelSignal,onFinish:reason=>{finishReason=reason;},
+        messages:[{role:'system',content:turn?(groundedInstruction+(learn?' '+learningInstruction:'')+(knowledgeContext.length?' '+synthesisInstruction:'')):instruction},
           {role:'user',content:JSON.stringify(input)}]});
       modelSignal.throwIfAborted();
       if(finishReason==='length'||answer?.finishReason==='length')throw fail('Incomplete semantic consolidation: model output limit reached',422);
@@ -89,6 +93,7 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
       // Never fail an already committed Understanding revision if the optional learning write fails.
       if(learn&&workspaceKnowledge?.enabled(groupId)&&!modelSignal.aborted)try{
         workspaceKnowledge.learn(groupId,parsed.knowledge,recent,toolSources,historySources);
+        if(knowledgeContext.length)workspaceKnowledge.synthesize(groupId,parsed.synthesis,knowledgeContext);
       }catch(error){console.warn('[Nori] Workspace learning write failed:',error.code||'unknown');}
       return true;
     }).catch(error=>{

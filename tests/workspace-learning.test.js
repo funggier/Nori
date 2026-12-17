@@ -144,3 +144,50 @@ test('terminal managed test evidence records actual exit outcome and no raw argu
   assert.equal(knowledge.search(gid,'test failure')[0].sources[0].receipt.exitCode,1);
  }finally{knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });
+test('synthesis: six methods persist proposed tests and scoped derivation without fabricated independent roots',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-synthesis-')),store=createStore(root),gid=store.createGroup('Knowledge').id,other=store.createGroup('Other').id;
+ let knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ try{
+  const source2={...source,userId:'u2',userExcerpt:'Portable relative path should be checked after relocating the program.'};
+  const second={...proposal,title:'Portable relocation check',insight:'Check relative path behavior after relocation',quote:'checked after relocating'};
+  assert.equal(knowledge.learn(gid,[proposal],[source]).added,1);
+  assert.equal(knowledge.learn(gid,[second],[source2]).added,1);
+  const pool=knowledge.related(gid,[{userExcerpt:'portable relative path relocation'}]);
+  assert.equal(pool.length,2);assert.equal(knowledge.related(other,[{userExcerpt:'portable relative path'}]).length,0);
+  assert.equal(knowledge.related(gid,[{userExcerpt:'unrelated xyz'}]).length,0);
+  const methods=['first_principles','analogy','abduction','combination','induction','deduction'];
+  const build=(method,parents=[0,1])=>({method,parents,category:'principle',title:'Synthesis '+method,insight:'Hypothesis '+method+' for moving resources',conditions:'Only when resources are inside application root',test:'Move fixture and verify expected output'});
+  for(const method of methods)assert.deepEqual(knowledge.synthesize(gid,[build(method)],pool),{added:1,rejected:0});
+  assert.equal(knowledge.synthesize(gid,[build('analogy')],pool).added,0);
+  assert.equal(knowledge.synthesize(gid,[build('combination',[0,0])],pool).rejected,1);
+  assert.equal(knowledge.synthesize(other,[build('analogy')],pool).rejected,1);
+  const bad={...build('deduction'),insight:pool[0].insight};
+  assert.equal(knowledge.synthesize(gid,[bad],pool).rejected,1);
+  assert.equal(knowledge.synthesize(gid,[{...build('abduction'),test:'password: secret'}],pool).rejected,1);
+  knowledge.close();knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+  const result=knowledge.search(gid,'synthesis');
+  assert.equal(result.length,6);
+  for(const row of result){assert.equal(row.status,'hypothesis');assert.equal(row.synthesis.sourceRootCount,2);assert.equal(row.synthesis.derivedFrom.length,2);assert.equal(row.synthesis.verification,'proposed_test_not_executed');assert.equal(row.sources.length,0)}
+  const oneRoot={...proposal,title:'Another phrasing',insight:'Another portable relative path claim'};
+  knowledge.learn(gid,[oneRoot],[source]);
+  const sameRoot=[knowledge.search(gid,'another phrasing')[0],pool.find(x=>x.title===proposal.title)];
+  assert.equal(knowledge.synthesize(gid,[{...build('combination'),title:'Invalid new combination'}],sameRoot).rejected,1);
+ }finally{knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
+test('normal consolidation automatically selects relevant existing hypotheses and stores synthesis without extra call',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-synthesis-hook-')),store=createStore(root),gid=store.createGroup('Learning').id,sid=store.createSession(gid).id;
+ const memory=createUnderstandingManager({store}),knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});let calls=0;
+ knowledge.learn(gid,[proposal],[source]);
+ const refiner=createGroupContinuityRefiner({store,memory,workspaceKnowledge:knowledge,modelBackend:{chat:async options=>{
+  calls++;assert.ok(options.format.properties.synthesis);
+  const input=JSON.parse(options.messages[1].content);assert.equal(input.knowledgeContext.length,1);
+  return JSON.stringify({summary:'Research resource paths',nextSteps:[],userQuotes:[],knowledge:[],synthesis:[{method:'first_principles',parents:[0],category:'principle',title:'Resource invariance',insight:'Hypothesize root-relative resources survive relocation',conditions:'Contained resources only',test:'Relocate a fixture and compare checksums'}]});
+ }}});
+ try{
+  const turn={sessionId:sid,userId:'u3',userExcerpt:'portable relative path'};
+  assert.equal(await refiner.refine(gid,'mock',{turn,pending:[turn]}),true);assert.equal(calls,1);
+  const record=knowledge.search(gid,'resource invariance')[0];
+  assert.equal(record.synthesis.method,'first_principles');
+  assert.equal(record.synthesis.sourceRootCount,1);assert.equal(record.status,'hypothesis');
+ }finally{await refiner.close();await memory.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});

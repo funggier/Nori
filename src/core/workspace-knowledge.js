@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
+import {relatedWorkspaceCandidates,persistWorkspaceSynthesis} from './workspace-synthesis.js';
 import {initWorkspaceLearning,persistWorkspaceCandidates,searchWorkspaceCandidates,queueWorkspaceOutcome,pendingWorkspaceOutcomes,queueWorkspaceDialogue,pendingWorkspaceDialogue,backfillWorkspaceDialogue,queueWorkspaceObservation} from './workspace-learning.js';
 
 const fullSha=value=>typeof value==='string'&&/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(value);
@@ -261,5 +262,7 @@ export function createWorkspaceKnowledge({store,isInstalled}){
  function queueDialogue(gid,recent){store.getGroup(gid);return enabled(gid)?queueWorkspaceDialogue(open(),gid,recent):0;}
  function pendingDialogue(gid,recent=[]){store.getGroup(gid);return enabled(gid)&&(db||fs.existsSync(filename))?pendingWorkspaceDialogue(open(),gid,recent):[];}
  function backfill(gid){store.getGroup(gid);return enabled(gid)?backfillWorkspaceDialogue(open(),gid,store):{added:0,complete:false};}
- return {observe,list,listProcesses,query,learn,search,queueOutcome,pendingOutcomes,queueDialogue,pendingDialogue,backfill,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
+ function related(gid,recent){store.getGroup(gid);return enabled(gid)&&(db||fs.existsSync(filename))?relatedWorkspaceCandidates(open(),gid,recent):[];}
+ function synthesize(gid,proposals,pool){store.getGroup(gid);return enabled(gid)&&Array.isArray(proposals)&&proposals.length?persistWorkspaceSynthesis(open(),gid,proposals,pool):{added:0,rejected:0};}
+ return {observe,list,listProcesses,query,learn,search,queueOutcome,pendingOutcomes,queueDialogue,pendingDialogue,backfill,related,synthesize,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
 }
