@@ -38,7 +38,7 @@ test('Exploratory collaboration uses the same analysis pass without manufacturin
    const system=options.messages[0].content;
    assert.match(system,/conversation can be the goal itself/i);
    assert.match(system,/proposal is not authorization/i);
-   assert.match(system,/agreed scope/i);
+   assert.match(system,/agreed scope/i); assert.match(system,/NOT continuing dialogue/); assert.match(system,/Assistant claims are unverified without receipts/);
    return JSON.stringify({interpretation:newestMessage,goal,context:'Prior conversation',uncertainty:'',approach:'Respond appropriately',continuation:false});
   }});
  }
