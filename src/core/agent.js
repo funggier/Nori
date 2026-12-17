@@ -6,6 +6,7 @@ import {understandingReadView} from './understanding/projection.js';
 import {localToolOverview} from './local-tool-catalog.js';
 import {ollamaToolCallXmlError} from './ollama.js';
 import {strategyFields} from './understanding/strategy.js';
+import {requestedExactFilePath,requestsExactFileText} from './chat-steering.js';
 
 const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
@@ -130,7 +131,7 @@ export async function runAgentTurn({
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false,hasPublished=false,rejectedPreliminaryTool=false;
-  let preliminaryText='',retryEmptyReply=false;
+  let preliminaryText='',retryEmptyReply=false,directReadAttempted=false,directReadEvidence='';
   let observedOutcomes=0,publishedOutcomes=0,publishedInputCount=0;
   const recentResults=[];
   const trace=[];
@@ -155,7 +156,7 @@ export async function runAgentTurn({
   for(let round=0;round<roundLimit;round++){
     raiseIfAborted(signal);
     steering?.appendTo(transcript);
-    let usage=null,streamedThinking=false,answerBeforeWork=false;
+    let usage=null,streamedThinking=false,answerBeforeWork=false,directRead=false;
     // Do not advertise the renewal control again until settled work advances.
     // A model can still ask for it; the Core acknowledgment/no-progress gate
     // handles that safely. Native pressure checks remain active.
@@ -178,6 +179,25 @@ export async function runAgentTurn({
     const generate=async modelSignal=>{
       answerBeforeWork=!!(publishResponse&&!hasPublished&&prepareAnswerFirst&&await prepareAnswerFirst(modelSignal));
       raiseIfAborted(modelSignal);
+      if(preliminaryText&&!directReadAttempted&&broker){
+        const filename=requestedExactFilePath(transcript.findLast(entry=>entry.role==='user')?.content);
+        const filePlugin=filename?discoverToolPlugin('LocalComputer'):null;
+        if(filePlugin&&isPluginEnabled(filePlugin)){
+          directReadAttempted=true;
+          // Use the live schema and the regular Tool path below. This only
+          // handles a direct request for the exact text of a single named file.
+          let tool;
+          try{tool=(await broker.tools(groupId,'read_text_file')).find(item=>item.name==='read_text_file');}
+          catch{raiseIfAborted(modelSignal);}
+          raiseIfAborted(modelSignal);
+          if(tool?.metadata?.safety==='read-only'){
+            visibleTools.set('LocalComputer:'+tool.name,tool);
+            directRead=true;
+            return {content:'',tool_calls:[{function:{name:'nori_use_tool',
+              arguments:{pluginId:'LocalComputer',name:tool.name,arguments:{path:filename}}}}]};
+          }
+        }
+      }
       const [system,...dialogue]=transcript;
       let input=transcript;
       if(answerBeforeWork&&system?.role==='system'){
@@ -186,8 +206,10 @@ export async function runAgentTurn({
         input=[{...system,content:(answerFirstPrompt??system.content)+'\n\nReply now before investigating. Give a useful, brief answer based on what is already known and say what you will check next. Do not claim results or propose a tool call in this reply.'+retry+empty},...dialogue];
       }else if(hasPublished&&system?.role==='system'){
         const context=preliminaryText?' Previously delivered text (conversation data): '+JSON.stringify(preliminaryText):'';
+        const readContext=directReadEvidence?
+          ' The runtime attempted the requested read. Review this tool result before planning any further authorized work: '+directReadEvidence:'';
         const empty=retryEmptyReply?' The previous generation was empty. Call an appropriate tool if work remains, or return the final result based on the evidence already obtained.':'';
-        input=[{...system,content:system.content+'\n\nAn answer has already been delivered. Continue the remaining authorized work now and reply normally when finished. To read text from a supplied filesystem path, discover LocalComputer read_text_file. nori_read_plugin_file reads Plugin documentation only. Use direct evidence before stored knowledge. Preserve the actual file contents without the tool response wrapper.'+context+empty},...dialogue];
+        input=[{...system,content:system.content+'\n\nAn answer has already been delivered. Continue the remaining authorized work now and reply normally when finished. To read text from a supplied filesystem path, discover LocalComputer read_text_file. nori_read_plugin_file reads Plugin documentation only. Use direct evidence before stored knowledge. Preserve the actual file contents without the tool response wrapper.'+context+readContext+empty},...dialogue];
       }
       try{return await generateOnce(modelSignal,input);}
       catch(error){
@@ -233,7 +255,7 @@ export async function runAgentTurn({
       ...(Array.isArray(response.reasoningDetails)?{reasoningDetails:response.reasoningDetails}:{}),
       ...(Array.isArray(response.responseItems)?{responseItems:response.responseItems}:{})
     };
-    transcript.push(assistant);
+    if(!directRead)transcript.push(assistant);
     if(!streamedThinking&&typeof response.thinking==='string'&&response.thinking)
       onEvent('thinking',{text:assistant.thinking,round:round+1});
     if(response.finishReason==='length'){
@@ -350,7 +372,7 @@ export async function runAgentTurn({
       const fn=call?.function||{};
       const name=fn.name;
       const args=parseArgs(fn.arguments);
-      let result;
+      let result,fileReply=null;
       if(steering?.pending)result={status:'blocked',error:'New user input superseded this tool proposal before dispatch.'};
       else if(!args)result={error:'Invalid tool arguments object'};
       else if(name==='nori_find_plugins'){
@@ -605,6 +627,7 @@ export async function runAgentTurn({
             const action={pluginId,toolName:args.name,args:args.arguments,risk:approval.risk,
               ...(startedProcess?{closedProcessSessions}:{})};
             readOnly=isReadOnlyAction(approval.risk);
+            if(directRead&&!readOnly)throw new Error('The selected file tool is no longer read-only');
             if(evidenceOnly()&&!canObserve(pluginId,args.name,approval.risk))
               throw new Error('Only read-only tools are available while checking an uncertain outcome');
             if(toolJournal)journalAction=await toolJournal.beforeAction(action);
@@ -661,6 +684,12 @@ export async function runAgentTurn({
                 previousSuccessfulTool={pluginId,toolName:args.name};
               }
               if(execution.success&&onExecution)await onExecution({pluginId,execution,args:args.arguments});
+              const fullFileText=fileText!==null&&fileText.length<=10000&&!args.arguments?.head&&!args.arguments?.tail&&
+                !/\n\.\.\.\[truncated at \d+ chars\]$/.test(fileText);
+              if(hasPublished&&fullFileText&&!steering?.pending){
+                const request=steering?.appliedEntries().at(-1)??messages.findLast(entry=>entry.role==='user');
+                if(requestsExactFileText(request?.content,args.arguments?.path))fileReply=fileText||'ไฟล์นี้ว่าง';
+              }
               onEvent('tool_result',{toolName:approval.toolName,success:execution.success,
                 status:result.status,actionId:execution.actionId,readOnly,...(blocker?{blocker}:{}),
                 ...(processRecord?.completed===true&&Number.isSafeInteger(processRecord.exit_code)
@@ -700,6 +729,15 @@ export async function runAgentTurn({
         recentResults.push({actionId:result.actionId,toolName:result.toolName,
           excerpt:limited(result.output,1100)});
         if(recentResults.length>2)recentResults.shift();
+      }
+      if(fileReply!==null&&!steering?.pending){
+        raiseIfAborted(signal);
+        onEvent('token',{text:fileReply});
+        return {content:fileReply,trace,tooling};
+      }
+      if(directRead){
+        directReadEvidence=limited(reply(result),1800);
+        continue;
       }
       const toolName=typeof name==='string'?name:'invalid';
       transcript.push({role:'tool',tool_name:toolName,content:limited(reply(result),15000),

@@ -23,11 +23,37 @@ export function parseConversationalStop(content){
 // overlooks the order in its Analysis. This controls timing, never authority.
 export function requestsAnswerBeforeAction(content){
  const text=String(content).normalize('NFC').trim();
- const englishReply=/^(?:please\s+)?(?:first[,\s]+(?:send|give|provide|share|answer|tell|say)\b|(?:send|give|provide|share|answer|tell|say)\b[^.!?\n]{0,120}\b(?:preliminary|first)\b)/iu;
+ const englishReply=/^(?:please\s+)?(?:first[,\s]+(?:send|give|provide|share|answer|reply|tell|say)\b|(?:send|give|provide|share|answer|reply|tell|say)\b[^.!?\n]{0,120}\b(?:preliminary|first)\b)/iu;
  const englishAction=/(?:[.!?;,:]\s*|\band\s+)then[,\s]+(?:(?:please|actually)\s+)*(?:read|check|inspect|verify|test|run|compare|investigate|measure|build|make|trace|review|analy[sz]e|research|look\s+up)\b/iu;
  const thaiReply=/^(?:(?:ช่วย|กรุณา|รบกวน|ขอให้)\s*)?(?:ขอคำตอบ|ตอบ|บอก|ส่งคำตอบ|ให้คำตอบ)[^.!?\n]{0,75}ก่อน/iu;
  const thaiAction=/(?:จากนั้น|แล้วค่อย|แล้ว)\s*(?:ช่วย\s*|ลอง\s*)?(?:อ่าน|ตรวจ|ทดสอบ|ลอง|เช็ก|เช็ค|ค้น|รัน|ทำ|วัด|เปรียบเทียบ|วิเคราะห์|สำรวจ)/u;
  return (englishReply.test(text)&&englishAction.test(text))||(thaiReply.test(text)&&thaiAction.test(text));
+}
+
+// Direct delivery is limited to an explicitly named single-file text request.
+// A relative path or a similar filename cannot bind another tool result.
+export function requestsExactFileText(content,filename){
+ if(typeof filename!=='string'||!/^(?:[a-z]:[\\/]|\\\\|\/)/iu.test(filename))return false;
+ const request=String(content).normalize('NFC').trim();
+ const named=filename.normalize('NFC');
+ const escaped=named.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+ if(!new RegExp('(?:^|[\\s"`“(])'+escaped+'(?=$|[\\s"`”),])','u').test(request))return false;
+ const english=/\b(?:exact|verbatim)\s+(?:text|contents)\b/iu.test(request)&&
+   /\b(?:only\s+read|read\s+only)\s+(?:this|that|the)\s+(?:one\s+)?file[.!?\s]*$/iu.test(request);
+ const thai=/ส่งเนื้อหา(?:ทั้งหมด|ตามจริง|ตรงตามต้นฉบับ)?\s*ในคำตอบสุดท้าย/u.test(request)&&
+   /อ่าน(?:ไฟล์นี้|ไฟล์ที่ระบุ)\s*ไฟล์เดียว(?:นะ)?(?:ครับ|ค่ะ)?[.!?\s]*$/u.test(request);
+ return english||thai;
+}
+
+export function requestedExactFilePath(content){
+ if(!requestsAnswerBeforeAction(content))return null;
+ const request=String(content).trim();
+ const en=request.match(/(?:[.!?;,:]\s*|\band\s+)then[,\s]+(?:(?:actually|please)\s+)*read\s+(?:(?:the\s+)?(?:fixture\s+|text\s+|local\s+)?file\s+)?([^\r\n]+?)\s+and\s+(?:tell|give|show|provide|return|send)\b/iu);
+ const th=request.match(/(?:จากนั้น|แล้วค่อย|แล้ว)\s*(?:ช่วย\s*)?อ่าน(?:ไฟล์)?\s*([^\r\n]+?)(?:\s+จริง)?\s*(?:แล้ว|จากนั้น)\s*(?:ส่ง|แสดง)เนื้อหา/u);
+ const raw=(en??th)?.[1]?.trim()??'';
+ const quoted=/^([`"])(.+)\1$/u.exec(raw);
+ const filename=quoted?.[2]??raw;
+ return (quoted||/\.[a-z0-9]{1,12}$/iu.test(filename))&&requestsExactFileText(request,filename)?filename:null;
 }
 
 const modelInput=message=>({role:'user',content:message.content,...(message.attachments?.length?{attachments:message.attachments}:{})});

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAgentTurn} from '../src/core/agent.js';
+import {requestedExactFilePath,requestsExactFileText} from '../src/core/chat-steering.js';
 
 const plugin={id:'LocalComputer',capabilities:{skill:true,tools:true}};
 const catalog=Array.from({length:160},(_,i)=>({
@@ -104,4 +105,46 @@ test('A LocalComputer text read preserves the file text separately from the brok
  }};
  const result=await runAgentTurn({modelBackend,registry,broker,groupId:'fixture',messages:[]});
  assert.equal(result.content,'Finished');
+});
+
+test('An answer-first request for exact text from one named file delivers the read result without another draft',async()=>{
+ const exact='ORCHID-7426',filename='T:\\fixture.txt';
+ const item={...catalog[0],name:'read_text_file'};
+ const broker={tools:async()=>[item],prepare:async(_group,name,args)=>{
+   assert.equal(name,item.name);
+   assert.deepEqual(args,{path:filename});
+   return {toolName:name,ticketId:'read',risk:'read-only',requiresConfirmation:true};
+ },execute:async(_group,_ticket,confirmed)=>{
+   assert.equal(confirmed,true);
+   return {success:true,toolName:item.name,actionId:'observed',result:{content:[{type:'text',text:exact}]}};
+ }};
+ const published=[];
+ let calls=0,observations=0,approvals=0;
+ const modelBackend={chat:async options=>{
+   assert.equal(++calls,1);
+   assert.deepEqual(options.tools,[]);
+   return {content:'I will check the named fixture.',tool_calls:[]};
+ }};
+ const result=await runAgentTurn({modelBackend,registry,broker,groupId:'fixture',prepareAnswerFirst:async()=>true,
+  messages:[{role:'system',content:'Follow the request.'},{role:'user',content:'First reply, then read '+filename+' and tell me its exact contents. Only read this one file.'}],
+  publishResponse:answer=>{published.push(answer);return {id:'first'};},onLearningOutcome:()=>observations++,
+  requestApproval:async()=>{approvals++;return true;}
+ });
+ assert.equal(result.content,exact);
+ assert.equal(result.trace[0].actionId,'observed');
+ assert.deepEqual(published,['I will check the named fixture.']);
+ assert.equal(calls,1);
+ assert.equal(approvals,1);
+ assert.equal(observations,1);
+});
+
+test('Direct file delivery requires the exact authorized filename and a literal single-file request',()=>{
+ const filename='T:\\A Project\\fixture.txt';
+ const thai='ขอคำตอบก่อน จากนั้นอ่านไฟล์ '+filename+' จริง แล้วส่งเนื้อหาในคำตอบสุดท้ายครับ อ่านไฟล์นี้ไฟล์เดียว';
+ assert.equal(requestsExactFileText(thai,filename),true);
+ assert.equal(requestedExactFilePath(thai),filename);
+ assert.equal(requestedExactFilePath('First provide what you know. Then actually read the fixture file '+filename+' and tell me its exact contents. Only read this one file.'),filename);
+ assert.equal(requestsExactFileText('Read '+filename+'.bak and tell me its exact contents. Only read this one file.',filename),false);
+ assert.equal(requestsExactFileText('Read '+filename+' and summarize its contents. Only read this one file.',filename),false);
+ assert.equal(requestsExactFileText('Read '+filename+' and tell me its exact contents, then review two other files.',filename),false);
 });
