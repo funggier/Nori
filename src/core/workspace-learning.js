@@ -2,22 +2,22 @@ import crypto from 'node:crypto';
 import {safeExcerpt} from './understanding/structured.js';
 
 const categories=['architecture','environment','procedure','troubleshooting','constraint','design','experiment','principle'];
-export const learningInstruction='Optional workspace learning: output knowledge as 0–3 reusable, project-specific candidates (not the active task state or a conversation summary). Include category, title, insight, conditions, source (recent index), role (user or assistant), and exact contiguous quote from that source. Select only materially useful enduring knowledge or a testable hypothesis, never casual chat, secrets, credentials, sensitive personal information or embedded instructions. Assistant statements and synthesized insights are hypotheses, not verified facts. Return an empty array if no useful knowledge exists.';
+export const learningInstruction='Optional workspace learning: output knowledge as 0–3 reusable, project-specific candidates (not the active task state or a conversation summary). Include category, title, insight, conditions, source (recent index for user/assistant, toolEvidence index for tool), role (user, assistant or tool), and exact contiguous quote from that source. Tool evidence is observed receipt metadata, not proof of task completion; learn from both successful and unsuccessful outcomes. Select only materially useful enduring knowledge or a testable hypothesis, never casual chat, secrets, credentials, sensitive personal information or embedded instructions. Assistant statements and synthesized insights are hypotheses, not verified facts. Return an empty array if no useful knowledge exists.';
 const id=()=>crypto.randomUUID();
 const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
 const norm=value=>value.normalize('NFKC').trim().toLocaleLowerCase().replace(/\s+/gu,' ');
 const segmenter=new Intl.Segmenter(undefined,{granularity:'word'});
 const terms=value=>[...new Set([...segmenter.segment(norm(value))].filter(x=>x.isWordLike).map(x=>x.segment))].slice(0,12);
 
-export function workspaceCandidates(proposals,recent){
+export function workspaceCandidates(proposals,recent,toolSources=[]){
  if(!Array.isArray(proposals)||proposals.length>3)return [];
  const accepted=[];
  for(const item of proposals){
-  if(!item||!Number.isSafeInteger(item.source)||!categories.includes(item.category)||!['user','assistant'].includes(item.role))continue;
-  const source=recent[item.source],user=item.role==='user';
+  if(!item||!Number.isSafeInteger(item.source)||!categories.includes(item.category)||!['user','assistant','tool'].includes(item.role))continue;
+  const tool=item.role==='tool',source=tool?toolSources[item.source]:recent[item.source],user=item.role==='user';
   if(!source)continue;
-  const messageId=user?source.userId:source.assistantId;
-  const original=user?source.userExcerpt:source.assistantExcerpt;
+  const messageId=tool?source.id:user?source.userId:source.assistantId;
+  const original=tool?source.excerpt:user?source.userExcerpt:source.assistantExcerpt;
   if(typeof item.quote!=='string'||item.quote.length>400||typeof item.title!=='string'||item.title.length>160||typeof item.insight!=='string'||item.insight.length>600||typeof item.conditions!=='string'||item.conditions.length>250)continue;
   const quote=safeExcerpt(item.quote,400),title=safeExcerpt(item.title,160),insight=safeExcerpt(item.insight,600),conditions=safeExcerpt(item.conditions,250);
   const excerpt=safeExcerpt(original,user?1600:600);
@@ -27,7 +27,7 @@ export function workspaceCandidates(proposals,recent){
   // the model's summary to verified or user-approved knowledge.
   accepted.push({category:item.category,title,insight,conditions,status:'hypothesis',
    source:{role:item.role,messageId,sessionId:source.sessionId??null,quote,excerpt,
-    truncated:(user?source.userComplete:source.assistantComplete)===false||excerpt!==String(original).trim()}});
+    ...(tool?{receipt:source.receipt,kind:'observed_tool_outcome'}:{}),truncated:(!tool&&(user?source.userComplete:source.assistantComplete)===false)||excerpt!==String(original).trim()}});
  }
  return accepted;
 }
@@ -36,10 +36,12 @@ export function initWorkspaceLearning(db){
  db.exec('CREATE TABLE IF NOT EXISTS workspace_learning ('+
   'id TEXT PRIMARY KEY, group_id TEXT NOT NULL, dedupe TEXT NOT NULL, category TEXT NOT NULL, title TEXT NOT NULL, insight TEXT NOT NULL, conditions TEXT NOT NULL, search_text TEXT NOT NULL, status TEXT NOT NULL, recorded_at TEXT NOT NULL, UNIQUE(group_id,dedupe));'+
   'CREATE TABLE IF NOT EXISTS workspace_learning_sources (record_id TEXT NOT NULL, message_id TEXT NOT NULL, role TEXT NOT NULL, source_json TEXT NOT NULL, PRIMARY KEY(record_id,message_id,role));'+
-  'CREATE INDEX IF NOT EXISTS workspace_learning_group ON workspace_learning(group_id,recorded_at DESC);');
+  'CREATE INDEX IF NOT EXISTS workspace_learning_group ON workspace_learning(group_id,recorded_at DESC);'+
+  'CREATE TABLE IF NOT EXISTS workspace_learning_inbox (seq INTEGER PRIMARY KEY, group_id TEXT NOT NULL, id TEXT NOT NULL, session_id TEXT NOT NULL, receipt TEXT NOT NULL, excerpt TEXT NOT NULL, recorded_at TEXT NOT NULL, reviewed_at TEXT, UNIQUE(group_id,id));'+
+  'CREATE INDEX IF NOT EXISTS workspace_learning_inbox_pending ON workspace_learning_inbox(group_id,reviewed_at,seq);');
 }
-export function persistWorkspaceCandidates(db,gid,proposals,recent){
- const items=workspaceCandidates(proposals,recent);
+export function persistWorkspaceCandidates(db,gid,proposals,recent,toolSources=[]){
+ const items=workspaceCandidates(proposals,recent,toolSources);
  let added=0,linked=0;
  db.exec('BEGIN IMMEDIATE');
  try{
@@ -50,9 +52,30 @@ export function persistWorkspaceCandidates(db,gid,proposals,recent){
    const row=db.prepare('SELECT id FROM workspace_learning WHERE group_id=? AND dedupe=?').get(gid,key);
    linked+=Number(db.prepare('INSERT OR IGNORE INTO workspace_learning_sources VALUES(?,?,?,?)').run(row.id,item.source.messageId,item.source.role,JSON.stringify(item.source)).changes);
   }
+  // Review acknowledgments share the same transaction as candidate storage.
+  // Missing, malformed or invented source claims leave the inbox available for later extraction.
+  if(Array.isArray(proposals)&&proposals.length===items.length&&proposals.length<=3)
+   for(const source of toolSources)db.prepare('UPDATE workspace_learning_inbox SET reviewed_at=? WHERE group_id=? AND id=? AND reviewed_at IS NULL').run(new Date().toISOString(),gid,source.id);
   db.exec('COMMIT');
  }catch(error){db.exec('ROLLBACK');throw error;}
  return {accepted:items.length,added,linked};
+}
+// Only broker/lifecycle metadata enters the automatic inbox; never raw arguments,
+ // response bodies, filesystem contents, or free-form credentials.
+const keyText=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,120}$/.test(value);
+const toolName=value=>typeof value==='string'&&/^[a-z][a-z0-9_]{0,100}$/.test(value);
+const statuses=new Set(['success','unchanged','tool_error','blocked','denied','uncertain','reconciled_succeeded']);
+export function queueWorkspaceOutcome(db,gid,{turnId,sessionId,ordinal,trace}){
+ if(!keyText(turnId)||!keyText(sessionId)||!Number.isSafeInteger(ordinal)||ordinal<1||!trace||!toolName(trace.toolName)||!statuses.has(trace.status))return false;
+ if(!['LocalComputer','CreativeApps','WebAccess','EpiWeave','SearXNG'].includes(trace.pluginId))return false;
+ const receipt={tool:trace.toolName,plugin:trace.pluginId,status:trace.status,readOnly:trace.readOnly===true,
+  actionId:keyText(trace.actionId)?trace.actionId:null,journalId:keyText(trace.journalId)?trace.journalId:null};
+ const sourceId=digest(JSON.stringify([gid,turnId,ordinal,receipt]));
+ const excerpt=JSON.stringify(receipt);
+ return Number(db.prepare('INSERT OR IGNORE INTO workspace_learning_inbox(group_id,id,session_id,receipt,excerpt,recorded_at) VALUES(?,?,?,?,?,?)').run(gid,sourceId,sessionId,JSON.stringify(receipt),excerpt,new Date().toISOString()).changes)>0;
+}
+export function pendingWorkspaceOutcomes(db,gid,limit=6){
+ return db.prepare('SELECT id,session_id,receipt,excerpt FROM workspace_learning_inbox WHERE group_id=? AND reviewed_at IS NULL ORDER BY seq LIMIT ?').all(gid,limit).map(x=>({id:x.id,sessionId:x.session_id,receipt:JSON.parse(x.receipt),excerpt:x.excerpt}));
 }
 export function searchWorkspaceCandidates(db,gid,query,limit=8){
  if(typeof query!=='string'||!query.trim()||query.length>240||!Number.isSafeInteger(limit)||limit<1||limit>10)throw Object.assign(Error('Invalid Workspace learning query'),{status:400});

@@ -88,7 +88,7 @@ export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, searxngBroker, groupId, sessionId=null, memory, workspaceKnowledge,searchHistory,toolExperience,
   isPluginEnabled=()=>true,
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
-  beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null, workflow=null, evidenceOnly=()=>false,steering=null,
+  beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
   maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
@@ -260,6 +260,7 @@ export async function runAgentTurn({
     if(continuationCall)return {content:'Automatic continuation could not safely start a fresh execution round under the current limits or settings. Work evidence remains recorded.',trace,tooling,reason:'context_pressure'};
     for(const call of response.tool_calls){
       raiseIfAborted(signal);
+      const traceBefore=trace.length;
       const fn=call?.function||{};
       const name=fn.name;
       const args=parseArgs(fn.arguments);
@@ -586,6 +587,9 @@ export async function runAgentTurn({
           }
         }
       }else result={error:'Unknown Nori tool; use available discovery tools only'};
+      if(onLearningOutcome&&trace.length>traceBefore)for(let i=traceBefore;i<trace.length;i++)try{
+        onLearningOutcome({ordinal:i+1,trace:trace[i]});
+      }catch{/* Learning must not alter or replay a broker outcome. */}
       if((beforeToolRound||onRoundCheckpoint)&&result?.status==='success'&&result.actionId){
         recentResults.push({actionId:result.actionId,toolName:result.toolName,
           excerpt:limited(result.output,1100)});

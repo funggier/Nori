@@ -1648,6 +1648,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     }
                     return null;
                   },
+                  onLearningOutcome:({ordinal,trace})=>{
+                    if(analysisBegun&&ownsAttempt())try{workspaceKnowledge.queueOutcome(gid,{turnId:coreTurnId,sessionId:sid,ordinal,trace});}
+                    catch(error){console.warn('[Nori] Workspace evidence inbox write failed:',error.code||'unknown');}
+                  },
                   onExecution:({pluginId,execution,args})=>{
                     try{
                       if(life&&ownsAttempt()){const matched=life.reconcileFromRead({pluginId,execution,args});if(matched.length)evt(res,'understanding_effects',{...life.effects()});}

@@ -48,6 +48,8 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
       modelSignal.throwIfAborted();
       let finishReason=null;
       const learn=!!(turn&&workspaceKnowledge?.enabled(groupId));
+      const toolSources=learn?workspaceKnowledge.pendingOutcomes(groupId):[];
+      if(toolSources.length)input.toolEvidence=toolSources.map((x,index)=>({source:index,observedReceipt:x.excerpt}));
       const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?(learn?learningConsolidationSchema:consolidationSchema):'json',think:false,
         numPredict:turn?(learn?1400:750):1800,signal:modelSignal,onFinish:reason=>{finishReason=reason;},
         messages:[{role:'system',content:turn?(groundedInstruction+(learn?' '+learningInstruction:'')):instruction},
@@ -79,7 +81,7 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
       // Private candidates are derived during the existing semantic pass; no extra model call.
       // Never fail an already committed Understanding revision if the optional learning write fails.
       if(learn&&workspaceKnowledge?.enabled(groupId)&&!modelSignal.aborted)try{
-        workspaceKnowledge.learn(groupId,parsed.knowledge,recent);
+        workspaceKnowledge.learn(groupId,parsed.knowledge,recent,toolSources);
       }catch(error){console.warn('[Nori] Workspace learning write failed:',error.code||'unknown');}
       return true;
     }).catch(error=>{
