@@ -180,6 +180,8 @@ test('normal consolidation automatically selects relevant existing hypotheses an
  knowledge.learn(gid,[proposal],[source]);
  const refiner=createGroupContinuityRefiner({store,memory,workspaceKnowledge:knowledge,modelBackend:{chat:async options=>{
   calls++;assert.ok(options.format.properties.synthesis);
+  assert.match(options.messages[0].content,/compact reusable principle/);
+  assert.match(options.messages[0].content,/new case that could disprove/);
   const input=JSON.parse(options.messages[1].content);assert.equal(input.knowledgeContext.length,1);
   return JSON.stringify({summary:'Research resource paths',nextSteps:[],userQuotes:[],knowledge:[],synthesis:[{method:'first_principles',parents:[0],category:'principle',title:'Resource invariance',insight:'Hypothesize root-relative resources survive relocation',conditions:'Contained resources only',test:'Relocate a fixture and compare checksums'}]});
  }}});

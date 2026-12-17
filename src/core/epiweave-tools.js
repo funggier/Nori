@@ -209,6 +209,45 @@ export function createEpiWeaveToolBroker({pluginDir,store,workspaceKnowledge}){
       return {isError:true,content:[{type:'text',text:'Global transfer not confirmed; inspect current global state before retrying'}]};
     return result;
   }
+  // A shared hypothesis remains a historical global record. Recheck only its
+  // already-shared revision on demand; never expose private source text or
+  // automatically perform a global write under another group's authority.
+  function reviewClaim(claim){
+    if(!workspaceKnowledge||!object(claim)||claim.superseded||claim.sourceKind!=='agent_synthesis'||
+      claim.subjectKind!=='workspace-hypothesis'||claim.predicate!=='hypothesis'||
+      typeof claim.sourceGroup!=='string'||typeof claim.sourceRef!=='string')return claim;
+    const prefix='workspace-hypothesis:';
+    if(claim.subject!==claim.sourceRef||!claim.sourceRef.startsWith(prefix))return claim;
+    const candidateId=claim.sourceRef.slice(prefix.length);
+    if(!receiptIdPattern.test(candidateId))return claim;
+    let notes;try{notes=JSON.parse(claim.notes);}catch{return claim;}
+    if(typeof notes?.title!=='string'||typeof notes?.assessment!=='string'||
+      !object(notes.distinctRootsByRelation))return claim;
+    // Legacy transfer notes contain every field of the original preview hash.
+    const revision=crypto.createHash('sha256').update(JSON.stringify({
+      candidateId,title:notes.title,insight:claim.object,conditions:notes.conditions,
+      assessment:notes.assessment,distinctRootsByRelation:notes.distinctRootsByRelation
+    })).digest('hex');
+    let current=null;
+    try{current=workspaceKnowledge.transfer(claim.sourceGroup,candidateId);}catch{}
+    const state=!current?'source_unavailable':current.revision===revision?'current':'review_required';
+    const meaning=state==='current'?'Shared assessment matches the available origin revision; still provisional.':
+      state==='review_required'?'Origin assessment changed since sharing; recheck before relying on this claim.':
+      'Origin assessment cannot be checked; retain as historical provisional knowledge, not current evidence.';
+    return {...claim,workspaceReview:{state,meaning}};
+  }
+  function reviewRead(name,result){
+    if(!workspaceKnowledge||result?.isError||!result?.structuredContent)return result;
+    const data=result.structuredContent.result;
+    let reviewed=data;
+    if(name==='epiweave_search'&&Array.isArray(data))reviewed=data.map(reviewClaim);
+    else if(name==='epiweave_claim')reviewed=reviewClaim(data);
+    else if(['epiweave_neighbors','epiweave_history'].includes(name)&&Array.isArray(data?.claims))
+      reviewed={...data,claims:data.claims.map(reviewClaim)};
+    if(reviewed===data)return result;
+    return {...result,structuredContent:{...result.structuredContent,result:reviewed},
+      content:[{type:'text',text:JSON.stringify(reviewed)}]};
+  }
   function audit(gid,entry){
     const directory=path.join(store.baseDir,'SessionGroups',gid,'Tools');
     fs.mkdirSync(directory,{recursive:true});
@@ -268,6 +307,7 @@ export function createEpiWeaveToolBroker({pluginDir,store,workspaceKnowledge}){
       let success=false,message='';
       try{
         let result=await (ticket.toolName===TRANSFER?transfer(gid,ticket):runtime().invoke(ticket.toolName,ticket.args));
+        if(READ_ONLY.has(ticket.toolName))result=reviewRead(ticket.toolName,result);
         success=result?.isError!==true;
         message=success?'completed':'EpiWeave MCP tool returned isError';
         if(JSON.stringify(result).length>160000){

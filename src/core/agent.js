@@ -203,7 +203,7 @@ export async function runAgentTurn({
       if(answerBeforeWork&&system?.role==='system'){
         const retry=rejectedPreliminaryTool?' The last draft tried to use a tool. Give only the preliminary text.':'';
         const empty=retryEmptyReply?' The previous draft was empty. Provide the preliminary answer as plain text.':'';
-        input=[{...system,content:(answerFirstPrompt??system.content)+'\n\nReply now before investigating. Give a useful, brief answer based on what is already known and say what you will check next. Do not claim results or propose a tool call in this reply.'+retry+empty},...dialogue];
+        input=[{...system,content:(answerFirstPrompt??system.content)+'\n\nReply now before investigating. Give a useful, brief answer based on what is already known and say what you will check next. Use the language of the latest user request unless they ask otherwise. Do not guess unseen file contents, claim results or propose a tool call in this reply.'+retry+empty},...dialogue];
       }else if(hasPublished&&system?.role==='system'){
         const context=preliminaryText?' Previously delivered text (conversation data): '+JSON.stringify(preliminaryText):'';
         const readContext=directReadEvidence?

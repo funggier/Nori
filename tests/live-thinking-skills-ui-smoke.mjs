@@ -45,11 +45,14 @@ try{
   await page.locator('#skillOption-ThinkingDesignForGrowth').waitFor();
   assert.equal(await page.locator('#skillOptions [role=option]').count(),1);
   await composer.press('Enter');assert.equal(await composer.inputValue(),'@DFG ');
-  await composer.fill('@CNX @AR @EVO @DFG Compare future architecture options.');
+  await composer.fill('@ThinkingFE');
+  await page.locator('#skillOption-ThinkingForEfficiency').waitFor();
+  await composer.press('Enter');
+  await composer.fill('@CNX @AR @EVO @DFG @FE @ThinkingFE Compare future architecture options.');
   await page.locator('#sendBtn').click();
   await page.getByText('Thinking skills fixture answer',{exact:true}).waitFor({timeout:15000});
   await page.waitForFunction(()=>!document.getElementById('messageInput').disabled);
-  for(const id of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth']){
+  for(const id of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','ThinkingForEfficiency']){
     assert.ok(prompts.at(-1).includes('Referenced Skill @'+id),id+' guidance must reach action model');
   }
   assert.equal(prompts.at(-1).split('Referenced Skill @ThinkingDesignForGrowth').length,2);

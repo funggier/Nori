@@ -17,10 +17,11 @@ const plugins=[
   ['ThinkingAR',3],
   ['ThinkingEVO',5],
   ['ThinkingDesignForGrowth',1],
+  ['ThinkingForEfficiency',1],
   ['MakePortableProgram',4],
   ['MakeModularProgram',8]
 ];
-test('Six imported Skill-only Plugins preserve original skill.md and all reference files',()=>{
+test('Seven imported Skill-only Plugins preserve original skill.md and all reference files',()=>{
   const registry=createPluginRegistry(pluginsDir);
   const all=registry.discover();
   for(const [name,n] of plugins){
@@ -137,7 +138,7 @@ test('Disabling a Skill during a Chat turn blocks a subsequent reference read',a
 
 test('Thinking Skill aliases resolve exact canonical IDs and respect group settings',()=>{
   const registry=createPluginRegistry(pluginsDir);
-  const names={CNX:'ThinkingCNX',AR:'ThinkingAR',EVO:'ThinkingEVO',DFG:'ThinkingDesignForGrowth'};
+  const names={CNX:'ThinkingCNX',AR:'ThinkingAR',EVO:'ThinkingEVO',DFG:'ThinkingDesignForGrowth',FE:'ThinkingForEfficiency',TFE:'ThinkingForEfficiency',ThinkingFE:'ThinkingForEfficiency'};
   for(const [alias,id] of Object.entries(names)){
     assert.deepEqual(registry.discover(alias.toLowerCase()).map(p=>p.id),[id]);
     assert.deepEqual(registry.discover(id).map(p=>p.id),[id]);
@@ -148,6 +149,10 @@ test('Thinking Skill aliases resolve exact canonical IDs and respect group setti
   assert.match(prompt,/Skills disabled in this SessionGroup: @ThinkingDesignForGrowth/);
   assert.ok(!prompt.includes('Referenced Skill @ThinkingDesignForGrowth'));
   assert.equal(mentionedSkillGuidance(registry,{enabled:{}},['name@DFG.com']), '');
+  const fe=registry.readSkill('ThinkingForEfficiency');
+  assert.deepEqual(fe.permissions,[]);
+  assert.equal(mentionedSkillGuidance(registry,{enabled:{}},['@FE @TFE @ThinkingFE @ThinkingForEfficiency']).split('Referenced Skill @ThinkingForEfficiency').length,2);
+  assert.match(mentionedSkillGuidance(registry,{enabled:{ThinkingForEfficiency:false}},['@ThinkingFE']),/Skills disabled in this SessionGroup: @ThinkingForEfficiency/);
   const dfg=registry.readSkill('ThinkingDesignForGrowth');
   assert.equal(isPluginEnabled(dfg,{enabled:{}}),true);
   assert.deepEqual(dfg.permissions,[]);

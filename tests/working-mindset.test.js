@@ -28,7 +28,7 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
       async chat({messages,tools,onToken,format}){
         if(format)return JSON.stringify({summary:'',nextSteps:[]});
         const userMessage=messages.findLast(message=>message.role==='user');
-        const skillId=userMessage?.content.match(/^Use (ThinkingCNX|ThinkingAR|ThinkingEVO|ThinkingDesignForGrowth)\.$/)?.[1];
+        const skillId=userMessage?.content.match(/^Use (ThinkingCNX|ThinkingAR|ThinkingEVO|ThinkingDesignForGrowth|ThinkingForEfficiency)\.$/)?.[1];
         const results=messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
         calls.push({prompt:messages[0].content,tools,results});
         if(tools?.length){
@@ -75,7 +75,7 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
   assert.ok(agent.tools.some(tool=>tool.function.name==='nori_read_skill'));
   assert.deepEqual(agent.results,[]);
 
-  for(const skillId of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth']){
+  for(const skillId of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','ThinkingForEfficiency']){
     const result=await chat(group,'Use '+skillId+'.',true);
     assert.ok(result.prompt.includes(guidance));
     assert.ok(result.results[0].plugins.some(plugin=>plugin.id===skillId&&plugin.enabled));
@@ -95,8 +95,8 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
     assert.ok(explicit.prompt.includes('Referenced Skill @'+id+'\n'+registry.readSkill(id).content));
     assert.equal(explicit.prompt.split('Referenced Skill @'+id).length,2);
   }
-  const combined=await chat(group,'@CNX @AR @EVO @DFG @ThinkingDesignForGrowth',false,session);
-  for(const id of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth']){
+  const combined=await chat(group,'@CNX @AR @EVO @DFG @ThinkingDesignForGrowth @ThinkingFE @FE',false,session);
+  for(const id of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','ThinkingForEfficiency']){
     assert.ok(combined.prompt.includes('Referenced Skill @'+id+'\n'+registry.readSkill(id).content));
     assert.equal(combined.prompt.split('Referenced Skill @'+id).length,2);
   }

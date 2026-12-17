@@ -953,6 +953,10 @@ async function openGroupKnowledge(gid,view='history',kind='all',repo='',beforeGi
           provenance.textContent=[claim.verification,claim.recordedAt&&escapeTime(claim.recordedAt),claim.sourceRef]
             .filter(Boolean).join(' · ');
           card.append(title,provenance);
+          if(claim.workspaceReview&&claim.workspaceReview.state!=='current'){
+            const warning=document.createElement('p');warning.className='hint';
+            warning.textContent=claim.workspaceReview.meaning;card.append(warning);
+          }
           for(const evidence of claim.evidence||[]){
             const source=document.createElement('div');source.className='hint';
             source.textContent=[evidence.ref,evidence.excerpt].filter(Boolean).join(' · ');

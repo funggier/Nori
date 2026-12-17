@@ -104,7 +104,7 @@ foreach($relative in @('plugin.json','README.md','skill.md','references')){
 }
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SearXNG') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SelfEvolution') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
-foreach($name in @('WorkingMindset','ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth')){
+foreach($name in @('WorkingMindset','ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','ThinkingForEfficiency')){
   $source=Join-Path $root ('Plugins\'+$name)
   $target=Join-Path $stage ('Plugins\'+$name)
   if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Recurse -Force}
@@ -149,6 +149,9 @@ $requiredRelease=@(
   'Plugins\ThinkingDesignForGrowth\plugin.json',
   'Plugins\ThinkingDesignForGrowth\skill.md',
   'Plugins\ThinkingDesignForGrowth\references\examples.md',
+  'Plugins\ThinkingForEfficiency\plugin.json',
+  'Plugins\ThinkingForEfficiency\skill.md',
+  'Plugins\ThinkingForEfficiency\references\scenarios.md',
   'scripts\self-evolution.mjs',
   'scripts\self-evolution-supervisor.mjs',
   'scripts\self-evolution-manager.mjs',
@@ -258,6 +261,9 @@ try {
     'Plugins/ThinkingDesignForGrowth/plugin.json',
     'Plugins/ThinkingDesignForGrowth/skill.md',
     'Plugins/ThinkingDesignForGrowth/references/examples.md',
+  'Plugins/ThinkingForEfficiency/plugin.json',
+  'Plugins/ThinkingForEfficiency/skill.md',
+  'Plugins/ThinkingForEfficiency/references/scenarios.md',
     'scripts/self-evolution.mjs',
     'scripts/self-evolution-supervisor.mjs',
     'scripts/self-evolution-manager.mjs',

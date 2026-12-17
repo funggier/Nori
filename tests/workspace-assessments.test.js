@@ -113,6 +113,13 @@ test('Scoped assessed hypotheses transfer through real EpiWeave broker with appr
   await assert.rejects(()=>broker.execute(gid,stale.ticketId,true),e=>e.status===409);
   const newer=knowledge.search(gid,'Portable relocation')[0].transfer;
   assert.notEqual(newer.revision,v.revision);
+  // Read-side review must not silently reuse a globally shared stale hypothesis.
+  const staleClaim=await call(other,'epiweave_claim',{id:claim.id});
+  assert.equal(staleClaim.result.structuredContent.result.workspaceReview.state,'review_required');
+  assert.equal(staleClaim.result.structuredContent.result.verification,'hypothesis','The historical global claim is not rewritten without a transfer');
+  assert.doesNotMatch(JSON.stringify(staleClaim.result.structuredContent.result.workspaceReview),/private-repo|Possible conflict in scope/);
+  const found=await call(other,'epiweave_search',{query:'workspace-hypothesis:'+v.candidateId});
+  assert.equal(found.result.structuredContent.result.find(c=>c.id===claim.id).workspaceReview.state,'review_required');
   const second=await call(gid,name,args(newer));
   assert.equal(second.success,true);
   assert.equal(second.result.structuredContent.result[0].verification,'disputed');
@@ -121,8 +128,15 @@ test('Scoped assessed hypotheses transfer through real EpiWeave broker with appr
   assert.equal(claims.length,2);
   assert.equal(claims.find(c=>c.id===claim.id).superseded,true);
   assert.equal(claims.find(c=>!c.superseded).verification,'disputed');
+  assert.equal(claims.find(c=>!c.superseded).workspaceReview.state,'current');
   assert.doesNotMatch(JSON.stringify(claims),/private-repo|Provisional interpretation only/);
   assert.equal(knowledge.search(gid,'Portable relocation')[0].status,'hypothesis');
+  const statsBefore=await call(other,'epiweave_stats',{});
+  store.deleteGroup(gid);
+  const unavailable=await call(other,'epiweave_claim',{id:claims.find(c=>!c.superseded).id});
+  assert.equal(unavailable.result.structuredContent.result.workspaceReview.state,'source_unavailable');
+  const statsAfter=await call(other,'epiweave_stats',{});
+  assert.deepEqual(statsAfter.result.structuredContent.result.counts,statsBefore.result.structuredContent.result.counts);
  }finally{await broker.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:8,retryDelay:100});}
 });
 test('A later parent conflict reaches descendants and expires a prepared global transfer',async()=>{

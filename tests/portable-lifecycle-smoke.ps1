@@ -51,7 +51,7 @@ try{
     if(!($health.ok -and $health.processId -eq $firstPid)){throw 'Portable lifecycle health identity does not match'}
     $plugins=Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/plugins") -TimeoutSec 5
     if(-not ($plugins.plugins|Where-Object {$_.id -eq 'LocalComputer'})){throw 'Local Computer Plugin missing from runtime registry'}
-    $expectedSkills=@('ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','MakePortableProgram','MakeModularProgram','WorkingMindset')
+    $expectedSkills=@('ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','ThinkingForEfficiency','MakePortableProgram','MakeModularProgram','WorkingMindset')
     foreach($id in $expectedSkills){
       $plugin=$plugins.plugins|Where-Object {$_.id -eq $id}|Select-Object -First 1
       if(-not $plugin){throw "Skill-only Plugin $id not found in relocated ZIP"}

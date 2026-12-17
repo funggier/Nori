@@ -1,0 +1,35 @@
+{
+  "id": "ThinkingForEfficiency",
+  "name": "ThinkingForEfficiency",
+  "version": "1.0.0",
+  "description": "FE / TFE: reduce avoidable total effort while preserving intended quality, evidence, safety and persistence; reuse, simplify, automate and learn when justified.",
+  "keywords": [
+    "efficiency",
+    "reuse",
+    "simplification",
+    "automation",
+    "learning"
+  ],
+  "capabilities": {
+    "skill": true,
+    "tools": false
+  },
+  "entrypoints": {
+    "skill": "skill.md"
+  },
+  "permissions": [],
+  "provenance": {
+    "source": "https://github.com/funggier/ThinkingForEfficiency",
+    "commit": "c69d3746f9b682397dde5dd9bf9646fb91240377",
+    "importType": "repository-skill-copy",
+    "copied": "2026-12-17"
+  },
+  "references": [
+    "references/scenarios.md"
+  ],
+  "aliases": [
+    "FE",
+    "TFE",
+    "ThinkingFE"
+  ]
+}

@@ -5,7 +5,8 @@ const lenses={
  ThinkingCNX:'CNX: preserve goal and observable acceptance criteria; inspect, act and verify.',
  ThinkingAR:'AR: choose the least sufficient depth and raise it for uncertainty or impact.',
  ThinkingEVO:'EVO: when iterative refinement is requested or useful, compare tested candidates to baseline and best; retain the best.',
- ThinkingDesignForGrowth:'DFG: use a small complete usable increment and evidence-based extension seams; preserve full scope.'
+ ThinkingDesignForGrowth:'DFG: use a small complete usable increment and evidence-based extension seams; preserve full scope.',
+ ThinkingForEfficiency:'FE: reduce avoidable total effort by reusing validated results and generalizing tested principles; preserve quality and evidence.'
 };
 export function isPureGreeting(value){
  if(typeof value!=='string')return false;

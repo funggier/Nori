@@ -5,17 +5,18 @@ import {createPluginRegistry} from '../src/core/plugins.js';
 import {thinkingGuidance,deferOptionalLearning,isPureGreeting} from '../src/core/understanding/thinking-policy.js';
 import {analyzeUnderstanding} from '../src/core/understanding/analysis.js';
 const registry=createPluginRegistry(fileURLToPath(new URL('../Plugins/',import.meta.url)));
-test('Four complementary reasoning lenses share the existing analysis pass; full Skills remain on demand',async()=>{
+test('Five complementary reasoning lenses share the existing analysis pass; full Skills remain on demand',async()=>{
  let calls=0;
  const thinking=thinkingGuidance(registry,{enabled:{}},{newestMessage:'Design an expandable system and test it'});
- for(const name of ['CNX:','AR:','EVO:','DFG:'])assert.ok(thinking.includes(name));
- assert.ok(thinking.length<800);
+ for(const name of ['CNX:','AR:','EVO:','DFG:','FE:'])assert.ok(thinking.includes(name));
+ assert.ok(thinking.length<1000);
  const result=await analyzeUnderstanding({model:'mock',context:{newestMessage:'Design an expandable system'},thinking,chat:async options=>{
   calls++;assert.ok(options.messages[0].content.includes(thinking));
-  for(const id of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth'])assert.ok(!options.messages[0].content.includes(registry.readSkill(id).content));
+  for(const id of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','ThinkingForEfficiency'])assert.ok(!options.messages[0].content.includes(registry.readSkill(id).content));
   return JSON.stringify({interpretation:'Design',goal:'Expandable system',context:'Existing architecture',uncertainty:'Requirements',approach:'Inspect and verify',continuation:false});
  }});
  assert.equal(calls,1);assert.equal(result.goal,'Expandable system');
+ assert.doesNotMatch(thinkingGuidance(registry,{enabled:{ThinkingForEfficiency:false}},{newestMessage:'Design'}),/FE:/);
  assert.doesNotMatch(thinkingGuidance(registry,{enabled:{ThinkingDesignForGrowth:false}},{newestMessage:'Design'}),/DFG:/);
  assert.equal(thinkingGuidance(registry,{enabled:{WorkingMindset:false}},{newestMessage:'Design'}),'');
  assert.equal(thinkingGuidance(registry,{enabled:{}},{newestMessage:'สวัสดีครับ'}),'');
