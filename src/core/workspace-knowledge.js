@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {relatedWorkspaceCandidates,persistWorkspaceSynthesis} from './workspace-synthesis.js';
+import {initWorkspaceAssessments,eligibleWorkspaceAssessment,persistWorkspaceAssessments,workspaceAssessmentSummary} from './workspace-assessments.js';
 import {initWorkspaceLearning,persistWorkspaceCandidates,searchWorkspaceCandidates,queueWorkspaceOutcome,pendingWorkspaceOutcomes,queueWorkspaceDialogue,pendingWorkspaceDialogue,backfillWorkspaceDialogue,queueWorkspaceObservation} from './workspace-learning.js';
 
 const fullSha=value=>typeof value==='string'&&/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(value);
@@ -92,7 +93,7 @@ export function createWorkspaceKnowledge({store,isInstalled}){
     'started_at TEXT NOT NULL, finished_at TEXT, UNIQUE(group_id,process_session_id));'+
     'CREATE INDEX IF NOT EXISTS process_observations_group ON process_observations(group_id,seq DESC);');
   }catch(error){conn.close();throw error;}
-  try{initWorkspaceLearning(conn);}catch(error){conn.close();throw error;}
+  try{initWorkspaceLearning(conn);initWorkspaceAssessments(conn);}catch(error){conn.close();throw error;}
   db=conn;
   return db;
  }
@@ -255,14 +256,16 @@ export function createWorkspaceKnowledge({store,isInstalled}){
  function search(gid,query,limit=8){
   store.getGroup(gid);
   if(!enabled(gid)||(!db&&!fs.existsSync(filename)))return [];
-  return searchWorkspaceCandidates(open(),gid,query,limit);
+  return searchWorkspaceCandidates(open(),gid,query,limit).map(row=>({...row,assessment:workspaceAssessmentSummary(open(),gid,row.id,{details:true})}));
  }
  function queueOutcome(gid,details){store.getGroup(gid);return enabled(gid)&&queueWorkspaceOutcome(open(),gid,details);}
  function pendingOutcomes(gid){store.getGroup(gid);return enabled(gid)&&(db||fs.existsSync(filename))?pendingWorkspaceOutcomes(open(),gid):[];}
  function queueDialogue(gid,recent){store.getGroup(gid);return enabled(gid)?queueWorkspaceDialogue(open(),gid,recent):0;}
  function pendingDialogue(gid,recent=[]){store.getGroup(gid);return enabled(gid)&&(db||fs.existsSync(filename))?pendingWorkspaceDialogue(open(),gid,recent):[];}
  function backfill(gid){store.getGroup(gid);return enabled(gid)?backfillWorkspaceDialogue(open(),gid,store):{added:0,complete:false};}
- function related(gid,recent){store.getGroup(gid);return enabled(gid)&&(db||fs.existsSync(filename))?relatedWorkspaceCandidates(open(),gid,recent):[];}
+ function related(gid,recent){store.getGroup(gid);return enabled(gid)&&(db||fs.existsSync(filename))?relatedWorkspaceCandidates(open(),gid,recent).map(row=>({...row,assessment:workspaceAssessmentSummary(open(),gid,row.id)})):[];}
  function synthesize(gid,proposals,pool){store.getGroup(gid);return enabled(gid)&&Array.isArray(proposals)&&proposals.length?persistWorkspaceSynthesis(open(),gid,proposals,pool):{added:0,rejected:0};}
- return {observe,list,listProcesses,query,learn,search,queueOutcome,pendingOutcomes,queueDialogue,pendingDialogue,backfill,related,synthesize,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
+ function canAssess(gid,pool,sources){store.getGroup(gid);return enabled(gid)&&eligibleWorkspaceAssessment(open(),gid,pool,sources);}
+ function assess(gid,proposals,pool,sources){store.getGroup(gid);return enabled(gid)?persistWorkspaceAssessments(open(),gid,proposals,pool,sources):{added:0,rejected:0};}
+ return {observe,list,listProcesses,query,learn,search,canAssess,assess,queueOutcome,pendingOutcomes,queueDialogue,pendingDialogue,backfill,related,synthesize,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
 }

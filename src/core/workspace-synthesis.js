@@ -24,9 +24,9 @@ export function relatedWorkspaceCandidates(db,gid,recent){
  // Only run during consolidation, not as a mandatory pre-answer lookup.
  const score=words.map(()=>'(instr(search_text,?)>0)').join('+');
  return db.prepare('SELECT k.id,k.category,k.title,k.insight,k.conditions,k.status,s.test AS proposedTest,('+score+') AS score FROM workspace_learning k LEFT JOIN workspace_learning_synthesis s ON s.record_id=k.id WHERE k.group_id=? AND score>=2 ORDER BY score DESC,k.recorded_at DESC LIMIT 4').all(...words,gid)
- .map(({score,proposedTest,...row})=>({...row,sourceRootCount:roots(db,gid,row.id).size,...(proposedTest?{proposedTest}:{})}));
+ .map(({score,proposedTest,...row})=>({...row,sourceRootCount:workspaceSourceRoots(db,gid,row.id).size,...(proposedTest?{proposedTest}:{})}));
 }
-function roots(db,gid,id){
+export function workspaceSourceRoots(db,gid,id){
  // UNION deduplicates traversed IDs. Edges only connect new records to older
  // existing scoped parents, so a synthetic record cannot create a new root.
  const rows=db.prepare('WITH RECURSIVE ancestors(id) AS (SELECT id FROM workspace_learning WHERE group_id=? AND id=? UNION SELECT e.parent_id FROM workspace_learning_edges e JOIN ancestors a ON e.child_id=a.id JOIN workspace_learning k ON k.id=e.parent_id AND k.group_id=?) SELECT DISTINCT s.role,s.message_id,s.source_json FROM workspace_learning_sources s JOIN ancestors a ON a.id=s.record_id').all(gid,id,gid);
@@ -54,7 +54,7 @@ export function persistWorkspaceSynthesis(db,gid,proposals,pool){
    if(!item||!synthesisMethods.includes(item.method)||!categories.includes(item.category)||!title||!insight||!conditions||!test||!Array.isArray(item.parents)||!item.parents.length||item.parents.length>4||new Set(item.parents).size!==item.parents.length||item.parents.some(i=>!Number.isSafeInteger(i)||!pool[i])){rejected++;continue;}
    const parents=item.parents.map(i=>db.prepare('SELECT id,title,insight FROM workspace_learning WHERE group_id=? AND id=?').get(gid,pool[i].id));
    if(parents.some(x=>!x)||parents.some(x=>norm(x.insight)===norm(insight))||new Set(parents.map(x=>x.id)).size!==parents.length){rejected++;continue;}
-   const rootSets=parents.map(x=>roots(db,gid,x.id));
+   const rootSets=parents.map(x=>workspaceSourceRoots(db,gid,x.id));
    if(rootSets.some(x=>!x.size)){rejected++;continue;}
    if(['analogy','combination','induction'].includes(item.method)){
     // Require a pair with non-overlapping roots. Rewording the same source
@@ -77,5 +77,5 @@ export function workspaceSynthesisDetail(db,gid,id){
  const row=db.prepare('SELECT s.method,s.test FROM workspace_learning_synthesis s JOIN workspace_learning k ON k.id=s.record_id AND k.group_id=? WHERE s.record_id=?').get(gid,id);
  if(!row)return null;
  const derivedFrom=db.prepare('SELECT p.id,p.title,p.status,e.relation FROM workspace_learning_edges e JOIN workspace_learning p ON p.id=e.parent_id AND p.group_id=? WHERE e.child_id=?').all(gid,id);
- return {...row,derivedFrom,sourceRootCount:roots(db,gid,id).size,verification:'proposed_test_not_executed'};
+ return {...row,derivedFrom,sourceRootCount:workspaceSourceRoots(db,gid,id).size,verification:'proposed_test_not_executed'};
 }

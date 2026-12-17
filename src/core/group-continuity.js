@@ -2,6 +2,7 @@ import {consolidationSchema,learningConsolidationSchema,parseConsolidation,recon
 import {learningInstruction} from './workspace-learning.js';
 import {deferOptionalLearning} from './understanding/thinking-policy.js';
 import {synthesisInstruction,synthesisSchema} from './workspace-synthesis.js';
+import {assessmentInstruction,assessmentSchema} from './workspace-assessments.js';
 const synthesisConsolidationSchema={...learningConsolidationSchema,required:[...learningConsolidationSchema.required,'synthesis'],properties:{...learningConsolidationSchema.properties,synthesis:synthesisSchema}};
 // One semantic consolidation pass; the old continuity view is a compatibility projection.
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -51,7 +52,7 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
       modelSignal.throwIfAborted();
       let finishReason=null;
       const learn=!!(turn&&workspaceKnowledge?.enabled(groupId)&&!deferOptionalLearning({turn,recent,analysis,effects,hasAttachments}));
-      let toolSources=[],historySources=[],knowledgeContext=[];
+      let toolSources=[],historySources=[],knowledgeContext=[],assess=false;
       if(learn)try{
         workspaceKnowledge.queueDialogue(groupId,recent);
         toolSources=workspaceKnowledge.pendingOutcomes(groupId);
@@ -63,13 +64,17 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
           historySources=workspaceKnowledge.pendingDialogue(groupId,recent);
         }
         knowledgeContext=workspaceKnowledge.related(groupId,recent);
+        assess=!!workspaceKnowledge.canAssess?.(groupId,knowledgeContext,toolSources);
       }catch(error){console.warn('[Nori] Workspace learning source preparation failed:',error.code||'unknown');}
-      if(knowledgeContext.length)input.knowledgeContext=knowledgeContext.map((x,index)=>({source:index,title:x.title,insight:x.insight,conditions:x.conditions,status:x.status,sourceRootCount:x.sourceRootCount,proposedTest:x.proposedTest}));
+
+      if(knowledgeContext.length)input.knowledgeContext=knowledgeContext.map((x,index)=>({source:index,title:x.title,insight:x.insight,conditions:x.conditions,status:x.status,sourceRootCount:x.sourceRootCount,proposedTest:x.proposedTest,assessment:x.assessment??undefined}));
       if(historySources.length)input.historyEvidence=historySources.map((x,index)=>({source:index,role:x.role,excerpt:x.excerpt,truncated:x.truncated}));
       if(toolSources.length)input.toolEvidence=toolSources.map((x,index)=>({source:index,observedReceipt:x.excerpt}));
-      const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?(learn?(knowledgeContext.length?synthesisConsolidationSchema:learningConsolidationSchema):consolidationSchema):'json',think:false,
-        numPredict:turn?(learn?(knowledgeContext.length?2200:1400):750):1800,signal:modelSignal,onFinish:reason=>{finishReason=reason;},
-        messages:[{role:'system',content:turn?(groundedInstruction+(learn?' '+learningInstruction:'')+(knowledgeContext.length?' '+synthesisInstruction:'')):instruction},
+      const baseSchema=learn?(knowledgeContext.length?synthesisConsolidationSchema:learningConsolidationSchema):consolidationSchema;
+      const structuredSchema=assess?{...baseSchema,required:[...baseSchema.required,'assessments'],properties:{...baseSchema.properties,assessments:assessmentSchema}}:baseSchema;
+      const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?structuredSchema:'json',think:false,
+        numPredict:turn?(learn?(knowledgeContext.length?(assess?2800:2200):1400):750):1800,signal:modelSignal,onFinish:reason=>{finishReason=reason;},
+        messages:[{role:'system',content:turn?(groundedInstruction+(learn?' '+learningInstruction:'')+(knowledgeContext.length?' '+synthesisInstruction:'')+(assess?' '+assessmentInstruction:'')):instruction},
           {role:'user',content:JSON.stringify(input)}]});
       modelSignal.throwIfAborted();
       if(finishReason==='length'||answer?.finishReason==='length')throw fail('Incomplete semantic consolidation: model output limit reached',422);
@@ -98,6 +103,7 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
       // Private candidates are derived during the existing semantic pass; no extra model call.
       // Never fail an already committed Understanding revision if the optional learning write fails.
       if(learn&&workspaceKnowledge?.enabled(groupId)&&!modelSignal.aborted)try{
+        if(assess)workspaceKnowledge.assess(groupId,parsed.assessments,knowledgeContext,toolSources);
         workspaceKnowledge.learn(groupId,parsed.knowledge,recent,toolSources,historySources);
         if(knowledgeContext.length)workspaceKnowledge.synthesize(groupId,parsed.synthesis,knowledgeContext);
       }catch(error){console.warn('[Nori] Workspace learning write failed:',error.code||'unknown');}
