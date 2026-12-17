@@ -1274,7 +1274,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const coreTurnId=ticket.attemptId,useCoreEffects=enableUnderstandingLifecycle&&!legacyMode;
           const workResources=createWorkResources(),trackedChat=options=>workResources.chat(requestChat,options);
           const saveAssistant=(value,extras)=>analysisBegun?{id:crypto.randomUUID(),role:'assistant',content:String(value),createdAt:new Date().toISOString(),...extras}:store.addMessage(gid,sid,'assistant',value,extras);
-          const outputAttachments=[],outputReceipts=new Map();
+          const outputAttachments=[],outputReceipts=new Map(),publishedResponses=new Map();
+          let publishedAttachmentCount=0;
           let vision;
           const skillMentions=()=>{
             const inputs=[content,...steering.messages().map(message=>message.content)];
@@ -1410,6 +1411,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               return {name:ref.name,offset:start,nextOffset:start+chunk.length<text.length?start+chunk.length:null,
                 totalCharacters:text.length,untrustedText:chunk};
             }
+          };
+          const publishResponse=answer=>{
+            if(!ownsAttempt()||steering.pending||recoveryHold)return null;
+            if(publishedResponses.has(answer))return null;
+            const files=outputAttachments.slice(publishedAttachmentCount);
+            const message=store.addMessage(gid,sid,'assistant',answer,{provider:selectedProvider,model:selectedModel,
+              status:'milestone',chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,
+              ...(files.length?{attachments:files}:{})});
+            publishedAttachmentCount=outputAttachments.length;
+            publishedResponses.set(answer,message.id);
+            evt(res,'response_milestone',{message});
+            return message;
           };
           let thinking='',thinkingRound;
           const resetDraft=()=>{
@@ -1552,7 +1565,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 updateTicket({sessionId:sid,handoff:{sourceSessionId:sourceSid,successorSessionId:sid,status:'committed'}});
                 evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId,ticketId:ticket.id,attemptId:ticket.attemptId});
               }}):null;
-            const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),resourceUsage:()=>workResources.snapshot(),
+            const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),
+              publishedMessages:()=>[...publishedResponses.keys()].slice(-3).map(answer=>answer.slice(0,1200)),resourceUsage:()=>workResources.snapshot(),
               canMove:()=>ownsAttempt()&&!steering.pending&&!pendingApprovals.has(key)&&!deletingGroups.has(gid)&&!recoveryHold&&!upgradeQuiesce.isDraining()&&store.getSession(gid,sid).status==='running',
               onPressure:details=>evt(res,'context_pressure',details),
               onMove:({sourceSessionId,checkpoint,actualPromptTokens,windowTokens,understanding})=>{
@@ -1608,7 +1622,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:s.contextWindow,
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,
                   onUsage:usage=>{latestUsage=usage;},onEvent,steering,
-                  allowEmptyContinuation:useCoreEffects,
+                  allowEmptyContinuation:useCoreEffects,publishResponse:useCoreEffects?publishResponse:null,
                   beforeToolRound:details=>checkingEvidence?null:useCoreEffects?coreContinuation?.(details):continuation?.(details),
                   evidenceOnly:()=>checkingEvidence||keepEvidenceBatchReadOnly,
                   workflow:useCoreEffects?undefined:{
@@ -1770,7 +1784,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             assistant=saveAssistant(taskAnswer,{provider:selectedProvider,model:selectedModel,
               status:checkingEvidence?'error':pauseReason?'paused':'complete',agentTrace,chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,
               ...(workProgress?{workProgress}:{}),...(thinking?{thinking}:{}),
-              ...(outputAttachments.length?{attachments:outputAttachments}:{}),
+              ...(outputAttachments.length>publishedAttachmentCount?{attachments:outputAttachments.slice(publishedAttachmentCount)}:{}),
               ...(taskId?{taskId}:{}),...(pauseReason?{pauseReason}:{})});
             if(latestUsage&&!analysisBegun){
               store.recordContextUsage(gid,sid,{...latestUsage,model:selectedModel,messageId:assistant.id});
@@ -1801,7 +1815,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             assistant=saveAssistant((!interrupted&&checkingEvidence?uncertainToolNotice:entire)||(interrupted?'หยุดการตอบแล้ว':'['+providerLabel(selectedProvider)+' error: '+e.message+']'),
               {provider:selectedProvider,model:selectedModel,status:interrupted?'interrupted':'error',
                ...(workProgress?{workProgress}:{}),...(taskId?{taskId}:{}),...(thinking?{thinking}:{}),
-               ...(outputAttachments.length?{attachments:outputAttachments}:{}),
+               ...(outputAttachments.length>publishedAttachmentCount?{attachments:outputAttachments.slice(publishedAttachmentCount)}:{}),
                chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
             store.updateSession(gid, sid, { status: interrupted ? 'idle' : 'error' });
             store.setCheckpoint(gid, sid, { status: interrupted ? 'interrupted' : 'error', error: interrupted ? 'Stopped by user' : e.message });

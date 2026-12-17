@@ -10,6 +10,9 @@ import {strategyFields} from './understanding/strategy.js';
 const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
 });
+const publishResponseTool=definition('nori_publish_response',
+  'Send a useful answer to the user now while relevant authorized work remains in this conversation. Include what you will check next. Use this call alone. For ordinary conversation or a final answer, reply normally.',
+  {content:{type:'string',maxLength:12000}},['content']);
 const roundContinuationTool=definition('nori_continue_execution','Request a fresh execution context in the SAME Session when unfinished authorized work needs another round. Record concise observable progress and the next remaining step, not private reasoning or credentials. Do not use for completed work or combine with other calls.',{progress:{type:'string',maxLength:1200},nextStep:{type:'string',maxLength:600}},['progress','nextStep']);
 const strategyTool=definition('nori_change_strategy','When the current approach failed or stalled, request another execution context for a materially different authorized experiment. Describe the reason and specific new experiment; this is a hypothesis, not verified progress or permission. Do not repeat the same experiment or a denied action. Never combine with other calls.',strategyFields,['method','reason','experiment']);
 const attachmentTools=[
@@ -91,7 +94,7 @@ export async function runAgentTurn({
   isPluginEnabled=()=>true,
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
-  maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null
+  maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null, publishResponse=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
   function discoverToolPlugin(id){
@@ -118,7 +121,7 @@ export async function runAgentTurn({
     else transcript.unshift({role:'system',content});
   }
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
-  const toolDefinitions=[...definitions,...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
+  const toolDefinitions=[...definitions,...(chatAttachments?attachmentTools:[]),...(publishResponse?[publishResponseTool]:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false;
@@ -232,6 +235,20 @@ export async function runAgentTurn({
       const answer=assistant.content|| (tooling?'Agent finished without a text response.':'No response from the model.');
       onEvent('token',{text:answer});
       return {content:answer,trace,tooling};
+    }
+    if(publishResponse&&response.tool_calls.some(call=>call?.function?.name==='nori_publish_response')){
+      const [call]=response.tool_calls;
+      const value=parseArgs(call?.function?.arguments)?.content;
+      const canPublish=response.tool_calls.length===1&&round+1<roundLimit&&!steering?.pending&&
+        typeof value==='string'&&value.trim()&&value.length<=12000;
+      const milestone=canPublish?publishResponse(value.trim()):null;
+      for(const proposed of response.tool_calls){
+        transcript.push({role:'tool',tool_name:proposed?.function?.name||'invalid',
+          content:reply(milestone?{status:'published',messageId:milestone.id}:
+            {status:'blocked',message:'Publish a distinct useful response by itself when another round is available. Re-propose other actions only if still authorized.'}),
+          ...(typeof proposed?.id==='string'?{tool_call_id:proposed.id}:{})});
+      }
+      continue;
     }
     tooling=true;
     const continuationCall=allowEmptyContinuation?response.tool_calls.find(call=>['nori_continue_execution','nori_change_strategy'].includes(call?.function?.name)):null;

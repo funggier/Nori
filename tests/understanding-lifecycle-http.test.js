@@ -9,7 +9,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null,experienceSchema=false}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -29,7 +29,9 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
    if(truncatedConsolidation)options.onFinish?.('length');
    assert.equal(payload.analysis.goal,analysis.goal);
    const source=payload.recent.at(-1);
-   assert.equal(app.store.messages(group.id,source.sourceSessionId,1).at(-1).role,'user','Draft not published before consolidation');
+   const latest=app.store.messages(group.id,source.sourceSessionId,1).at(-1);
+   if(expectMilestone)assert.equal(latest.status,'milestone');
+   else assert.equal(latest.role,'user','Draft not published before consolidation');
    return JSON.stringify({summary:'Current understanding: '+source.userReported+'; outcome: '+source.outcome,nextSteps:['Verify current state'],userQuotes:[]});
   }
   if(options.format)return JSON.stringify({summary:'Other memory',facts:[],decisions:[],nextSteps:[]});
@@ -731,4 +733,35 @@ test('Exploration -> proposal -> agreed execution -> exploration uses one existi
  assert.equal((await f.view()).recent.length,1);
  assert.equal((await f.view()).recent[0].status,'succeeded');
  assert.equal((await f.view()).unresolved.length,0);
+});
+test('An answer milestone persists once before authorized work, survives renewal, and shares the final ticket',async t=>{
+ const answer='ข้อมูลที่มีตอนนี้: ได้ข้อสรุปเบื้องต้นแล้ว ผมจะตรวจ fixture ต่อ';
+ let round=0;
+ const f=await fixture(t,{expectMilestone:true,activeWindow:32768,onAgentAction:async options=>{
+  assert.equal(options.sessionId,f.sid);
+  round++;
+  if(round===1||round===2)return tool('nori_publish_response',{content:answer});
+  const [user,first]=f.app.store.messages(f.group.id,f.sid);
+  assert.equal(user.role,'user');
+  assert.equal(first.content,answer);
+  assert.equal(first.status,'milestone');
+  if(round===3)return tool('nori_continue_execution',{progress:'Answer delivered',nextStep:'Check fixture'});
+  if(round===4){assert.match(options.messages[0].content,/Answers already delivered/);return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});}
+  if(round===5)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Fixture'}});
+  return {content:'ตรวจ fixture เสร็จแล้ว',tool_calls:[]};
+ }});
+ const output=await f.chat('ตอบเบื้องต้นก่อน แล้วลองตรวจและ commit fixture');
+ assert.equal(f.invoked,1);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+ assert.equal((output.match(/event: response_milestone/g)||[]).length,1);
+ assert.ok(output.indexOf('event: response_milestone')<output.indexOf('event: tool_proposed'));
+ assert.match(output,/event: round_continued/);
+ assert.match(output,/event: done/);
+ const [,first,last]=f.app.store.messages(f.group.id,f.sid);
+ assert.equal(last.status,'complete');
+ assert.notEqual(last.id,first.id);
+ assert.equal(last.chatAttemptId,first.chatAttemptId);
+ assert.equal(last.chatTicketId,first.chatTicketId);
+ assert.equal(f.phases.filter(p=>p==='analysis').length,1);
+ assert.equal(f.phases.filter(p=>p==='consolidation').length,1);
 });
