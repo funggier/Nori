@@ -178,9 +178,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const searxngSettings=createSearxngSettings(store,{runtime:searxngRuntime});
   const searxngTools=createWebToolBroker({pluginDir,store,pluginId:'SearXNG',searxngSettings,env:webEnv||process.env,
     ...(webSearchImpl?{searchImpl:webSearchImpl}:{}),...(webFetchImpl?{fetchImpl:webFetchImpl}:{})});
-  const epiweaveBroker=createEpiWeaveToolBroker({pluginDir,store});
+
   const workspaceKnowledge=createWorkspaceKnowledge({store,isInstalled:()=>
     fs.existsSync(path.join(pluginDir,'EpiWeave','plugin.json'))});
+  const epiweaveBroker=createEpiWeaveToolBroker({pluginDir,store,workspaceKnowledge});
   const processObserver=createProcessKnowledgeObserver({store,tools,knowledge:workspaceKnowledge});
   const brokerFor=id=>id==='EpiWeave'?epiweaveBroker:id==='WebAccess'?webTools:id==='CreativeApps'?creativeTools:id==='SearXNG'?searxngTools:tools;
   const durable=createDurableTasks({store});

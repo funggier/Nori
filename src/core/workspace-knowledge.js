@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {relatedWorkspaceCandidates,persistWorkspaceSynthesis} from './workspace-synthesis.js';
+import {safeExcerpt} from './understanding/structured.js';
+import {relatedWorkspaceCandidates,persistWorkspaceSynthesis,workspaceSourceRoots} from './workspace-synthesis.js';
 import {initWorkspaceAssessments,eligibleWorkspaceAssessment,persistWorkspaceAssessments,workspaceAssessmentSummary} from './workspace-assessments.js';
 import {initWorkspaceLearning,persistWorkspaceCandidates,searchWorkspaceCandidates,queueWorkspaceOutcome,pendingWorkspaceOutcomes,queueWorkspaceDialogue,pendingWorkspaceDialogue,backfillWorkspaceDialogue,queueWorkspaceObservation} from './workspace-learning.js';
 
@@ -253,10 +254,24 @@ export function createWorkspaceKnowledge({store,isInstalled}){
   if(!enabled(gid)||!Array.isArray(proposals)||(!proposals.length&&!toolSources.length&&!historySources.length&&!recent.length))return {accepted:0,added:0,linked:0};
   return persistWorkspaceCandidates(open(),gid,proposals,recent,toolSources,historySources);
  }
+ // Only a scoped, assessed reusable hypothesis is eligible for explicit transfer.
+ // No source excerpts, raw observations or process paths are exported.
+ function transfer(gid,id){
+  store.getGroup(gid);
+  if(!enabled(gid)||!uuid(id)||(!db&&!fs.existsSync(filename)))return null;
+  const conn=open(),r=conn.prepare('SELECT id,category,title,insight,conditions,status FROM workspace_learning WHERE group_id=? AND id=?').get(gid,id);
+  if(!r||r.status!=='hypothesis'||!['architecture','procedure','troubleshooting','design','experiment','principle'].includes(r.category))return null;
+  const assessment=workspaceAssessmentSummary(conn,gid,id);
+  if(!assessment||!workspaceSourceRoots(conn,gid,id).size)return null;
+  const fields=[r.title,r.insight,r.conditions];
+  if(fields.some(v=>v&&(!safeExcerpt(v)||/(?:[a-z]:[\\/]|\\\\[^\\]|\/(?:home|Users|mnt|var|tmp)\/)/i.test(v))))return null;
+  const preview={candidateId:id,title:r.title,insight:r.insight,conditions:r.conditions,assessment:assessment.state,distinctRootsByRelation:assessment.distinctRootsByRelation};
+  return {...preview,revision:crypto.createHash('sha256').update(JSON.stringify(preview)).digest('hex')};
+ }
  function search(gid,query,limit=8){
   store.getGroup(gid);
   if(!enabled(gid)||(!db&&!fs.existsSync(filename)))return [];
-  return searchWorkspaceCandidates(open(),gid,query,limit).map(row=>({...row,assessment:workspaceAssessmentSummary(open(),gid,row.id,{details:true})}));
+  return searchWorkspaceCandidates(open(),gid,query,limit).map(row=>({...row,assessment:workspaceAssessmentSummary(open(),gid,row.id,{details:true}),transfer:transfer(gid,row.id)}));
  }
  function queueOutcome(gid,details){store.getGroup(gid);return enabled(gid)&&queueWorkspaceOutcome(open(),gid,details);}
  function pendingOutcomes(gid){store.getGroup(gid);return enabled(gid)&&(db||fs.existsSync(filename))?pendingWorkspaceOutcomes(open(),gid):[];}
@@ -267,5 +282,5 @@ export function createWorkspaceKnowledge({store,isInstalled}){
  function synthesize(gid,proposals,pool){store.getGroup(gid);return enabled(gid)&&Array.isArray(proposals)&&proposals.length?persistWorkspaceSynthesis(open(),gid,proposals,pool):{added:0,rejected:0};}
  function canAssess(gid,pool,sources){store.getGroup(gid);return enabled(gid)&&eligibleWorkspaceAssessment(open(),gid,pool,sources);}
  function assess(gid,proposals,pool,sources){store.getGroup(gid);return enabled(gid)?persistWorkspaceAssessments(open(),gid,proposals,pool,sources):{added:0,rejected:0};}
- return {observe,list,listProcesses,query,learn,search,canAssess,assess,queueOutcome,pendingOutcomes,queueDialogue,pendingDialogue,backfill,related,synthesize,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
+ return {observe,list,listProcesses,query,learn,search,transfer,canAssess,assess,queueOutcome,pendingOutcomes,queueDialogue,pendingDialogue,backfill,related,synthesize,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
 }

@@ -9,6 +9,8 @@ const short=(v,n=400)=>String(v??'').slice(0,n);
 const READ_ONLY=new Set(['epiweave_search','epiweave_neighbors','epiweave_history','epiweave_claim','epiweave_timeline','epiweave_stats']);
 const WRITE=new Set(['epiweave_record','epiweave_ingest']);
 const ALLOWED=new Set([...READ_ONLY,...WRITE]);
+const TRANSFER='epiweave_transfer_workspace_hypothesis';
+const transferTool={name:TRANSFER,description:'Explicitly share an assessed reusable Workspace hypothesis with GLOBAL EpiWeave, visible to other SessionGroups. Only use when appropriate for global sharing; not verified knowledge. Use candidateId and revision from Workspace search transfer metadata; no raw source excerpts are transferred. Re-transfer updated assessment to supersede prior version.',inputSchema:{type:'object',additionalProperties:false,required:['candidateId','revision'],properties:{candidateId:{type:'string'},revision:{type:'string'}}},metadata:{family:'global-knowledge',safety:'global-knowledge-write'}};
 const receiptIdPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 // A real MCP stdio client; instantiated lazily to keep normal Nori chats untouched.
@@ -130,7 +132,7 @@ class EpiWeaveMcp {
   }
 }
 
-export function createEpiWeaveToolBroker({pluginDir,store}){
+export function createEpiWeaveToolBroker({pluginDir,store,workspaceKnowledge}){
   const folder=path.join(path.resolve(pluginDir),'EpiWeave');
   const manifest=path.join(folder,'plugin.json');
   const serverPath=path.join(folder,'vendor','mcp.mjs');
@@ -170,6 +172,43 @@ export function createEpiWeaveToolBroker({pluginDir,store}){
     if(Array.isArray(input.claims))return {...input,claims:input.claims.map(c=>object(c)?prepared(c):c)};
     return prepared(input);
   }
+  async function catalog(){
+    const list=await runtime().ensureReady();
+    return workspaceKnowledge?[...list,transferTool]:list;
+  }
+  function resolveTransfer(gid,args){
+    const v=workspaceKnowledge?.transfer(gid,args.candidateId);
+    if(!v||v.revision!==args.revision)throw failure('Workspace hypothesis unavailable, ineligible or changed; search again',409);
+    return v;
+  }
+  async function transfer(gid,ticket){
+    const v=resolveTransfer(gid,ticket.args);
+    const call=async(name,args)=>{
+      const result=await runtime().invoke(name,args);
+      if(result?.isError||!result?.structuredContent)throw failure('EpiWeave transfer could not read global state',503);
+      return result.structuredContent.result;
+    };
+    const stats=await call('epiweave_stats',{});
+    if(typeof stats?.generation!=='string'||!Number.isSafeInteger(stats?.counts?.events))throw failure('Invalid global store snapshot',503);
+    const sourceRef='workspace-hypothesis:'+v.candidateId;
+    // Stable entity identity prevents title collisions between groups.
+    const entity={name:sourceRef,kind:'workspace-hypothesis'};
+    const history=await call('epiweave_history',{entity,limit:300});
+    if(!Array.isArray(history?.claims))throw failure('Invalid global history',503);
+    if(history.claims.length>=300)throw failure('Transfer history requires inspection before another revision',409);
+    const prior=history.claims.filter(c=>!c.superseded&&c.sourceGroup===gid&&c.sourceRef===sourceRef&&c.predicate==='hypothesis');
+    if(prior.length>20)throw failure('Too many active global versions; inspect before transfer',409);
+    const latest=resolveTransfer(gid,ticket.args);
+    if(latest.revision!==v.revision||enabled(gid).revision!==ticket.revision)throw failure('Transfer changed before dispatch',409);
+    const claim={subject:entity,predicate:'hypothesis',object:v.insight,verification:v.assessment==='potential_conflict'?'disputed':'hypothesis',
+      source:{kind:'agent_synthesis',ref:sourceRef},dedupeKey:'workspace:'+v.candidateId+':'+v.revision,
+      notes:JSON.stringify({title:v.title,conditions:v.conditions,assessment:v.assessment,distinctRootsByRelation:v.distinctRootsByRelation,meaning:'Provisional model interpretation of scoped historical observations, not independent verification. Recheck in the target workspace.'}),
+      links:prior.map(c=>({claimId:c.id,relation:'supersedes'}))};
+    const result=await runtime().invoke('epiweave_ingest',stamp(gid,{claims:[claim],expectedStore:{generation:stats.generation,eventsCount:stats.counts.events}},ticket.sessionId));
+    if(result?.isError||!Array.isArray(result?.structuredContent?.result)||result.structuredContent.result.length!==1)
+      return {isError:true,content:[{type:'text',text:'Global transfer not confirmed; inspect current global state before retrying'}]};
+    return result;
+  }
   function audit(gid,entry){
     const directory=path.join(store.baseDir,'SessionGroups',gid,'Tools');
     fs.mkdirSync(directory,{recursive:true});
@@ -182,29 +221,33 @@ export function createEpiWeaveToolBroker({pluginDir,store}){
   return {
     async tools(gid,query=''){
       access(gid);installed();
-      const list=await runtime().ensureReady();
+      const list=await catalog();
       const q=String(query||'').toLowerCase().trim();
       return list.filter(t=>!q||(t.name+' '+t.description+' '+t.metadata.family).toLowerCase().includes(q));
     },
     async prepare(gid,toolName,args,{sessionId=null}={}){
       const settings=enabled(gid);
-      if(!ALLOWED.has(toolName))throw failure('Unsupported EpiWeave tool',404);
+      if(!ALLOWED.has(toolName)&&!(workspaceKnowledge&&toolName===TRANSFER))throw failure('Unsupported EpiWeave tool',404);
       if(!object(args))throw failure('EpiWeave tool arguments must be an object');
       const serialized=JSON.stringify(args);
       if(serialized.length>30000)throw failure('EpiWeave tool arguments too large',413);
-      const list=await runtime().ensureReady();
+      const list=await catalog();
       const tool=list.find(x=>x.name===toolName);
       if(!tool)throw failure('EpiWeave MCP tool unavailable',503);
       if(sessionId!==null&&(!/^[0-9a-f-]{36}$/i.test(sessionId)))throw failure('Invalid Session ID');
       purge();
       if(tickets.size>=1000)throw failure('Too many pending approvals',429);
-      const prepared=WRITE.has(toolName)?stamp(gid,args,sessionId):JSON.parse(serialized);
+      let prepared=WRITE.has(toolName)?stamp(gid,args,sessionId):JSON.parse(serialized);
+      if(toolName===TRANSFER){
+        if(Object.keys(args).sort().join(',')!=='candidateId,revision')throw failure('Only candidateId and revision are accepted');
+        prepared=resolveTransfer(gid,args);
+      }
       if(Object.hasOwn(prepared,'receiptId')){
         if(toolName!=='epiweave_ingest'||!receiptIdPattern.test(prepared.receiptId))throw failure('Invalid EpiWeave import receipt ID');
         prepared.receiptId=gid+':'+prepared.receiptId;
       }
       const id=crypto.randomUUID(),now=Date.now(),ticket={
-        id,gid,toolName,args:prepared,revision:settings.revision,
+        id,gid,toolName,args:prepared,sessionId,revision:settings.revision,
         expires:now+120000,risk:READ_ONLY.has(toolName)?'knowledge-read':'global-knowledge-write'
       };
       tickets.set(id,ticket);
@@ -224,7 +267,7 @@ export function createEpiWeaveToolBroker({pluginDir,store}){
       const actionId=crypto.randomUUID(),startedAt=new Date().toISOString();
       let success=false,message='';
       try{
-        let result=await runtime().invoke(ticket.toolName,ticket.args);
+        let result=await (ticket.toolName===TRANSFER?transfer(gid,ticket):runtime().invoke(ticket.toolName,ticket.args));
         success=result?.isError!==true;
         message=success?'completed':'EpiWeave MCP tool returned isError';
         if(JSON.stringify(result).length>160000){

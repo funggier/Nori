@@ -70,3 +70,58 @@ test('Eligible evidence assessment uses existing consolidation call, ordinary un
   assert.equal((await memory.read(gid)).revision,1);
  }finally{await refiner.close();await memory.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:8,retryDelay:100});}
 });
+
+test('Scoped assessed hypotheses transfer through real EpiWeave broker with approval, dedupe and conflict revision',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-transfer-')),store=createStore(root),gid=store.createGroup('Origin').id,other=store.createGroup('Other').id,sid=store.createSession(gid).id;
+ const knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ const {createEpiWeaveToolBroker}=await import('../src/core/epiweave-tools.js');
+ const broker=createEpiWeaveToolBroker({pluginDir:path.resolve('Plugins'),store,workspaceKnowledge:knowledge});
+ const name='epiweave_transfer_workspace_hypothesis';
+ const args=v=>({candidateId:v.candidateId,revision:v.revision});
+ const call=async(g,n,a)=>{const t=await broker.prepare(g,n,a);return broker.execute(g,t.ticketId,true);};
+ try{
+  store.setPluginAccess(gid,'EpiWeave',true,0);
+  store.setPluginPermission(gid,'EpiWeave','ask',store.getPluginAccess(gid).revision);
+  store.setPluginAccess(other,'EpiWeave',true,0);
+  knowledge.learn(gid,[candidate],[source]);
+  const pool=knowledge.related(gid,[{userExcerpt:'Portable relocation test'}]);
+  assert.equal(knowledge.transfer(gid,pool[0].id),null);
+  const repo=path.join(root,'private-repo');
+  const observe=head=>knowledge.observe(gid,{sessionId:sid,pluginId:'LocalComputer',args:{},execution:{toolName:'git_status',success:true,actionId:crypto.randomUUID(),result:{content:[{type:'text',text:JSON.stringify({repo_root:repo,head:head.repeat(40),clean:true})}]}}});
+  observe('a');
+  let sources=knowledge.pendingOutcomes(gid);
+  assert.equal(knowledge.assess(gid,[{candidate:0,source:0,relation:'supports',quote:'"clean":true',reason:'Provisional interpretation only.'}],pool,sources).added,1);
+  const v=knowledge.search(gid,'Portable relocation')[0].transfer;
+  assert.ok(v?.revision);
+  assert.equal(knowledge.transfer(other,v.candidateId),null);
+  assert.ok((await broker.tools(gid,'transfer')).some(t=>t.name===name));
+  await assert.rejects(()=>broker.prepare(other,name,args(v)),e=>e.status===409);
+  await assert.rejects(()=>broker.prepare(gid,name,{...args(v),insight:'forged'}),e=>e.status===400);
+  const t=await broker.prepare(gid,name,args(v),{sessionId:sid});
+  assert.equal(t.requiresConfirmation,true);
+  assert.equal(t.arguments.insight,candidate.insight);
+  await assert.rejects(()=>broker.execute(gid,t.ticketId,false),e=>e.status===403);
+  const first=await broker.execute(gid,t.ticketId,true);
+  assert.equal(first.success,true);
+  const claim=first.result.structuredContent.result[0];
+  assert.equal(claim.verification,'hypothesis');
+  const duplicate=await call(gid,name,args(v));
+  assert.equal(duplicate.result.structuredContent.result[0].duplicate,true);
+  const stale=await broker.prepare(gid,name,args(v));
+  observe('b');sources=knowledge.pendingOutcomes(gid);
+  assert.equal(knowledge.assess(gid,[{candidate:0,source:1,relation:'refutes',quote:'"clean":true',reason:'Possible conflict in scope.'}],pool,sources).added,1);
+  await assert.rejects(()=>broker.execute(gid,stale.ticketId,true),e=>e.status===409);
+  const newer=knowledge.search(gid,'Portable relocation')[0].transfer;
+  assert.notEqual(newer.revision,v.revision);
+  const second=await call(gid,name,args(newer));
+  assert.equal(second.success,true);
+  assert.equal(second.result.structuredContent.result[0].verification,'disputed');
+  const history=await call(other,'epiweave_history',{entity:{name:'workspace-hypothesis:'+v.candidateId,kind:'workspace-hypothesis'}});
+  const claims=history.result.structuredContent.result.claims;
+  assert.equal(claims.length,2);
+  assert.equal(claims.find(c=>c.id===claim.id).superseded,true);
+  assert.equal(claims.find(c=>!c.superseded).verification,'disputed');
+  assert.doesNotMatch(JSON.stringify(claims),/private-repo|Provisional interpretation only/);
+  assert.equal(knowledge.search(gid,'Portable relocation')[0].status,'hypothesis');
+ }finally{await broker.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:8,retryDelay:100});}
+});
