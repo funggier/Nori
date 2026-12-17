@@ -249,3 +249,29 @@ test('repeated capture of one broker action is not independent synthesis provena
   assert.equal(next.sourceRootCount,1);
  }finally{knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });
+test('greeting keeps Understanding consolidation lightweight while substantive work drains durable learning sources',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-lightweight-learning-')),store=createStore(root),gid=store.createGroup('Learning').id,sid=store.createSession(gid).id;
+ const memory=createUnderstandingManager({store}),knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ knowledge.queueDialogue(gid,[{...source,sessionId:sid}]);
+ const calls=[];
+ const refiner=createGroupContinuityRefiner({store,memory,workspaceKnowledge:knowledge,modelBackend:{chat:async options=>{
+  calls.push(options);
+  return JSON.stringify({summary:'Updated understanding',nextSteps:[],userQuotes:[],...(options.format.properties.knowledge?{knowledge:[]}:{})});
+ }}});
+ try{
+  const greeting={sessionId:sid,userId:'greeting',userExcerpt:'สวัสดีครับ',outcome:'success',toolActivity:false};
+  assert.equal(await refiner.refine(gid,'mock',{turn:greeting,pending:[greeting]}),true);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].format.properties.knowledge,undefined);
+  assert.equal(JSON.parse(calls[0].messages[1].content).historyEvidence,undefined);
+  assert.equal((await memory.read(gid)).revision,1);
+  assert.equal(knowledge.pendingDialogue(gid).length,2);
+  const substantive={sessionId:sid,userId:'work',userExcerpt:'Design portable resource loading',outcome:'success',toolActivity:false};
+  assert.equal(await refiner.refine(gid,'mock',{turn:substantive,pending:[substantive]}),true);
+  assert.equal(calls.length,2);
+  assert.ok(calls[1].format.properties.knowledge);
+  assert.equal(JSON.parse(calls[1].messages[1].content).historyEvidence.length,2);
+  assert.equal(knowledge.pendingDialogue(gid).length,0);
+  assert.equal((await memory.read(gid)).revision,2);
+ }finally{await refiner.close();await memory.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});

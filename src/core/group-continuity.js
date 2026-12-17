@@ -1,5 +1,6 @@
 import {consolidationSchema,learningConsolidationSchema,parseConsolidation,reconcileGrounded,safeExcerpt} from './understanding/structured.js';
 import {learningInstruction} from './workspace-learning.js';
+import {deferOptionalLearning} from './understanding/thinking-policy.js';
 import {synthesisInstruction,synthesisSchema} from './workspace-synthesis.js';
 const synthesisConsolidationSchema={...learningConsolidationSchema,required:[...learningConsolidationSchema.required,'synthesis'],properties:{...learningConsolidationSchema.properties,synthesis:synthesisSchema}};
 // One semantic consolidation pass; the old continuity view is a compatibility projection.
@@ -22,7 +23,7 @@ const groundedInstruction=[
 const list=(v,max=32,len=400)=>Array.isArray(v)&&v.length<=max&&v.every(x=>typeof x==='string'&&x.trim()&&x.length<=len);
 export function createGroupContinuityRefiner({store,memory,modelBackend,workspaceKnowledge=null,isPaused=()=>false}){
   const running=new Map(),jobs=new Set();
-  function schedule(groupId,model,{turn=null,chat=null,signal=null,analysis=null,effects=null,pending=null}={}){
+  function schedule(groupId,model,{turn=null,chat=null,signal=null,analysis=null,effects=null,pending=null,hasAttachments=false}={}){
     if(isPaused()||running.has(groupId)||typeof model!=='string'||!model.trim())return false;
     const state=store.getGroupContinuity(groupId);
     if(!state.recent?.length&&!turn)return false;
@@ -49,7 +50,7 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
       const modelSignal=signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000);
       modelSignal.throwIfAborted();
       let finishReason=null;
-      const learn=!!(turn&&workspaceKnowledge?.enabled(groupId));
+      const learn=!!(turn&&workspaceKnowledge?.enabled(groupId)&&!deferOptionalLearning({turn,recent,analysis,effects,hasAttachments}));
       let toolSources=[],historySources=[],knowledgeContext=[];
       if(learn)try{
         workspaceKnowledge.queueDialogue(groupId,recent);

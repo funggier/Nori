@@ -26,6 +26,7 @@ import {createAutoMemory} from './core/auto-profile-memory.js';
 import {createSafeRollover} from './core/safe-rollover.js';
 import {createAutoRollover,nativeContextUsage} from './core/auto-rollover.js';
 import {createGroupContinuityRefiner} from './core/group-continuity.js';
+import {thinkingGuidance} from './core/understanding/thinking-policy.js';
 import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/work-checkpoints.js';
 import {chatWorkProgress,planStages,readyWorkStages} from './core/work-plan.js';
 import {liveTaskContinuation,resumeChatRound} from './core/task-continuation.js';
@@ -1275,6 +1276,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   analysisPersisted=false;evt(res,'understanding_analysis',life.view());
                   const next=await analyzeUnderstanding({chat:analysisChat,model:selectedModel,sessionId:sid,
                     signal:AbortSignal.any([options.signal??abort.signal,AbortSignal.timeout(120000)]),
+                    thinking:thinkingGuidance(plugins,store.getPluginAccess(gid),{newestMessage:latest.content,live:true}),
                     attachments:[...new Map([...userAttachments,...additions.flatMap(x=>x.attachments??[])].map(x=>[x.id,x])).values()],
                     context:{newestMessage:latest.content,originalRequest:content,liveInputs:additions.map(x=>({content:x.content,attachmentNames:(x.attachments??[]).map(f=>f.name)})),
                       understanding:await memory.bootstrap(gid),currentAnalysis:prior.current,previousAnalysis:prior.previous,effects:life.effects(),recoveryHold}});
@@ -1447,6 +1449,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 };
                 analysisRecord=await analyzeUnderstanding({chat:analysisChat,model:selectedModel,sessionId:sid,
                   signal:AbortSignal.any([abort.signal,AbortSignal.timeout(120000)]),attachments:userAttachments,
+                  thinking:thinkingGuidance(plugins,store.getPluginAccess(gid),{newestMessage:content,hasAttachments:userAttachments.length>0}),
                   context:{newestMessage:content,legacyReference:legacyReference?life.legacyOverview().find(task=>task.id===legacyReference):null,attachmentNames:userAttachments.map(file=>file.name),
                     understanding:await memory.bootstrap(gid,record),currentAnalysis:prior.current,previousAnalysis:prior.previous,
                     pendingSources:life.pending({exclude:coreTurnId,limit:3}).map(({userExcerpt,outcome})=>({userReported:userExcerpt,outcome})),
@@ -1812,7 +1815,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   const liveInputs=life.pendingInputs(coreTurnId,{limit:2}),liveIds=new Set(liveInputs.map(x=>x.turnId));
                   const older=life.pending({exclude:coreTurnId,limit:4}).filter(x=>!liveIds.has(x.turnId)&&x.parentTurnId!==coreTurnId).slice(0,2);
                   const pending=[...older,turn,...liveInputs];
-                  saved=await groupContinuity.refine(gid,selectedModel,{turn,chat:requestChat,signal:abort.signal,analysis:analysisRecord,effects,pending});
+                  saved=await groupContinuity.refine(gid,selectedModel,{turn,chat:requestChat,signal:abort.signal,analysis:analysisRecord,effects,pending,hasAttachments:userAttachments.length>0||steering.appliedEntries().some(x=>x.attachments?.length)});
                   if(saved)life.markConsolidated(pending.map(item=>item.turnId).filter(Boolean));
                   evt(res,'understanding_update',{state:saved?'saved':'deferred'});
                 }
