@@ -11,7 +11,7 @@ const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
 });
 const publishResponseTool=definition('nori_publish_response',
-  'Send a useful answer to the user now while relevant authorized work remains in this conversation. Include what you will check next. Use this call alone. For ordinary conversation or a final answer, reply normally.',
+  'Deliver an answer now and keep working. For an answer-first request, call this alone before tool discovery or action, then continue. Include the answer and what you will check next.',
   {content:{type:'string',maxLength:12000}},['content']);
 const roundContinuationTool=definition('nori_continue_execution','Request a fresh execution context in the SAME Session when unfinished authorized work needs another round. Record concise observable progress and the next remaining step, not private reasoning or credentials. Do not use for completed work or combine with other calls.',{progress:{type:'string',maxLength:1200},nextStep:{type:'string',maxLength:600}},['progress','nextStep']);
 const strategyTool=definition('nori_change_strategy','When the current approach failed or stalled, request another execution context for a materially different authorized experiment. Describe the reason and specific new experiment; this is a hypothesis, not verified progress or permission. Do not repeat the same experiment or a denied action. Never combine with other calls.',strategyFields,['method','reason','experiment']);
@@ -121,7 +121,7 @@ export async function runAgentTurn({
     else transcript.unshift({role:'system',content});
   }
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
-  const toolDefinitions=[...definitions,...(chatAttachments?attachmentTools:[]),...(publishResponse?[publishResponseTool]:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
+  const toolDefinitions=[...(publishResponse?[publishResponseTool]:[]),...definitions,...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false;
