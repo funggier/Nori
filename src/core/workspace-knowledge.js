@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {initWorkspaceLearning,persistWorkspaceCandidates,searchWorkspaceCandidates,queueWorkspaceOutcome,pendingWorkspaceOutcomes,queueWorkspaceDialogue,pendingWorkspaceDialogue,backfillWorkspaceDialogue} from './workspace-learning.js';
+import {initWorkspaceLearning,persistWorkspaceCandidates,searchWorkspaceCandidates,queueWorkspaceOutcome,pendingWorkspaceOutcomes,queueWorkspaceDialogue,pendingWorkspaceDialogue,backfillWorkspaceDialogue,queueWorkspaceObservation} from './workspace-learning.js';
 
 const fullSha=value=>typeof value==='string'&&/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(value);
 const uuid=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/i.test(value);
@@ -123,9 +123,17 @@ export function createWorkspaceKnowledge({store,isInstalled}){
   if(code===null&&(typeof run.signal!=='string'||!/^SIG[A-Z0-9]+$/.test(run.signal)))return false;
   const status=code===0?'passed':code===null?'terminated':'failed';
   const conn=open();
-  return conn.prepare("UPDATE process_observations SET status=?,exit_code=?,end_action_id=?,finished_at=? "+
+  conn.exec('BEGIN IMMEDIATE');
+  try{
+  const changed=conn.prepare("UPDATE process_observations SET status=?,exit_code=?,end_action_id=?,finished_at=? "+
    "WHERE group_id=? AND process_session_id=? AND status='started' AND started_at=? AND started_at<=?")
    .run(status,code,execution.actionId,run.completed_at,gid,run.session_id,run.started_at,run.completed_at).changes>0;
+  if(changed){
+   const row=conn.prepare('SELECT repository,kind,status,exit_code,start_action_id,end_action_id,session_id,started_at,finished_at FROM process_observations WHERE group_id=? AND process_session_id=?').get(gid,run.session_id);
+   queueWorkspaceObservation(conn,gid,{sessionId:row.session_id,actionId:row.end_action_id,receipt:{kind:'process',operation:row.kind,status:row.status,exitCode:row.exit_code,repositoryId:row.repository,startActionId:row.start_action_id,endActionId:row.end_action_id,startedAt:row.started_at,finishedAt:row.finished_at,meaning:'Terminal process receipt, not proof of test assertions or task success'}});
+  }
+  conn.exec('COMMIT');return changed;
+  }catch(error){conn.exec('ROLLBACK');throw error;}
  }
  function observe(gid,{sessionId,taskId,pluginId,execution,args}){
   if(!supported.has(execution?.toolName)||!enabled(gid)||!uuid(sessionId))return false;
@@ -141,11 +149,16 @@ export function createWorkspaceKnowledge({store,isInstalled}){
   if(fact.kind==='git_commit'&&conn.prepare(
    "SELECT 1 FROM git_observations WHERE group_id=? AND repository=? AND head=? AND kind='git_commit' LIMIT 1"
   ).get(gid,fact.repository,fact.head))return false;
-  return Number(conn.prepare(
+  conn.exec('BEGIN IMMEDIATE');
+  try{
+  const changed=Number(conn.prepare(
    'INSERT OR IGNORE INTO git_observations(group_id,repository,kind,head,previous_head,clean,includes_untracked,'+
    'action_id,session_id,task_id,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
    .run(gid,fact.repository,fact.kind,fact.head,fact.previousHead,fact.clean,fact.includesUntracked,
     execution.actionId,sessionId,uuid(taskId)?taskId:null,new Date().toISOString()).changes)>0;
+  if(changed)queueWorkspaceObservation(conn,gid,{sessionId,actionId:execution.actionId,receipt:{kind:'git',operation:fact.kind,repositoryId:fact.repository,head:fact.head,previousHead:fact.previousHead,clean:fact.clean===null?null:!!fact.clean,actionId:execution.actionId,meaning:'Historical observation, not live repository state'}});
+  conn.exec('COMMIT');return changed;
+  }catch(error){conn.exec('ROLLBACK');throw error;}
  }
  function list(gid,{limit=30}={}){
   store.getGroup(gid);

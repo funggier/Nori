@@ -81,6 +81,14 @@ export function queueWorkspaceOutcome(db,gid,{turnId,sessionId,ordinal,trace}){
  const excerpt=JSON.stringify(receipt);
  return Number(db.prepare('INSERT OR IGNORE INTO workspace_learning_inbox(group_id,id,session_id,receipt,excerpt,recorded_at) VALUES(?,?,?,?,?,?)').run(gid,sourceId,sessionId,JSON.stringify(receipt),excerpt,new Date().toISOString()).changes)>0;
 }
+// Structured observations originate only from validated Workspace receipt rows.
+// They describe terminal process state or Git observations, never arbitrary tool text.
+export function queueWorkspaceObservation(db,gid,{sessionId,actionId,receipt}){
+ if(!keyText(sessionId)||!keyText(actionId)||!receipt||!['git','process'].includes(receipt.kind))return false;
+ const sourceId=digest(JSON.stringify([gid,'observation',actionId,receipt.kind]));
+ const excerpt=JSON.stringify(receipt);
+ return Number(db.prepare('INSERT OR IGNORE INTO workspace_learning_inbox(group_id,id,session_id,receipt,excerpt,recorded_at) VALUES(?,?,?,?,?,?)').run(gid,sourceId,sessionId,excerpt,excerpt,new Date().toISOString()).changes)>0;
+}
 export function pendingWorkspaceOutcomes(db,gid,limit=6){
  return db.prepare('SELECT id,session_id,receipt,excerpt FROM workspace_learning_inbox WHERE group_id=? AND reviewed_at IS NULL ORDER BY seq LIMIT ?').all(gid,limit).map(x=>({id:x.id,sessionId:x.session_id,receipt:JSON.parse(x.receipt),excerpt:x.excerpt}));
 }

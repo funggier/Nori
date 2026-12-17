@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import {createStore} from '../src/core/storage.js';
 import {createUnderstandingManager} from '../src/core/understanding.js';
 import {createGroupContinuityRefiner} from '../src/core/group-continuity.js';
@@ -119,5 +120,27 @@ test('historical backfill is bounded, restartable, group scoped, and skips crede
    count+=pending.length;knowledge.learn(gid,[],[],[],pending);
   }
   assert.equal(count,29);
+ }finally{knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
+test('terminal managed test evidence records actual exit outcome and no raw arguments',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-learning-terminal-')),store=createStore(root),gid=store.createGroup('Test').id,sid=store.createSession(gid).id;
+ const knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ const repo=path.join(root,'private-repo'),started='2026-12-17T01:00:00.000Z',finished='2026-12-17T01:01:00.000Z',proc='proc-123-1';
+ const action=(tool,data,args={},actionId=crypto.randomUUID())=>knowledge.observe(gid,{sessionId:sid,pluginId:'LocalComputer',args,execution:{toolName:tool,success:true,actionId,result:{content:[{type:'text',text:JSON.stringify(data)}]}}});
+ try{
+  assert.equal(action('run_tests',{started:true,operation:'test',project_path:repo,session:{session_id:proc,cwd:repo,started_at:started}},{project_path:repo}),true);
+  assert.equal(knowledge.pendingOutcomes(gid).length,0,'A start is not a test outcome');
+  const end={session:{session_id:proc,started_at:started,completed_at:finished,running:false,streams_closed:true,exit_code:1},stdout:'password: secret'};
+  assert.equal(action('read_process_events',end,{session_id:proc}),true);
+  assert.equal(action('read_process_events',end,{session_id:proc}),false);
+  assert.equal(action('git_status',{repo_root:repo,head:'a'.repeat(40),clean:true}),true);
+  const pending=knowledge.pendingOutcomes(gid);
+  assert.equal(pending.length,2);
+  assert.equal(pending[0].receipt.status,'failed');assert.equal(pending[0].receipt.exitCode,1);
+  assert.equal(pending[0].receipt.operation,'test');assert.equal(pending[1].receipt.kind,'git');
+  assert.doesNotMatch(JSON.stringify(pending),/private-repo|password|secret/);
+  const lesson={...proposal,role:'tool',category:'experiment',title:'Test failure',insight:'Investigate a test process that exited with code 1',quote:'"exitCode":1'};
+  assert.equal(knowledge.learn(gid,[lesson],[],pending).added,1);
+  assert.equal(knowledge.search(gid,'test failure')[0].sources[0].receipt.exitCode,1);
  }finally{knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });
