@@ -765,3 +765,73 @@ test('An answer milestone persists once before authorized work, survives renewal
  assert.equal(f.phases.filter(p=>p==='analysis').length,1);
  assert.equal(f.phases.filter(p=>p==='consolidation').length,1);
 });
+
+for(const scenario of [
+ {content:'พักไว้ก่อนครับ เพราะจะตรวจอีกที',status:'paused',reason:'user_pause'},
+ {content:'พอแล้วครับ',status:'cancelled',reason:'user_finished'},
+ {status:'cancelled',reason:'user_stop'}
+])test('Milestone stays durable after '+scenario.reason+' and the obsolete draft cannot dispatch',async t=>{
+ const started=Promise.withResolvers();
+ let round=0;
+ const f=await fixture(t,{onAgentAction:async options=>{
+  round++;
+  if(round===1)return tool('nori_publish_response',{content:'Current answer; I will check the fixture.'});
+  started.resolve();
+  if(!options.signal.aborted)await new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}));
+  return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Stale'}});
+ }});
+ const root=f.base+'/api/groups/'+f.group.id,session=root+'/sessions/'+f.sid,ticket=root+'/chat/requests/'+crypto.randomUUID();
+ const requestId=ticket.split('/').at(-1);
+ const post=(url,body)=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ const response=await post(session+'/chat',{requestId,content:'Answer and check the fixture',model:'mock'});
+ await started.promise;
+ const before=await (await fetch(ticket)).json();
+ const {messages}=await (await fetch(session+'/messages')).json();
+ assert.equal(messages.at(-1).status,'milestone');
+ assert.equal(before.ticket.status,'running');
+ const operator=await post(ticket+(scenario.content?'/input':'/stop'),{content:scenario.content,
+  inputId:crypto.randomUUID(),attemptId:before.ticket.attemptId});
+ assert.ok(operator.ok,await operator.text());
+ await response.text();
+ const after=await (await fetch(ticket)).json();
+ assert.equal(after.ticket.status,scenario.status);
+ assert.equal(after.ticket.reason,scenario.reason);
+ assert.equal(f.invoked,0);
+ assert.deepEqual(f.phases,['analysis','action','action']);
+ const replay=await (await fetch(session+'/messages?after='+messages[0].id+'&limit=1')).json();
+ assert.equal(replay.messages[0].id,messages[1].id);
+ assert.equal(replay.paging.hasMore,true);
+ const {events}=await (await fetch(session+'/activity')).json();
+ assert.deepEqual(events.map(x=>x.event),['response_milestone','turn_status']);
+ assert.equal(events[0].messageId,messages[1].id);
+ assert.deepEqual((await (await fetch(session+'/activity?after='+events[0].cursor)).json()).events,[events[1]]);
+ assert.deepEqual((await (await fetch(session+'/activity?before='+events[1].id)).json()).events,[events[0]]);
+ const other=f.app.store.createSession(f.other.id,'Other session','mock');
+ const unrelated=f.base+'/api/groups/'+f.other.id+'/sessions/'+other.id+'/activity';
+ assert.deepEqual((await (await fetch(unrelated)).json()).events,[]);
+});
+
+test('Provider inference is serial and an aborted queued request never starts',async t=>{
+ const {createStore}=await import('../src/core/storage.js');
+ const {createModelProviders}=await import('../src/core/model-providers.js');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-model-queue-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const gate=Promise.withResolvers(),entered=Promise.withResolvers();
+ const calls=[];
+ const provider=createModelProviders({store:createStore(root),ollama:{async chat({model}){
+  calls.push(model);
+  if(model==='first'){entered.resolve();await gate.promise;}
+  return model;
+ }}});
+ const first=provider.chat({model:'first'});
+ await entered.promise;
+ const controller=new AbortController();
+ const second=provider.chat({model:'cancelled',signal:controller.signal});
+ const third=provider.chat({model:'third'});
+ controller.abort();
+ await assert.rejects(second,{name:'AbortError'});
+ assert.deepEqual(calls,['first']);
+ gate.resolve();
+ assert.deepEqual(await Promise.all([first,third]),['first','third']);
+ assert.deepEqual(calls,['first','third']);
+});

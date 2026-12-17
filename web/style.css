@@ -116,3 +116,38 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 #understandingToggle[aria-expanded=true]{background:#3b4c45;color:#d6ebdf}
 @media(max-width:1100px){#understandingSidebar{position:fixed;right:0;top:0;height:100dvh;z-index:11;width:min(370px,100vw);box-shadow:-12px 0 36px #0005}.understandingHead{height:56px}}
 @media(max-width:480px){#understandingToggle{max-width:94px;overflow:hidden;text-overflow:ellipsis;padding:7px 5px;font-size:11px}}
+
+.chatWorkspace{display:flex;flex:1;flex-direction:column;min-height:0;min-width:0}
+.chatPaneBar{display:flex;justify-content:flex-end;gap:6px;padding:6px 12px 2px}
+#conversationToggle{display:none}
+.chatPanes{display:grid;grid-template-columns:minmax(0,1fr) 8px minmax(220px,var(--activity-width,34%));flex:1;min-height:0}
+.chatPanes .chatArea{min-width:0;overscroll-behavior:contain;overflow-anchor:none}
+.chatSplit{cursor:col-resize;touch-action:none;margin:7px 2px;background:#383d44;border-radius:5px}
+.chatSplit:hover,.chatSplit:focus-visible{background:#92b9aa}
+.activityPane{min-height:0;min-width:0;display:flex;flex-direction:column;margin:6px 12px 8px 0;background:#202328;border:1px solid #363b42;border-radius:11px;overflow:hidden}
+.activityHeader{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid #363b42}
+.activityHeader strong{font-size:13px;margin-right:auto}
+.activityAnalysis{padding:7px 10px;font-size:12px;color:#b7d1c7;background:#242e2e;overflow-wrap:anywhere}
+.activityScroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;padding:8px 10px}
+.activityEntries,.activityNotices{display:grid;gap:7px}
+.activityEntry{padding:8px 9px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 6px;background:#272c32;border:1px solid #383e46;border-radius:8px;font-size:12px;overflow-wrap:anywhere}
+.activityEntry strong{font-weight:600}
+.activityEntry time,.activityEntry span{color:#b0b9c3;font-size:11px}
+.activityEntry span{grid-column:1/-1}
+.activityEntry button{justify-self:start;margin-top:3px}
+.activityEntry:focus{outline:2px solid #92b9aa;outline-offset:-2px}
+.activityNotices:not(:empty){margin-top:7px}
+.activityNotices .agentEvent{max-width:100%}
+.activityPrompts:not(:empty){padding:8px;border-top:1px solid #434952;max-height:48%;overflow:auto}
+.activityPrompts .agentApproval{width:100%;margin:0}
+.message[hidden],.activityPane [hidden]{display:none}
+.message .activityLink{align-self:start;margin-top:4px}
+.chatWorkspace[data-activity="closed"] .chatPanes{grid-template-columns:minmax(0,1fr)}
+.chatWorkspace[data-activity="closed"] :is(.activityPane,.chatSplit){display:none}
+@media(max-width:780px){
+ .chatPaneBar{justify-content:flex-start}
+ #conversationToggle{display:inline-flex}
+ .chatPanes{grid-template-columns:minmax(0,1fr)}
+ .chatPanes .chatSplit,.chatWorkspace[data-activity="open"] .chatArea{display:none}
+ .activityPane{margin:6px 10px}
+}

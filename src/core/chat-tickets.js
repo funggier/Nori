@@ -45,7 +45,8 @@ export function createChatTickets({store,durable}){
     message.role==='assistant'&&message.chatTicketId===ticket.id&&message.chatAttemptId===ticket.attemptId&&
     ['complete','paused','interrupted','error'].includes(message.status));}catch(e){if(e.status!==404)throw e;}
    if(ticket.status==='stopping'){
-    ticket.status='cancelled';ticket.reason='user_stop';
+    ticket.status=ticket.reason==='user_pause'?'paused':'cancelled';
+    ticket.reason=ticket.reason||'user_stop';
    }else if(task?.status==='needs_review'){
     ticket.status='failed';ticket.reason='tool_outcome_uncertain';
     if(!answer&&ticket.userMessageId){
@@ -132,13 +133,13 @@ export function createChatTickets({store,durable}){
   get(gid,id){return withDatabase(gid,db=>publicTicket(gid,checked(db,id)));},
   update(gid,id,attemptId,patch){return publicTicket(gid,update(gid,id,attemptId,patch));},
   finish(gid,id,attemptId,patch){return publicTicket(gid,update(gid,id,attemptId,patch,{allowStopping:true}));},
-  stop(gid,requestId,attemptId){
+  stop(gid,requestId,attemptId,reason='user_stop'){
    return withDatabase(gid,db=>{
     const ticket=read(db,'request_id',requestId);
     if(!ticket)return null;
     if(attemptId&&ticket.attemptId!==attemptId)throw error('Chat attempt changed before Stop');
     if(ticket.status==='running'){
-     ticket.status='stopping';ticket.reason='user_stop';ticket.updatedAt=now();save(db,ticket);
+     ticket.status='stopping';ticket.reason=reason;ticket.updatedAt=now();save(db,ticket);
     }
     return publicTicket(gid,ticket);
    });

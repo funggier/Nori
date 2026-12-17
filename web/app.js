@@ -1,10 +1,13 @@
 import {createAttachmentComposer,disposeAttachmentViews,renderCodeBlocks,renderMessageAttachments} from './attachment-ui.js';
 
 import {createSkillPicker} from './skill-picker.js';
+import {createChatActivity} from './chat-activity.js';
 
 const $ = id => document.getElementById(id);
 const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
+const activity=createChatActivity({api,notify:toast});
+const activityThinking=$('activityThinking');
 const fileDraft=createAttachmentComposer({
   picker:$('attachmentPicker'),trigger:$('attachFiles'),composer:$('composer'),input:ui.input,list:$('composerAttachments'),
   canChange:()=>state.viewReady&&!state.stopPending&&!state.steeringPending&&(!state.busy||!!state.chatStopUrl),
@@ -138,15 +141,16 @@ function enableControls() {
     !ready||!hasInput||state.steeringPending||(state.busy?!state.chatStopUrl:!(state.sessionId||(state.groupId&&ui.input.value.trim())||(state.online&&modelAvailable))));
   $('workspaceMenu').disabled = !ready || !state.groupId || state.busy;
 }
-function appendThinking(bubble,text,live=false){
-  let body=bubble.parentElement.querySelector('.modelThinkingText');
+function appendThinking(text,live=false){
+  let body=activityThinking.querySelector('.modelThinkingText');
   if(!body){
     const panel=document.createElement('details');panel.className='modelThinking';panel.open=live;
     const title=document.createElement('summary');title.textContent='ความคิดของโมเดล';
     body=document.createElement('div');body.className='modelThinkingText';
-    panel.append(title,body);bubble.before(panel);
+    panel.append(title,body);activityThinking.append(panel);
   }
   body.append(document.createTextNode(text));
+  activity.controls();activity.snap();
 }
 function renderWorkProgress(container,progress,before=null){
   if(!progress)return;
@@ -180,23 +184,28 @@ function renderWorkProgress(container,progress,before=null){
     panel.append(reason);
   }
 }
-function createMessage(role, content='', model='', status='', trace=[], before=null, thinking='', workProgress=null, attachments=[]) {
+function createMessage(role,content='',model='',status='',before=null,attachments=[]){
   const root = document.createElement('div'); root.className='message '+role+(status==='interrupted'?' interrupted':'');
   const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=content;
   const meta=document.createElement('div');meta.className='msgMeta'; meta.textContent=(role==='assistant'?('Nori'+(model?' · '+model:'')):'You')+(status==='interrupted'?' · Interrupted':'');
   root.append(bubble,meta);
-  if(role==='assistant'&&thinking)appendThinking(bubble,thinking);
   if(role==='assistant'){
-    renderWorkProgress(root,workProgress,bubble);
     renderCodeBlocks(bubble,content);
   }
   renderMessageAttachments(bubble,attachments,state.groupId,state.sessionId);
-  if(Array.isArray(trace)&&trace.length){
-    const actions=document.createElement('div');actions.className='msgMeta';
-    actions.textContent='Tools: '+trace.map(t=>t.toolName+' ('+t.status+')').join(' · ');
-    root.append(actions);
-  }
   if(before)ui.messages.insertBefore(root,before);else ui.messages.append(root);
+  return bubble;
+}
+function renderStoredMessage(message,before=null){
+  if(!message?.id||ui.messages.querySelector('[data-message-id="'+CSS.escape(message.id)+'"]'))return;
+  const bubble=createMessage(message.role,message.content,message.model,message.status,before,message.attachments);
+  const root=bubble.parentElement;
+  root.dataset.messageId=message.id;
+  if(Number.isSafeInteger(message.activityId)){
+    const link=btn('ดูกิจกรรม','secondary compact activityLink',()=>activity.reveal(message.activityId).catch(error=>toast(error.message)));
+    root.append(link);
+  }
+  ui.empty.style.display='none';
   return bubble;
 }
 const chatArea=$('chatArea');
@@ -230,7 +239,7 @@ async function loadEarlierMessages(){
   const anchor=ui.messages.firstElementChild;
   transcriptView.history=[...batch.messages,...transcriptView.history];
   for(const item of batch.messages)
-   createMessage(item.role,item.content,item.model,item.status,item.agentTrace,anchor,item.thinking,item.workProgress,item.attachments);
+   renderStoredMessage(item,anchor);
   page.cursor=batch.paging.nextCursor;
   page.hasMore=batch.paging.hasMore;
   // Hold the same visible line in place when older messages are prepended.
@@ -509,6 +518,7 @@ function showTranscriptFor(groupId,sessionId){
   if(transcriptView?.groupId===groupId&&transcriptView.sessionId===sessionId)return transcriptView;
   clearTranscript();
   followLatestChat=true;
+  activity.setScope(groupId,sessionId);
   transcriptView={groupId,sessionId,ready:false,history:[]};
   return transcriptView;
 }
@@ -541,9 +551,13 @@ async function showSession() {
         {cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore};
       view.history=[...earlier,...history.messages];
       clearTranscript();
-      if(continuation?.message)createMessage('user',continuation.message.content,'','',[],null,'',null,continuation.message.attachments);
-      for(const m of view.history)createMessage(m.role,m.content,m.model,m.status,m.agentTrace,null,m.thinking,m.workProgress,m.attachments);
-      renderWorkProgress(ui.messages,details.activeWork);
+      if(continuation?.message)createMessage('user',continuation.message.content,'','',null,continuation.message.attachments);
+      for(const m of view.history)renderStoredMessage(m);
+      const latestThinking=view.history.findLast(message=>message.thinking)?.thinking;
+      activityThinking.replaceChildren();
+      if(latestThinking)appendThinking(latestThinking);
+      renderWorkProgress($('activityNotices'),details.activeWork);
+      void activity.sync().catch(error=>{if(current())toast(error.message);});
       state.messagePage={...paging,loading:false};
       showOlderButton();
       if(view.history.length||waiting.pending||continuation?.message)ui.empty.style.display='none';
@@ -2179,10 +2193,7 @@ async function stopChat(){
   finally{state.stopPending=false;enableControls();}
 }
 ui.send.onclick=()=>state.busy&&!hasChatInput()?stopChat():sendMessage();
-function showAgentEvent(message){
-  const item=document.createElement('div');item.className='agentEvent';item.textContent=message;
-  ui.messages.append(item);scrollBottom();return item;
-}
+function showAgentEvent(message){activity.notice(message);}
 function showApproval(gid,sid,pending){
   const existing=document.getElementById('approval-'+pending.ticketId);
   if(existing)return;
@@ -2201,7 +2212,7 @@ function showApproval(gid,sid,pending){
   const deny=btn('ไม่อนุญาต','secondary',()=>decide(false));
   const allow=btn('อนุญาตครั้งนี้','primary',()=>decide(true));
   actions.append(deny,allow);card.append(heading,risk,args,actions);
-  ui.messages.append(card);scrollBottom();return card;
+  activity.prompts.append(card);activity.openPane();activity.controls();return card;
 }
 
 const runningChatKey='nori.runningChat';
@@ -2228,6 +2239,9 @@ async function waitForChatTicket(url,ticket){
     state.chatAttemptId=ticket.attemptId;
     state.chatStopUrl=ticket.status==='running'?url+'/stop':null;
     enableControls();
+    if(state.sessionId===ticket.sessionId&&url===chatRequestUrl(state.groupId,ticket.requestId)){
+      await Promise.allSettled([refreshConversationTail(ticket),activity.sync(),syncApproval(ticket)]);
+    }
   }
   forgetChat();
   return ticket;
@@ -2257,16 +2271,34 @@ async function restoreChat(selected){
     state.busy=false;state.chatStopUrl=null;state.chatAttemptId=null;enableControls();
   }
 }
-function renderChatInput(message){
-  if(!message?.id||(!message.content&&!message.attachments?.length)||
-    ui.messages.querySelector('[data-chat-input="'+CSS.escape(message.id)+'"]'))return;
+function insertLiveMessage(message){
   const active=state.activeBubble?.parentElement;
   const before=active?.parentElement===ui.messages?active:null;
-  const bubble=createMessage('user',message.content,'','',[],before,'',null,message.attachments);
-  bubble.parentElement.dataset.chatInput=message.id;
-  ui.empty.style.display='none';
+  renderStoredMessage(message,before);
   scrollBottom();
 }
+async function refreshConversationTail(ticket){
+  const gid=state.groupId,sid=ticket.sessionId,view=transcriptView;
+  const base='/api/groups/'+gid+'/sessions/'+sid+'/messages';
+  const previous=ui.messages.querySelectorAll('[data-message-id]');
+  const last=previous[previous.length-1]?.dataset.messageId;
+  const batch=await api(base+'?limit=80'+(last?'&after='+encodeURIComponent(last):''));
+  if(view!==transcriptView||gid!==state.groupId||sid!==state.sessionId)return;
+  for(const message of batch.messages){
+    if(state.activeBubble&&message.id===ticket.assistantId)continue;
+    insertLiveMessage(message);
+  }
+}
+async function syncApproval(ticket){
+  const gid=state.groupId,sid=ticket.sessionId;
+  const {pending}=await api('/api/groups/'+gid+'/sessions/'+sid+'/chat/pending');
+  if(state.groupId!==gid||state.sessionId!==sid)return;
+  activity.prompts.querySelectorAll('.agentApproval').forEach(card=>{
+    if(card.id!=='approval-'+pending?.ticketId)card.remove();
+  });
+  if(pending)showApproval(gid,sid,pending);
+}
+function renderChatInput(message){insertLiveMessage(message);}
 async function sendChatInput(){
   if(!state.chatStopUrl||state.steeringPending)return;
   const draft=ui.input.value,content=draft.trim(),picked=fileDraft.snapshot();
@@ -2286,10 +2318,7 @@ async function sendChatInput(){
     if(state.busy){
       renderChatInput(result.message);
       if(result.assistant&&!result.replayed){
-        const pending=state.activeBubble?.parentElement;
-        createMessage('assistant',result.assistant.content,'',result.assistant.status,[],
-          pending?.parentElement===ui.messages?pending:null);
-        scrollBottom();
+        insertLiveMessage(result.assistant);
       }
     }
     if(ui.input.value===draft)ui.input.value='';
@@ -2306,7 +2335,11 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
   if(!assistant)return;
   if(typeof assistant.content==='string')renderCodeBlocks(bubble,assistant.content);
   renderMessageAttachments(bubble,assistant.attachments,gid,sid);
-  if(bubble.parentElement)renderWorkProgress(bubble.parentElement,assistant.workProgress,bubble);
+  if(bubble.parentElement){
+    bubble.parentElement.hidden=false;
+    if(assistant.id)bubble.parentElement.dataset.messageId=assistant.id;
+  }
+  renderWorkProgress($('activityNotices'),assistant.workProgress);
   scrollBottom();
 }
 async function sendMessage(){
@@ -2341,8 +2374,10 @@ async function sendMessage(){
   const view=showTranscriptFor(gid,sid);
   view.ready=true;
   ui.empty.style.display='none';
-  createMessage('user',content,'','',[],null,'',null,attachments);
+  const sent=createMessage('user',content,'','',null,attachments);
   const bubble=createMessage('assistant','',''+model);
+  bubble.parentElement.hidden=true;
+  activityThinking.replaceChildren();
   state.activeBubble=bubble;
   if(ui.input.value===draft)ui.input.value='';
   const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat',requestId=newChatRequestId();
@@ -2384,9 +2419,18 @@ async function sendMessage(){
       }
       if(!type)return;
       let item={};try{item=JSON.parse(data);}catch{return;}
-      if(type==='start'){state.chatAttemptId=item.attemptId;renderContextUsage(null);enableControls();}
+      if(type==='start'){
+        state.chatAttemptId=item.attemptId;
+        if(item.userMessageId)sent.parentElement.dataset.messageId=item.userMessageId;
+        renderContextUsage(null);enableControls();
+      }
+      if(type==='activity'&&state.groupId===gid&&state.sessionId===sid)activity.ingest([item]);
+      if(type==='response_milestone')insertLiveMessage(item.message);
       if(type==='context_usage_live'&&state.groupId===gid&&state.sessionId===sid){contextRequestId++;renderContextUsage(item);}
-      if(type==='understanding_analysis'&&state.groupId===gid){understandingFetch++;understandingState={...(understandingState||{}),...item};renderUnderstandingSidebar();}
+      if(type==='understanding_analysis'&&state.groupId===gid){
+        understandingFetch++;understandingState={...(understandingState||{}),...item};renderUnderstandingSidebar();
+        activity.showAnalysis(item.current);
+      }
       if(type==='understanding_effects'&&state.groupId===gid){understandingState={...(understandingState||{}),...item};renderUnderstandingSidebar();}
       if(type==='understanding_update'&&item.state==='saved')void refreshUnderstandingSidebar();
       if(type==='understanding_warning')showAgentEvent(item.message||'บันทึก Understanding ยังไม่สมบูรณ์');
@@ -2394,43 +2438,47 @@ async function sendMessage(){
       if(type==='reasoning_effort_reset')toast(effortResetNotice);
       if(type==='attachment'){
         const files=item.attachment?[item.attachment]:item.attachments;
-        renderMessageAttachments(bubble,files,gid,sid,{append:true});scrollBottom();
+        const pending=bubble.parentElement;
+        if(pending&&!pending.hidden)renderMessageAttachments(bubble,files,gid,sid,{append:true});
       }
       if(type==='draft_reset'){
         bubble.textContent='';
-        bubble.parentElement?.querySelector('.modelThinking')?.remove();
+        if(bubble.parentElement)bubble.parentElement.hidden=true;
+        activityThinking.replaceChildren();activity.controls();
       }
       if(type==='provider_retry'&&item.provider==='ollama')showAgentEvent('Ollama กำลังลองสร้างคำสั่งเครื่องมือใหม่');
       if(type==='context_pressure')showAgentEvent(item.message||'Context pressure');
-      if(type==='round_continued'){showAgentEvent('ทำต่อจากจุดที่บันทึกไว้');}
       if(type==='checking_evidence')showAgentEvent('กำลังตรวจหลักฐานของคำสั่งก่อนหน้า');
       if(type==='task_evidence_confirmed')showAgentEvent('ตรวจผลคำสั่งเดิมแล้ว · ทำงานส่วนที่เหลือต่อ');
-      if(type==='work_progress'&&bubble.parentElement)renderWorkProgress(bubble.parentElement,item,bubble);
+      if(type==='work_progress')renderWorkProgress($('activityNotices'),item);
       if(type==='workflow_planned')showAgentEvent('แบ่งงานเป็น '+item.stageCount+' ช่วง');
       if(type==='workflow_checkpoint')showAgentEvent('บันทึกความคืบหน้าช่วง '+item.stage+' จาก '+item.stageCount);
       if(type==='context_compacted')showAgentEvent('จัดบริบทใหม่ใน Session เดิม');
       if(type==='session_continued'){
         sid=state.sessionId=item.sessionId;
         view.sessionId=sid;
+        activity.setScope(gid,sid);
         fileDraft.setScope(gid,sid,{carry:true});
         const sessions=state.sessionLists.get(gid)||[];
         if(!sessions.some(session=>session.id===sid))
           state.sessionLists.set(gid,[{id:sid,title:item.title},...sessions]);
         renderSidebar();updateHeader();
       }
-      if(type==='token'){bubble.textContent+=item.text||'';scrollBottom();}
-      if(type==='thinking'&&item.text){appendThinking(bubble,item.text,true);scrollBottom();}
+      if(type==='token'){
+        if(bubble.parentElement)bubble.parentElement.hidden=false;
+        bubble.textContent+=item.text||'';scrollBottom();
+      }
+      if(type==='thinking'&&item.text)appendThinking(item.text,true);
       if(type==='agent_step'){showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
-      if(type==='tool_proposed'){showAgentEvent('Nori เตรียมใช้: '+item.toolName+' · '+item.permission);}
       if(type==='tool_result'){
         const blocker=item.blocker;
         if(blocker){
           const pathHint=blocker.scopeSupported?' · พิมพ์ “อนุญาตพาธ” ตามด้วยพาธโฟลเดอร์ที่ต้องการให้อ่าน':'';
           showAgentEvent(item.toolName+' · '+blocker.message+pathHint);
-        }else showAgentEvent((item.success?'สำเร็จ: ':'ไม่สำเร็จ: ')+item.toolName+' · '+item.status);
+        }
       }
       if(type==='approval_required'){showApproval(gid,sid,item);}
-      if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();}
+      if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();activity.controls();}
       if(type==='work_checkpoint_error')toast('บันทึกงานลง OngoingUnderstanding ไม่สำเร็จ');
       if(type==='error'){lastError=item.error||'เกิดข้อผิดพลาดจากผู้ให้บริการโมเดล';}
       if(type==='done'||type==='paused'||type==='failed'){
@@ -2448,6 +2496,7 @@ async function sendMessage(){
     if(!finished)throw new Error(lastError||'Stream closed before completion');
   }catch(e){
     try{
+      await showSession();
       const final=await waitForChatTicket(ticketUrl);
       sid=state.sessionId=final.sessionId;
       if(final.userMessageId)fileDraft.consume(picked);

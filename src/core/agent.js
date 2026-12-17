@@ -94,7 +94,7 @@ export async function runAgentTurn({
   isPluginEnabled=()=>true,
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
-  maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null, publishResponse=null
+  maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null, publishResponse=null, onManagedProcess=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
   function discoverToolPlugin(id){
@@ -563,13 +563,20 @@ export async function runAgentTurn({
               dispatched=true;
               const execution=await selected.execute(groupId,approval.ticketId,approval.requiresConfirmation);
               const processStatus=pluginId==='LocalComputer'&&args.name==='session_status';
-              const processRecord=execution.success&&(startedProcess||processStatus)?managedProcessRecord(execution.result):null;
+              const startsManagedProcess=pluginId==='LocalComputer'&&
+                ['start_process','run_tests','run_build','run_lint','install_dependencies'].includes(args.name);
+              const processRecord=execution.success&&(startsManagedProcess||processStatus)?managedProcessRecord(execution.result):null;
               if(processStatus&&readOnly&&processRecord?.session_id===args.arguments?.session_id&&
                 processRecord.running===false&&processRecord.completed===true)
                 closedProcessSessions.add(processRecord.session_id);
+              if(processRecord&&/^proc-\d+-\d+$/.test(processRecord.session_id||'')){
+                if(startsManagedProcess)onManagedProcess?.(processRecord.session_id,processRecord.running===false);
+                else if(processRecord.session_id===args.arguments?.session_id&&processRecord.completed===true)
+                  onManagedProcess?.(processRecord.session_id,true);
+              }
               if(journalAction)await toolJournal.actionState(journalAction.id,
                 execution.success?'succeeded':readOnly?'blocked':'uncertain',
-                {externalActionId:execution.actionId,managedSessionId:startedProcess?processRecord?.session_id:undefined,
+                {externalActionId:execution.actionId,managedSessionId:startsManagedProcess?processRecord?.session_id:undefined,
                  note:execution.success?'Broker reported success':'Broker reported tool error; partial effects may require review'});
               const blocker=execution.blocker;
               result={status:execution.success?'success':'tool_error',actionId:execution.actionId,
@@ -582,7 +589,9 @@ export async function runAgentTurn({
               }
               if(execution.success&&onExecution)await onExecution({pluginId,execution,args:args.arguments});
               onEvent('tool_result',{toolName:approval.toolName,success:execution.success,
-                status:result.status,actionId:execution.actionId,readOnly,...(blocker?{blocker}:{})});
+                status:result.status,actionId:execution.actionId,readOnly,...(blocker?{blocker}:{}),
+                ...(processRecord?.completed===true&&Number.isSafeInteger(processRecord.exit_code)
+                  ?{exitCode:processRecord.exit_code}:{})});
               trace.push({pluginId,toolName:approval.toolName,status:result.status,actionId:execution.actionId,
                 readOnly,...journalReference(journalAction)});
             }

@@ -6,6 +6,19 @@ const liveInputGuidance=[
  'Continue within the original tool permissions.'
 ].join(' ');
 
+// Match complete, direct conversational requests. Quoted and hypothetical uses
+// remain ordinary user input. An optional reason is retained in the transcript.
+export function parseConversationalStop(content){
+ const text=String(content).normalize('NFC').trim();
+ const ending='(?:\\s*นะ)?(?:\\s*(?:ครับผม|ครับ|ค่ะ|คะ))?(?:[.!?。！？]+)?';
+ const reason='(?:\\s+(?:เพราะ|because)\\s*\\S[\\s\\S]*)?';
+ for(const [action,words] of [['pause','พักไว้ก่อน|พักก่อน|ขอพักก่อน|pause for now'],
+    ['finish','พอแล้ว|พอแค่นี้|แค่นี้พอ|เท่านี้พอ|enough for now|that is enough']]){
+  if(new RegExp('^(?:'+words+')'+ending+reason+'$','iu').test(text))return {action,target:''};
+ }
+ return null;
+}
+
 const modelInput=message=>({role:'user',content:message.content,...(message.attachments?.length?{attachments:message.attachments}:{})});
 
 export function createChatSteering(){

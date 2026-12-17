@@ -8,19 +8,39 @@ const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}
 const BLOCK=64*1024;
 const MAX_RECORD=16*1024*1024;
 
-export function* reverseMessages(filename) {
+export function* reverseMessages(filename,{after=0,before=null,withOffsets=false}={}) {
  const fd=fs.openSync(filename,'r');
  try{
-  let pos=fs.fstatSync(fd).size,carry=Buffer.alloc(0);
+  const sizeOnDisk=fs.fstatSync(fd).size;
+  let pos=before??sizeOnDisk, recordEnd=pos, carry=Buffer.alloc(0);
+  if(pos>sizeOnDisk||after>pos)throw problem('Invalid journal cursor');
+  for(const offset of [after,before]){
+   if(!offset)continue;
+   const boundary=Buffer.alloc(1);
+   if(fs.readSync(fd,boundary,0,1,offset-1)!==1||boundary[0]!==10)throw problem('Invalid journal cursor');
+  }
+  let skipIncomplete=false;
+  if(withOffsets&&before===null&&pos>after){
+   const tail=Buffer.alloc(1);
+   fs.readSync(fd,tail,0,1,pos-1);
+   skipIncomplete=tail[0]!==10;
+  }
+  const record=(item,start)=>withOffsets?{item,start,end:recordEnd}:item;
   const emit=parts=>{
    const line=parts.length===1?parts[0]:Buffer.concat(parts);
    if(line.length>MAX_RECORD)throw problem('Transcript message exceeds safe read size',413);
    if(!line.length)return null;
    const trimmed=line[line.length-1]===13?line.subarray(0,-1):line;
-   return trimmed.length?JSON.parse(trimmed.toString('utf8')):null;
+   if(!trimmed.length)return null;
+   try{return JSON.parse(trimmed.toString('utf8'));}
+   catch(error){
+    // A journal writer may have been interrupted mid-append.
+    if(!withOffsets)throw error;
+    return null;
+   }
   };
-  while(pos>0){
-   const size=Math.min(BLOCK,pos);pos-=size;
+  while(pos>after){
+   const size=Math.min(BLOCK,pos-after);pos-=size;
    const data=Buffer.allocUnsafe(size);
    if(fs.readSync(fd,data,0,size,pos)!==size)throw problem('Transcript changed during read',409);
    let end=size;
@@ -28,7 +48,9 @@ export function* reverseMessages(filename) {
     if(data[i]!==10)continue;
     const part=data.subarray(i+1,end);
     const item=emit(carry.length?[part,carry]:[part]);
-    if(item!==null)yield item;
+    if(item!==null&&!skipIncomplete)yield record(item,pos+i+1);
+    skipIncomplete=false;
+    recordEnd=pos+i+1;
     carry=Buffer.alloc(0);
     end=i;
    }
@@ -38,7 +60,7 @@ export function* reverseMessages(filename) {
   }
   if(carry.length){
    const item=emit([carry]);
-   if(item!==null)yield item;
+   if(item!==null&&!skipIncomplete)yield record(item,after);
   }
  }finally{fs.closeSync(fd)}
 }
@@ -97,4 +119,20 @@ export function contextWindow(filename,{limit=12,offset=0,roles='user'}={}){
   eligibleCount++;
  }
  return {messages:selected.reverse(),eligibleCount,latestId};
+}
+
+// The caller keeps the most recent durable message ID across a lost SSE stream.
+// Return the oldest unseen page first, including when more than one page arrived.
+export function messagesAfter(filename,after,limit){
+ if(!Number.isInteger(limit)||limit<1||limit>100)throw problem('Page limit must be 1-100');
+ if(!uuid(after))throw problem('Invalid message cursor');
+ const ring=new Array(limit);
+ let found=false,count=0;
+ for(const message of reverseMessages(filename)){
+  if(message.id===after){found=true;break;}
+  ring[count++%limit]=message;
+ }
+ if(!found)throw problem('Message cursor no longer exists in this Session',404);
+ const messages=Array.from({length:Math.min(limit,count)},(_,i)=>ring[(count-i-1)%limit]);
+ return {messages,paging:{hasMore:count>limit,nextCursor:messages.at(-1)?.id??after}};
 }

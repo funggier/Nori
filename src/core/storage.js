@@ -6,7 +6,7 @@ import {searchChatHistory} from './understanding/history.js';
 import {groupToolPluginIds} from './plugins.js';
 import {providerForModel} from './model-providers.js';
 import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
-import {tailMessages,pageMessages as readMessagePage,messageById as readMessageById,contextWindow as readContextWindow,reverseMessages} from './message-pages.js';
+import {tailMessages,pageMessages as readMessagePage,messageById as readMessageById,contextWindow as readContextWindow,reverseMessages,messagesAfter} from './message-pages.js';
 
 const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i.test(id);
 const now = () => new Date().toISOString();
@@ -400,6 +400,7 @@ export function createStore(baseDir) {
           for(const line of fs.readFileSync(journal,'utf8').split(/\r?\n/)){
             if(!line)continue;
             const event=JSON.parse(line);
+            if(!['tool_result','tool_proposed'].includes(event.event))continue;
             if(!event.taskId&&(event.event==='tool_proposed'||event.readOnly===true))continue;
             if(event.taskId!==taskId||!covered(event))return false;
           }
@@ -461,6 +462,30 @@ export function createStore(baseDir) {
     messageById(gid,sid,id){
       return readMessageById(path.join(sessionPath(gid,sid),'messages.jsonl'),id);
     },
+    messagesAfter(gid,sid,after,limit){
+      return messagesAfter(path.join(sessionPath(gid,sid),'messages.jsonl'),after,limit);
+    },
+    activityPage(gid,sid,{before=null,after=null,limit=60}={}){
+      const file=path.join(sessionPath(gid,sid),'agent-events.jsonl');
+      if(!Number.isInteger(limit)||limit<1||limit>100||
+        [before,after].some(value=>value!==null&&(!Number.isSafeInteger(value)||value<0))||
+        (before!==null&&after!==null))throw httpError('Invalid activity page');
+      if(!fs.existsSync(file))return {events:[],hasMore:false};
+      const items=[];
+      let count=0;
+      for(const {item,start,end} of reverseMessages(file,{after:after??0,before,withOffsets:true})){
+        const {event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode}=item;
+        const row={id:start,cursor:end,event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode};
+        count++;
+        if(after===null){
+          if(count>limit)break;
+          items.push(row);
+        }else items[(count-1)%limit]=row;
+      }
+      const events=after===null?items.reverse():
+        Array.from({length:Math.min(count,limit)},(_,i)=>items[(count-i-1)%limit]);
+      return {events,hasMore:count>limit};
+    },
     addMessage(gid, sid, role, content, extras = {}) {
       const dir = sessionPath(gid, sid);
       const m = { id: crypto.randomUUID(), role, content: String(content), createdAt: now(), ...extras };
@@ -472,8 +497,24 @@ export function createStore(baseDir) {
       const safe={createdAt:now(),event:String(entry.event||'unknown').slice(0,80),
         toolName:String(entry.toolName||'').slice(0,150),
         status:String(entry.status||'').slice(0,80),actionId:String(entry.actionId||'').slice(0,100),
-        ...(validId(entry.taskId)?{taskId:entry.taskId}:{}),...(entry.readOnly?{readOnly:true}:{})};
-      fs.appendFileSync(path.join(dir,'agent-events.jsonl'),JSON.stringify(safe)+'\n','utf8');
+        ...(validId(entry.taskId)?{taskId:entry.taskId}:{}),...(entry.readOnly?{readOnly:true}:{}),
+        ...(validId(entry.attemptId)?{attemptId:entry.attemptId}:{}),
+        ...(validId(entry.messageId)?{messageId:entry.messageId}:{}),
+        ...(Number.isSafeInteger(entry.round)?{round:entry.round}:{}),
+        ...(Number.isSafeInteger(entry.exitCode)?{exitCode:entry.exitCode}:{})};
+      const file=path.join(dir,'agent-events.jsonl');
+      const fd=fs.openSync(file,'a+');
+      try{
+        let offset=fs.fstatSync(fd).size;
+        if(offset){
+          const last=Buffer.alloc(1);
+          fs.readSync(fd,last,0,1,offset-1);
+          if(last[0]!==10){fs.writeSync(fd,'\n');offset++;}
+        }
+        const line=JSON.stringify(safe)+'\n';
+        fs.writeFileSync(fd,line);
+        return {...safe,id:offset,cursor:offset+Buffer.byteLength(line)};
+      }finally{fs.closeSync(fd);}
     },
     setCheckpoint(gid, sid, value) {
       const f = path.join(sessionPath(gid, sid), 'checkpoint.json');

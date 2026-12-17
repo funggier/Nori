@@ -49,6 +49,37 @@ export function createModelProviders({
     }
   }
   load();
+  const waiting=[];
+  let generating=false;
+  function startNext(){
+    if(generating||!waiting.length)return;
+    const next=waiting.shift();
+    next.signal?.removeEventListener('abort',next.cancel);
+    generating=true;
+    Promise.resolve().then(next.run).then(next.resolve,next.reject).finally(()=>{
+      generating=false;
+      startNext();
+    });
+  }
+  function generate(options){
+    const {signal}=options;
+    return new Promise((resolve,reject)=>{
+      signal?.throwIfAborted();
+      // Pin the adapter at admission. Settings changes apply to later chats.
+      const {adapter,name}=adapterFor(options.model);
+      const entry={signal,resolve,reject,run:()=>{
+        signal?.throwIfAborted();
+        return adapter.chat({...options,model:name});
+      },cancel(){
+        const index=waiting.indexOf(entry);
+        if(index>=0)waiting.splice(index,1);
+        reject(signal.reason);
+      }};
+      waiting.push(entry);
+      signal?.addEventListener('abort',entry.cancel,{once:true});
+      startNext();
+    });
+  }
   const definitionsForUi=({allowChatGPT=true}={})=>ids.map(id=>{
     const configured=id==='ollama'||adapters[id].configured;
     const available=configured&&(id!=='chatgpt'||allowChatGPT);
@@ -138,9 +169,6 @@ export function createModelProviders({
     activeContextWindow(model){
       return providerForModel(model)==='ollama'?adapters.ollama.activeContextWindow?.(model):null;
     },
-    chat(options){
-      const {adapter,name}=adapterFor(options.model);
-      return adapter.chat({...options,model:name});
-    }
+    chat:generate
   };
 }
