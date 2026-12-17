@@ -694,3 +694,32 @@ test('HTTP Core changes research strategy across the same Session with no extern
  assert.equal(lifecycle.current.workCheckpoint.handoff.strategy.method,'experiment');
  assert.match(output,/event: done/);
 });
+
+test('Exploration -> proposal -> agreed execution -> exploration uses one existing lifecycle per interaction',async t=>{
+ const explore='I wonder if a research agent could discover connections.';
+ const propose='Could we design a small prototype?';
+ const agree='Yes, make the proposed fixture commit only.';
+ const reflect='What might we learn from that result?';
+ const f=await fixture(t,{onAgentAction:(options,n)=>{
+  assert.match(options.messages[0].content,/Conversation is valuable in itself/i);
+  assert.match(options.messages[0].content,/A hypothetical, a new idea or a possible next step is not permission/);
+  const newest=options.messages.filter(m=>m.role==='user').at(-1)?.content;
+  if(newest===agree)return null; // existing fixture exercises real broker/receipt path
+  assert.ok([explore,propose,reflect].includes(newest),String(newest));
+  assert.equal(n,0,'Exploratory turns do not dispatch any tool');
+  return {content:newest===propose?'Proposal: make one fixture commit; not yet authorized.':'Explore an idea without starting work.',tool_calls:[]};
+ }});
+ for(const [i,message] of [explore,propose,agree,reflect].entries()){
+  const response=await f.chat(message,true);
+  assert.match(response,/event: done/);
+  assert.equal(f.invoked,i>=2?1:0);
+  assert.equal((await f.app.memory.read(f.group.id)).revision,i+1);
+  assert.equal((await f.view()).current.phase,'completed');
+  assert.deepEqual(f.app.durable.list(f.group.id),[]);
+ }
+ assert.equal(f.phases.filter(x=>x==='analysis').length,4);
+ assert.equal(f.phases.filter(x=>x==='consolidation').length,4);
+ assert.equal((await f.view()).recent.length,1);
+ assert.equal((await f.view()).recent[0].status,'succeeded');
+ assert.equal((await f.view()).unresolved.length,0);
+});
