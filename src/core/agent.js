@@ -11,7 +11,7 @@ const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
 });
 const publishResponseTool=definition('nori_publish_response',
-  'Deliver an answer now and keep working. For an answer-first request, call this alone before tool discovery or action, then continue. Include the answer and what you will check next.',
+  'Deliver a useful answer while relevant authorized work remains. After the first answer, use only for new findings supported by an observed outcome or new user input. Reply normally when done.',
   {content:{type:'string',maxLength:12000}},['content']);
 const roundContinuationTool=definition('nori_continue_execution','Request a fresh execution context in the SAME Session when unfinished authorized work needs another round. Record concise observable progress and the next remaining step, not private reasoning or credentials. Do not use for completed work or combine with other calls.',{progress:{type:'string',maxLength:1200},nextStep:{type:'string',maxLength:600}},['progress','nextStep']);
 const strategyTool=definition('nori_change_strategy','When the current approach failed or stalled, request another execution context for a materially different authorized experiment. Describe the reason and specific new experiment; this is a hypothesis, not verified progress or permission. Do not repeat the same experiment or a denied action. Never combine with other calls.',strategyFields,['method','reason','experiment']);
@@ -130,8 +130,18 @@ export async function runAgentTurn({
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false,hasPublished=false,rejectedPreliminaryTool=false;
+  let observedOutcomes=0,publishedOutcomes=0,publishedInputCount=0;
   const recentResults=[];
   const trace=[];
+  const publish=answer=>{
+    const milestone=publishResponse(answer);
+    if(milestone){
+      hasPublished=true;
+      publishedOutcomes=observedOutcomes;
+      publishedInputCount=steering?.appliedCount??0;
+    }
+    return milestone;
+  };
   const actionLimitResult=()=>({
     content:'พักงานเมื่อครบเพดานเรียกเครื่องมือ '+actionLimit+' ครั้งตามที่ตั้งไว้ใน Workspace คุณพิมพ์ “ทำต่อ” หรือปรับเพดานได้',
     trace,tooling,reason:'tool_limit'
@@ -148,7 +158,12 @@ export async function runAgentTurn({
     // Do not advertise the renewal control again until settled work advances.
     // A model can still ask for it; the Core acknowledgment/no-progress gate
     // handles that safely. Native pressure checks remain active.
-    const availableTools=renewedAtTraceLength===trace.length?toolDefinitions.filter(x=>x.function.name!=='nori_continue_execution'):toolDefinitions;
+    const readyToPublish=!hasPublished||(steering?.appliedCount??0)>publishedInputCount||
+      observedOutcomes>publishedOutcomes;
+    const readyToRenew=renewedAtTraceLength!==trace.length;
+    const availableTools=readyToPublish&&readyToRenew?toolDefinitions:toolDefinitions.filter(tool=>
+      (readyToRenew||tool.function.name!=='nori_continue_execution')&&
+      (readyToPublish||tool.function.name!=='nori_publish_response'));
     const generateOnce=(modelSignal,messages)=>modelBackend.chat({
       model,messages,sessionId,stream:false,streamToolRounds:true,think,reasoningEffort,numPredict,numCtx,
       onUsage:reported=>{usage=reported;onUsage(reported);},
@@ -168,7 +183,7 @@ export async function runAgentTurn({
         const retry=rejectedPreliminaryTool?' The last draft tried to use a tool. Give only the preliminary text.':'';
         input=[{...system,content:(answerFirstPrompt??system.content)+'\n\nReply now before investigating. Give a useful, brief answer based on what is already known and say what you will check next. Do not claim results or propose a tool call in this reply.'+retry},...dialogue];
       }else if(hasPublished&&system?.role==='system'){
-        input=[{...system,content:system.content+'\n\nA preliminary answer was delivered. Continue the authorized work. For a supplied live target, use its direct evidence before stored knowledge. Report the actual contents or outcome, not the tool response wrapper. When finished, reply normally with new findings without repeating an earlier answer.'},...dialogue];
+        input=[{...system,content:system.content+'\n\nAn answer has already been delivered. Continue the authorized work and reply normally when finished. To read text from a supplied filesystem path, discover LocalComputer read_text_file. nori_read_plugin_file reads Plugin documentation only. Use direct evidence before stored knowledge. Preserve the actual file contents without the tool response wrapper.'},...dialogue];
       }
       try{return await generateOnce(modelSignal,input);}
       catch(error){
@@ -241,10 +256,7 @@ export async function runAgentTurn({
         continue;
       }
       const text=assistant.content.trim();
-      if(text&&publishResponse(text)){
-        hasPublished=true;
-        continue;
-      }
+      if(text&&publish(text))continue;
       if(steering?.pending)continue;
     }
     if(!response.tool_calls.length){
@@ -269,14 +281,15 @@ export async function runAgentTurn({
     if(publishResponse&&response.tool_calls.some(call=>call?.function?.name==='nori_publish_response')){
       const [call]=response.tool_calls;
       const value=parseArgs(call?.function?.arguments)?.content;
-      const canPublish=response.tool_calls.length===1&&round+1<roundLimit&&!steering?.pending&&
+      const canPublish=readyToPublish&&response.tool_calls.length===1&&round+1<roundLimit&&!steering?.pending&&
         typeof value==='string'&&value.trim()&&value.length<=12000;
-      const milestone=canPublish?publishResponse(value.trim()):null;
-      hasPublished=hasPublished||!!milestone;
+      const milestone=canPublish?publish(value.trim()):null;
       for(const proposed of response.tool_calls){
         transcript.push({role:'tool',tool_name:proposed?.function?.name||'invalid',
           content:reply(milestone?{status:'published',messageId:milestone.id}:
-            {status:'blocked',message:'Publish a distinct useful response by itself when another round is available. Re-propose other actions only if still authorized.'}),
+            {status:'blocked',message:readyToPublish?
+              'Publish a useful response by itself when another round is available. Re-propose other actions only if authorized.':
+              'Continue the work. Another response milestone needs a new observed outcome or user input. A normal final reply is available.'}),
           ...(typeof proposed?.id==='string'?{tool_call_id:proposed.id}:{})});
       }
       continue;
@@ -609,10 +622,16 @@ export async function runAgentTurn({
                 execution.success?'succeeded':readOnly?'blocked':'uncertain',
                 {externalActionId:execution.actionId,managedSessionId:startsManagedProcess?processRecord?.session_id:undefined,
                  note:execution.success?'Broker reported success':'Broker reported tool error; partial effects may require review'});
-              const blocker=execution.blocker;
+              const blocker=execution.blocker,content=execution.result?.content;
+              const fileText=execution.success&&pluginId==='LocalComputer'&&['read_text_file','read_file'].includes(args.name)&&
+                Array.isArray(content)&&content.length===1&&content[0]?.type==='text'&&typeof content[0].text==='string'
+                ?content[0].text:null;
+              const output=fileText??JSON.stringify(execution.result);
               result={status:execution.success?'success':'tool_error',actionId:execution.actionId,
                 pluginId,toolName:execution.toolName,
-                ...(blocker?{blocker,error:blocker.message}:{output:limited(JSON.stringify(execution.result),10000)})};
+                ...(blocker?{blocker,error:blocker.message}:{output:limited(output,10000),
+                  ...(fileText!==null?{outputFormat:'file_text'}:{}),
+                  ...(typeof output==='string'&&output.length>10000?{outputTruncated:true}:{})})};
               if(execution.success&&toolExperience&&isPluginEnabled(discovered.get(pluginId))){
                 try{toolExperience.learn({pluginId,groupId,skill:inspectedSkills.get(pluginId),tool:visibleTools.get(pluginId+':'+args.name),execution,args:args.arguments,previous:previousSuccessfulTool});}
                 catch{/* Learning is optional; never change the broker outcome. */}
@@ -648,7 +667,10 @@ export async function runAgentTurn({
           }
         }
       }else result={error:'Unknown Nori tool; use available discovery tools only'};
-      if(onLearningOutcome&&trace.length>traceBefore)for(let i=traceBefore;i<trace.length;i++)try{
+      const newOutcomes=trace.slice(traceBefore);
+      if(newOutcomes.some(item=>item.dispatched||
+        ['success','unchanged','uncertain','reconciled_succeeded'].includes(item.status)))observedOutcomes++;
+      if(onLearningOutcome&&newOutcomes.length)for(let i=traceBefore;i<trace.length;i++)try{
         onLearningOutcome({ordinal:i+1,trace:trace[i]});
       }catch{/* Learning must not alter or replay a broker outcome. */}
       if((beforeToolRound||onRoundCheckpoint)&&result?.status==='success'&&result.actionId){

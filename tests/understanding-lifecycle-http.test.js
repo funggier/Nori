@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {createApp} from '../src/server.js';
+import {requestsAnswerBeforeAction} from '../src/core/chat-steering.js';
 import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
@@ -753,7 +754,7 @@ test('An answer milestone persists once before authorized work, survives renewal
   if(round===5)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Fixture'}});
   return {content:'ตรวจ fixture เสร็จแล้ว',tool_calls:[]};
  }});
- const output=await f.chat('ตอบเบื้องต้นก่อน แล้วลองตรวจและ commit fixture');
+ const output=await f.chat('ตรวจและ commit fixture ครับ');
  assert.equal(f.invoked,1);
  assert.equal(f.app.store.listSessions(f.group.id).length,1);
  assert.equal((output.match(/event: response_milestone/g)||[]).length,1);
@@ -875,9 +876,10 @@ for(const startTool of ['start_process','run_tests'])test('Stop requests termina
 test('An explicit answer-first request publishes before discovery and uses the same authorized turn',async t=>{
  const early='I can explain the fixture now. I will check the current state next.';
  let round=0;
- const f=await fixture(t,{answerFirst:true,expectMilestone:true,onAgentAction:async options=>{
+ const f=await fixture(t,{expectMilestone:true,onAgentAction:async options=>{
   round++;
   if(round===1){
+   // The Analysis missed the explicit order. Core still preserves it.
    assert.deepEqual(options.tools,[]);
    assert.match(options.messages[0].content,/reply now before investigating/i);
    assert.doesNotMatch(options.messages[0].content,/nori_find_tools/);
@@ -891,18 +893,40 @@ test('An explicit answer-first request publishes before discovery and uses the s
   }
   if(round===3){
    assert.ok(options.tools.some(x=>x.function.name==='nori_find_tools'));
+   assert.ok(!options.tools.some(x=>x.function.name==='nori_publish_response'));
    assert.equal(f.app.store.messages(f.group.id,f.sid).at(-1).content,early);
-   return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
+   return tool('nori_publish_response',{content:'I will begin looking for a tool now.'});
   }
-  if(round===4)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Fixture'}});
+  if(round===4)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
+  if(round===5){
+   assert.ok(!options.tools.some(x=>x.function.name==='nori_publish_response'),'Discovery is not a fresh finding');
+   return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Fixture'}});
+  }
+  assert.ok(options.tools.some(x=>x.function.name==='nori_publish_response'),'An observed outcome can support an additional reply');
   return {content:'The fixture operation was checked.',tool_calls:[]};
  }});
  const output=await f.chat('First answer briefly, then make and check the fixture commit');
- assert.equal(round,5);
+ assert.equal(round,6);
  assert.equal(f.invoked,1);
+ assert.doesNotMatch(output,/begin looking for a tool now/);
  assert.equal((output.match(/event: response_milestone/g)||[]).length,1);
  assert.ok(output.indexOf('event: response_milestone')<output.indexOf('event: tool_proposed'));
  assert.match(output,/event: done/);
  assert.equal(f.app.store.listSessions(f.group.id).length,1);
  assert.equal(f.phases.filter(phase=>phase==='analysis').length,1);
+});
+
+test('Explicit answer timing recognizes direct Thai and English requests without treating ordinary dialogue as work',()=>{
+ for(const text of [
+  'First send me a short useful preliminary answer that includes what you will check next. Then actually read the fixture.',
+  'Please give me a preliminary answer first, then check the current file.',
+  'ขอคำตอบเบื้องต้นสั้น ๆ ก่อนครับ บอกด้วยว่าจะตรวจอะไร จากนั้นอ่านไฟล์จริง',
+  'ช่วยตอบคร่าว ๆ ก่อน แล้วค่อยตรวจไฟล์ให้ด้วยครับ'
+ ])assert.equal(requestsAnswerBeforeAction(text),true,text);
+ for(const text of [
+  'Hello, can we talk?', 'First answer briefly.', 'First check the files and then answer.',
+  'If someone said “first answer, then inspect the file”, what would they mean?',
+  'Do not answer first, then check it.', 'Give me a preliminary answer first, but do not then check the file.',
+  'ขอคำตอบก่อนครับ', 'ตรวจไฟล์ก่อนแล้วค่อยตอบ', 'ถ้าผมบอกให้ตอบก่อนแล้วอ่านไฟล์จะเกิดอะไรขึ้น'
+ ])assert.equal(requestsAnswerBeforeAction(text),false,text);
 });

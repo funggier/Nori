@@ -82,3 +82,26 @@ test('Other executable plugin catalogs also support direct search and authorized
     assert.equal(dispatched,1,id);
   }
 });
+
+test('A LocalComputer text read preserves the file text separately from the broker wrapper',async()=>{
+ const exact='บรรทัดแรก\nORCHID-7426\n';
+ const entry={...catalog[0],name:'read_text_file'};
+ const broker={tools:async()=>[entry],
+   prepare:async()=>({toolName:entry.name,ticketId:'ticket',risk:'read-only'}),
+   execute:async()=>({success:true,toolName:entry.name,actionId:'observed',
+    result:{content:[{type:'text',text:exact}]}})
+ };
+ const modelBackend={chat:async({messages})=>{
+   const results=messages.filter(message=>message.role==='tool');
+   if(!results.length)return tool('nori_find_tools',{pluginId:'LocalComputer',query:entry.name});
+   if(results.length===1)return tool('nori_use_tool',{pluginId:'LocalComputer',name:entry.name,arguments:{path:'fixture.txt'}});
+   const receipt=JSON.parse(results.at(-1).content);
+   assert.equal(receipt.output,exact);
+   assert.equal(receipt.outputFormat,'file_text');
+   assert.equal(receipt.outputTruncated,undefined);
+   assert.equal(receipt.actionId,'observed');
+   return done;
+ }};
+ const result=await runAgentTurn({modelBackend,registry,broker,groupId:'fixture',messages:[]});
+ assert.equal(result.content,'Finished');
+});

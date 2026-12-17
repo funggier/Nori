@@ -33,7 +33,7 @@ import {chatWorkProgress,planStages,readyWorkStages} from './core/work-plan.js';
 import {liveTaskContinuation,resumeChatRound} from './core/task-continuation.js';
 import {createCoreContinuation} from './core/understanding/continuation.js';
 import {createChatTickets, uncertainToolNotice} from './core/chat-tickets.js';
-import {createChatSteering,parseConversationalStop} from './core/chat-steering.js';
+import {createChatSteering,parseConversationalStop,requestsAnswerBeforeAction} from './core/chat-steering.js';
 import {parseTaskControl,resolveChatTask,applyChatTaskControl,formatTaskReceiptStatus} from './core/chat-task-control.js';
 import {parseLocalScopeCommand} from './core/local-scope.js';
 import {createChatAttachments,attachmentIds} from './core/chat-attachments.js';
@@ -1698,7 +1698,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   allowEmptyContinuation:useCoreEffects,publishResponse:useCoreEffects?publishResponse:null,
                   answerFirstPrompt:prompt,prepareAnswerFirst:useCoreEffects?async signal=>{
                     await reviseForSteering(signal);
-                    return analysisRecord?.answerFirst===true&&!recoveryHold;
+                    const latest=steering.appliedEntries().at(-1)?.content??content;
+                    return !recoveryHold&&(analysisRecord?.answerFirst===true||requestsAnswerBeforeAction(latest));
                   }:null,
                   onManagedProcess:useCoreEffects?observeManagedProcess:null,
                   beforeToolRound:details=>checkingEvidence?null:useCoreEffects?coreContinuation?.(details):continuation?.(details),

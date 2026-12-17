@@ -19,6 +19,17 @@ export function parseConversationalStop(content){
  return null;
 }
 
+// An explicitly ordered request can still be followed when a small model
+// overlooks the order in its Analysis. This controls timing, never authority.
+export function requestsAnswerBeforeAction(content){
+ const text=String(content).normalize('NFC').trim();
+ const englishReply=/^(?:please\s+)?(?:first[,\s]+(?:send|give|provide|share|answer|tell|say)\b|(?:send|give|provide|share|answer|tell|say)\b[^.!?\n]{0,120}\b(?:preliminary|first)\b)/iu;
+ const englishAction=/(?:[.!?;,:]\s*|\band\s+)then[,\s]+(?:(?:please|actually)\s+)*(?:read|check|inspect|verify|test|run|compare|investigate|measure|build|make|trace|review|analy[sz]e|research|look\s+up)\b/iu;
+ const thaiReply=/^(?:(?:ช่วย|กรุณา|รบกวน|ขอให้)\s*)?(?:ขอคำตอบ|ตอบ|บอก|ส่งคำตอบ|ให้คำตอบ)[^.!?\n]{0,75}ก่อน/iu;
+ const thaiAction=/(?:จากนั้น|แล้วค่อย|แล้ว)\s*(?:ช่วย\s*|ลอง\s*)?(?:อ่าน|ตรวจ|ทดสอบ|ลอง|เช็ก|เช็ค|ค้น|รัน|ทำ|วัด|เปรียบเทียบ|วิเคราะห์|สำรวจ)/u;
+ return (englishReply.test(text)&&englishAction.test(text))||(thaiReply.test(text)&&thaiAction.test(text));
+}
+
 const modelInput=message=>({role:'user',content:message.content,...(message.attachments?.length?{attachments:message.attachments}:{})});
 
 export function createChatSteering(){
@@ -27,6 +38,7 @@ export function createChatSteering(){
  let applied=0;
  return {
   get pending(){return entries.size>applied;},
+  get appliedCount(){return applied;},
   publish(inputId,content,persist,attachmentIds=[]){
    const existing=entries.get(inputId);
    if(existing){
