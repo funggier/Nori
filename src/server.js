@@ -1300,7 +1300,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const coreTurnId=ticket.attemptId,useCoreEffects=enableUnderstandingLifecycle&&!legacyMode;
           const workResources=createWorkResources(),trackedChat=options=>workResources.chat(requestChat,options);
           const saveAssistant=(value,extras)=>analysisBegun?{id:crypto.randomUUID(),role:'assistant',content:String(value),createdAt:new Date().toISOString(),...extras}:store.addMessage(gid,sid,'assistant',value,extras);
-          const outputAttachments=[],outputReceipts=new Map(),publishedResponses=new Map();
+          const outputAttachments=[],outputReceipts=new Map(),publishedHashes=new Set(),recentResponses=[];
           let publishedAttachmentCount=0;
           let vision;
           const skillMentions=()=>{
@@ -1477,13 +1477,16 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           };
           const publishResponse=answer=>{
             if(!ownsAttempt()||steering.pending||recoveryHold)return null;
-            if(publishedResponses.has(answer))return null;
+            const fingerprint=crypto.createHash('sha256').update(answer).digest('hex');
+            if(publishedHashes.has(fingerprint))return null;
             const files=outputAttachments.slice(publishedAttachmentCount);
             const message=store.addMessage(gid,sid,'assistant',answer,{provider:selectedProvider,model:selectedModel,
               status:'milestone',chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,...activityLink(),
               ...(files.length?{attachments:files}:{})});
             publishedAttachmentCount=outputAttachments.length;
-            publishedResponses.set(answer,message.id);
+            publishedHashes.add(fingerprint);
+            recentResponses.push(answer.slice(0,1200));
+            if(recentResponses.length>3)recentResponses.shift();
             noteActivity('response_milestone',{messageId:message.id});
             evt(res,'response_milestone',{message});
             return message;
@@ -1631,7 +1634,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId,ticketId:ticket.id,attemptId:ticket.attemptId});
               }}):null;
             const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),
-              publishedMessages:()=>[...publishedResponses.keys()].slice(-3).map(answer=>answer.slice(0,1200)),resourceUsage:()=>workResources.snapshot(),
+              publishedMessages:()=>recentResponses,resourceUsage:()=>workResources.snapshot(),
               canMove:()=>ownsAttempt()&&!steering.pending&&!pendingApprovals.has(key)&&!deletingGroups.has(gid)&&!recoveryHold&&!upgradeQuiesce.isDraining()&&store.getSession(gid,sid).status==='running',
               onPressure:details=>evt(res,'context_pressure',details),
               onMove:({sourceSessionId,checkpoint,actualPromptTokens,windowTokens,understanding})=>{

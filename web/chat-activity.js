@@ -18,7 +18,7 @@ export function createChatActivity({api,notify}){
   const list=byId('activityEntries'),notices=byId('activityNotices'),prompts=byId('activityPrompts');
   const latest=byId('activityLatest'),older=byId('activityOlder'),toggle=byId('activityToggle');
   const conversation=byId('conversationToggle'),split=byId('chatSplit');
-  let scope=null, cursor=null, entries=new Map(), follow=true, newest=true, hasOlder=false, latestRead=0;
+  let scope=null,cursor=null,entries=new Map(),follow=true,newest=true,hasOlder=false,snapshot=null;
   const mobile=matchMedia('(max-width: 780px)');
   const storageKey='nori.chatLayout';
   let preference={visible:true,width:34};
@@ -33,6 +33,7 @@ export function createChatActivity({api,notify}){
     workspace.style.setProperty('--activity-width',clamp(preference.width)+'%');
     const open=workspace.dataset.activity==='open';
     toggle.setAttribute('aria-expanded',String(open));
+    conversation.setAttribute('aria-pressed',String(!open));
     toggle.textContent=mobile.matches||!open?'งานของ Nori':'ซ่อนงานของ Nori';
     split.setAttribute('aria-valuenow',String(Math.round(clamp(preference.width))));
   }
@@ -113,8 +114,13 @@ export function createChatActivity({api,notify}){
     list.append(row);
   }
   function ingest(items){
+    if(snapshot){
+      for(const item of items)snapshot.arrivals.set(item.id,item);
+      return;
+    }
     for(const item of items){
       if(cursor!==null&&item.cursor<=cursor)continue;
+      if(cursor===null&&item.id>0)hasOlder=true;
       cursor=item.cursor;
       if(!newest)continue;
       if(entries.size>=maxVisible){
@@ -130,7 +136,7 @@ export function createChatActivity({api,notify}){
   function setScope(gid,sid){
     const base=gid&&sid?'/api/groups/'+gid+'/sessions/'+sid+'/activity':null;
     if(scope===base)return;
-    scope=base;cursor=null;follow=true;newest=true;hasOlder=false;latestRead++;
+    scope=base;cursor=null;follow=true;newest=true;hasOlder=false;snapshot=null;
     resetHistory();notices.replaceChildren();prompts.replaceChildren();byId('activityThinking').replaceChildren();
     byId('activityAnalysis').hidden=true;
     controls();
@@ -138,17 +144,25 @@ export function createChatActivity({api,notify}){
   async function loadLatest(){
     const base=scope;
     if(!base)return;
-    const request=++latestRead,atStart=cursor;
-    const batch=await api(base+'?limit='+pageSize);
-    if(scope!==base||request!==latestRead||atStart!==cursor)return;
-    resetHistory();newest=true;follow=true;hasOlder=batch.hasMore;
-    for(const item of batch.events)add(item);
-    cursor=batch.events.at(-1)?.cursor??0;
-    controls();snap();
+    if(snapshot)return;
+    const request={arrivals:new Map()};
+    snapshot=request;
+    try{
+      const batch=await api(base+'?limit='+pageSize);
+      if(scope!==base||snapshot!==request)return;
+      resetHistory();newest=true;follow=true;hasOlder=batch.hasMore;
+      for(const item of batch.events)add(item);
+      cursor=batch.events.at(-1)?.cursor??0;
+    }finally{
+      if(snapshot===request){
+        snapshot=null;
+        ingest([...request.arrivals.values()].sort((a,b)=>a.id-b.id));
+      }
+    }
   }
   async function sync(){
     const base=scope,after=cursor;
-    if(!base)return;
+    if(!base||snapshot)return;
     if(after===null)return loadLatest();
     const batch=await api(base+'?after='+after+'&limit='+pageSize);
     if(scope!==base)return;

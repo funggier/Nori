@@ -9,7 +9,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -49,8 +49,11 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
   return {content:'Reported tool result; check receipt.',tool_calls:[]};
  }};
  const adapter={
-  async listLocalComputerTools(){return [{name:'git_commit',description:'Fixture git mutation',inputSchema:{type:'object'},metadata:{family:'git',safety:'git-mutation'}},{name:'git_status',description:'Fixture read',inputSchema:experienceSchema?{type:'object',properties:{repo_path:{type:'string'}},required:['repo_path']}:{type:'object'},metadata:{family:'git',safety:'read-only'}}]},
+  async listLocalComputerTools(){return [{name:'git_commit',description:'Fixture git mutation',inputSchema:{type:'object'},metadata:{family:'git',safety:'git-mutation'}},{name:'git_status',description:'Fixture read',inputSchema:experienceSchema?{type:'object',properties:{repo_path:{type:'string'}},required:['repo_path']}:{type:'object'},metadata:{family:'git',safety:'read-only'}},
+    ...(managedProcess?['start_process','terminate_process'].map(name=>({name,description:name,inputSchema:{type:'object'},
+      metadata:{family:'process',safety:'process-control'}})):[])]},
   async invokeLocalComputer(name,args){
+   if(managedProcess&&['start_process','terminate_process'].includes(name))return managedProcess(name,args);
    if(name==='git_status')return report({status:'read only'});
    invoked++;
    const current=await app.memory.lifecycleView(group.id);
@@ -834,4 +837,35 @@ test('Provider inference is serial and an aborted queued request never starts',a
  gate.resolve();
  assert.deepEqual(await Promise.all([first,third]),['first','third']);
  assert.deepEqual(calls,['first','third']);
+});
+
+test('Stop requests termination only for an owned managed process with confirmed start',async t=>{
+ const waiting=Promise.withResolvers(),runs=[];
+ const owned='proc-12345-1';
+ let round=0;
+ const f=await fixture(t,{managedProcess(name,args){
+  runs.push({name,args});
+  if(name==='start_process')return report({session_id:owned,running:true});
+  return report({status:'termination requested'});
+ },onAgentAction:async options=>{
+  round++;
+  if(round===1)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'start_process'});
+  if(round===2)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'start_process',arguments:{program:'fixture'}});
+  waiting.resolve();
+  if(!options.signal.aborted)await new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}));
+  return {content:'Old generated draft',tool_calls:[]};
+ }});
+ const group=f.base+'/api/groups/'+f.group.id,session=group+'/sessions/'+f.sid;
+ const requestId=crypto.randomUUID();
+ const ticket=group+'/chat/requests/'+requestId;
+ const post=(url,body)=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ const response=await post(session+'/chat',{requestId,content:'Start the managed fixture',model:'mock'});
+ await waiting.promise;
+ const stop=await (await post(ticket+'/stop',{})).json();
+ assert.equal(stop.stopped,true);
+ const output=await response.text();
+ assert.match(output,/termination_requested/);
+ assert.deepEqual(runs,[{name:'start_process',args:{program:'fixture'}},{name:'terminate_process',args:{session_id:owned}}]);
+ assert.equal((await f.view()).unresolved.length,0);
+ assert.equal((await f.view()).recent.find(x=>x.toolName==='start_process').managedSessionId,owned);
 });
