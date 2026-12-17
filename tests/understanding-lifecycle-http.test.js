@@ -467,6 +467,22 @@ test('A duplicate write blocked before dispatch does not prevent context renewal
  assert.deepEqual((await f.view()).unresolved,[]);
 });
 
+test('Repeated Ollama tool-call parse errors persist a paused Chat Ticket with existing effect evidence',async t=>{
+ let failures=0;
+ const f=await fixture(t,{onAgentAction:async(_options,n)=>{
+  if(n===4){failures++;throw Object.assign(new Error('Ollama tool-call XML error'),{code:'OLLAMA_TOOL_CALL_XML'});}
+ }});
+ const output=await f.chat('Make one fixture change and finish');
+ assert.match(output,/event: paused/);
+ assert.match(output,/provider_tool_format/);
+ assert.equal(failures,2);
+ assert.equal(f.invoked,1);
+ const assistant=f.app.store.messages(f.group.id,f.sid,1).at(-1);
+ assert.equal(assistant.status,'paused');
+ assert.equal(assistant.agentTrace[0].status,'success');
+ assert.equal((await f.view()).current.phase,'paused');
+});
+
 test('Length-limited agent response renews safely instead of reporting incomplete work as done',async t=>{
  let round=0;
  const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{

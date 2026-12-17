@@ -1835,9 +1835,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             try{
               const outcome=task?.status==='needs_review'&&turnOutcome!=='interrupted'?'tool_outcome_uncertain':turnOutcome;
               const status=({success:'completed',round_limit:'paused',tool_limit:'paused',workflow_incomplete:'paused',
-                context_pressure:'paused',tool_outcome_uncertain:'failed',interrupted:'cancelled',error:'failed'})[outcome];
+                context_pressure:'paused',provider_tool_format:'paused',tool_outcome_uncertain:'failed',interrupted:'cancelled',error:'failed'})[outcome];
               const reason=({success:null,round_limit:'round_limit',tool_limit:'tool_limit',workflow_incomplete:'workflow_incomplete',
-                context_pressure:'context_pressure',tool_outcome_uncertain:'tool_outcome_uncertain',interrupted:'user_stop',error:'turn_error'})[outcome];
+                context_pressure:'context_pressure',provider_tool_format:'provider_tool_format',tool_outcome_uncertain:'tool_outcome_uncertain',interrupted:'user_stop',error:'turn_error'})[outcome];
               finalized=chatTickets.finish(gid,ticket.id,ticket.attemptId,{status,reason,assistantId:assistant?.id??null,taskId,sessionId:sid,content:undefined});
             }catch(error){evt(res,'error',{error:'Could not persist the Chat Ticket: '+error.message});}
             const savedWork=await saveWork(gid,{task,sid,sourceSid,turnId:userMessage?.id,

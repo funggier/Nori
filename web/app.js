@@ -2343,6 +2343,7 @@ async function sendMessage(){
         bubble.textContent='';
         bubble.parentElement?.querySelector('.modelThinking')?.remove();
       }
+      if(type==='provider_retry'&&item.provider==='ollama')showAgentEvent('Ollama กำลังลองสร้างคำสั่งเครื่องมือใหม่');
       if(type==='context_pressure')showAgentEvent(item.message||'Context pressure');
       if(type==='round_continued'){showAgentEvent('ทำต่อจากจุดที่บันทึกไว้');}
       if(type==='checking_evidence')showAgentEvent('กำลังตรวจหลักฐานของคำสั่งก่อนหน้า');

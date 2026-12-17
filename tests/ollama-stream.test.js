@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {createOllama} from '../src/core/ollama.js';
+import {runAgentTurn} from '../src/core/agent.js';
 
 async function fixture(t,respond){
  const server=http.createServer(async(req,res)=>{
@@ -51,6 +52,66 @@ test('Ollama rejects partial tool rounds and preserves native error details',asy
  const request={model:'fixture',messages:[],returnMessage:true,streamToolRounds:true};
  await assert.rejects(adapter.chat(request),/ended without a completion event/);
  await assert.rejects(adapter.chat(request),/runner stopped/);
+});
+
+const xmlError='XML syntax error on line 11: element <function> closed by </parameter>';
+const requestTool=(name,args)=>({function:{name,arguments:args}});
+const done={done:true,prompt_eval_count:20,eval_count:5};
+function sendRound(res,...items){
+ res.writeHead(200,{'Content-Type':'application/x-ndjson'});
+ res.end(items.map(item=>JSON.stringify(item)).join('\n')+'\n');
+}
+
+test('A malformed Ollama stream regenerates only the failed round and never dispatches its partial tool call',async t=>{
+ const bodies=[],events=[],executed=[];
+ const use=message=>requestTool('nori_use_tool',{name:'write_file',arguments:{content:message}});
+ const backend=await fixture(t,(body,res)=>{
+  bodies.push(body);
+  if(bodies.length===1)return sendRound(res,{message:{tool_calls:[requestTool('nori_find_tools',{query:'write_file'})]}},done);
+  if(bodies.length===2)return sendRound(res,{message:{tool_calls:[use('settled')]}},done);
+  if(bodies.length===3)return sendRound(res,{message:{thinking:'Discard this draft',tool_calls:[use('partial')]}},{error:xmlError});
+  return sendRound(res,{message:{content:'Finished using the recorded result.'}},done);
+ });
+ const plugin={id:'LocalComputer',capabilities:{skill:true,tools:true}};
+ const broker={tools:async()=>[{name:'write_file',description:'Write one file',metadata:{family:'filesystem',safety:'local-mutation'}}],
+  prepare:async(_group,name,args)=>({toolName:name,ticketId:args.content,risk:'local-mutation'}),
+  execute:async(_group,id)=>{executed.push(id);return {success:true,actionId:'fixture-receipt',toolName:'write_file',result:{}};}};
+ const input=[{role:'system',content:'Test instructions'},{role:'user',content:'Write the fixture once'}];
+ const result=await runAgentTurn({modelBackend:backend,model:'fixture',messages:input,groupId:'test',broker,
+  registry:{discover:()=>[plugin],readSkill:()=>({content:'Fixture guidance'})},onEvent:(type,data)=>events.push({type,data})});
+ assert.deepEqual(executed,['settled']);
+ assert.equal(result.trace.length,1);
+ assert.equal(result.content,'Finished using the recorded result.');
+ assert.equal(bodies.length,4);
+ assert.match(bodies[3].messages[0].content,/previous generation was discarded/);
+ assert.deepEqual(bodies[3].messages.slice(1),bodies[2].messages.slice(1));
+ assert.deepEqual(bodies[3].tools,bodies[2].tools);
+ assert.equal(input[0].content,'Test instructions');
+ assert.deepEqual(events.filter(e=>e.type==='draft_reset'||e.type==='provider_retry').map(e=>e.type),['draft_reset','provider_retry']);
+});
+
+test('A second malformed tool call pauses after one retry, including Ollama HTTP 500 responses',async t=>{
+ let attempts=0;
+ const backend=await fixture(t,(_body,res)=>{
+  if(++attempts===1){res.writeHead(500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:xmlError}));return;}
+  sendRound(res,{error:xmlError});
+ });
+ const result=await runAgentTurn({modelBackend:backend,model:'fixture',messages:[],groupId:'test'});
+ assert.equal(attempts,2);
+ assert.equal(result.reason,'provider_tool_format');
+ assert.deepEqual(result.trace,[]);
+});
+
+test('Stopping during a malformed Ollama generation prevents regeneration',async t=>{
+ let attempts=0;
+ const stop=new AbortController();
+ const backend=await fixture(t,(_body,res)=>{
+  attempts++;
+  sendRound(res,{message:{thinking:'Interrupted draft'}},{error:xmlError});
+ });
+ await assert.rejects(runAgentTurn({modelBackend:backend,model:'fixture',messages:[],groupId:'test',signal:stop.signal,
+  onEvent:type=>{if(type==='thinking')stop.abort();}}),{name:'AbortError'});
+ assert.equal(attempts,1);
 });
 
 test('Ollama keeps structured routing nonstreaming and supports abort after response headers',async t=>{

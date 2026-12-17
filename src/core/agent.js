@@ -4,6 +4,7 @@ import {readyWorkStages} from './work-plan.js';
 import {CreativeLocationRejected} from './creative-tools.js';
 import {understandingReadView} from './understanding/projection.js';
 import {localToolOverview} from './local-tool-catalog.js';
+import {ollamaToolCallXmlError} from './ollama.js';
 
 const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
@@ -71,6 +72,8 @@ const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error
 const canObserve=(pluginId,name,risk)=>isReadOnlyAction(risk)&&
   !(pluginId==='WebAccess'&&name==='web_browser_close');
 const journalReference=action=>action?{journaled:true,journalId:action.id}:{journaled:false};
+const failedToolFormat=Symbol('failedToolFormat');
+const toolFormatRetryGuidance='The previous generation was discarded because its tool-call syntax was invalid. Generate at most one tool call using the supplied schema. Use valid JSON for object arguments and do not nest parameter tags. If required fields are unclear, first inspect the exact tool schema.';
 const checkpointInterval=12;
 
 function managedProcessRecord(result){
@@ -135,8 +138,8 @@ export async function runAgentTurn({
     // A model can still ask for it; the Core acknowledgment/no-progress gate
     // handles that safely. Native pressure checks remain active.
     const availableTools=renewedAtTraceLength===trace.length?toolDefinitions.filter(x=>x.function.name!=='nori_continue_execution'):toolDefinitions;
-    const generate=modelSignal=>modelBackend.chat({
-      model,messages:transcript,sessionId,stream:false,streamToolRounds:true,think,reasoningEffort,numPredict,numCtx,
+    const generateOnce=(modelSignal,messages)=>modelBackend.chat({
+      model,messages,sessionId,stream:false,streamToolRounds:true,think,reasoningEffort,numPredict,numCtx,
       onUsage:reported=>{usage=reported;onUsage(reported);},
       onThinking:text=>{
         if(modelSignal?.aborted||typeof text!=='string'||!text)return;
@@ -145,6 +148,28 @@ export async function runAgentTurn({
       },
       tools:availableTools,returnMessage:true,signal:modelSignal
     });
+    const generate=async modelSignal=>{
+      try{return await generateOnce(modelSignal,transcript);}
+      catch(error){
+        if(error.code!==ollamaToolCallXmlError)throw error;
+        raiseIfAborted(modelSignal);
+      }
+      // This response never reached tool dispatch. Keep the settled transcript and retry only this generation.
+      if(streamedThinking)onEvent('draft_reset',{});
+      streamedThinking=false;
+      usage=null;
+      const [first,...rest]=transcript;
+      const retryMessages=first?.role==='system'&&typeof first.content==='string'
+        ?[{...first,content:first.content+'\n\n'+toolFormatRetryGuidance},...rest]
+        :[{role:'system',content:toolFormatRetryGuidance},...transcript];
+      onEvent('provider_retry',{provider:'ollama',reason:'tool_call_xml'});
+      try{return await generateOnce(modelSignal,retryMessages);}
+      catch(error){
+        raiseIfAborted(modelSignal);
+        if(error.code!==ollamaToolCallXmlError)throw error;
+        return failedToolFormat;
+      }
+    };
     const draft=steering?await steering.watch(signal,generate):{value:await generate(signal)};
     raiseIfAborted(signal);
     if(draft.changed){
@@ -152,6 +177,11 @@ export async function runAgentTurn({
       continue;
     }
     const response=draft.value;
+    if(response===failedToolFormat){
+      if(streamedThinking)onEvent('draft_reset',{});
+      return {content:'Ollama ยังสร้างคำสั่งเครื่องมือไม่ถูกต้องหลังลองใหม่ งานจึงพักไว้ที่ผลล่าสุดที่ยืนยันได้ และคำสั่งจากรอบนี้ยังไม่ได้ส่งไปเรียกใช้',
+        trace,tooling,reason:'provider_tool_format'};
+    }
     // The provider adapter must return a structured message so tool calls
     // cannot be inferred from arbitrary text (prompt injection protection).
     if(!response||typeof response!=='object'||!Array.isArray(response.tool_calls))

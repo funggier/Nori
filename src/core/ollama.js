@@ -3,6 +3,14 @@ import https from 'node:https';
 import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 
 const limitError = (message, status = 502) => Object.assign(new Error(message), { status });
+export const ollamaToolCallXmlError='OLLAMA_TOOL_CALL_XML';
+const invalidToolCallXml=/^XML syntax error on line \d+: element <(?:function|parameter)> closed by <\/(?:function|parameter)>/i;
+
+function chatResponseError(message,detail){
+ const error=limitError(message);
+ if(typeof detail==='string'&&invalidToolCallXml.test(detail.trim()))error.code=ollamaToolCallXmlError;
+ return error;
+}
 
 export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.0.1:11434') {
   const base = url.replace(/\/$/, '');
@@ -89,7 +97,9 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
             error+=chunk;
             if(error.length>=500)break;
           }
-          throw limitError('Ollama HTTP '+response.statusCode+': '+error.slice(0,500));
+          let detail=error;
+          try{detail=JSON.parse(error)?.error;}catch{/* Some providers return a plain error body. */}
+          throw chatResponseError('Ollama HTTP '+response.statusCode+': '+error.slice(0,500),detail);
         }
         if(!streaming){
           let raw='';
@@ -156,7 +166,7 @@ function parseChat(line){
  try{item=JSON.parse(line);}
  catch{throw limitError('Malformed Ollama chat response');}
  if(!item||typeof item!=='object'||Array.isArray(item))throw limitError('Malformed Ollama chat response');
- if(item.error)throw limitError('Ollama: '+String(item.error).slice(0,500));
+ if(item.error)throw chatResponseError('Ollama: '+String(item.error).slice(0,500),item.error);
  return item;
 }
 function reportUsage(data,onUsage){
