@@ -2,7 +2,7 @@
 // Receipt existence and identity are checked by Core; relevance/direction are
 // still semantic hypotheses. No number of model assessments verifies a claim.
 import {safeExcerpt} from './understanding/structured.js';
-import {workspaceSourceRoots} from './workspace-synthesis.js';
+import {workspaceAncestors,workspaceSourceRoots} from './workspace-synthesis.js';
 const directions=['supports','refutes','limits'];
 const fields={candidate:{type:'integer',minimum:0,maximum:3},source:{type:'integer',minimum:0,maximum:5},relation:{type:'string',enum:directions},quote:{type:'string',maxLength:400},reason:{type:'string',maxLength:240}};
 export const assessmentSchema={type:'array',maxItems:2,items:{type:'object',additionalProperties:false,required:Object.keys(fields),properties:fields}};
@@ -55,10 +55,18 @@ export function persistWorkspaceAssessments(db,gid,proposals,pool,sources){
 }
 export function workspaceAssessmentSummary(db,gid,id,{details=false}={}){
  const rows=db.prepare('SELECT relation,count(DISTINCT root) AS roots FROM workspace_learning_assessments WHERE group_id=? AND record_id=? GROUP BY relation').all(gid,id);
- if(!rows.length)return null;
+ const inheritedConflicts=db.prepare(workspaceAncestors+
+  "SELECT k.id AS candidateId,k.title,COUNT(DISTINCT r.root) AS refutingRoots "+
+  "FROM ancestors a JOIN workspace_learning k ON k.id=a.id "+
+  "JOIN workspace_learning_assessments r ON r.record_id=a.id AND r.group_id=? "+
+  "WHERE a.id<>? AND r.relation='refutes' GROUP BY k.id,k.title ORDER BY MAX(r.seq) DESC,k.id LIMIT 4").all(gid,id,gid,gid,id);
+ if(!rows.length&&!inheritedConflicts.length)return null;
  const counts=Object.fromEntries(rows.map(x=>[x.relation,x.roots]));
- const state=counts.refutes?'potential_conflict':counts.limits?'scope_limited':counts.supports?'provisional_support':'unassessed';
- const result={state,distinctRootsByRelation:counts,meaning:'Model-assessed links to distinct observed receipts; not independent semantic verification or automatic invalidation.'};
+ const state=counts.refutes||inheritedConflicts.length?'potential_conflict':
+  counts.limits?'scope_limited':counts.supports?'provisional_support':'unassessed';
+ const result={state,distinctRootsByRelation:counts,
+  ...(inheritedConflicts.length?{inheritedConflicts}:{}),
+  meaning:'Direct assessments are provisional. An inherited conflict identifies an unresolved dependency and does not verify or refute the derived claim.'};
  if(details)result.recent=db.prepare('SELECT relation,receipt_id AS receiptId,root,quote,reason,recorded_at AS recordedAt FROM workspace_learning_assessments WHERE group_id=? AND record_id=? ORDER BY seq DESC LIMIT 4').all(gid,id);
  return result;
 }

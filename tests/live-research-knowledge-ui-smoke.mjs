@@ -43,6 +43,19 @@ try{
  assert.match(await page.locator('#workspaceHypothesisResults').innerText(),/hypothesis|Git cleanliness alone/);
  await page.getByText('Source excerpts',{exact:true}).click();
  assert.match(await page.locator('#workspaceHypothesisResults').innerText(),/Test relocation/);
+ assert.equal(app.workspaceKnowledge.synthesize(group.id,[{method:'deduction',parents:[0],category:'procedure',
+  title:'Manifest comparison',insight:'Compare the manifest after moving the portable package.',
+  conditions:'Same target OS',test:'Hash the package manifest before and after moving.'}],pool).added,1);
+ const conflictId=crypto.randomUUID();
+ app.workspaceKnowledge.observe(group.id,{sessionId:s.id,pluginId:'LocalComputer',args:{},execution:{toolName:'git_status',success:true,actionId:conflictId,
+  result:{content:[{type:'text',text:JSON.stringify({repo_root:path.join(dir,'private-project'),head:'b'.repeat(40),clean:false})}]}}});
+ const receipts=app.workspaceKnowledge.pendingOutcomes(group.id);
+ assert.equal(app.workspaceKnowledge.assess(group.id,[{candidate:0,source:receipts.findIndex(x=>x.excerpt.includes('"clean":false')),
+  relation:'refutes',quote:'"clean":false',reason:'The fixture raised a new conflict in the original scope.'}],pool,receipts).added,1);
+ await page.locator('#workspaceHypothesisQuery').fill('Manifest comparison');
+ await page.locator('#workspaceHypothesisSearch').click();
+ await page.getByText('Unresolved conflict in source hypothesis “Portable relocation fixture”',{exact:true}).waitFor();
+ assert.doesNotMatch(await page.locator('#workspaceHypothesisResults').innerText(),/Eligible for controlled global transfer/);
  await page.locator('#dialogClose').click();
  await page.locator('#workspaceMenu').click();await page.locator('#groupUnderstanding').click();
  await page.getByRole('button',{name:'ดูบันทึกงานอัตโนมัติ',exact:true}).click();
@@ -59,7 +72,7 @@ try{
  await page.locator('#workspaceHypothesisQuery').fill('Portable relocation');await page.locator('#workspaceHypothesisSearch').click();
  await page.waitForFunction(()=>document.querySelector('#workspaceHypothesisResults')?.textContent.includes('No matching hypotheses'),null,{timeout:10000});
  assert.deepEqual(errors,[]);
- console.log('RESEARCH_KNOWLEDGE_UI_PASS',JSON.stringify({hypotheses:true,provenance:true,assessment:true,workHistory:true,resourceUsage:true,paging:true,scope:true}));
+ console.log('RESEARCH_KNOWLEDGE_UI_PASS',JSON.stringify({hypotheses:true,provenance:true,assessment:true,inheritedConflict:true,workHistory:true,resourceUsage:true,paging:true,scope:true}));
 }finally{
  await browser?.close();
  if(app.server.listening)await new Promise(done=>app.server.close(done));

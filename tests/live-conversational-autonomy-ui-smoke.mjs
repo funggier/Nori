@@ -22,14 +22,17 @@ const backend={base:'mock://conversation-ui',models:async()=>[{id:'mock',name:'M
   if(system.includes('pre-action Understanding Analysis module')){
     analyses++;
     return JSON.stringify({interpretation:'ตรวจงาน',goal:'ตรวจไฟล์ตัวอย่าง',context:'ทดสอบแชท',
-      uncertainty:'ตรวจสถานะจริง',approach:'ตรวจไฟล์ใน Session เดิม',continuation:false});
+      uncertainty:'ตรวจสถานะจริง',approach:'ตรวจไฟล์ใน Session เดิม',continuation:false,answerFirst:true});
   }
   if(system.includes('Maintain the CURRENT understanding')){
     saved++;
     return JSON.stringify({summary:'ตรวจแล้วในงานตัวอย่าง',nextSteps:[],userQuotes:[]});
   }
   actions++;
-  if(actions===1)return tool('nori_publish_response',{content:early});
+  if(actions===1){
+    assert.deepEqual(options.tools,[]);
+    return {content:early,tool_calls:[]};
+  }
   if(actions===2){
     await startTools.promise;
     return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_status'});

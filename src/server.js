@@ -1310,24 +1310,24 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               ?mentionedSkillGuidance(plugins,store.getPluginAccess(gid),inputs):'';
           };
           const reviseForSteering=async signal=>{
-          if(analysisBegun){
-            const additions=steering.appliedEntries();
-            if(additions.length>analyzedInputs){
-              const latest=additions.at(-1),prior=life.view();
-              life.update(coreTurnId,{phase:'analyzing',notice:'New user input; revising the current Understanding Analysis'});
-              analysisPersisted=false;evt(res,'understanding_analysis',life.view());
-              const next=await analyzeUnderstanding({chat:analysisChat,model:selectedModel,sessionId:sid,
-                signal:AbortSignal.any([signal??abort.signal,AbortSignal.timeout(120000)]),
-                thinking:thinkingGuidance(plugins,store.getPluginAccess(gid),{newestMessage:latest.content,live:true}),
-                attachments:[...new Map([...userAttachments,...additions.flatMap(x=>x.attachments??[])].map(x=>[x.id,x])).values()],
-                context:{newestMessage:latest.content,originalRequest:content,liveInputs:additions.map(x=>({content:x.content,attachmentNames:(x.attachments??[]).map(f=>f.name)})),
-                  understanding:await memory.bootstrap(gid),currentAnalysis:prior.current,previousAnalysis:prior.previous,effects:life.effects(),recoveryHold}});
-              signal?.throwIfAborted();abort.signal.throwIfAborted();
-              analysisRecord={...next,continuation:analysisRecord?.continuation||next.continuation};
-              life.update(coreTurnId,{phase:'acting',analysis:analysisRecord,notice:'Understanding Analysis revised for live input'});
-              analyzedInputs=additions.length;analysisPersisted=true;evt(res,'understanding_analysis',life.view());
+            if(analysisBegun){
+              const additions=steering.appliedEntries();
+              if(additions.length>analyzedInputs){
+                const latest=additions.at(-1),prior=life.view();
+                life.update(coreTurnId,{phase:'analyzing',notice:'New user input; revising the current Understanding Analysis'});
+                analysisPersisted=false;evt(res,'understanding_analysis',life.view());
+                const next=await analyzeUnderstanding({chat:analysisChat,model:selectedModel,sessionId:sid,
+                  signal:AbortSignal.any([signal??abort.signal,AbortSignal.timeout(120000)]),
+                  thinking:thinkingGuidance(plugins,store.getPluginAccess(gid),{newestMessage:latest.content,live:true}),
+                  attachments:[...new Map([...userAttachments,...additions.flatMap(x=>x.attachments??[])].map(x=>[x.id,x])).values()],
+                  context:{newestMessage:latest.content,originalRequest:content,liveInputs:additions.map(x=>({content:x.content,attachmentNames:(x.attachments??[]).map(f=>f.name)})),
+                    understanding:await memory.bootstrap(gid),currentAnalysis:prior.current,previousAnalysis:prior.previous,effects:life.effects(),recoveryHold}});
+                signal?.throwIfAborted();abort.signal.throwIfAborted();
+                analysisRecord={...next,continuation:analysisRecord?.continuation||next.continuation};
+                life.update(coreTurnId,{phase:'acting',analysis:analysisRecord,notice:'Understanding Analysis revised for live input'});
+                analyzedInputs=additions.length;analysisPersisted=true;evt(res,'understanding_analysis',life.view());
+              }
             }
-          }
           };
           const chatModel={
             ...models,

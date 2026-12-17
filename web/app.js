@@ -895,11 +895,14 @@ async function openGroupKnowledge(gid,view='history',kind='all',repo='',beforeGi
           add('p','Conditions: '+(item.conditions||'Not specified')).className='hint';
           add('p','Status: '+item.status+' | Assessment: '+(item.assessment?.state||'unassessed')).className='hint';
           if(item.assessment)for(const a of item.assessment.recent||[])add('p',a.relation+': '+a.reason+' | receipt '+a.receiptId+' | '+escapeTime(a.recordedAt)).className='hint';
+          for(const parent of item.assessment?.inheritedConflicts||[])
+            add('p','Unresolved conflict in source hypothesis “'+parent.title+'”').className='hint';
           if(item.synthesis)add('p','Synthesis: '+item.synthesis.method).className='hint';
           const sources=document.createElement('details'),sourceTitle=document.createElement('summary');sourceTitle.textContent='Source excerpts';sources.append(sourceTitle);
           for(const a of item.sources||[]){const el=document.createElement('p');el.className='hint';el.textContent=a.role+' | '+a.messageId+' | '+a.quote;sources.append(el);}
           card.append(sources);
-          if(item.transfer)add('p','Eligible for controlled global transfer via Nori: '+item.id).className='hint';
+          if(item.transfer)add('p',(item.transfer.assessment==='potential_conflict'?
+            'Eligible for controlled global transfer as disputed':'Eligible for controlled global transfer via Nori')+' · '+item.id).className='hint';
           localResults.append(card);
         }
       }catch(error){localResults.textContent=error.message;}

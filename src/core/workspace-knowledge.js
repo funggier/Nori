@@ -262,7 +262,9 @@ export function createWorkspaceKnowledge({store,isInstalled}){
   const conn=open(),r=conn.prepare('SELECT id,category,title,insight,conditions,status FROM workspace_learning WHERE group_id=? AND id=?').get(gid,id);
   if(!r||r.status!=='hypothesis'||!['architecture','procedure','troubleshooting','design','experiment','principle'].includes(r.category))return null;
   const assessment=workspaceAssessmentSummary(conn,gid,id);
-  if(!assessment||!workspaceSourceRoots(conn,gid,id).size)return null;
+  // Inherited concerns warn the operator and fence older approvals, but cannot
+  // supply the direct evidence required to share this particular hypothesis.
+  if(!assessment||!Object.keys(assessment.distinctRootsByRelation).length||!workspaceSourceRoots(conn,gid,id).size)return null;
   const fields=[r.title,r.insight,r.conditions];
   if(fields.some(v=>v&&(!safeExcerpt(v)||/(?:[a-z]:[\\/]|\\\\[^\\]|\/(?:home|Users|mnt|var|tmp)\/)/i.test(v))))return null;
   const preview={candidateId:id,title:r.title,insight:r.insight,conditions:r.conditions,assessment:assessment.state,distinctRootsByRelation:assessment.distinctRootsByRelation};

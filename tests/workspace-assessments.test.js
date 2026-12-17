@@ -125,3 +125,61 @@ test('Scoped assessed hypotheses transfer through real EpiWeave broker with appr
   assert.equal(knowledge.search(gid,'Portable relocation')[0].status,'hypothesis');
  }finally{await broker.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:8,retryDelay:100});}
 });
+test('A later parent conflict reaches descendants and expires a prepared global transfer',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-lineage-conflict-'));
+ const store=createStore(root),gid=store.createGroup('Origin').id,other=store.createGroup('Other').id,sid=store.createSession(gid).id;
+ let knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ const {createEpiWeaveToolBroker}=await import('../src/core/epiweave-tools.js');
+ const broker=createEpiWeaveToolBroker({pluginDir:path.resolve('Plugins'),store,workspaceKnowledge:knowledge});
+ const transferTool='epiweave_transfer_workspace_hypothesis';
+ function derive(parent,title,insight){
+  assert.equal(knowledge.synthesize(gid,[{method:'deduction',parents:[0],category:'procedure',title,insight,
+   conditions:'Portable Windows package',test:'Verify the manifest after relocating the package'}],[parent]).added,1);
+  return knowledge.search(gid,title).find(x=>x.title===title);
+ }
+ const observe=(head,clean)=>knowledge.observe(gid,{sessionId:sid,pluginId:'LocalComputer',args:{},
+  execution:{toolName:'git_status',success:true,actionId:crypto.randomUUID(),result:{content:[
+   {type:'text',text:JSON.stringify({repo_root:path.join(root,'repo'),head:head.repeat(40),clean})}
+  ]}}});
+ async function transfer(preview){
+  const approval=await broker.prepare(gid,transferTool,{candidateId:preview.candidateId,revision:preview.revision});
+  return broker.execute(gid,approval.ticketId,true);
+ }
+ try{
+  store.setPluginAccess(gid,'EpiWeave',true,0);
+  store.setPluginAccess(other,'EpiWeave',true,0);
+  knowledge.learn(gid,[candidate],[source]);
+  const parent=knowledge.search(gid,'Portable relocation test')[0];
+  const child=derive(parent,'Portable manifest check','Compare the manifest after moving a release package.');
+  const grandchild=derive(child,'Portable runtime verification','Compare the runtime inventory with that manifest.');
+  assert.equal(observe('a',true),true);
+  const [support]=knowledge.pendingOutcomes(gid);
+  assert.equal(knowledge.assess(gid,[{candidate:0,source:0,relation:'supports',quote:'"clean":true',
+   reason:'Provisional manifest support.'}],[child],[support]).added,1);
+  const original=knowledge.transfer(gid,child.id);
+  assert.ok(original);
+  const published=await transfer(original);
+  assert.equal(published.result.structuredContent.result[0].verification,'hypothesis');
+  const stale=await broker.prepare(gid,transferTool,{candidateId:child.id,revision:original.revision});
+  assert.equal(observe('b',false),true);
+  const refute=knowledge.pendingOutcomes(gid).find(x=>x.excerpt.includes('"clean":false'));
+  assert.equal(knowledge.assess(gid,[{candidate:0,source:0,relation:'refutes',quote:'"clean":false',
+   reason:'The new fixture questions the original scope.'}],[parent],[refute]).added,1);
+
+  const updated=knowledge.search(gid,child.title).find(x=>x.id===child.id);
+  assert.equal(updated.assessment.state,'potential_conflict');
+  assert.deepEqual(updated.assessment.distinctRootsByRelation,{supports:1});
+  assert.deepEqual(updated.assessment.inheritedConflicts.map(row=>({...row})),[{candidateId:parent.id,title:parent.title,refutingRoots:1}]);
+  assert.notEqual(updated.transfer.revision,original.revision);
+  await assert.rejects(()=>broker.execute(gid,stale.ticketId,true),e=>e.status===409);
+  const replacement=await transfer(updated.transfer);
+  assert.equal(replacement.result.structuredContent.result[0].verification,'disputed');
+  const grand=knowledge.search(gid,grandchild.title).find(x=>x.id===grandchild.id);
+  assert.equal(grand.assessment.state,'potential_conflict');
+  assert.deepEqual(grand.assessment.distinctRootsByRelation,{});
+  assert.equal(grand.transfer,null);
+  assert.equal(knowledge.search(other,child.title).length,0);
+  knowledge.close();knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+  assert.equal(knowledge.search(gid,grandchild.title).find(x=>x.id===grandchild.id).assessment.state,'potential_conflict');
+ }finally{await broker.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:8,retryDelay:100});}
+});
