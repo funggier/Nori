@@ -55,3 +55,18 @@ Selected candidate 80dc043 (descends from Ollama recovery 6171518), no productio
 - P5 partial: new strategy continuation works with distinct specific proposals; redundant control still pauses and actual unresolved effects, resource/fit issues remain guarded. Full autonomous recovery across provider faults, experiment outcomes and model decisions requires further work.
 - P6 pending: durable research goals/experiment lineage beyond the current interaction, restart/resume, exhaustion reporting, resource accounting and user controls.
 - P7/P8 pending: UI, historical migration, real-model acceptance, resource/latency measurements, Windows portable packaging/qualification. Existing production remains unchanged.
+
+## EVO follow-up — R0 + five refinement cycles (2026-12-17)
+Baseline R0: clean 34c745e, prior full suite 359/359. Scope preserved; staged vertical slices selected using ThinkingCNX, ThinkingAR, ThinkingEVO and the local ThinkingDesignForGrowth SKILL.md (small extension seams, real entry paths, compatible migrations).
+| Candidate | Parent | New observable coverage and comparison with previous/baseline/best | Verification |
+|---|---|---|---|
+| R0 34c745e | — | Private hypotheses and tool metadata inbox; no durable dialogue backlog or historical scan; explicit no-progress termination still present | 359/359 historical baseline |
+| R1 f8ff4c2 | R0 | Adds recovery of unreviewed dialogue and paged historical backfill, reusing consolidation call; R0 scoped retrieval preserved | 5/5 proc-1797489876093-33 |
+| R2 8ca058a | R1 | Adds real terminal process exit outcome and validated Git receipt, atomically with receipt storage; R1 dialogue path retained | 19/19 proc-1797489994737-34 |
+| R3 2dd3142 | R2 | Adds six selectable synthesis methods, scoped parent lineage and falsifiable proposed test; distinct message-source roots do not prove independent corroboration. R1/R2 sources retained; no synthetic claim marked verified | 8/8 proc-1797490185205-35 |
+| R4 db8de40 | R3 | Removes no-progress-only termination, adaptive feedback for redundant control and fresh-context continuation under pressure; preserves unresolved-effect, permission, context-fit and Stop fences | 46/46 proc-1797490363239-36 |
+| R5 71dd8a9 | R4 | Prevents acknowledgement of unselected sources when extraction output saturates, drains old pages before further backfill; R1–R4 functionality retained | 10/10 proc-1797490519801-37 |
+| R5 full | R5 | Full source regression 366/366, exit 0. All earlier suite tests pass after intentional adaptation of no-progress contract; seven additional tests. No measured model accuracy/latency comparison | proc-1797490565005-38 |
+
+Selection: R5 is the best verified source candidate of these rounds; retain cumulative changes. Focused suites differ in coverage and counts are not comparable performance measurements. Full suites compare coverage/regression, not real model reasoning quality.
+Remaining: real model learning/recall and synthesis quality, automatic independent experimentation/claim verification, safe global transfer and contradiction/supersession, general tool/research evidence beyond validated receipts, durable research goals/experiment history across restart, actual resource accounting/UI, provider-format and irreducible context recovery, portable packaging and live-data qualification. Backfill is incremental on ordinary consolidation and not an independent always-running process; source capacity is bounded per pass. No automatic global sharing, no release, no change to production.
