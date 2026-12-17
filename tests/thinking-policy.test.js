@@ -29,3 +29,18 @@ test('Optional learning deferral is narrow and never removes ordinary Understand
  assert.equal(isPureGreeting('สวัสดีครับ'),true);
  for(const patch of [{hasAttachments:true},{analysis:{continuation:true}},{recent:[{userId:'older'},turn]},{effects:{unresolved:[{}]}},{turn:{...turn,toolActivity:true}},{turn:{...turn,userComplete:false}},{turn:{...turn,outcome:'error'}}])assert.equal(deferOptionalLearning({...input,...patch}),false);
 });
+
+test('Exploratory collaboration uses the same analysis pass without manufacturing a work goal',async()=>{
+ let calls=0;
+ for(const [newestMessage,goal] of [['I wonder whether a research agent could discover useful connections on its own','Explore the idea'],['Could we explore a design?','Explore a design'],['Yes, implement that proposal','Implement agreed proposal']]){
+  await analyzeUnderstanding({model:'mock',context:{newestMessage},chat:async options=>{
+   calls++;
+   const system=options.messages[0].content;
+   assert.match(system,/conversation can be the goal itself/i);
+   assert.match(system,/proposal is not authorization/i);
+   assert.match(system,/agreed scope/i);
+   return JSON.stringify({interpretation:newestMessage,goal,context:'Prior conversation',uncertainty:'',approach:'Respond appropriately',continuation:false});
+  }});
+ }
+ assert.equal(calls,3);
+});
