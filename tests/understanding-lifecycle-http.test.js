@@ -50,10 +50,10 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
  }};
  const adapter={
   async listLocalComputerTools(){return [{name:'git_commit',description:'Fixture git mutation',inputSchema:{type:'object'},metadata:{family:'git',safety:'git-mutation'}},{name:'git_status',description:'Fixture read',inputSchema:experienceSchema?{type:'object',properties:{repo_path:{type:'string'}},required:['repo_path']}:{type:'object'},metadata:{family:'git',safety:'read-only'}},
-    ...(managedProcess?['start_process','terminate_process'].map(name=>({name,description:name,inputSchema:{type:'object'},
+    ...(managedProcess?['start_process','run_tests','terminate_process'].map(name=>({name,description:name,inputSchema:{type:'object'},
       metadata:{family:'process',safety:'process-control'}})):[])]},
   async invokeLocalComputer(name,args){
-   if(managedProcess&&['start_process','terminate_process'].includes(name))return managedProcess(name,args);
+   if(managedProcess&&['start_process','run_tests','terminate_process'].includes(name))return managedProcess(name,args);
    if(name==='git_status')return report({status:'read only'});
    invoked++;
    const current=await app.memory.lifecycleView(group.id);
@@ -839,18 +839,20 @@ test('Provider inference is serial and an aborted queued request never starts',a
  assert.deepEqual(calls,['first','third']);
 });
 
-test('Stop requests termination only for an owned managed process with confirmed start',async t=>{
+for(const startTool of ['start_process','run_tests'])test('Stop requests termination for the owned '+startTool+' session',async t=>{
  const waiting=Promise.withResolvers(),runs=[];
  const owned='proc-12345-1';
  let round=0;
  const f=await fixture(t,{managedProcess(name,args){
   runs.push({name,args});
-  if(name==='start_process')return report({session_id:owned,running:true});
+  const session={session_id:owned,running:true};
+  if(name==='start_process')return report(session);
+  if(name==='run_tests')return report({started:true,operation:'test',session});
   return report({status:'termination requested'});
  },onAgentAction:async options=>{
   round++;
-  if(round===1)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'start_process'});
-  if(round===2)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'start_process',arguments:{program:'fixture'}});
+  if(round===1)return tool('nori_find_tools',{pluginId:'LocalComputer',query:startTool});
+  if(round===2)return tool('nori_use_tool',{pluginId:'LocalComputer',name:startTool,arguments:{program:'fixture'}});
   waiting.resolve();
   if(!options.signal.aborted)await new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}));
   return {content:'Old generated draft',tool_calls:[]};
@@ -865,7 +867,7 @@ test('Stop requests termination only for an owned managed process with confirmed
  assert.equal(stop.stopped,true);
  const output=await response.text();
  assert.match(output,/termination_requested/);
- assert.deepEqual(runs,[{name:'start_process',args:{program:'fixture'}},{name:'terminate_process',args:{session_id:owned}}]);
+ assert.deepEqual(runs,[{name:startTool,args:{program:'fixture'}},{name:'terminate_process',args:{session_id:owned}}]);
  assert.equal((await f.view()).unresolved.length,0);
- assert.equal((await f.view()).recent.find(x=>x.toolName==='start_process').managedSessionId,owned);
+ assert.equal((await f.view()).recent.find(x=>x.toolName===startTool).managedSessionId,owned);
 });

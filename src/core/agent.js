@@ -83,10 +83,14 @@ const toolFormatRetryGuidance='The previous generation was discarded because its
 const checkpointInterval=12;
 
 function managedProcessRecord(result){
- if(typeof result?.structuredContent?.session_id==='string')return result.structuredContent;
- const content=result?.content?.find(item=>item.type==='text')?.text;
- if(typeof content!=='string'||content.length>20000)return null;
- try{return JSON.parse(content);}catch{return null;}
+ let data=result?.structuredContent;
+ if(!data?.session_id&&data?.started!==true){
+   const content=result?.content?.find(item=>item.type==='text')?.text;
+   data=typeof content==='string'&&content.length<=20000?parseArgs(content):null;
+ }
+ // The development tools wrap the same managed session returned directly by
+ // start_process. Only a confirmed start can register a session for Stop.
+ return data?.started===true?parseArgs(data.session):data;
 }
 
 export async function runAgentTurn({
