@@ -63,7 +63,7 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
         }
         knowledgeContext=workspaceKnowledge.related(groupId,recent);
       }catch(error){console.warn('[Nori] Workspace learning source preparation failed:',error.code||'unknown');}
-      if(knowledgeContext.length)input.knowledgeContext=knowledgeContext.map((x,index)=>({source:index,title:x.title,insight:x.insight,conditions:x.conditions,status:x.status}));
+      if(knowledgeContext.length)input.knowledgeContext=knowledgeContext.map((x,index)=>({source:index,title:x.title,insight:x.insight,conditions:x.conditions,status:x.status,sourceRootCount:x.sourceRootCount,proposedTest:x.proposedTest}));
       if(historySources.length)input.historyEvidence=historySources.map((x,index)=>({source:index,role:x.role,excerpt:x.excerpt,truncated:x.truncated}));
       if(toolSources.length)input.toolEvidence=toolSources.map((x,index)=>({source:index,observedReceipt:x.excerpt}));
       const answer=await (chat??(options=>modelBackend.chat(options)))({model,stream:false,format:turn?(learn?(knowledgeContext.length?synthesisConsolidationSchema:learningConsolidationSchema):consolidationSchema):'json',think:false,

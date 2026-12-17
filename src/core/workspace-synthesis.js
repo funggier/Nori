@@ -23,14 +23,25 @@ export function relatedWorkspaceCandidates(db,gid,recent){
  // Relevance is based on the current user topic, not arbitrary recent records.
  // Only run during consolidation, not as a mandatory pre-answer lookup.
  const score=words.map(()=>'(instr(search_text,?)>0)').join('+');
- return db.prepare('SELECT id,category,title,insight,conditions,status,('+score+') AS score FROM workspace_learning WHERE group_id=? AND score>=2 ORDER BY score DESC,recorded_at DESC LIMIT 4').all(...words,gid)
- .map(({score,...row})=>row);
+ return db.prepare('SELECT k.id,k.category,k.title,k.insight,k.conditions,k.status,s.test AS proposedTest,('+score+') AS score FROM workspace_learning k LEFT JOIN workspace_learning_synthesis s ON s.record_id=k.id WHERE k.group_id=? AND score>=2 ORDER BY score DESC,k.recorded_at DESC LIMIT 4').all(...words,gid)
+ .map(({score,proposedTest,...row})=>({...row,sourceRootCount:roots(db,gid,row.id).size,...(proposedTest?{proposedTest}:{})}));
 }
 function roots(db,gid,id){
  // UNION deduplicates traversed IDs. Edges only connect new records to older
  // existing scoped parents, so a synthetic record cannot create a new root.
- const rows=db.prepare('WITH RECURSIVE ancestors(id) AS (SELECT id FROM workspace_learning WHERE group_id=? AND id=? UNION SELECT e.parent_id FROM workspace_learning_edges e JOIN ancestors a ON e.child_id=a.id JOIN workspace_learning k ON k.id=e.parent_id AND k.group_id=?) SELECT DISTINCT s.role,s.message_id FROM workspace_learning_sources s JOIN ancestors a ON a.id=s.record_id').all(gid,id,gid);
- return new Set(rows.map(x=>x.role+':'+x.message_id));
+ const rows=db.prepare('WITH RECURSIVE ancestors(id) AS (SELECT id FROM workspace_learning WHERE group_id=? AND id=? UNION SELECT e.parent_id FROM workspace_learning_edges e JOIN ancestors a ON e.child_id=a.id JOIN workspace_learning k ON k.id=e.parent_id AND k.group_id=?) SELECT DISTINCT s.role,s.message_id,s.source_json FROM workspace_learning_sources s JOIN ancestors a ON a.id=s.record_id').all(gid,id,gid);
+ // The same broker action may be captured as a trace and as a validated
+ // Git/process observation, or retried as another ingestion event. These
+ // are one provenance root, not independent observations.
+ return new Set(rows.map(x=>{
+  if(x.role==='tool'){
+   const receipt=JSON.parse(x.source_json).receipt;
+   const action=receipt?.actionId??receipt?.endActionId;
+   if(action)return 'tool-action:'+action;
+   if(receipt?.journalId)return 'tool-journal:'+receipt.journalId;
+  }
+  return x.role+':'+x.message_id;
+ }));
 }
 const clean=(value,max)=>typeof value==='string'&&value.length<=max?safeExcerpt(value,max):'';
 export function persistWorkspaceSynthesis(db,gid,proposals,pool){

@@ -227,3 +227,25 @@ test('historical backfill drains pending pages before expanding backlog',async()
   assert.equal(calls,3);assert.equal(pages,1);
  }finally{await refiner.close();await memory.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });
+
+test('repeated capture of one broker action is not independent synthesis provenance',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-learning-action-roots-')),store=createStore(root),gid=store.createGroup('Learning').id;
+ const knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ try{
+  const trace={pluginId:'LocalComputer',toolName:'read_text_file',status:'success',readOnly:true,actionId:'same-action'};
+  for(let i=1;i<=2;i++)assert.equal(knowledge.queueOutcome(gid,{turnId:'turn1',sessionId:'s1',ordinal:i,trace}),true);
+  const pending=knowledge.pendingOutcomes(gid);
+  const lesson=(i)=>({...proposal,role:'tool',source:i,title:'File read method '+i,insight:'File read outcome '+i,quote:'same-action'});
+  assert.equal(knowledge.learn(gid,[lesson(0),lesson(1)],[],pending).added,2);
+  const pool=knowledge.related(gid,[{userExcerpt:'file read method outcome'}]);
+  assert.equal(pool.length,2);
+  assert.ok(pool.every(x=>x.sourceRootCount===1));
+  const combined={method:'combination',parents:[0,1],category:'principle',title:'Independent read methods',insight:'Two independent outcomes support a combined method',conditions:'Same environment',test:'Repeat independently'};
+  assert.deepEqual(knowledge.synthesize(gid,[combined],pool),{added:0,rejected:1});
+  const single={...combined,method:'abduction',parents:[0],title:'Read outcome hypothesis',insight:'A testable possible explanation for the read outcome'};
+  assert.equal(knowledge.synthesize(gid,[single],pool).added,1);
+  const next=knowledge.related(gid,[{userExcerpt:'read outcome hypothesis testable explanation'}]).find(x=>x.title===single.title);
+  assert.equal(next.proposedTest,single.test);
+  assert.equal(next.sourceRootCount,1);
+ }finally{knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
