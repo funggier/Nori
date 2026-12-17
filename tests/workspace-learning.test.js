@@ -80,3 +80,44 @@ test('durable tool evidence inbox survives restart, rejects ungrounded proposals
   assert.equal(knowledge.pendingOutcomes(a).length,0,'An explicit empty extraction reviews the queue without inventing knowledge');
  }finally{knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });
+test('dialogue recovery: missing extraction does not discard source and history is recovered after reopening',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-dialogue-recovery-')),store=createStore(root),gid=store.createGroup('Learning').id,sid=store.createSession(gid).id;
+ const memory=createUnderstandingManager({store});let knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ let refiner=createGroupContinuityRefiner({store,memory,workspaceKnowledge:knowledge,modelBackend:{chat:async()=>JSON.stringify({summary:'First attempt',nextSteps:[],userQuotes:[]})}});
+ const old={...source,sessionId:sid};
+ try{
+  assert.equal(await refiner.refine(gid,'mock',{turn:old,pending:[old]}),true);
+  assert.equal(knowledge.pendingDialogue(gid).length,2);
+  await refiner.close();knowledge.close();knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+  let calls=0;
+  refiner=createGroupContinuityRefiner({store,memory,workspaceKnowledge:knowledge,modelBackend:{chat:async options=>{
+   calls++;
+   const input=JSON.parse(options.messages[1].content),index=input.historyEvidence.findIndex(x=>x.role==='user'&&x.excerpt.includes('relative path'));
+   assert.ok(index>=0);
+   return JSON.stringify({summary:'Recovered learning',nextSteps:[],userQuotes:[],knowledge:[{...proposal,role:'history',source:index}]});
+  }}});
+  const turn={sessionId:sid,userId:'u2',userExcerpt:'Another question'};
+  assert.equal(await refiner.refine(gid,'mock',{turn,pending:[turn]}),true);
+  assert.equal(calls,1);assert.equal(knowledge.pendingDialogue(gid).length,0);
+  assert.equal(knowledge.search(gid,'relative path')[0].sources[0].messageId,'u1');
+ }finally{await refiner.close();await memory.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
+test('historical backfill is bounded, restartable, group scoped, and skips credential-shaped source',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-backfill-')),store=createStore(root),gid=store.createGroup('Old').id,other=store.createGroup('Other').id,sid=store.createSession(gid).id;
+ let knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ try{
+  for(let i=0;i<29;i++)store.addMessage(gid,sid,'user','Historical useful source '+i);
+  store.addMessage(gid,sid,'user','password: sensitive');
+  assert.equal(knowledge.backfill(gid).added,23);
+  knowledge.close();knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+  assert.equal(knowledge.backfill(gid).added,6);
+  assert.equal(knowledge.backfill(gid).complete,true);
+  assert.equal(knowledge.pendingDialogue(other).length,0);
+  let count=0;
+  for(let pending; (pending=knowledge.pendingDialogue(gid)).length;){
+   assert.doesNotMatch(JSON.stringify(pending),/sensitive/);
+   count+=pending.length;knowledge.learn(gid,[],[],[],pending);
+  }
+  assert.equal(count,29);
+ }finally{knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});

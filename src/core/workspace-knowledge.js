@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {initWorkspaceLearning,persistWorkspaceCandidates,searchWorkspaceCandidates,queueWorkspaceOutcome,pendingWorkspaceOutcomes} from './workspace-learning.js';
+import {initWorkspaceLearning,persistWorkspaceCandidates,searchWorkspaceCandidates,queueWorkspaceOutcome,pendingWorkspaceOutcomes,queueWorkspaceDialogue,pendingWorkspaceDialogue,backfillWorkspaceDialogue} from './workspace-learning.js';
 
 const fullSha=value=>typeof value==='string'&&/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(value);
 const uuid=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/i.test(value);
@@ -233,10 +233,10 @@ export function createWorkspaceKnowledge({store,isInstalled}){
    '. A started process does NOT establish completion. Passed means only exit code 0 from a later completed-process receipt, not independent verification of test counts, artifacts or output assertions. Do not treat stale receipts as current state.');
   return sections.join('\n');
  }
- function learn(gid,proposals,recent,toolSources=[]){
+ function learn(gid,proposals,recent,toolSources=[],historySources=[]){
   store.getGroup(gid);
-  if(!enabled(gid)||!Array.isArray(proposals)||(!proposals.length&&!toolSources.length))return {accepted:0,added:0,linked:0};
-  return persistWorkspaceCandidates(open(),gid,proposals,recent,toolSources);
+  if(!enabled(gid)||!Array.isArray(proposals)||(!proposals.length&&!toolSources.length&&!historySources.length&&!recent.length))return {accepted:0,added:0,linked:0};
+  return persistWorkspaceCandidates(open(),gid,proposals,recent,toolSources,historySources);
  }
  function search(gid,query,limit=8){
   store.getGroup(gid);
@@ -245,5 +245,8 @@ export function createWorkspaceKnowledge({store,isInstalled}){
  }
  function queueOutcome(gid,details){store.getGroup(gid);return enabled(gid)&&queueWorkspaceOutcome(open(),gid,details);}
  function pendingOutcomes(gid){store.getGroup(gid);return enabled(gid)&&(db||fs.existsSync(filename))?pendingWorkspaceOutcomes(open(),gid):[];}
- return {observe,list,listProcesses,query,learn,search,queueOutcome,pendingOutcomes,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
+ function queueDialogue(gid,recent){store.getGroup(gid);return enabled(gid)?queueWorkspaceDialogue(open(),gid,recent):0;}
+ function pendingDialogue(gid,recent=[]){store.getGroup(gid);return enabled(gid)&&(db||fs.existsSync(filename))?pendingWorkspaceDialogue(open(),gid,recent):[];}
+ function backfill(gid){store.getGroup(gid);return enabled(gid)?backfillWorkspaceDialogue(open(),gid,store):{added:0,complete:false};}
+ return {observe,list,listProcesses,query,learn,search,queueOutcome,pendingOutcomes,queueDialogue,pendingDialogue,backfill,pendingForStart,enabled,prompt,close(){db?.close();db=null;}};
 }
