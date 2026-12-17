@@ -6,6 +6,8 @@ const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
 const active=new Set(['analyzing','acting','consolidating']);
 const terminal=new Set(['completed','deferred','interrupted','failed','paused']);
+const settledEffects=new Set(['succeeded','blocked','denied']);
+const successfulTrace=new Set(['success','unchanged']);
 const secret=/(?:https?:\/\/[^\s/]+@|\b(?:sk-[\w-]{12,}|gh[oprsu]_[a-z0-9]{12,}|AKIA[A-Z0-9]{16})\b|\b(?:password|secret|credential|bearer|api[_ -]?key|token)\s*[:=]|รหัสผ่าน\s*[:=])/iu;
 const clean=(s,max=1200)=>typeof s==='string'?(secret.test(s)?'[Sensitive detail omitted]':s.trim().slice(0,max)):'';
 const fields=['interpretation','goal','context','uncertainty','approach'];
@@ -190,6 +192,8 @@ export function createUnderstandingLifecycle(store){
    const fingerprint=hash(JSON.stringify([action.pluginId,action.toolName,canonicalArgs(action.args??{})]));
    if(db.prepare("SELECT id FROM understanding_effects WHERE fingerprint=? AND state='awaiting_approval' LIMIT 1").get(fingerprint))
     throw fail('The same effect already has a pending approval');
+   if(db.prepare("SELECT id FROM understanding_effects WHERE turn_id=? AND fingerprint=? AND state='denied' LIMIT 1").get(turnId,fingerprint))
+    throw fail('This interaction already declined the same effect. Do not repeat it without a new user request.');
    const matches=db.prepare("SELECT * FROM understanding_effects WHERE fingerprint=? AND state IN ('succeeded','dismissed') ORDER BY created_at DESC").all(fingerprint);
    const rawDigest=hash(JSON.stringify(action.args??{})),canonicalDigest=hash(JSON.stringify(canonicalArgs(action.args??{})));
    const legacyMatches=db.prepare("SELECT e.* FROM understanding_effects e JOIN legacy_effect_keys k ON k.effect_id=e.id WHERE e.plugin=? AND e.tool=? AND e.state IN ('succeeded','dismissed') AND (k.canonical_digest=? OR k.args_digest=? OR k.args_digest=?) ORDER BY e.created_at DESC").all(action.pluginId,action.toolName,canonicalDigest,rawDigest,canonicalDigest);
@@ -257,11 +261,37 @@ export function createUnderstandingLifecycle(store){
   const current=slot(1);
   if(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis||countUnresolved()||!Array.isArray(trace))return null;
   const rows=db.prepare('SELECT * FROM understanding_effects WHERE turn_id=? ORDER BY created_at,rowid').all(turnId);
-  if(rows.some(r=>r.state!=='succeeded'||!validId(r.external_id)))return null;
-  if(new Set(trace.map(x=>x.actionId)).size!==trace.length||trace.some(x=>x.status!=='success'||!validId(x.actionId)))return null;
-  if(rows.some(r=>!trace.some(t=>t.actionId===r.external_id&&t.pluginId===r.plugin&&t.toolName===r.tool&&t.journaled===true)))return null;
-  if(trace.some(t=>t.readOnly!==true&&!rows.some(r=>r.external_id===t.actionId&&r.plugin===t.pluginId&&r.tool===t.toolName)))return null;
-  return trace.map(t=>({pluginId:clean(t.pluginId,96),toolName:clean(t.toolName,160),externalActionId:t.actionId,readOnly:t.readOnly===true,managedSessionId:rows.find(r=>r.external_id===t.actionId)?.managed_session??null}));
+  if(rows.some(r=>!settledEffects.has(r.state)))return null;
+  const byJournal=new Map(rows.map(r=>[r.id,r]));
+  const byReceipt=new Map(rows.filter(r=>r.external_id).map(r=>[r.external_id,r]));
+  const seenActions=new Set(),seenEffects=new Set(),outcomes=[];
+  for(const t of trace){
+   if(!t||typeof t.pluginId!=='string'||typeof t.toolName!=='string')return null;
+   if(t.actionId!=null){
+    if(!validId(t.actionId)||seenActions.has(t.actionId))return null;
+    seenActions.add(t.actionId);
+   }
+   const row=t.journalId?byJournal.get(t.journalId):byReceipt.get(t.actionId);
+   if(!!t.journaled!==!!row)return null;
+   let status=t.status;
+   if(row){
+    if(seenEffects.has(row.id)||t.readOnly===true||t.pluginId!==row.plugin||t.toolName!==row.tool||
+     (t.actionId??null)!==row.external_id)return null;
+    const matchedSuccess=row.state==='succeeded'&&successfulTrace.has(status)&&validId(row.external_id);
+    const matchedRefusal=(row.state==='blocked'||row.state==='denied')&&status===row.state;
+    if(!matchedSuccess&&!matchedRefusal){
+     if(!row.resolution||!['tool_error','uncertain'].includes(status))return null;
+     status=row.state==='succeeded'?'reconciled_succeeded':row.state;
+    }
+    seenEffects.add(row.id);
+   }else if(t.readOnly===true&&['success','tool_error'].includes(status)){
+    if(!validId(t.actionId))return null;
+   }else if(!['blocked','denied'].includes(status)||t.actionId!=null||(t.dispatched===true&&t.readOnly!==true))return null;
+   outcomes.push({pluginId:clean(t.pluginId,96),toolName:clean(t.toolName,160),status,
+    externalActionId:t.actionId??null,readOnly:t.readOnly===true,
+    ...(row?{effectId:row.id,managedSessionId:row.managed_session}:{})});
+  }
+  return seenEffects.size===rows.length?outcomes:null;
  }
  function transferSession(turnId,from,to){
   return store.transact(()=>{

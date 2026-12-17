@@ -442,6 +442,31 @@ test('Model-requested renewal persists a bounded work handoff and resumes the or
  assert.equal(f.app.store.listSessions(f.group.id).length,1);
 });
 
+test('A duplicate write blocked before dispatch does not prevent context renewal or replay a settled effect',async t=>{
+ let round=0;
+ const write=()=>tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Apply exactly once'}});
+ const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
+  switch(++round){
+   case 1:return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
+   case 2:return write();
+   case 3:return write();
+   case 4:return tool('nori_continue_execution',{progress:'First effect completed',nextStep:'Check the existing receipt'});
+   case 5:
+    assert.equal(options.sessionId,f.sid);
+    assert.match(options.messages[0].content,/"status":"blocked"/);
+    return write();
+   default:return {content:'Continued safely in the same Session',tool_calls:[]};
+  }
+ }});
+ const output=await f.chat('Make the fixture change once, then continue');
+ assert.match(output,/event: round_continued/);
+ assert.match(output,/event: done/);
+ assert.doesNotMatch(output,/unsettled_evidence/);
+ assert.equal(f.invoked,1);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+ assert.deepEqual((await f.view()).unresolved,[]);
+});
+
 test('Length-limited agent response renews safely instead of reporting incomplete work as done',async t=>{
  let round=0;
  const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{

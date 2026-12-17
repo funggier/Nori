@@ -70,6 +70,7 @@ const disabledSkill=id=>id+' is disabled in the current SessionGroup. Enable it 
 const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error('Agent stopped'),{name:'AbortError'})};
 const canObserve=(pluginId,name,risk)=>isReadOnlyAction(risk)&&
   !(pluginId==='WebAccess'&&name==='web_browser_close');
+const journalReference=action=>action?{journaled:true,journalId:action.id}:{journaled:false};
 const checkpointInterval=12;
 
 function managedProcessRecord(result){
@@ -351,6 +352,8 @@ export async function runAgentTurn({
           onEvent('tool_proposed',{plugin:approval.plugin,toolName:approval.toolName,
             risk:approval.risk,permission,requiresConfirmation:approval.requiresConfirmation});
           let journalAction=null,dispatched=false;
+          const recordTrace=(status,actionId)=>trace.push({pluginId:'OngoingUnderstanding',toolName:approval.toolName,
+            status,actionId,dispatched,...journalReference(journalAction)});
           try{
             if(toolJournal)journalAction=await toolJournal.beforeAction({pluginId:'OngoingUnderstanding',
               toolName:'nori_record_understanding',args:approval.arguments,risk:approval.risk});
@@ -361,12 +364,12 @@ export async function runAgentTurn({
             if(!consent){
               if(journalAction)await toolJournal.actionState(journalAction.id,'denied');
               result={error:'User declined the memory write. Do not retry this save without a new user request.',status:'denied'};
-              trace.push({toolName:approval.toolName,status:'denied'});
+              recordTrace('denied');
               onEvent('tool_result',{toolName:approval.toolName,success:false,status:'denied'});
             }else if(memory.accessRevision(groupId)!==accessRevision){
               if(journalAction)await toolJournal.actionState(journalAction.id,'blocked');
               result={error:'Plugin permissions changed while awaiting approval. New request required.',status:409};
-              trace.push({toolName:approval.toolName,status:'blocked'});
+              recordTrace('blocked');
               onEvent('tool_result',{toolName:approval.toolName,success:false,status:'blocked'});
             }else{
               if(journalAction)await toolJournal.actionState(journalAction.id,'dispatching');
@@ -375,23 +378,26 @@ export async function runAgentTurn({
               dispatched=true;
               const record=await memory.note(groupId,{kind:args.kind,text:args.text,
                 expectedRevision:args.expectedRevision,source:'Conversation: user-reported'});
+              const actionId=crypto.randomUUID();
               if(journalAction)await toolJournal.actionState(journalAction.id,'succeeded',
-                {note:record.saved?'Memory revision saved':'Memory write was unchanged'});
+                {externalActionId:actionId,note:record.saved?'Memory revision saved':'Memory write was unchanged'});
               result={saved:!!record.saved,unchanged:!!record.unchanged,revision:record.revision,kind:args.kind};
-              trace.push({toolName:approval.toolName,status:record.saved?'success':'unchanged'});
-              onEvent('tool_result',{toolName:approval.toolName,success:true,status:record.saved?'success':'unchanged'});
+              const status=record.saved?'success':'unchanged';
+              recordTrace(status,actionId);
+              onEvent('tool_result',{toolName:approval.toolName,success:true,status,actionId});
               onEvent('agent_step',{step:'save_understanding',revision:record.revision});
             }
           }catch(error){
+            const status=dispatched?'uncertain':'blocked';
             if(journalAction){
-              try{await toolJournal.actionState(journalAction.id,dispatched?'uncertain':'blocked',
+              try{await toolJournal.actionState(journalAction.id,status,
                 {note:dispatched?'Memory write may have changed state; inspect current revision before continuing':'Memory write was never dispatched'});
               }catch{/* Prior write-ahead record remains for recovery. */}
             }
             if(signal?.aborted)throw error;
-            result={error:limited(error.message,350),status:error.status||400};
-            trace.push({toolName:approval.toolName,status:'blocked'});
-            onEvent('tool_result',{toolName:approval.toolName,success:false,status:'blocked'});
+            result={error:limited(error.message,350),status};
+            recordTrace(status);
+            onEvent('tool_result',{toolName:approval.toolName,success:false,status});
           }
         }
       }else if(name==='nori_read_plugin_file'){
@@ -490,7 +496,7 @@ export async function runAgentTurn({
               if(journalAction)await toolJournal.actionState(journalAction.id,'denied');
               result={error:'Tool execution declined or expired. Do not retry without a new user request.'};
               onEvent('tool_result',{toolName:approval.toolName,success:false,status:'denied',readOnly});
-              trace.push({toolName:approval.toolName,status:'denied',readOnly,journaled:!!journalAction});
+              trace.push({pluginId,toolName:approval.toolName,status:'denied',readOnly,dispatched,...journalReference(journalAction)});
             }else{
               if(!journalAction&&toolJournal?.onAuthorized)
                 journalAction=await toolJournal.onAuthorized(action);
@@ -521,7 +527,7 @@ export async function runAgentTurn({
               onEvent('tool_result',{toolName:approval.toolName,success:execution.success,
                 status:result.status,actionId:execution.actionId,readOnly,...(blocker?{blocker}:{})});
               trace.push({pluginId,toolName:approval.toolName,status:result.status,actionId:execution.actionId,
-                readOnly,journaled:!!journalAction});
+                readOnly,...journalReference(journalAction)});
             }
           }catch(error){
             // A prepared but never dispatched ticket must be invalidated; no
@@ -540,7 +546,8 @@ export async function runAgentTurn({
             const blocker=error.blocker;
             result={error:blocker?.message||limited(error.message,350),status,...(blocker?{blocker}:{})};
             onEvent('tool_result',{toolName:limited(args.name,100),success:false,status,readOnly,...(blocker?{blocker}:{})});
-            trace.push({pluginId,toolName:limited(args.name,100),status,readOnly,journaled:!!journalAction});
+            trace.push({pluginId,toolName:approval?.toolName??limited(args.name,160),status,readOnly,dispatched,
+              ...(rejected&&error.actionId?{actionId:error.actionId}:{}),...journalReference(journalAction)});
           }
         }
       }else result={error:'Unknown Nori tool; use available discovery tools only'};

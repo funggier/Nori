@@ -5,7 +5,7 @@ import {createContextTelemetry} from '../src/core/context-telemetry.js';
 
 function fixture({windowTokens=8192,checkpointError=false,readError=false,backupError=false,changeAccess=false,abortOnBackup=false,unsettled=false,badHash=false}={}){
  const trace=[{actionId:'receipt-1',status:'success',readOnly:true},{actionId:'receipt-2',status:'success',readOnly:true}];
- const receipts=trace.map(x=>({externalActionId:x.actionId,toolName:'inspect',readOnly:true}));
+ const receipts=trace.map(x=>({externalActionId:x.actionId,toolName:'inspect',status:x.status,readOnly:true}));
  const calls={moves:[],pressures:[],backups:0};
  let accessRevision=1;const abort=new AbortController();
  const memory={
@@ -24,7 +24,7 @@ function fixture({windowTokens=8192,checkpointError=false,readError=false,backup
  const recentResults=trace.map((x,i)=>({actionId:x.actionId,toolName:'inspect',excerpt:'detail-'+i+' '+('x'.repeat(1050))}));
  const input={usage:{promptTokens:windowTokens-200,completionTokens:100},trace,recentResults,roundsCompleted:1,
   requested:true,request:{progress:'Verified inspection',nextStep:'Inspect remaining files'},tools:[{function:{name:'inspect',description:'Read files'}}]};
- return {continuation,calls,input,trace};
+ return {continuation,calls,input,trace,receipts};
 }
 
 test('Renewal adapts optional result excerpts to fit without shortening original Understanding or receipt identities',async()=>{
@@ -90,6 +90,20 @@ test('Stop during backup never publishes a new execution round',async()=>{
 test('A second renewal without new settled work pauses rather than looping',async()=>{
  const {continuation,calls,input}=fixture({windowTokens:32768});
  assert.ok(!(await continuation({...input,baseMessages})).pause);
+ const second=await continuation({...input,roundsCompleted:2,baseMessages});
+ assert.equal(second.pause,true);
+ assert.equal(calls.pressures.at(-1).reason,'no_progress');
+ assert.equal(calls.moves.length,1);
+});
+
+test('Repeated identical read-only failures do not count as progress for another renewal',async()=>{
+ const {continuation,calls,input,trace,receipts}=fixture({windowTokens:32768});
+ const failure={pluginId:'LocalComputer',toolName:'read_text_file',readOnly:true,status:'tool_error'};
+ trace.push({...failure,actionId:'failed-1'});
+ receipts.push({...failure,externalActionId:'failed-1'});
+ assert.ok(!(await continuation({...input,baseMessages})).pause);
+ trace.push({...failure,actionId:'failed-2'});
+ receipts.push({...failure,externalActionId:'failed-2'});
  const second=await continuation({...input,roundsCompleted:2,baseMessages});
  assert.equal(second.pause,true);
  assert.equal(calls.pressures.at(-1).reason,'no_progress');

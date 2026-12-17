@@ -16,7 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — 0.39.0 (Windows x64)
+## Status — 0.39.1 (Windows x64)
+
+- **v0.39.1** Renews context after a tool was blocked before dispatch or a read-only operation failed, while still requiring reconciliation for uncertain effects. [Thai release notes](docs/RELEASE_NOTES_v0.39.1_TH.md).
 
 - **v0.39.0** Searches tool schemas directly across executable plugins. LocalComputer loads its live catalog and adds file and folder copy/delete, Windows drag, package inspection, and configured SSH/SFTP targets. [Thai release notes](docs/RELEASE_NOTES_v0.39.0_TH.md).
 
