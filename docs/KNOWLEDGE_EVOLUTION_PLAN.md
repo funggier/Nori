@@ -36,3 +36,22 @@ P8 Qualification: focused, full regression, real local model, relocated Windows 
 
 ## Current implementation ledger
 - R0 inspected latest source and created isolated worktree; P1 is first implementation. Subsequent milestones remain pending until actual evidence is recorded.
+
+## Implementation checkpoint — 2026-12-17
+Selected candidate 80dc043 (descends from Ollama recovery 6171518), no production deployment, no release.
+| Increment | Parent | Observed result | Comparison with R0 and preceding candidates |
+|---|---|---|---|
+| R0 6171518 | — | Existing receipt-only Workspace store; 353/353 earlier suite recorded in Understanding R88 | Historical baseline, different test set |
+| I1 5a91549 | R0 | Automatic private reusable hypotheses during existing semantic pass, evidence quote validation, focused query, no automatic receipt injection in Core mode. 44/44 focused after correcting restart fixture expectation (proc-1797488408257-27) | Adds learning/retrieval absent in R0; no extra inference call in fixture; real model usefulness/cost unknown |
+| I2 7223a15 | I1 | Durable scoped tool-metadata inbox incl failure, no raw args/output, atomic acknowledgment only for fully accepted extraction, 32/32 (proc-1797488833516-28) | I1 coverage retained; adds restartable actual receipt learning not present in R0/I1; tool metadata is not complete experimental evidence |
+| I3 80dc043 | I2 | nori_change_strategy with method/reason/experiment and durable handoff, no newly settled receipts required for novel proposal, duplicate/uncertain-effect/fit gates, 49/49 incl 15 distinct strategy rounds and HTTP Core (proc-1797489089676-30) | All earlier functions retained; real model decision quality and multi-month/restart autonomy unverified |
+| I3 full regression | I3 | First run 357/359 (proc-1797489227233-31); two WebAccess failures with missing jsdom dependency. Matched package-lock SHA256, copied only ignored dependency folders from hotfix worktree (no runtime data); second run 359/359 exit 0 proc-1797489296803-32 | Full current test suite passes; earlier counts differ in coverage, not a latency or knowledge-quality measurement. No release qualification. |
+
+### Remaining work, ordered
+- P0 source verified, live data location and counts still require read-only runtime verification.
+- P1 scoped candidate acquisition/search implemented and tested, but semantic recall quality with actual local models and stronger privacy screening remain open. Learning uses existing EpiWeave enablement; source quotes validate provenance, not truth.
+- P2 partial: receipt inbox is durable and scoped; actual tool outputs/research evidence, conversation learning outbox across failed persistence, historical backfill and lifecycle-aware retention still needed.
+- P3/P4 pending: verified semantic relations, cross-Group promotion, conflict/invalidation, synthesis with six reasoning methods, automatic discovery and independent validation. Strategy methods are not a complete Knowledge Evolution engine.
+- P5 partial: new strategy continuation works with distinct specific proposals; redundant control still pauses and actual unresolved effects, resource/fit issues remain guarded. Full autonomous recovery across provider faults, experiment outcomes and model decisions requires further work.
+- P6 pending: durable research goals/experiment lineage beyond the current interaction, restart/resume, exhaustion reporting, resource accounting and user controls.
+- P7/P8 pending: UI, historical migration, real-model acceptance, resource/latency measurements, Windows portable packaging/qualification. Existing production remains unchanged.
