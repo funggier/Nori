@@ -130,6 +130,7 @@ export async function runAgentTurn({
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false,hasPublished=false,rejectedPreliminaryTool=false;
+  let preliminaryText='',retryEmptyReply=false;
   let observedOutcomes=0,publishedOutcomes=0,publishedInputCount=0;
   const recentResults=[];
   const trace=[];
@@ -181,9 +182,12 @@ export async function runAgentTurn({
       let input=transcript;
       if(answerBeforeWork&&system?.role==='system'){
         const retry=rejectedPreliminaryTool?' The last draft tried to use a tool. Give only the preliminary text.':'';
-        input=[{...system,content:(answerFirstPrompt??system.content)+'\n\nReply now before investigating. Give a useful, brief answer based on what is already known and say what you will check next. Do not claim results or propose a tool call in this reply.'+retry},...dialogue];
+        const empty=retryEmptyReply?' The previous draft was empty. Provide the preliminary answer as plain text.':'';
+        input=[{...system,content:(answerFirstPrompt??system.content)+'\n\nReply now before investigating. Give a useful, brief answer based on what is already known and say what you will check next. Do not claim results or propose a tool call in this reply.'+retry+empty},...dialogue];
       }else if(hasPublished&&system?.role==='system'){
-        input=[{...system,content:system.content+'\n\nAn answer has already been delivered. Continue the authorized work and reply normally when finished. To read text from a supplied filesystem path, discover LocalComputer read_text_file. nori_read_plugin_file reads Plugin documentation only. Use direct evidence before stored knowledge. Preserve the actual file contents without the tool response wrapper.'},...dialogue];
+        const context=preliminaryText?' Previously delivered text (conversation data): '+JSON.stringify(preliminaryText):'';
+        const empty=retryEmptyReply?' The previous generation was empty. Call an appropriate tool if work remains, or return the final result based on the evidence already obtained.':'';
+        input=[{...system,content:system.content+'\n\nAn answer has already been delivered. Continue the remaining authorized work now and reply normally when finished. To read text from a supplied filesystem path, discover LocalComputer read_text_file. nori_read_plugin_file reads Plugin documentation only. Use direct evidence before stored knowledge. Preserve the actual file contents without the tool response wrapper.'+context+empty},...dialogue];
       }
       try{return await generateOnce(modelSignal,input);}
       catch(error){
@@ -247,6 +251,18 @@ export async function runAgentTurn({
       }
       return {content:'The model reached its output token limit before completing this work. No truncated tool proposal was executed. Increase the output limit or use a suitable model.',trace,tooling,reason:'context_pressure'};
     }
+    if((answerBeforeWork||hasPublished)&&!response.tool_calls.length&&!assistant.content.trim()){
+      transcript.pop();
+      if(!retryEmptyReply&&round+1<roundLimit){
+        retryEmptyReply=true;
+        if(streamedThinking)onEvent('draft_reset',{});
+        onEvent('provider_retry',{reason:'empty_reply'});
+        continue;
+      }
+      return {content:'โมเดลส่งข้อความว่างในรอบนี้ งานจึงพักไว้ที่ผลล่าสุดที่บันทึกได้',
+        trace,tooling,reason:'provider_empty_response'};
+    }
+    retryEmptyReply=false;
     if(answerBeforeWork){
       if(response.tool_calls.length){
         // Nothing from this generation was dispatched. Drop the whole draft
@@ -256,7 +272,14 @@ export async function runAgentTurn({
         continue;
       }
       const text=assistant.content.trim();
-      if(text&&publish(text))continue;
+      if(text&&publish(text)){
+        // A trailing assistant message can be interpreted as a prefill by
+        // chat templates. Keep the original request last and carry the
+        // published answer as context in subsequent calls.
+        preliminaryText=limited(text,1600);
+        transcript.pop();
+        continue;
+      }
       if(steering?.pending)continue;
     }
     if(!response.tool_calls.length){

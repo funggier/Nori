@@ -895,10 +895,16 @@ test('An explicit answer-first request publishes before discovery and uses the s
    assert.ok(options.tools.some(x=>x.function.name==='nori_find_tools'));
    assert.ok(!options.tools.some(x=>x.function.name==='nori_publish_response'));
    assert.equal(f.app.store.messages(f.group.id,f.sid).at(-1).content,early);
+   assert.equal(options.messages.at(-1).role,'user');
+   assert.ok(options.messages[0].content.includes(early));
+   return {content:'',tool_calls:[]};
+  }
+  if(round===4){
+   assert.match(options.messages[0].content,/previous generation was empty/);
    return tool('nori_publish_response',{content:'I will begin looking for a tool now.'});
   }
-  if(round===4)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
-  if(round===5){
+  if(round===5)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
+  if(round===6){
    assert.ok(!options.tools.some(x=>x.function.name==='nori_publish_response'),'Discovery is not a fresh finding');
    return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Fixture'}});
   }
@@ -906,8 +912,9 @@ test('An explicit answer-first request publishes before discovery and uses the s
   return {content:'The fixture operation was checked.',tool_calls:[]};
  }});
  const output=await f.chat('First answer briefly, then make and check the fixture commit');
- assert.equal(round,6);
+ assert.equal(round,7);
  assert.equal(f.invoked,1);
+ assert.match(output,/empty_reply/);
  assert.doesNotMatch(output,/begin looking for a tool now/);
  assert.equal((output.match(/event: response_milestone/g)||[]).length,1);
  assert.ok(output.indexOf('event: response_milestone')<output.indexOf('event: tool_proposed'));
@@ -929,4 +936,22 @@ test('Explicit answer timing recognizes direct Thai and English requests without
   'Do not answer first, then check it.', 'Give me a preliminary answer first, but do not then check the file.',
   'ขอคำตอบก่อนครับ', 'ตรวจไฟล์ก่อนแล้วค่อยตอบ', 'ถ้าผมบอกให้ตอบก่อนแล้วอ่านไฟล์จะเกิดอะไรขึ้น'
  ])assert.equal(requestsAnswerBeforeAction(text),false,text);
+});
+
+test('Repeated empty continuation pauses the ticket and retains its preliminary answer',async t=>{
+ let calls=0;
+ const f=await fixture(t,{expectMilestone:true,onAgentAction:async options=>{
+  calls++;
+  if(calls===1){assert.deepEqual(options.tools,[]);return {content:'I will inspect the fixture next.',tool_calls:[]};}
+  return {content:'',tool_calls:[]};
+ }});
+ const output=await f.chat('First answer briefly, then check the fixture.');
+ assert.equal(calls,3);
+ assert.equal(f.invoked,0);
+ assert.equal((output.match(/event: provider_retry/g)||[]).length,1);
+ assert.equal((output.match(/event: response_milestone/g)||[]).length,1);
+ assert.match(output,/event: paused/);
+ assert.match(output,/provider_empty_response/);
+ assert.doesNotMatch(output,/event: done/);
+ assert.deepEqual(f.app.store.messages(f.group.id,f.sid).map(m=>m.status),[undefined,'milestone','paused']);
 });

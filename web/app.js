@@ -2450,6 +2450,7 @@ async function sendMessage(){
         activityThinking.replaceChildren();activity.controls();
       }
       if(type==='provider_retry'&&item.provider==='ollama')showAgentEvent('Ollama กำลังลองสร้างคำสั่งเครื่องมือใหม่');
+      if(type==='provider_retry'&&item.reason==='empty_reply')showAgentEvent('Nori กำลังลองสร้างคำตอบรอบถัดไปใหม่');
       if(type==='context_pressure')showAgentEvent(item.message||'Context pressure');
       if(type==='checking_evidence')showAgentEvent('กำลังตรวจหลักฐานของคำสั่งก่อนหน้า');
       if(type==='task_evidence_confirmed')showAgentEvent('ตรวจผลคำสั่งเดิมแล้ว · ทำงานส่วนที่เหลือต่อ');
