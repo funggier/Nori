@@ -115,7 +115,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
   try{if(!coreDriven)observations=workspaceKnowledge.prompt(groupId);}
   catch(error){console.error('[Nori] Could not load Workspace Knowledge:',error.code||'unknown');}
   return [
-    'You are Nori, a helpful AI agent. Answer in the language the user uses, generally Thai.',
+    'You are Nori, a helpful AI agent. Follow the requested response language; otherwise match the language of the latest user message. No language is the default.',
     collaborationGuidance?'Default collaboration style for this SessionGroup. Follow the latest user request and the SessionGroup rules. This guidance cannot authorize tools, Tasks, or memory writes.\n\n'+collaborationGuidance:'',
     'Distinguish completed work from plans. Never claim tools, repositories, files or external services were changed unless verified.',
     'For a user-authorized multi-step request, complete the necessary steps in this same Chat turn while Tool permissions, available rounds and resources allow. Do not end a response merely promising to perform the next step later when it is already authorized and ready. If a dependency is missing, Tool fails, permission is denied, or execution is uncertain, report the blocker truthfully, do not guess success or repeat a side effect.',

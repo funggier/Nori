@@ -43,7 +43,7 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
   const root=path.resolve(pluginDir);
   const tickets=new Map();
   const grants=createLocalPathGrants(store.baseDir);
-  let adapterPromise=null;
+  let adapterPromise=null,closePromise=null;
   async function adapter(){
     if(injectedAdapter)return injectedAdapter;
     if(!adapterPromise){
@@ -204,6 +204,14 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
       }
     },
     discard(groupId,ticketId){const ticket=tickets.get(ticketId);if(ticket?.groupId===groupId)tickets.delete(ticketId)},
-    async close(){if(adapterPromise){const a=await adapterPromise;await a.closeLocalComputer?.()}}
+    async close(){
+      // Both injected and lazy runtime adapters are owned by this broker.
+      // Server shutdown and explicit teardown can overlap; share the result.
+      if(!closePromise)closePromise=(async()=>{
+        const a=injectedAdapter??(adapterPromise?await adapterPromise:null);
+        await a?.closeLocalComputer?.();
+      })();
+      return closePromise;
+    }
   };
 }

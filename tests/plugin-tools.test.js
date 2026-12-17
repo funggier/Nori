@@ -67,3 +67,14 @@ test('Local Computer is disabled per SessionGroup and approvals are single-use',
    assert.equal(records[1].permission,'allow');
  }finally{fs.rmSync(folder,{recursive:true,force:true})}
 });
+
+
+test('Broker closes an injected LocalComputer adapter exactly once across overlapping shutdowns',async t=>{
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-plugin-close-'));
+ t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+ let closes=0;
+ const broker=createToolBroker({pluginDir:path.join(folder,'Plugins'),store:createStore(path.join(folder,'Data')),adapter:{async closeLocalComputer(){closes++;}}});
+ await Promise.all([broker.close(),broker.close()]);
+ await broker.close();
+ assert.equal(closes,1);
+});

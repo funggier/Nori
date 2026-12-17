@@ -882,6 +882,8 @@ test('An explicit answer-first request publishes before discovery and uses the s
    // The Analysis missed the explicit order. Core still preserves it.
    assert.deepEqual(options.tools,[]);
    assert.match(options.messages[0].content,/reply now before investigating/i);
+   assert.match(options.messages[0].content,/match the language of the latest user message/);
+   assert.doesNotMatch(options.messages[0].content,/generally Thai/);
    assert.doesNotMatch(options.messages[0].content,/nori_find_tools/);
    // Some providers return a proposal despite receiving an empty tool list.
    return tool('nori_read_workspace_knowledge',{kind:'all'});
