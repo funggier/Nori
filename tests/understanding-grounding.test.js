@@ -44,7 +44,7 @@ test('Pending sources survive restart and group switching; process only after su
   const sources=life.pending();
   let valid=false;
   refiner=createGroupContinuityRefiner({store,memory,modelBackend:{chat:async options=>{
-   const input=JSON.parse(options.messages[1].content);
+   assert.match(options.messages[0].content,/proposals awaiting agreement, user-agreed work and observed outcomes/); assert.match(options.messages[0].content,/without manufacturing a task/); const input=JSON.parse(options.messages[1].content);
    assert.equal(input.recent.length,2);assert.equal(input.recent[0].userReported,'Use Blue Orchid');assert.equal(input.recent[0].outcome,'not_completed');
    return valid?JSON.stringify({summary:'Blue Orchid, portable; Linux is only a proposal',nextSteps:[],userQuotes:[{source:0,quote:'Use Blue Orchid',kind:'goal'},{source:1,quote:'Make it portable',kind:'requirement'}]}):'invalid JSON';
   }}});
@@ -63,4 +63,17 @@ test('Pending sources survive restart and group switching; process only after su
   assert.equal(life.pending()[0].userExcerpt,'');
   assert.equal(life.pending()[0].userComplete,false);
  }finally{await refiner?.close();await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
+});
+
+test('Exploratory user statements and assistant proposals remain reported context, not authorization',()=>{
+ const recent=[{userId:'u1',userExcerpt:'What if we built a research agent?',assistantExcerpt:'Proposal: create a prototype.'}];
+ const proposal=reconcileGrounded(initial,{summary:'Exploration; prototype is only a proposal.',nextSteps:['Proposal: create a prototype'],userQuotes:[{source:0,quote:'built a research agent',kind:'goal'}]},recent).snapshot;
+ assert.equal(proposal.goal,initial.goal);
+ assert.deepEqual(proposal.decisions,initial.decisions);
+ assert.deepEqual(proposal.evidence,[{claim:recent[0].userExcerpt,source:'user-message:u1',status:'reported'}]);
+ const agreed=reconcileGrounded(proposal,{summary:'User agreed to prototype only; no execution evidence.',nextSteps:['Verify prototype'],userQuotes:[{source:0,quote:'prototype only',kind:'decision'}]},[{userId:'u2',userExcerpt:'Yes, make the prototype only.',assistantExcerpt:'I will make it.'}]).snapshot;
+ assert.equal(agreed.goal,initial.goal);
+ assert.equal(agreed.evidence.length,2);
+ assert.equal(agreed.evidence[1].status,'reported');
+ assert.deepEqual(agreed.decisions,initial.decisions);
 });
