@@ -191,3 +191,39 @@ test('normal consolidation automatically selects relevant existing hypotheses an
   assert.equal(record.synthesis.sourceRootCount,1);assert.equal(record.status,'hypothesis');
  }finally{await refiner.close();await memory.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });
+test('saturated extraction retains unselected dialogue and tool sources for subsequent passes',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-learning-saturation-')),store=createStore(root),gid=store.createGroup('Learning').id;
+ const knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ try{
+  const recent=[source,{...source,userId:'u2',assistantId:'a2'}];
+  knowledge.queueDialogue(gid,recent);
+  knowledge.queueOutcome(gid,{turnId:'t1',sessionId:'s1',ordinal:1,trace:{pluginId:'LocalComputer',toolName:'read_text_file',status:'tool_error',readOnly:true}});
+  const pending=knowledge.pendingOutcomes(gid);
+  const proposals=[0,1,2].map(i=>({...proposal,title:'Different aspect '+i,insight:'Learning aspect '+i}));
+  assert.equal(knowledge.learn(gid,proposals,recent,pending).added,3);
+  assert.equal(knowledge.pendingDialogue(gid).length,3);
+  assert.equal(knowledge.pendingOutcomes(gid).length,1);
+  knowledge.learn(gid,[],[],pending,knowledge.pendingDialogue(gid));
+  assert.equal(knowledge.pendingDialogue(gid).length,0);
+  assert.equal(knowledge.pendingOutcomes(gid).length,0);
+ }finally{knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
+test('historical backfill drains pending pages before expanding backlog',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-backpressure-')),store=createStore(root),gid=store.createGroup('Old').id,sid=store.createSession(gid).id;
+ const memory=createUnderstandingManager({store}),knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ for(let i=0;i<50;i++)store.addMessage(gid,sid,'user','Historical source '+i);
+ let calls=0;
+ const refiner=createGroupContinuityRefiner({store,memory,workspaceKnowledge:knowledge,modelBackend:{chat:async options=>{
+  calls++;const input=JSON.parse(options.messages[1].content);assert.equal(input.historyEvidence.length,4);
+  return JSON.stringify({summary:'Review old sources',nextSteps:[],userQuotes:[],knowledge:[]});
+ }}});
+ try{
+  const original=knowledge.backfill.bind(knowledge);let pages=0;
+  knowledge.backfill=(...args)=>{pages++;return original(...args)};
+  for(let i=0;i<3;i++){
+   const turn={sessionId:sid,userId:'current-'+i,userExcerpt:'Review previous knowledge'};
+   assert.equal(await refiner.refine(gid,'mock',{turn,pending:[turn]}),true);
+  }
+  assert.equal(calls,3);assert.equal(pages,1);
+ }finally{await refiner.close();await memory.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});

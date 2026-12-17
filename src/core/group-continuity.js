@@ -53,9 +53,14 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
       let toolSources=[],historySources=[],knowledgeContext=[];
       if(learn)try{
         workspaceKnowledge.queueDialogue(groupId,recent);
-        workspaceKnowledge.backfill(groupId);
         toolSources=workspaceKnowledge.pendingOutcomes(groupId);
         historySources=workspaceKnowledge.pendingDialogue(groupId,recent);
+        // Apply backpressure to historical ingestion, not to the user's goal.
+        // Drain existing queued pages before reading another one.
+        if(historySources.length<4){
+          workspaceKnowledge.backfill(groupId);
+          historySources=workspaceKnowledge.pendingDialogue(groupId,recent);
+        }
         knowledgeContext=workspaceKnowledge.related(groupId,recent);
       }catch(error){console.warn('[Nori] Workspace learning source preparation failed:',error.code||'unknown');}
       if(knowledgeContext.length)input.knowledgeContext=knowledgeContext.map((x,index)=>({source:index,title:x.title,insight:x.insight,conditions:x.conditions,status:x.status}));
