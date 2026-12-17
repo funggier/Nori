@@ -9,8 +9,8 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const require=createRequire(path.join(repo,'Plugins','WebAccess','vendor','package.json'));
-const {chromium}=require('playwright-core');
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(repo,'Runtime','Browsers');
+const {chromium}=require('playwright-core');
 const root=fs.mkdtempSync(path.join(process.env.NORI_UI_TEST_ROOT||os.tmpdir(),'nori-chat-panes-'));
 const startTools=Promise.withResolvers(),finish=Promise.withResolvers();
 const early='คำตอบเบื้องต้น ผมจะตรวจไฟล์ตัวอย่างต่อ';
