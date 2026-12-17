@@ -633,17 +633,22 @@ test('A redundant explicit renewal gets one control acknowledgment without openi
  assert.equal(f.invoked,0);
  assert.equal(f.app.store.listSessions(f.group.id).length,1);
 });
-test('Repeated redundant control after acknowledgment pauses without further renewal or external dispatch',async t=>{
+test('Repeated redundant control receives adaptive guidance until the model finds a feasible next approach',async t=>{
  let round=0;
  const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
   round++;options.onUsage?.({promptTokens:4600,completionTokens:50});
-  return tool('nori_continue_execution',{progress:'Same request',nextStep:'No new work'});
+  if(round<=6)return tool('nori_continue_execution',{progress:'Same request',nextStep:'No new work'});
+  if(round===7){
+   assert.match(JSON.parse(options.messages.at(-1).content).message,/investigate an alternative/);
+   return tool('nori_change_strategy',{method:'abduction',reason:'The earlier approach was insufficient',experiment:'Compare independent alternative explanations'});
+  }
+  return {content:'Alternative completed',tool_calls:[]};
  }});
  const output=await f.chat('Inspect and finish');
- assert.equal((output.match(/event: round_continued/g)||[]).length,1);
- assert.equal(round,3);
- assert.match(output,/no_progress/);
- assert.match(output,/event: paused/);
+ assert.equal((output.match(/event: round_continued/g)||[]).length,2);
+ assert.equal(round,8);
+ assert.doesNotMatch(output,/event: paused/);
+ assert.match(output,/event: done/);
  assert.equal(f.invoked,0);
 });
 

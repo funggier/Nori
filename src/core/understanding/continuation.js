@@ -22,16 +22,7 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
   if(!Number.isInteger(windowTokens)||windowTokens<1024)return requested?pause('unknown_context_window','Automatic continuation stopped: the active model context window could not be established. The work evidence remains recorded.'):null;
   if(!requested&&used/windowTokens<settings.thresholdPercent/100)return null;
   if(!canMove()||signal.aborted)return null;
-  const noProgress=()=>{
-   // If a small model repeats the already fulfilled control request in a
-   // roomy renewed context, acknowledge it once in the tool protocol rather
-   // than creating another context or dispatching any co-proposed action.
-   if(requested&&hasUsage&&used/windowTokens<settings.thresholdPercent/100&&!controlAcknowledged){
-    controlAcknowledged=true;
-    return {controlAcknowledgment:true,content:'The execution context was already renewed successfully. No further renewal is needed for this checkpoint. Use the recorded remaining step or answer if finished.'};
-   }
-   return pause('no_progress','Automatic continuation stopped: the renewed context reached its limit without new settled work. The checkpoint is preserved.');
-  };
+
   const record=life.view().current;
  const outcomes=life.rolloverEvidence(turnId,trace);
  if(!outcomes||record?.sessionId!==sid)return pause('unsettled_evidence','Automatic continuation stopped: tool outcomes must be reconciled before renewing the context. No unsettled action will be replayed.');
@@ -42,14 +33,21 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
   const proposed=normalizeStrategy(request?.strategyChange);
   const freshStrategy=proposed&&!exploredStrategies.has(proposed.key);
   const noNewEvidence=trace.length<=lastTraceLength||!!(lastOutcomeKeys&&[...outcomeKeys].every(key=>lastOutcomeKeys.has(key)));
-  if(request?.strategyChange&&!freshStrategy)return noProgress();
-  if(noNewEvidence&&!freshStrategy)return noProgress();
+  const adapt=(!freshStrategy&&(noNewEvidence||!!request?.strategyChange));
+  // Lack of verified progress is not a goal-level termination condition.
+  // In a roomy context, acknowledge redundant control calls without dispatching
+  // co-proposed effects. Under context pressure, renew with an explicit
+  // adaptation handoff rather than pretending new evidence was established.
+  if(adapt&&requested&&((hasUsage&&used/windowTokens<settings.thresholdPercent/100)||(!hasUsage&&!controlAcknowledged))){
+   controlAcknowledged=true;
+   return {controlAcknowledgment:true,content:'No new settled evidence or distinct strategy was established. Continue the original goal: investigate an alternative, revise the hypothesis, obtain relevant evidence, or report exhaustion only if no feasible approach remains. Do not replay settled or declined effects. The context does not need another renewal yet.'};
+  }
   const workspace=store.getWorkspace(gid),access=store.getPluginAccess(gid);
   const stillCurrent=()=>!signal.aborted&&canMove()&&currentSession()===sid&&
    store.getWorkspace(gid).revision===workspace.revision&&store.getPluginAccess(gid).revision===access.revision&&
    store.autoRolloverSettings(gid,sid).enabled;
-  const progress=freshStrategy?'Proposed strategy change (not verified progress): '+proposed.method+' — '+proposed.reason:safeExcerpt(request?.progress,1200);
-  const nextStep=freshStrategy?proposed.experiment:safeExcerpt(request?.nextStep,600);
+  const progress=freshStrategy?'Proposed strategy change (not verified progress): '+proposed.method+' — '+proposed.reason:adapt?'No new settled evidence or distinct strategy; this is an adaptation checkpoint, not verified progress.':safeExcerpt(request?.progress,1200);
+  const nextStep=freshStrategy?proposed.experiment:adapt?'Reconsider the current hypothesis and choose a feasible untried approach. Seek discriminating evidence or decompose the problem. Do not replay effects. Conclude exhaustion only when no feasible alternative remains.':safeExcerpt(request?.nextStep,600);
   const handoff=progress||nextStep?{progress,nextStep,...(freshStrategy?{strategy:{method:proposed.method,key:proposed.key}}:{})}:null;
   let checkpoint,saved;
   try{checkpoint=await memory.checkpointActiveWork(gid,turnId,{roundsCompleted,trace,handoff});}
@@ -70,6 +68,7 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
    const omitted=excerpts.length-included.length;
    const compacted=[
     'Continue the SAME active user interaction. The preceding unexecuted tool proposal was discarded. Do not repeat settled effects or declined actions. A blocked action or read-only error is not evidence of success. Review real state if a detail is missing.',
+    adapt?'No new settled evidence. This fresh context is an opportunity to change strategy, not a successful experiment. Continue if any feasible authorized approach remains. User Stop and actual resource, permission and effect-integrity constraints still apply.':'',
     freshStrategy?'A different strategy was checkpointed, not verified as successful. Investigate the proposed experiment under current permissions. Do not treat an unresolved, denied or already-settled effect as permission to replay.': '',
     requested?('The explicit '+(freshStrategy?'nori_change_strategy':'nori_continue_execution')+' control request has already SUCCEEDED: this is the new execution context. The original request is retained for reference; any instruction to call nori_continue_execution for the previous context has been fulfilled. Do not call it again for the same checkpoint. Continue with the remaining step or provide the final answer if finished.'):'',
     'Verified work checkpoint R'+checkpoint.historyRevision+'; recorded broker activity only, not proof that the project is complete.',

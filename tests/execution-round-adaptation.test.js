@@ -87,16 +87,17 @@ test('Stop during backup never publishes a new execution round',async()=>{
  assert.equal(await continuation({...input,baseMessages}),null);
  assert.equal(calls.moves.length,0);
 });
-test('A second renewal without new settled work pauses rather than looping',async()=>{
+test('A second renewal under context pressure adapts instead of terminating for lack of settled work',async()=>{
  const {continuation,calls,input}=fixture({windowTokens:32768});
  assert.ok(!(await continuation({...input,baseMessages})).pause);
  const second=await continuation({...input,roundsCompleted:2,baseMessages});
- assert.equal(second.pause,true);
- assert.equal(calls.pressures.at(-1).reason,'no_progress');
- assert.equal(calls.moves.length,1);
+ assert.equal(second.pause,undefined);
+ assert.match(second.messages[0].content,/No new settled evidence/);
+ assert.equal(calls.pressures.length,0);
+ assert.equal(calls.moves.length,2);
 });
 
-test('Repeated identical read-only failures do not count as progress for another renewal',async()=>{
+test('Repeated identical read-only failures allow adaptive renewal without claiming progress',async()=>{
  const {continuation,calls,input,trace,receipts}=fixture({windowTokens:32768});
  const failure={pluginId:'LocalComputer',toolName:'read_text_file',readOnly:true,status:'tool_error'};
  trace.push({...failure,actionId:'failed-1'});
@@ -105,9 +106,10 @@ test('Repeated identical read-only failures do not count as progress for another
  trace.push({...failure,actionId:'failed-2'});
  receipts.push({...failure,externalActionId:'failed-2'});
  const second=await continuation({...input,roundsCompleted:2,baseMessages});
- assert.equal(second.pause,true);
- assert.equal(calls.pressures.at(-1).reason,'no_progress');
- assert.equal(calls.moves.length,1);
+ assert.equal(second.pause,undefined);
+ assert.match(second.messages[0].content,/not verified progress/);
+ assert.equal(calls.pressures.length,0);
+ assert.equal(calls.moves.length,2);
 });
 test('Novel research strategies can renew the same Session repeatedly without new settled tool receipts',async()=>{
  const {continuation,calls,input}=fixture({windowTokens:32768});
@@ -120,8 +122,10 @@ test('Novel research strategies can renew the same Session repeatedly without ne
  }
  assert.equal(calls.moves.length,16);
  const duplicate=await continuation({...input,roundsCompleted:17,baseMessages,request:{strategyChange:{method:'research',reason:'Different wording',experiment:'Compare experiment fixture 0 under a different input!'}}});
- assert.equal(duplicate.pause,true);
- assert.equal(calls.moves.length,16);
+ assert.equal(duplicate.pause,undefined);
+ assert.match(duplicate.messages[0].content,/No new settled evidence/);
+ assert.doesNotMatch(duplicate.messages[0].content,/A different strategy was checkpointed/);
+ assert.equal(calls.moves.length,17);
 });
 test('Strategy requests never bypass unresolved tool effects or context fit',async()=>{
  for(const [settings,reason] of [[{unsettled:true},'unsettled_evidence'],[{windowTokens:1024},'fresh_context_pressure']]){
