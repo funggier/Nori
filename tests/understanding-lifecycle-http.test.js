@@ -670,3 +670,22 @@ test('HTTP Core recalls successful tool experience across Sessions without repla
  assert.equal(f.app.store.listSessions(f.group.id).length,2);
  assert.equal(f.invoked,0,'No mutation was invoked');
 });
+test('HTTP Core changes research strategy across the same Session with no external effects',async t=>{
+ let round=0;
+ const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
+  round++;
+  options.onUsage?.({promptTokens:4600,completionTokens:50});
+  assert.ok(options.tools.some(x=>x.function.name==='nori_change_strategy'));
+  if(round>1)assert.match(options.messages[0].content,/A different strategy was checkpointed, not verified as successful/);
+  if(round<=4)return tool('nori_change_strategy',{method:round===1?'first_principles':'experiment',reason:'Earlier approach needs another test',experiment:'Test alternative fixture '+round});
+  return {content:'Synthetic alternative investigation complete',tool_calls:[]};
+ }});
+ const output=await f.chat('Explore alternative synthetic research methods');
+ assert.equal((output.match(/event: round_continued/g)||[]).length,4);
+ assert.equal(round,5);assert.equal(f.invoked,0);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+ const lifecycle=await f.view();
+ assert.equal(lifecycle.current.phase,'completed');
+ assert.equal(lifecycle.current.workCheckpoint.handoff.strategy.method,'experiment');
+ assert.match(output,/event: done/);
+});

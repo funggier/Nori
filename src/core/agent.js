@@ -5,11 +5,13 @@ import {CreativeLocationRejected} from './creative-tools.js';
 import {understandingReadView} from './understanding/projection.js';
 import {localToolOverview} from './local-tool-catalog.js';
 import {ollamaToolCallXmlError} from './ollama.js';
+import {strategyFields} from './understanding/strategy.js';
 
 const definition=(name,description,properties,required=[])=>({
   type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}
 });
 const roundContinuationTool=definition('nori_continue_execution','Request a fresh execution context in the SAME Session when unfinished authorized work needs another round. Record concise observable progress and the next remaining step, not private reasoning or credentials. Do not use for completed work or combine with other calls.',{progress:{type:'string',maxLength:1200},nextStep:{type:'string',maxLength:600}},['progress','nextStep']);
+const strategyTool=definition('nori_change_strategy','When the current approach failed or stalled, request another execution context for a materially different authorized experiment. Describe the reason and specific new experiment; this is a hypothesis, not verified progress or permission. Do not repeat the same experiment or a denied action. Never combine with other calls.',strategyFields,['method','reason','experiment']);
 const attachmentTools=[
   definition('nori_output_folder','Get a private output folder for this chat. Use an authorized tool to create actual image, document or audio files here, then call nori_publish_attachment with their names.',{}),
   definition('nori_publish_attachment','Attach a real file from this chat output folder to the answer. Pass only the filename, including its extension.',
@@ -116,7 +118,7 @@ export async function runAgentTurn({
     else transcript.unshift({role:'system',content});
   }
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
-  const toolDefinitions=[...definitions,...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool]:[])];
+  const toolDefinitions=[...definitions,...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false;
@@ -232,14 +234,14 @@ export async function runAgentTurn({
       return {content:answer,trace,tooling};
     }
     tooling=true;
-    const continuationCall=allowEmptyContinuation?response.tool_calls.find(call=>call?.function?.name==='nori_continue_execution'):null;
+    const continuationCall=allowEmptyContinuation?response.tool_calls.find(call=>['nori_continue_execution','nori_change_strategy'].includes(call?.function?.name)):null;
     if(beforeToolRound&&(usage||continuationCall)&&(trace.length||allowEmptyContinuation)&&round+1<roundLimit&&actionCount<actionLimit){
-      const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:toolDefinitions,requested:!!continuationCall,request:parseArgs(continuationCall?.function?.arguments)});
+      const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:toolDefinitions,requested:!!continuationCall,request:continuationCall?.function?.name==='nori_change_strategy'?{strategyChange:parseArgs(continuationCall.function.arguments)}:parseArgs(continuationCall?.function?.arguments)});
       raiseIfAborted(signal);
       if(continuation?.controlAcknowledgment&&continuationCall){
         for(const call of response.tool_calls){
           const name=call?.function?.name;
-          const result=name==='nori_continue_execution'
+          const result=['nori_continue_execution','nori_change_strategy'].includes(name)
             ?{status:'already_continued',message:continuation.content}
             :{status:'blocked',error:'Co-proposed action was not dispatched with the redundant continuation request. Re-propose only if needed and authorized.'};
           transcript.push({role:'tool',tool_name:typeof name==='string'?name:'invalid',content:reply(result),

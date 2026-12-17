@@ -109,3 +109,25 @@ test('Repeated identical read-only failures do not count as progress for another
  assert.equal(calls.pressures.at(-1).reason,'no_progress');
  assert.equal(calls.moves.length,1);
 });
+test('Novel research strategies can renew the same Session repeatedly without new settled tool receipts',async()=>{
+ const {continuation,calls,input}=fixture({windowTokens:32768});
+ assert.ok(!(await continuation({...input,baseMessages})).pause);
+ for(let i=0;i<15;i++){
+  const result=await continuation({...input,roundsCompleted:i+2,baseMessages,request:{strategyChange:{method:'experiment',reason:'Prior hypothesis did not explain the evidence',experiment:'Compare experiment fixture '+i+' under a different input'}}});
+  assert.equal(result.pause,undefined);
+  assert.match(result.messages[0].content,/A different strategy was checkpointed, not verified as successful/);
+  assert.match(result.messages[0].content,new RegExp('experiment fixture '+i));
+ }
+ assert.equal(calls.moves.length,16);
+ const duplicate=await continuation({...input,roundsCompleted:17,baseMessages,request:{strategyChange:{method:'research',reason:'Different wording',experiment:'Compare experiment fixture 0 under a different input!'}}});
+ assert.equal(duplicate.pause,true);
+ assert.equal(calls.moves.length,16);
+});
+test('Strategy requests never bypass unresolved tool effects or context fit',async()=>{
+ for(const [settings,reason] of [[{unsettled:true},'unsettled_evidence'],[{windowTokens:1024},'fresh_context_pressure']]){
+  const {continuation,calls,input}=fixture({windowTokens:32768,...settings});
+  const original=settings.windowTokens===1024?[{role:'system',content:'Original Understanding '+ 'u'.repeat(6000)},baseMessages[1]]:baseMessages;
+  const result=await continuation({...input,baseMessages:original,request:{strategyChange:{method:'diagnosis',reason:'Reconsider the cause',experiment:'Inspect an independent fixture'}}});
+  assert.equal(result.pause,true);assert.equal(calls.pressures.at(-1).reason,reason);assert.equal(calls.moves.length,0);
+ }
+});
