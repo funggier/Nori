@@ -20,5 +20,8 @@
     "assets/work-record-template.md",
     "references/operating-protocol.md",
     "references/scenarios.md"
+  ],
+  "aliases": [
+    "CNX"
   ]
 }

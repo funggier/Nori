@@ -45,3 +45,7 @@
 - OngoingUnderstanding MCP ภายนอกยังไม่ได้รวมกับ SessionGroup โดยตรง (Nori ยังมี Local Understanding เดิม)
 - AI จะเลือกใช้ Skill เมื่อค้นพบว่าตรงโจทย์; ไม่ได้รับประกันว่าจะเรียก Skill ทุกครั้งหรือทำงานทุกข้อที่ Skill เขียนไว้โดยอัตโนมัติ
 - Nori ยังไม่มีระบบอัปเดต Skill จากต้นฉบับแบบอัตโนมัติ/เปรียบเทียบเวอร์ชัน; การเปลี่ยนต้นฉบับใน ChatGPT จะไม่เปลี่ยนชุดที่ถูกคัดลอกมาแล้ว
+
+## ThinkingDesignForGrowth (2026-12-17)
+
+เพิ่ม DFG เป็น Skill-only Plugin จาก https://github.com/funggier/ThinkingDesignForGrowth (commit 2ed85695c7b7cc6e256a7b70df9ea9d912bc0613) เก็บ skill.md และ references/examples.md ตรงกับต้นฉบับ เปิดใช้เป็นค่าเริ่มต้นและปิดแยกตาม SessionGroup ได้ เรียกด้วย @DFG หรือ @ThinkingDesignForGrowth; สามารถใช้ @CNX @AR @EVO @DFG พร้อมกันได้ โดยชื่อ Plugin ID เดิมไม่เปลี่ยน การอ้างถึง Skill ไม่ให้สิทธิ์ Tool เพิ่มเติม

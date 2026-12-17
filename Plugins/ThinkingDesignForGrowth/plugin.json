@@ -1,0 +1,39 @@
+{
+  "id": "ThinkingDesignForGrowth",
+  "name": "ThinkingDesignForGrowth",
+  "version": "0.1.0",
+  "description": "Design for future capabilities without speculative complexity; evaluate extensibility, architectural boundaries, trade-offs, and deliver a small complete usable slice. ออกแบบให้ขยายได้ ต่อยอดระบบ เพิ่มความสามารถ",
+  "keywords": [
+    "design for growth",
+    "extensibility",
+    "architecture",
+    "incremental release",
+    "future capabilities",
+    "ออกแบบให้ขยายได้",
+    "ต่อยอด",
+    "ขยายระบบ",
+    "เพิ่มความสามารถ",
+    "สถาปัตยกรรม",
+    "ออกแบบระบบ"
+  ],
+  "capabilities": {
+    "skill": true,
+    "tools": false
+  },
+  "entrypoints": {
+    "skill": "skill.md"
+  },
+  "permissions": [],
+  "provenance": {
+    "source": "https://github.com/funggier/ThinkingDesignForGrowth",
+    "commit": "2ed85695c7b7cc6e256a7b70df9ea9d912bc0613",
+    "importType": "repository-skill-copy",
+    "copied": "2026-12-17"
+  },
+  "references": [
+    "references/examples.md"
+  ],
+  "aliases": [
+    "DFG"
+  ]
+}

@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.js';
-import { createPluginRegistry, isPluginEnabled } from '../src/core/plugins.js';
+import { createPluginRegistry, isPluginEnabled, mentionedSkillGuidance } from '../src/core/plugins.js';
 import { runAgentTurn } from '../src/core/agent.js';
 import { createStore } from '../src/core/storage.js';
 
@@ -16,10 +16,11 @@ const plugins=[
   ['ThinkingCNX',3],
   ['ThinkingAR',3],
   ['ThinkingEVO',5],
+  ['ThinkingDesignForGrowth',1],
   ['MakePortableProgram',4],
   ['MakeModularProgram',8]
 ];
-test('Five imported Skill-only Plugins preserve original skill.md and all reference files',()=>{
+test('Six imported Skill-only Plugins preserve original skill.md and all reference files',()=>{
   const registry=createPluginRegistry(pluginsDir);
   const all=registry.discover();
   for(const [name,n] of plugins){
@@ -132,4 +133,23 @@ test('Disabling a Skill during a Chat turn blocks a subsequent reference read',a
     assert.match(reference?.error??'',/disabled/i);
     assert.equal(reference.content,undefined);
   }finally{fs.rmSync(dir,{recursive:true,force:true})}
+});
+
+test('Thinking Skill aliases resolve exact canonical IDs and respect group settings',()=>{
+  const registry=createPluginRegistry(pluginsDir);
+  const names={CNX:'ThinkingCNX',AR:'ThinkingAR',EVO:'ThinkingEVO',DFG:'ThinkingDesignForGrowth'};
+  for(const [alias,id] of Object.entries(names)){
+    assert.deepEqual(registry.discover(alias.toLowerCase()).map(p=>p.id),[id]);
+    assert.deepEqual(registry.discover(id).map(p=>p.id),[id]);
+    assert.ok(registry.readSkill(id).aliases.includes(alias));
+  }
+  const access={enabled:{ThinkingDesignForGrowth:false}};
+  const prompt=mentionedSkillGuidance(registry,access,['@CNX @AR @EVO @DFG @ThinkingDesignForGrowth']);
+  assert.match(prompt,/Skills disabled in this SessionGroup: @ThinkingDesignForGrowth/);
+  assert.ok(!prompt.includes('Referenced Skill @ThinkingDesignForGrowth'));
+  assert.equal(mentionedSkillGuidance(registry,{enabled:{}},['name@DFG.com']), '');
+  const dfg=registry.readSkill('ThinkingDesignForGrowth');
+  assert.equal(isPluginEnabled(dfg,{enabled:{}}),true);
+  assert.deepEqual(dfg.permissions,[]);
+  assert.ok(registry.readFile(dfg.id,'references/examples.md')?.content.length>100);
 });

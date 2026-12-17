@@ -28,7 +28,7 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
       async chat({messages,tools,onToken,format}){
         if(format)return JSON.stringify({summary:'',nextSteps:[]});
         const userMessage=messages.findLast(message=>message.role==='user');
-        const skillId=userMessage?.content.match(/^Use (ThinkingCNX|ThinkingAR|ThinkingEVO)\.$/)?.[1];
+        const skillId=userMessage?.content.match(/^Use (ThinkingCNX|ThinkingAR|ThinkingEVO|ThinkingDesignForGrowth)\.$/)?.[1];
         const results=messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
         calls.push({prompt:messages[0].content,tools,results});
         if(tools?.length){
@@ -75,7 +75,7 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
   assert.ok(agent.tools.some(tool=>tool.function.name==='nori_read_skill'));
   assert.deepEqual(agent.results,[]);
 
-  for(const skillId of ['ThinkingCNX','ThinkingAR','ThinkingEVO']){
+  for(const skillId of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth']){
     const result=await chat(group,'Use '+skillId+'.',true);
     assert.ok(result.prompt.includes(guidance));
     assert.ok(result.results[0].plugins.some(plugin=>plugin.id===skillId&&plugin.enabled));
@@ -95,20 +95,31 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
     assert.ok(explicit.prompt.includes('Referenced Skill @'+id+'\n'+registry.readSkill(id).content));
     assert.equal(explicit.prompt.split('Referenced Skill @'+id).length,2);
   }
+  const combined=await chat(group,'@CNX @AR @EVO @DFG @ThinkingDesignForGrowth',false,session);
+  for(const id of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth']){
+    assert.ok(combined.prompt.includes('Referenced Skill @'+id+'\n'+registry.readSkill(id).content));
+    assert.equal(combined.prompt.split('Referenced Skill @'+id).length,2);
+  }
   const next=await chat(group,'Email a note to name@ThinkingAR.com? Just asking.',false,session);
   assert.ok(!next.prompt.includes('Referenced Skill @ThinkingAR'),'No inherited mention or email match');
   const revision=app.store.getPluginAccess(group.id).revision;
-  app.store.setPluginAccess(group.id,'ThinkingEVO',false,revision);
-  const disabledMention=await chat(group,'@ThinkingEVO Can we think about testing this?');
+  app.store.setPluginAccess(group.id,'ThinkingDesignForGrowth',false,revision);
+  const disabledDfg=await chat(group,'@DFG @ThinkingDesignForGrowth');
+  assert.ok(!disabledDfg.prompt.includes('Referenced Skill @ThinkingDesignForGrowth'));
+  assert.match(disabledDfg.prompt,/Skills disabled in this SessionGroup: @ThinkingDesignForGrowth/);
+  assert.ok((await chat(otherGroup,'@DFG')).prompt.includes('Referenced Skill @ThinkingDesignForGrowth'));
+  app.store.setPluginAccess(group.id,'ThinkingDesignForGrowth',true,revision+1);
+  app.store.setPluginAccess(group.id,'ThinkingEVO',false,revision+2);
+  const disabledMention=await chat(group,'@EVO Can we think about testing this?');
   assert.ok(!disabledMention.prompt.includes('Referenced Skill @ThinkingEVO'));
   assert.match(disabledMention.prompt,/Skills disabled in this SessionGroup: @ThinkingEVO/);
 
-  await setEnabled(false,revision+1);
+  await setEnabled(false,revision+3);
   const disabled=await chat(group,'Let us talk about this.',true);
   assert.ok(!disabled.prompt.includes('Default collaboration style for this SessionGroup.'));
   assert.ok(!disabled.prompt.includes(guidance));
   assert.match(disabled.prompt,/WorkingMindset=off/);
   assert.ok((await chat(otherGroup,'Any thoughts?')).prompt.includes(guidance));
-  await setEnabled(true,revision+2);
+  await setEnabled(true,revision+4);
   assert.ok((await chat(group,'Let us think this through.')).prompt.includes(guidance));
 });

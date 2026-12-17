@@ -26,7 +26,13 @@ export function mentionedSkillGuidance(registry,access,messages){
     match=>match[1].toLowerCase()
   )));
   if(!ids.size)return '';
-  const selected=registry.discover().filter(plugin=>plugin.capabilities.skill&&ids.has(plugin.id.toLowerCase()));
+  const skills=registry.discover().filter(plugin=>plugin.capabilities.skill);
+  const selected=skills.filter(plugin=>ids.has(plugin.id.toLowerCase())||
+    (plugin.aliases??[]).some(alias=>{
+      const key=alias.toLowerCase();
+      return ids.has(key)&&!skills.some(other=>other.id.toLowerCase()===key)&&
+        skills.filter(other=>(other.aliases??[]).some(value=>value.toLowerCase()===key)).length===1;
+    }));
   const enabled=selected.filter(plugin=>isPluginEnabled(plugin,access))
     .map(plugin=>registry.readSkill(plugin.id)).filter(Boolean);
   const disabled=selected.filter(plugin=>!isPluginEnabled(plugin,access)).map(plugin=>'@'+plugin.id);
@@ -77,6 +83,7 @@ export function createPluginRegistry(dir) {
         description:rawDescription.slice(0,500),
         capabilities:{skill,tools},permissions:Array.isArray(manifest.permissions)?manifest.permissions:[],
         references,folder,skillPath,
+        aliases:skill&&Array.isArray(manifest.aliases)?[...new Set(manifest.aliases.filter(safeId))].slice(0,12):[],
         keywords:Array.isArray(manifest.keywords)?manifest.keywords.filter(value=>typeof value==='string')
           .slice(0,24).map(value=>value.trim().toLowerCase()).filter(Boolean):[]
       }];
@@ -86,7 +93,12 @@ export function createPluginRegistry(dir) {
   return {
     discover(query=''){
       const q=String(query||'').trim().toLowerCase();
-      return installed().filter(p=>!q||(p.id+' '+p.name+' '+p.description).toLowerCase().includes(q)||
+      const all=installed();
+      const exact=all.filter(p=>p.id.toLowerCase()===q);
+      if(q&&exact.length)return exact.map(present);
+      const aliases=all.filter(p=>p.aliases.some(alias=>alias.toLowerCase()===q));
+      if(q&&aliases.length)return aliases.map(present);
+      return all.filter(p=>!q||(p.id+' '+p.name+' '+p.description).toLowerCase().includes(q)||
         p.keywords.some(keyword=>q.includes(keyword))).map(present);
     },
     readSkill(id){

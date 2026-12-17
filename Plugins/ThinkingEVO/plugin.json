@@ -22,5 +22,8 @@
     "references/examples.md",
     "references/interop.md",
     "references/iteration-protocol.md"
+  ],
+  "aliases": [
+    "EVO"
   ]
 }

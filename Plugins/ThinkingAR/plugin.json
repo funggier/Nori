@@ -20,5 +20,8 @@
     "references/depth-policy.md",
     "references/interop-thinkingcnx.md",
     "references/scenarios.md"
+  ],
+  "aliases": [
+    "AR"
   ]
 }

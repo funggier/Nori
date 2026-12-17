@@ -104,7 +104,12 @@ foreach($relative in @('plugin.json','README.md','skill.md','references')){
 }
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SearXNG') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SelfEvolution') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
-Copy-Item -LiteralPath (Join-Path $root 'Plugins\WorkingMindset') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
+foreach($name in @('WorkingMindset','ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth')){
+  $source=Join-Path $root ('Plugins\'+$name)
+  $target=Join-Path $stage ('Plugins\'+$name)
+  if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Recurse -Force}
+  Copy-Item -LiteralPath $source -Destination $target -Recurse -Force
+}
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Config') | Out-Null
 foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Build-Portable.ps1','.gitignore','Config\Local.example.cmd','Config\LocalComputer.SSH.example.json','Config\README.md')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
@@ -141,6 +146,9 @@ $requiredRelease=@(
   'Plugins\WorkingMindset\plugin.json',
   'Plugins\WorkingMindset\skill.md',
   'Plugins\WorkingMindset\references\collaboration.md',
+  'Plugins\ThinkingDesignForGrowth\plugin.json',
+  'Plugins\ThinkingDesignForGrowth\skill.md',
+  'Plugins\ThinkingDesignForGrowth\references\examples.md',
   'scripts\self-evolution.mjs',
   'scripts\self-evolution-supervisor.mjs',
   'scripts\self-evolution-manager.mjs',
@@ -244,6 +252,12 @@ try {
     'Plugins/WorkingMindset/plugin.json',
     'Plugins/WorkingMindset/skill.md',
     'Plugins/WorkingMindset/references/collaboration.md',
+    'Plugins/ThinkingCNX/plugin.json',
+    'Plugins/ThinkingAR/plugin.json',
+    'Plugins/ThinkingEVO/plugin.json',
+    'Plugins/ThinkingDesignForGrowth/plugin.json',
+    'Plugins/ThinkingDesignForGrowth/skill.md',
+    'Plugins/ThinkingDesignForGrowth/references/examples.md',
     'scripts/self-evolution.mjs',
     'scripts/self-evolution-supervisor.mjs',
     'scripts/self-evolution-manager.mjs',

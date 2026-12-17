@@ -54,6 +54,11 @@ try{
  await composer.press('Enter');
  assert.equal(await composer.inputValue(),'@ThinkingAR ');
  assert.equal(app.store.listGroups().length,0,'Picking a Skill does not send the message');
+ await composer.fill('@DFG');
+ await page.locator('#skillOption-ThinkingDesignForGrowth').waitFor();
+ assert.equal(await page.locator('#skillOptions [role=option]').count(),1);
+ await composer.press('Enter');
+ assert.equal(await composer.inputValue(),'@DFG ');
  const first='@ThinkingAR ช่วยวิเคราะห์สิ่งที่คุยกันใน Workspace นี้';
  await chat(first);
  assert.match(prompts.at(-1)[0].content,/Referenced Skill @ThinkingAR/);

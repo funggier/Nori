@@ -26,7 +26,8 @@ export function createSkillPicker({input,popup,list,status,scope,load}){
     const range=token();
     if(!choice||!range||current?.scope!==scope())return;
     const end=range.end+(input.value[range.end]===' '?1:0);
-    input.setRangeText('@'+choice.id+' ',range.start,end,'end');
+    const alias=(choice.aliases??[]).find(name=>name.toLowerCase()===range.query);
+    input.setRangeText('@'+(alias??choice.id)+' ',range.start,end,'end');
     close();
     input.focus();
     input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -45,8 +46,10 @@ export function createSkillPicker({input,popup,list,status,scope,load}){
     const range=token();
     if(!range||current!==request||request.scope!==scope())return;
     input.removeAttribute('aria-activedescendant');
-    choices=request.plugins?.filter(plugin=>
-      (plugin.id+' '+plugin.name+' '+plugin.description).toLowerCase().includes(range.query)
+    const exact=request.plugins?.filter(plugin=>plugin.id.toLowerCase()===range.query)??[];
+    const aliases=request.plugins?.filter(plugin=>(plugin.aliases??[]).some(alias=>alias.toLowerCase()===range.query))??[];
+    choices=exact.length?exact:aliases.length?aliases:request.plugins?.filter(plugin=>
+      (plugin.id+' '+plugin.name+' '+plugin.description+' '+(plugin.aliases??[]).join(' ')).toLowerCase().includes(range.query)
     )??[];
     list.replaceChildren(...choices.map((plugin,index)=>{
       const option=document.createElement('div');
@@ -54,7 +57,7 @@ export function createSkillPicker({input,popup,list,status,scope,load}){
       option.className='skillOption';
       option.setAttribute('role','option');
       const name=document.createElement('strong');
-      name.textContent=plugin.name;
+      name.textContent=plugin.name+(plugin.aliases?.length?' ('+plugin.aliases.join(', ')+')':'');
       option.append(name);
       if(plugin.description){
         const description=document.createElement('span');
