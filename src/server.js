@@ -806,12 +806,21 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const gid=match[1];
           store.getGroup(gid);
           const enabled=canSaveWork(gid),record=memory.available()?await memory.readWork(gid):{exists:false,revision:0};
-                    const q=url.searchParams;
+          const q=url.searchParams;
           if(q.get('history')==='1'){
             const history=enabled?await memory.workHistory(gid,{turnId:q.get('turnId'),before:q.has('before')?Number(q.get('before')):null,limit:q.has('limit')?Number(q.get('limit')):12}):{events:[],next:null};
             return json(res,200,{enabled,record,history});
           }
           return json(res,200,{enabled,record});
+        }
+        match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/knowledge\/learning$/i);
+        if(match&&req.method==='GET'){
+          const gid=match[1],q=url.searchParams;
+          store.getGroup(gid);
+          const enabled=workspaceKnowledge.enabled(gid);
+          const query=q.get('query')||'',limit=q.has('limit')?Number(q.get('limit')):8;
+          if(!query.trim()||query.length>240||!Number.isSafeInteger(limit)||limit<1||limit>10)throw requestError('Invalid Workspace learning query',400);
+          return json(res,200,{enabled,candidates:enabled?workspaceKnowledge.search(gid,query,limit):[]});
         }
         match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/knowledge\/observations$/i);
         if(match&&req.method==='GET'){

@@ -77,6 +77,18 @@ test('Workspace Knowledge query exposes scoped latest-observed versus history, t
   '/api/groups/'+other.id+'/knowledge/observations').then(r=>r.json())).observations.length,0);
  assert.ok(!JSON.stringify(all.data).includes(repoA));
  assert.ok(!JSON.stringify(all.data).includes(repoB));
+ const hypothesis={source:0,role:'user',category:'procedure',title:'Relocation fixture',insight:'Use portable path tests',conditions:'Test environment',quote:'Test relocation'};
+ assert.equal(app.workspaceKnowledge.learn(g.id,[hypothesis],[{userId:'fixture',sessionId:session.id,userExcerpt:'Test relocation'}]).added,1);
+ const learning=async(group,suffix)=>{const r=await fetch('http://127.0.0.1:'+app.server.address().port+'/api/groups/'+group+'/knowledge/learning'+suffix);return {status:r.status,data:await r.json()};};
+ const local=await learning(g.id,'?query=Relocation');
+ assert.equal(local.status,200);assert.equal(local.data.candidates[0].status,'hypothesis');
+ assert.equal(local.data.candidates[0].transfer,null);
+ assert.equal((await learning(other.id,'?query=Relocation')).data.candidates.length,0);
+ assert.equal((await learning(g.id,'?query=Relocation&limit=999')).status,400);
+ assert.equal((await learning(g.id,'')).status,400);
+ app.store.setPluginAccess(g.id,'EpiWeave',false,app.store.getPluginAccess(g.id).revision);
+ assert.deepEqual((await learning(g.id,'?query=Relocation')).data,{enabled:false,candidates:[]});
+ app.store.setPluginAccess(g.id,'EpiWeave',true,app.store.getPluginAccess(g.id).revision);
  app.store.deleteSession(g.id,session.id);
  assert.equal((await fetchJSON('?view=latest')).data.observations.length,2);
 });

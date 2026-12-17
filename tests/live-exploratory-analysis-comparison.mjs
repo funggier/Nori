@@ -15,18 +15,23 @@ const cases=[
  {id:'explicit-agreement',newestMessage:'โอเคครับ ทำต้นแบบตามที่เสนอ แต่ยังไม่ต้องเผยแพร่',dialogue:[{role:'assistant',content:'Proposal: build an isolated prototype and test it locally before any publication.'}]},
  {id:'return-to-exploration',newestMessage:'What could we learn from this result? I am not asking you to change anything yet.',dialogue:[{role:'assistant',content:'The local prototype test returned exit code 0.'}]}
 ];
+if(process.argv.includes('--resume-only')){
+ cases.splice(0,cases.length,{id:'explicit-resumption',expected:true,newestMessage:'Please resume the interrupted local prototype tests. Do not restart the completed setup.',dialogue:[{role:'user',content:'Build and test the local prototype.'},{role:'assistant',content:'Setup completed; testing was interrupted.'}]});
+}
 let failures=0;
 for(const item of cases){
  for(const [version,analyze] of (process.argv.includes('--candidate-only')?[['candidate',analyzeUnderstanding]]:[['baseline',baseline],['candidate',analyzeUnderstanding]])){
   const started=performance.now();let metrics;
   try{
-   const result=await analyze({model,context:{newestMessage:item.newestMessage,recentDialogue:item.dialogue},chat:async options=>{
+   const result=await analyze({model,context:process.argv.includes('--resume-only')?{newestMessage:item.newestMessage,recent:item.dialogue,currentAnalysis:{phase:'interrupted',analysis:{goal:'Build and test the local prototype',approach:'Resume test only'}},effects:{unresolved:[]}}:{newestMessage:item.newestMessage,recentDialogue:item.dialogue},chat:async options=>{
     const response=await fetch(base+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,messages:options.messages,stream:false,think:false,format:options.format,options:{num_ctx:info.context_length,num_predict:options.numPredict,temperature:0,seed:42}}),signal:AbortSignal.timeout(180000)});
     if(!response.ok)throw Error('Ollama HTTP '+response.status);
     const data=await response.json();metrics={promptTokens:data.prompt_eval_count,completionTokens:data.eval_count,promptEvalMs:data.prompt_eval_duration/1e6,evalMs:data.eval_duration/1e6,totalMs:data.total_duration/1e6,loadMs:data.load_duration/1e6};
     options.onFinish?.(data.done_reason);return data.message?.content;
    }});
-   console.log(JSON.stringify({case:item.id,version,model,contextWindow:info.context_length,elapsedMs:Math.round(performance.now()-started),metrics,result}));
+   const expected=item.expected??false;
+   if(result.continuation!==expected)failures++;
+   console.log(JSON.stringify({case:item.id,version,expectedContinuation:expected,model,contextWindow:info.context_length,elapsedMs:Math.round(performance.now()-started),metrics,result}));
   }catch(error){failures++;console.log(JSON.stringify({case:item.id,version,error:String(error.message),metrics}));}
  }
 }

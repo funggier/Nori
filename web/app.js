@@ -860,6 +860,39 @@ async function openGroupKnowledge(gid,view='history',kind='all',repo='',beforeGi
       }
     }
     content.append(workspace);
+    const learning=document.createElement('details');learning.className='knowledgeImport';
+    const learningTitle=document.createElement('summary');learningTitle.textContent='Workspace Hypotheses';learning.append(learningTitle);
+    const learningHint=document.createElement('p');learningHint.className='hint';
+    learningHint.textContent='Private reusable hypotheses, not verified facts. Evidence relations are provisional interpretations. Global transfer requires the existing EpiWeave permission and current candidate revision.';
+    learning.append(learningHint);
+    const localQuery=document.createElement('input');localQuery.id='workspaceHypothesisQuery';localQuery.placeholder='Search workspace hypotheses';localQuery.maxLength=240;
+    const localResults=document.createElement('div');localResults.id='workspaceHypothesisResults';localResults.className='knowledgeResults';localResults.setAttribute('aria-live','polite');
+    const localSearch=btn('Search','secondary compact',async()=>{
+      const keyword=localQuery.value.trim();if(!keyword){localQuery.focus();return;}
+      localSearch.disabled=true;localResults.textContent='Searching...';
+      try{
+        const data=await api('/api/groups/'+gid+'/knowledge/learning?'+new URLSearchParams({query:keyword}));
+        localResults.replaceChildren();
+        if(!data.enabled||!data.candidates.length){localResults.textContent=data.enabled?'No matching hypotheses.':'Workspace Knowledge is disabled.';return;}
+        for(const item of data.candidates){
+          const card=document.createElement('article');card.className='pluginItem knowledgeResults';
+          const add=(tag,value)=>{const el=document.createElement(tag);el.textContent=value;card.append(el);return el;};
+          add('strong',item.title);add('p',item.insight);
+          add('p','Conditions: '+(item.conditions||'Not specified')).className='hint';
+          add('p','Status: '+item.status+' | Assessment: '+(item.assessment?.state||'unassessed')).className='hint';
+          if(item.assessment)for(const a of item.assessment.recent||[])add('p',a.relation+': '+a.reason+' | receipt '+a.receiptId+' | '+escapeTime(a.recordedAt)).className='hint';
+          if(item.synthesis)add('p','Synthesis: '+item.synthesis.method).className='hint';
+          const sources=document.createElement('details'),sourceTitle=document.createElement('summary');sourceTitle.textContent='Source excerpts';sources.append(sourceTitle);
+          for(const a of item.sources||[]){const el=document.createElement('p');el.className='hint';el.textContent=a.role+' | '+a.messageId+' | '+a.quote;sources.append(el);}
+          card.append(sources);
+          if(item.transfer)add('p','Eligible for controlled global transfer via Nori: '+item.id).className='hint';
+          localResults.append(card);
+        }
+      }catch(error){localResults.textContent=error.message;}
+      finally{localSearch.disabled=false;}
+    });
+    localSearch.id='workspaceHypothesisSearch';localQuery.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();localSearch.click();}});
+    learning.append(localQuery,localSearch,localResults);content.append(learning);
     const hint=document.createElement('p');hint.className='hint';
     hint.textContent='คลังความรู้ร่วมของทุก SessionGroup';
     content.append(hint);

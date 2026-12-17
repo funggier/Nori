@@ -32,7 +32,7 @@ test('Research checkpoint history is append-only, paged, scoped and recoverable 
   assert.equal(all.length,36);assert.equal(new Set(all.map(x=>x.sequence)).size,36);
   assert.equal(all.at(-1).handoff.nextStep,'Experiment 1');
   assert.deepEqual((await memory.workHistory(other)).events,[]);
-  assert.rejects(memory.workHistory(gid,{limit:100}),/Invalid work history/);
+  await assert.rejects(memory.workHistory(gid,{limit:100}),/Invalid work history/);
  }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:8,retryDelay:100});}
 });
 test('Resource counters are native reported usage only; missing/failed calls are counted, not estimated',async()=>{
