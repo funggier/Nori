@@ -692,6 +692,15 @@ test('HTTP Core changes research strategy across the same Session with no extern
  const lifecycle=await f.view();
  assert.equal(lifecycle.current.phase,'completed');
  assert.equal(lifecycle.current.workCheckpoint.handoff.strategy.method,'experiment');
+ const historyUrl=f.base+'/api/groups/'+f.group.id+'/understanding/work-checkpoints?history=1&limit=2';
+ const first=(await (await fetch(historyUrl)).json()).history;
+ assert.equal(first.events.length,2);assert.equal(first.events[0].kind,'completed');
+ assert.equal(first.events[0].resources.reportedCalls,5);assert.equal(first.events[0].resources.calls,7);
+ assert.equal(first.events[0].resources.promptTokens,23000);assert.equal(first.events[0].resources.completionTokens,250);
+ assert.equal(first.events[1].kind,'checkpoint');assert.equal(first.events[1].resources.reportedCalls,4);
+ const second=(await (await fetch(historyUrl+'&before='+first.next)).json()).history;
+ assert.equal(second.events[0].roundsCompleted,3);
+ assert.equal(second.events[1].roundsCompleted,2);
  assert.match(output,/event: done/);
 });
 

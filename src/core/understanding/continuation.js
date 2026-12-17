@@ -6,7 +6,7 @@ import {createContextTelemetry} from '../context-telemetry.js';
 // The original user request and initial system/history stay intact. Only the
 // accumulated intra-turn tool dialogue is replaced by source-linked receipts.
 export function createCoreContinuation({store,memory,life,modelBackend,gid,turnId,model,sourceSid,userMessage,ticket,signal,
- currentSession,canMove,onMove,onPressure=()=>{},liveMessages=()=>[]}){
+ currentSession,canMove,onMove,onPressure=()=>{},liveMessages=()=>[],resourceUsage=()=>null}){
  let lastTraceLength=-1,windowTokens=null,controlAcknowledged=false;
  let lastOutcomeKeys=null;
  const exploredStrategies=new Set();
@@ -50,7 +50,7 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
   const nextStep=freshStrategy?proposed.experiment:adapt?'Reconsider the current hypothesis and choose a feasible untried approach. Seek discriminating evidence or decompose the problem. Do not replay effects. Conclude exhaustion only when no feasible alternative remains.':safeExcerpt(request?.nextStep,600);
   const handoff=progress||nextStep?{progress,nextStep,...(freshStrategy?{strategy:{method:proposed.method,key:proposed.key}}:{})}:null;
   let checkpoint,saved;
-  try{checkpoint=await memory.checkpointActiveWork(gid,turnId,{roundsCompleted,trace,handoff});}
+  try{checkpoint=await memory.checkpointActiveWork(gid,turnId,{roundsCompleted,trace,handoff,resources:resourceUsage()});}
   catch{return signal.aborted?null:pause('checkpoint_write','Automatic continuation stopped: the Understanding checkpoint write could not be confirmed. Inspect durable state before resuming.');}
   try{saved=await memory.readWork(gid,checkpoint.historyRevision);}
   catch{return signal.aborted?null:pause('checkpoint_integrity','Automatic continuation stopped: the saved Understanding checkpoint could not be read back.');}

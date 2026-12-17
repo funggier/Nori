@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {isReadOnlyAction,canonicalArgs,readbackRecord,extractReadback} from '../durable-tasks.js';
 import {safeExcerpt} from './structured.js';
+import {initWorkHistory,appendWorkEvent,readWorkHistory,normalizeWorkResources} from './work-history.js';
 const now=()=>new Date().toISOString();
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -29,6 +30,7 @@ export function createUnderstandingLifecycle(store){
  CREATE TABLE IF NOT EXISTS legacy_task_archive(id TEXT PRIMARY KEY, source_digest TEXT NOT NULL, body TEXT NOT NULL, digest TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS legacy_effect_keys(effect_id TEXT PRIMARY KEY REFERENCES understanding_effects(id), task_id TEXT NOT NULL REFERENCES legacy_task_archive(id), args_digest TEXT NOT NULL, canonical_digest TEXT);
  CREATE INDEX IF NOT EXISTS legacy_effect_digest ON legacy_effect_keys(canonical_digest,args_digest);`);
+ initWorkHistory(db);
  function slot(n){
   const r=db.prepare('SELECT body,digest FROM analysis_slots WHERE slot=?').get(n);
   if(!r)return null;
@@ -89,7 +91,7 @@ export function createUnderstandingLifecycle(store){
  function recover(){
   return store.transact(()=>{
    const current=slot(1);
-   if(current&&active.has(current.phase))put(1,{...current,phase:'interrupted',updatedAt:now(),notice:'Interrupted before completion; review actual effects before continuing.'});
+   if(current&&active.has(current.phase)){appendWorkEvent(db,current,'interrupted');put(1,{...current,phase:'interrupted',updatedAt:now(),notice:'Interrupted before completion; review actual effects before continuing.'});}
    db.prepare("UPDATE understanding_effects SET state='uncertain',updated_at=? WHERE state='dispatching'").run(now());
    db.prepare("UPDATE understanding_effects SET state='blocked',updated_at=? WHERE state='awaiting_approval'").run(now());
    return {...view(),...effects()};
@@ -178,6 +180,7 @@ export function createUnderstandingLifecycle(store){
    // A pending approval belongs to the exact acting Analysis that proposed it.
    if(next.phase!=='acting'||patch.analysis)
     db.prepare("UPDATE understanding_effects SET state='blocked',updated_at=? WHERE turn_id=? AND state='awaiting_approval'").run(now(),turnId);
+   if(terminal.has(next.phase))appendWorkEvent(db,next,next.phase,{resources:patch.resources});
    put(1,next);
    return next;
   });
@@ -301,7 +304,7 @@ export function createUnderstandingLifecycle(store){
    put(1,next);return next;
   });
  }
- function workCheckpoint(turnId,{roundsCompleted,trace=[],handoff=null}={}){
+ function workCheckpoint(turnId,{roundsCompleted,trace=[],handoff=null,resources=null}={}){
   if(!Number.isSafeInteger(roundsCompleted)||roundsCompleted<1||!Array.isArray(trace))throw fail('Invalid Understanding work checkpoint',400);
   return store.transact(()=>{
    const current=slot(1);
@@ -312,7 +315,8 @@ export function createUnderstandingLifecycle(store){
    const latest=db.prepare('SELECT * FROM understanding_effects WHERE turn_id=? ORDER BY created_at DESC,rowid DESC LIMIT 8').all(turnId).map(publicEffect);
    const readReceipts=trace.filter(item=>item.readOnly===true&&item.status==='success'&&validId(item.actionId)).slice(-8).map(item=>({id:item.actionId,toolName:clean(item.toolName,160)}));
    const cleanHandoff=handoff?{progress:safeExcerpt(handoff.progress,1200),nextStep:safeExcerpt(handoff.nextStep,600),...(typeof handoff.strategy?.key==='string'&&/^[a-f0-9]{64}$/.test(handoff.strategy.key)?{strategy:{method:clean(handoff.strategy.method,80),key:handoff.strategy.key}}:{})}:null;
-   const checkpoint={roundsCompleted,recordedAt:now(),counts,effectIds:latest.map(x=>x.id),readReceipts,...(cleanHandoff?.progress||cleanHandoff?.nextStep?{handoff:cleanHandoff}:current.workCheckpoint?.handoff?{handoff:current.workCheckpoint.handoff}:{})};
+   const checkpoint={roundsCompleted,recordedAt:now(),resources:normalizeWorkResources(resources)??current.workCheckpoint?.resources??null,counts,effectIds:latest.map(x=>x.id),readReceipts,...(cleanHandoff?.progress||cleanHandoff?.nextStep?{handoff:cleanHandoff}:current.workCheckpoint?.handoff?{handoff:current.workCheckpoint.handoff}:{})};
+   appendWorkEvent(db,current,'checkpoint',{checkpoint,resources});
    put(1,{...current,workCheckpoint:checkpoint,updatedAt:now()});
    return checkpoint;
   });
@@ -324,5 +328,5 @@ export function createUnderstandingLifecycle(store){
    return effects();
   });
  }
- return {view,begin,update,recover,effects,countUnresolved,importLegacy,legacyOverview,workCheckpoint,rolloverEvidence,transferSession,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,confirmKnowledgeImport,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
+ return {view,begin,update,recover,workHistory:options=>readWorkHistory(db,options),effects,countUnresolved,importLegacy,legacyOverview,workCheckpoint,rolloverEvidence,transferSession,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,confirmKnowledgeImport,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
 }

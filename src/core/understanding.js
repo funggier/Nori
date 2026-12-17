@@ -228,6 +228,7 @@ export function createUnderstandingManager({store,coreRequired=false,legacyTasks
       const revision=persistWork(db,describeWork(turnId,checkpoint));
       return {...checkpoint,historyRevision:revision.revision,historyHash:revision.hash};
     },
+    async workHistory(gid,options){const db=await open(gid);return lifecycles.get(db).workHistory(options);},
     async countUnresolved(){let count=0;for(const group of store.listGroups()){const db=await open(group.id),life=lifecycles.get(db);count+=life.countUnresolved();if(recoveryState(db.dataDir)?.state==='review_required')count++;}return count;},
 
     async lifecycleView(gid){const db=await open(gid),life=lifecycles.get(db);return {...life.view(),...life.effects(),pendingCount:life.pendingCount(),legacyTasks:life.legacyOverview().map(({id,status,goal,revision})=>({id,status,goal,revision})),...backupStatus(db.dataDir)}},

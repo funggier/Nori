@@ -1223,6 +1223,29 @@ async function openGroupUnderstanding(gid){
       decisions:understanding.decisions,facts:understanding.facts,nextSteps:understanding.nextSteps,source:'manual'});
   });
 }
+async function openResearchHistory(gid,before=null){
+  const q=new URLSearchParams({history:'1',limit:'12',...(before===null?{}:{before:String(before)})});
+  const {enabled,history}=await api('/api/groups/'+gid+'/understanding/work-checkpoints?'+q);
+  openModal('Research & Work History',c=>{
+    c.append(btn('Back to work checkpoints','secondary compact dialogBack',()=>openWorkCheckpoints(gid)));
+    const hint=document.createElement('p');hint.className='hint';
+    hint.textContent='Historical checkpoints, not verified experiment success. Resource totals are per interaction: token counts only include model calls with native usage. Counts refer to the last checkpoint; inspect current receipts for final effects.';
+    c.append(hint);
+    if(!enabled||!history?.events?.length){const empty=document.createElement('p');empty.textContent=enabled?'No recorded work history on this page.':'Work history is disabled.';c.append(empty);}
+    for(const item of history?.events||[]){
+      const card=document.createElement('article');card.className='pluginItem knowledgeResults';
+      const title=document.createElement('strong');title.textContent=item.kind+' | Round '+item.roundsCompleted+' | '+escapeTime(item.recordedAt);
+      const goal=document.createElement('p');goal.textContent=item.goal||'No recorded goal';
+      const meta=document.createElement('p');meta.className='hint';meta.textContent='Interaction: '+item.turnId;
+      card.append(title,goal,meta);
+      if(item.handoff){const handoff=document.createElement('p');handoff.textContent=[item.handoff.progress,item.handoff.nextStep].filter(Boolean).join(' — ');card.append(handoff);}
+      if(item.resources){const r=item.resources,usage=document.createElement('p');usage.className='hint';usage.textContent='Native usage: '+r.reportedCalls+'/'+r.calls+' calls | '+r.promptTokens+' input + '+r.completionTokens+' output tokens | '+Math.round(r.elapsedMs/1000)+' s model-call time';card.append(usage);}
+      c.append(card);
+    }
+    if(history?.next!==null&&history?.next!==undefined)c.append(btn('Older checkpoints','secondary compact',()=>openResearchHistory(gid,history.next).catch(e=>toast(e.message))));
+    if(before!==null)c.append(btn('Newest checkpoints','secondary compact',()=>openResearchHistory(gid).catch(e=>toast(e.message))));
+  });
+}
 async function openWorkCheckpoints(gid){
   try{
     const {enabled,record}=await api('/api/groups/'+gid+'/understanding/work-checkpoints');
@@ -1232,6 +1255,7 @@ async function openWorkCheckpoints(gid){
       const info=document.createElement('p');info.className='hint';
       info.textContent=enabled?'บันทึกอัตโนมัติจาก Task และสถานะการเรียก Tools':'หยุดบันทึกอัตโนมัติสำหรับ Workspace นี้';
       c.append(info);
+      c.append(btn('Research & Work History','secondary compact',()=>openResearchHistory(gid).catch(e=>toast(e.message))));
       if(!record.exists){
         const empty=document.createElement('p');empty.textContent='ยังไม่มีบันทึกงาน';c.append(empty);
         return;

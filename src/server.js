@@ -18,6 +18,7 @@ import { runAgentTurn } from './core/agent.js';
 import { createUnderstandingManager } from './core/understanding.js';
 import {coreChatContext} from './core/understanding/context.js';
 import {analyzeUnderstanding} from './core/understanding/analysis.js';
+import {createWorkResources} from './core/understanding/work-history.js';
 import { createDurableTasks, isReadOnlyAction } from './core/durable-tasks.js';
 import { summarizeContext,rolloverAdvice } from './core/context-budget.js';
 import {createContextTelemetry,createContextPublisher} from './core/context-telemetry.js';
@@ -72,7 +73,7 @@ const workspaceRetrievalGuidance=[
 const coreWorkflowGuidance=[
  'For simple requests, respond directly. For complex requests, use the current Understanding Analysis as an adaptable plan, not an independent Task or an authorization.',
  'Inspect real state and use the Core effect receipts before repeating a change. Reconcile uncertainty before mutation. Continue dependent steps only when their prerequisites are supported.',
- 'When a problem occurs, first try to resolve it autonomously within user authority: inspect evidence, generate competing hypotheses, switch approaches, research, decompose or build a needed capability. Do not stop merely because attempts failed or time elapsed; no-progress is a signal to change strategy. If a new context is needed for a materially different approach without newly settled work, call nori_change_strategy with its method, reason and specific new experiment; it is not proof of progress. Do not retry a declined action or replay an uncertain effect. User Stop and actual resource/permission constraints remain binding.',
+ 'For long research or resumed work, read paged checkpoint history on demand with nori_read_work_checkpoints (history=true). Prior proposed experiments are not proof of results; inspect receipts and current state. When a problem occurs, first try to resolve it autonomously within user authority: inspect evidence, generate competing hypotheses, switch approaches, research, decompose or build a needed capability. Do not stop merely because attempts failed or time elapsed; no-progress is a signal to change strategy. If a new context is needed for a materially different approach without newly settled work, call nori_change_strategy with its method, reason and specific new experiment; it is not proof of progress. Do not retry a declined action or replay an uncertain effect. User Stop and actual resource/permission constraints remain binding.',
  'Finish all authorized and feasible steps before ending. The Core automatically renews the execution context within this same Session; do not stop solely to ask the user to type continue. If unfinished work needs a fresh context, call nori_continue_execution with concise progress and the next step rather than replying with a pause message. If a real blocker remains, name it explicitly and report verified progress. Never invent success or require the user to create a Task.'
 ].join(' ');
 const workflowGuidance=[
@@ -804,6 +805,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const gid=match[1];
           store.getGroup(gid);
           const enabled=canSaveWork(gid),record=memory.available()?await memory.readWork(gid):{exists:false,revision:0};
+                    const q=url.searchParams;
+          if(q.get('history')==='1'){
+            const history=enabled?await memory.workHistory(gid,{turnId:q.get('turnId'),before:q.has('before')?Number(q.get('before')):null,limit:q.has('limit')?Number(q.get('limit')):12}):{events:[],next:null};
+            return json(res,200,{enabled,record,history});
+          }
           return json(res,200,{enabled,record});
         }
         match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/knowledge\/observations$/i);
@@ -1256,6 +1262,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null;
           let life=null,analysisRecord=null,recoveryHold=false,analysisBegun=false,analysisPersisted=false,analysisChat=null,analyzedInputs=0;
           const coreTurnId=ticket.attemptId,useCoreEffects=enableUnderstandingLifecycle&&!legacyMode;
+          const workResources=createWorkResources(),trackedChat=options=>workResources.chat(requestChat,options);
           const saveAssistant=(value,extras)=>analysisBegun?{id:crypto.randomUUID(),role:'assistant',content:String(value),createdAt:new Date().toISOString(),...extras}:store.addMessage(gid,sid,'assistant',value,extras);
           const outputAttachments=[],outputReceipts=new Map();
           let vision;
@@ -1328,7 +1335,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               publish(true);
               let answer;
               try{
-                answer=await requestChat({...options,messages,reasoningEffort,
+                answer=await trackedChat({...options,messages,reasoningEffort,
                   onToken:delta=>{append(delta);options.onToken?.(delta);},
                   onThinking:delta=>{append(delta);options.onThinking?.(delta);},
                   onProgress:append,
@@ -1445,7 +1452,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   if(options.messages.some(message=>message.attachments?.some(file=>file.kind==='image'))&&vision===undefined)
                     vision=await models.visionAvailable(selectedModel,options.signal);
                   const prepared=await attachments.prepareMessages(gid,options.messages,{provider:selectedProvider,vision,signal:options.signal});
-                  return requestChat({...options,messages:prepared,reasoningEffort:'default'});
+                  return trackedChat({...options,messages:prepared,reasoningEffort:'default'});
                 };
                 analysisRecord=await analyzeUnderstanding({chat:analysisChat,model:selectedModel,sessionId:sid,
                   signal:AbortSignal.any([abort.signal,AbortSignal.timeout(120000)]),attachments:userAttachments,
@@ -1535,7 +1542,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 updateTicket({sessionId:sid,handoff:{sourceSessionId:sourceSid,successorSessionId:sid,status:'committed'}});
                 evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId,ticketId:ticket.id,attemptId:ticket.attemptId});
               }}):null;
-            const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),
+            const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),resourceUsage:()=>workResources.snapshot(),
               canMove:()=>ownsAttempt()&&!steering.pending&&!pendingApprovals.has(key)&&!deletingGroups.has(gid)&&!recoveryHold&&!upgradeQuiesce.isDraining()&&store.getSession(gid,sid).status==='running',
               onPressure:details=>evt(res,'context_pressure',details),
               onMove:({sourceSessionId,checkpoint,actualPromptTokens,windowTokens,understanding})=>{
@@ -1633,7 +1640,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   onRoundCheckpoint:async details=>{
                     if(useCoreEffects){
                       if(!ownsAttempt()||steering.pending||pendingApprovals.has(key))return null;
-                      const checkpoint=await memory.checkpointActiveWork(gid,coreTurnId,details);
+                      const checkpoint=await memory.checkpointActiveWork(gid,coreTurnId,{...details,resources:workResources.snapshot()});
                       evt(res,'understanding_analysis',life.view());
                       evt(res,'understanding_work_checkpoint',{roundsCompleted:checkpoint.roundsCompleted,revision:checkpoint.historyRevision,counts:checkpoint.counts});
                       try{await memory.backup(gid)}catch(error){evt(res,'understanding_warning',{message:'Understanding backup failed: '+error.message});}
@@ -1815,14 +1822,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   const liveInputs=life.pendingInputs(coreTurnId,{limit:2}),liveIds=new Set(liveInputs.map(x=>x.turnId));
                   const older=life.pending({exclude:coreTurnId,limit:4}).filter(x=>!liveIds.has(x.turnId)&&x.parentTurnId!==coreTurnId).slice(0,2);
                   const pending=[...older,turn,...liveInputs];
-                  saved=await groupContinuity.refine(gid,selectedModel,{turn,chat:requestChat,signal:abort.signal,analysis:analysisRecord,effects,pending,hasAttachments:userAttachments.length>0||steering.appliedEntries().some(x=>x.attachments?.length)});
+                  saved=await groupContinuity.refine(gid,selectedModel,{turn,chat:trackedChat,signal:abort.signal,analysis:analysisRecord,effects,pending,hasAttachments:userAttachments.length>0||steering.appliedEntries().some(x=>x.attachments?.length)});
                   if(saved)life.markConsolidated(pending.map(item=>item.turnId).filter(Boolean));
                   evt(res,'understanding_update',{state:saved?'saved':'deferred'});
                 }
                 if(abort.signal.aborted){turnOutcome='interrupted';if(assistant)assistant.status='interrupted';}
                 const revision=(await memory.read(gid)).revision;
                 const phase=abort.signal.aborted?'interrupted':turnOutcome==='error'?'failed':turnOutcome!=='success'?'paused':saved?'completed':'deferred';
-                life.update(coreTurnId,{phase,finalRevision:revision,notice:saved?'Understanding saved before response':phase==='interrupted'?'Stopped by user; working analysis and effects retained':'Semantic consolidation not confirmed; working analysis and effects retained'});
+                life.update(coreTurnId,{phase,finalRevision:revision,resources:workResources.snapshot(),notice:saved?'Understanding saved before response':phase==='interrupted'?'Stopped by user; working analysis and effects retained':'Semantic consolidation not confirmed; working analysis and effects retained'});
                 evt(res,'understanding_analysis',life.view());
                 if(!saved&&!abort.signal.aborted)evt(res,'understanding_warning',{message:'Understanding consolidation was not confirmed. Latest saved revision and working analysis retained.'});
                 try{await memory.backup(gid)}catch(error){evt(res,'understanding_warning',{message:'Understanding backup failed: '+error.message});}
