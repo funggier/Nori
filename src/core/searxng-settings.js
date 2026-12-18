@@ -41,7 +41,7 @@ export function createSearxngSettings(store,{runtime=createSearxngRuntime(store.
     return {provider:'searxng',searxngURL:url,engines:settings.engines};
   }
   return{
-    read,validate,searchOptions,
+    read,validate,searchOptions,defaultEngines:[...searxngDefaultEngines],
     update(body){
       const next=validate(body);
       const current=read();

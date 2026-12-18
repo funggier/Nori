@@ -2,7 +2,7 @@
   "id": "SearXNG",
   "name": "SearXNG",
   "version": "0.1.0",
-  "description": "Search public web information across multiple engines, including Google, Bing, DuckDuckGo, Brave and Wikipedia. Uses a Nori-managed SearXNG service or the configured external instance.",
+  "description": "Search public web information across multiple engines, including Yandex, Yahoo, Mwmbl, Wikipedia, Google, Bing, DuckDuckGo and Brave. Uses a Nori-managed SearXNG service or the configured external instance.",
   "capabilities": {
     "skill": true,
     "tools": true

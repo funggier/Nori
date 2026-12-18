@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createApp} from '../src/server.js';
 import {safeHttpGet} from '../src/core/web-security.js';
-import {createSearxngRuntime} from '../src/core/searxng-runtime.js';
+import {createSearxngRuntime,upgradeGeneratedSearxngConfig} from '../src/core/searxng-runtime.js';
 
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
 const close=server=>new Promise(resolve=>server.close(resolve));
@@ -62,7 +62,7 @@ test('SearXNG defaults to managed multi-engine search and respects the saved cus
       ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
     const initial=(await (await request(route+'/settings')).json()).settings;
     assert.equal(initial.mode,'managed');
-    assert.deepEqual(initial.engines,['bing','brave','wikipedia']);
+    assert.deepEqual(initial.engines,['yandex','yahoo','mwmbl','wikipedia']);
     const testResult=await request(route+'/test','POST',initial);
     assert.equal(testResult.status,200);
     assert.deepEqual((await testResult.json()).sources,['bing','brave']);
@@ -103,6 +103,9 @@ test('SearXNG defaults to managed multi-engine search and respects the saved cus
     const customWeb=await executeWeb(await webTicket());
     assert.equal(customWeb.status,200);
     assert.deepEqual(calls.at(-1),{name:'custom',engines:'brave,bing',query:'normal web search'});
+    assert.equal((await executeWeb(await webTicket({query:'alternate sources',engines:['brave']}))).status,200);
+    assert.deepEqual(calls.at(-1),{name:'custom',engines:'brave',query:'alternate sources'});
+    assert.equal((await executeWeb(await webTicket({query:'reject unknown engine',engines:['unselected']}))).status,400);
     assert.equal((await request(plugin(a.id)+'/execute','POST',{ticketId:first.ticketId,confirmed:true})).status,409);
     const next=await ticket();
     const execution=await request(plugin(a.id)+'/execute','POST',{ticketId:next.ticketId,confirmed:true});
@@ -144,4 +147,13 @@ test('A configured SearXNG loopback origin supports a dynamic port without grant
   await assert.rejects(()=>safeHttpGet(configured+'/search',{requestImpl}),error=>error.status===403);
   await assert.rejects(()=>safeHttpGet(configured+'/search',{requestImpl,allowLocalOrigin:configured}),error=>error.status===403);
   assert.deepEqual(visited,[configured+'/search']);
+});
+
+test('Only exact earlier managed YAML is migrated, keeping its secret and operator-edited configuration intact',()=>{
+ const secret='a'.repeat(64);
+ const prior=['use_default_settings: true','general:','  instance_name: "Nori SearXNG"','search:','  formats: [html, json]','server:','  secret_key: "'+secret+'"','  limiter: false','  image_proxy: false','engines:',...['bing','brave','wikipedia','duckduckgo','google'].flatMap(e=>['  - name: '+e,'    disabled: false']),''].join('\n');
+ const migrated=upgradeGeneratedSearxngConfig(prior);
+ assert.ok(migrated.includes(secret));for(const engine of ['yandex','mwmbl','yahoo','bing','brave'])assert.ok(migrated.includes('name: '+engine));
+ assert.equal(upgradeGeneratedSearxngConfig(prior+'# user edited\n'),null);
+ assert.equal(upgradeGeneratedSearxngConfig(migrated),null);
 });

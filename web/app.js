@@ -1822,7 +1822,7 @@ async function openLocalComputerTools(gid){
 }
 async function openSearxngSettings(){
   const base='/api/plugins/SearXNG';
-  const {settings,runtime}=await api(base+'/settings');
+  const {settings,runtime,defaultEngines}=await api(base+'/settings');
   let read;
   openModal('SearXNG · ตั้งค่าการค้นหา',content=>{
     const status=document.createElement('div');status.className='hint';
@@ -1842,6 +1842,7 @@ async function openSearxngSettings(){
     read=()=>({mode:mode.value,url:url.el.value,
       engines:engines.el.value.split(',').map(engine=>engine.trim()).filter(Boolean)});
     let health=runtime,busy=false;
+    const restore=btn('ใช้แหล่งค้นหาเริ่มต้น','secondary',()=>{engines.el.value=defaultEngines.join(', ');status.textContent='เลือกแหล่งค้นหาเริ่มต้นแล้ว · ทดสอบหรือบันทึกเพื่อใช้งาน';});
     const actions=document.createElement('div');actions.className='workspaceActions';
     const lifecycle=btn('','secondary',async()=>{
       const stopping=health.state==='running';
@@ -1864,7 +1865,7 @@ async function openSearxngSettings(){
       lifecycle.hidden=!managed;
       lifecycle.disabled=busy||['starting','stopping'].includes(health.state);
       lifecycle.textContent=health.state==='running'?'หยุด SearXNG ของ Nori':'เริ่ม SearXNG ของ Nori';
-      mode.disabled=engines.el.disabled=test.disabled=busy;
+      mode.disabled=engines.el.disabled=test.disabled=restore.disabled=busy;
       if(content.contains(mode))$('dialogSave').disabled=busy;
     };
     const showMode=()=>{
@@ -1879,7 +1880,7 @@ async function openSearxngSettings(){
       finally{busy=false;refresh();}
     }
     mode.onchange=showMode;
-    actions.append(lifecycle,test);content.append(note,modeLabel,url.wrapper,engines.wrapper,actions,status);
+    actions.append(lifecycle,test,restore);content.append(note,modeLabel,url.wrapper,engines.wrapper,actions,status);
     showMode();
   },async()=>{
     await api(base+'/settings','PUT',{...read(),expectedRevision:settings.revision});

@@ -15,6 +15,7 @@ const tools=[
       query:{type:'string',description:'Natural language search keywords, 2–400 characters'},
       provider:{type:'string',enum:['wikipedia','searxng','brave'],description:'Optional; omit for automatic provider choice. SearXNG needs no Brave API key.'},
       language:{type:'string',enum:['th','en','ja','zh','ko'],description:'Language for Wikipedia and SearXNG'},
+      engines:{type:'array',items:{type:'string'},minItems:1,maxItems:12,description:'Optional subset of the saved SearXNG engines for this attempt; omit to use all selected engines'},
       limit:{type:'integer',minimum:1,maximum:10}},required:['query'],additionalProperties:false}
   },
   {
@@ -159,7 +160,12 @@ export function createWebToolBroker({
   function prune(){
     const time=Date.now();for(const [id,t] of pending)if(t.expiresAt<time)pending.delete(id);
   }
-  const runSearxng=async(args,settings,signal)=>{
+  const runSearxng=async(args,settings=searxngSettings.read(),signal)=>{
+    if(args.engines!==undefined){
+      if(!Array.isArray(args.engines)||!args.engines.length||args.engines.length>12||args.engines.some(e=>!settings.engines.includes(e)))
+        throw error('Choose a nonempty subset of the operator-selected SearXNG engines: '+settings.engines.join(', '));
+      settings={...settings,engines:[...new Set(args.engines)]};
+    }
     const options=await searxngSettings.searchOptions(settings);
     if(signal?.aborted)throw signal.reason;
     return searchImpl({...args,...options,env,signal,get:fetchImpl});
@@ -194,6 +200,7 @@ export function createWebToolBroker({
     try{
       if(selected==='searxng'&&!env.NORI_SEARXNG_URL&&shared())
         return await runSearxng(args,settings,signal);
+      if(args.engines!==undefined)throw error('Per-attempt engine selection requires shared SearXNG settings');
       return await searchImpl({...args,provider:selected,env,signal,get:fetchImpl});
     }catch(e){
       if(signal?.aborted)throw e;
@@ -216,9 +223,9 @@ export function createWebToolBroker({
       const matched=catalog.filter(t=>tokens.every(word=>searchable(t).includes(word)));
       if(!matched.some(t=>t.name==='web_search'||t.name==='searxng_search'))return matched;
       const status=searchOnly
-        ? [{id:'searxng',state:searxngSettings.read().mode==='custom'?'configured_unverified':(await searxngSettings.status()).state}]
+        ? [{id:'searxng',engines:searxngSettings.read().engines,state:searxngSettings.read().mode==='custom'?'configured_unverified':(await searxngSettings.status()).state}]
         : await providers();
-      const summary=status.map(p=>p.id+'='+p.state+(p.default?' (default)':'')).join('; ');
+      const summary=status.map(p=>p.id+'='+p.state+(p.default?' (default)':'')+(p.engines?' [engines: '+p.engines.join(', ')+']':'')).join('; ');
       return matched.map(t=>t.name==='web_search'||t.name==='searxng_search'
         ? {...t,description:t.description+' Current configuration: '+summary+'. Configuration/runtime is not a connectivity test.'}:t);
     },

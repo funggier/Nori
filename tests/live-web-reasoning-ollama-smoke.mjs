@@ -22,8 +22,9 @@ try{
   const endpoint='http://127.0.0.1:'+app.server.address().port+'/api/groups/'+g.id;
   async function chat(content,useTools){
     const s=app.store.createSession(g.id,'Isolated live test',model);
+    app.store.updateSession(g.id,s.id,{contextWindow:8192,thinkMode:'off',useTools});
     const response=await fetch(endpoint+'/sessions/'+s.id+'/chat',{method:'POST',headers:{'content-type':'application/json'},
-      body:JSON.stringify({model,content,useTools,thinkMode:'off'}),signal:AbortSignal.timeout(180000)});
+      body:JSON.stringify({model,content,useTools,thinkMode:'off'}),signal:AbortSignal.timeout(360000)});
     assert.equal(response.status,200);
     const events=[];
     const decoder=new TextDecoder();let buffer='';
@@ -37,6 +38,7 @@ try{
     }
     const answer=events.findLast(e=>e.kind==='done')?.data.assistant?.content;
     assert.ok(answer,'Model did not return an answer');
+    console.log('WEB_REASONING_ANALYSIS '+JSON.stringify(events.filter(e=>e.kind==='understanding_analysis').map(e=>({phase:e.data.current?.phase,analysis:e.data.current?.analysis})).slice(0,3)));
     const tools=events.filter(e=>e.kind==='tool_result').map(e=>({name:e.data.toolName,success:e.data.success,status:e.data.status}));
     console.log('WEB_REASONING_MODEL '+JSON.stringify({model,content,answer,tools}));
     return {answer,tools};

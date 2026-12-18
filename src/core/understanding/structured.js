@@ -1,8 +1,8 @@
 // Constrained, source-aware semantic updates for the Understanding lifecycle.
 // The model interprets; Core verifies exact user quotations and owns durable changes.
 export const analysisSchema={
- type:'object',additionalProperties:false,required:['interpretation','goal','context','uncertainty','approach','continuation','answerFirst'],
- properties:Object.fromEntries([...['interpretation','goal','context','uncertainty','approach'].map(key=>[key,{type:'string',maxLength:240}]),['continuation',{type:'boolean'}],['answerFirst',{type:'boolean'}]])
+ type:'object',additionalProperties:false,required:['interpretation','goal','context','uncertainty','approach','continuation','answerFirst','evidenceRequired'],
+ properties:Object.fromEntries([...['interpretation','goal','context','uncertainty','approach'].map(key=>[key,{type:'string',maxLength:240}]),['continuation',{type:'boolean'}],['answerFirst',{type:'boolean'}],['evidenceRequired',{type:'boolean'}]])
 };
 const knowledgeFields={source:{type:'integer',minimum:0,maximum:5},role:{type:'string',enum:['user','assistant','tool','history']},
  category:{type:'string',enum:['architecture','environment','procedure','troubleshooting','constraint','design','experiment','principle']},title:{type:'string',maxLength:160},

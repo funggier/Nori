@@ -1,4 +1,5 @@
-import {safeHttpGet,responseText,parsePublicURL} from './web-security.js';
+import {isIP} from 'node:net';
+import {safeHttpGet,responseText,parsePublicURL,isPublicIPAddress} from './web-security.js';
 
 const err=(message,status=400)=>Object.assign(new Error(message),{status});
 const text=(x,max=1000)=>String(x??'').replace(/[\u0000-\u001f\s]+/g,' ').trim().slice(0,max);
@@ -9,7 +10,14 @@ const trimItems=(items,limit)=>items.filter(validResult).slice(0,limit).map(x=>(
   ...(x.sources?.length?{sources:x.sources}:{})
 }));
 function safeResultURL(link){
-  try{return parsePublicURL(link).href}catch{return null}
+  try{
+    // Do not treat malformed relative redirects like http:///go/v1/... as
+    // public hostnames. Literal private IPs are not usable web search leads.
+    if(!/^https?:\/\/[^/]/i.test(link))return null;
+    const url=parsePublicURL(link),host=url.hostname.replace(/^\[|\]$/g,'');
+    if(isIP(host)?!isPublicIPAddress(host):!host.includes('.'))return null;
+    return url.href;
+  }catch{return null}
 }
 export function availableSearchProviders(env=process.env){
   return [
@@ -83,6 +91,7 @@ export async function searchWeb({query,provider,language='th',limit=6,env=proces
   }else items=(parsed.web?.results||[]).map(x=>({
     title:x.title,url:x.url,snippet:x.description,published:x.page_age
   }));
+  const received=items.length;
   items=items.map(x=>({...x,url:safeResultURL(x.url)})).filter(x=>x.url);
   const results=trimItems(items,count);
   const sources=[...new Set(results.flatMap(item=>item.sources||[]))].slice(0,24);
@@ -94,7 +103,7 @@ export async function searchWeb({query,provider,language='th',limit=6,env=proces
   });
   const coverage=!results.length?'no-results':encyclopediaOnly?'wikipedia-only':'public-web-results';
   return{
-    query,provider:selected,coverage,
+    query,provider:selected,coverage,discardedInvalidURLs:received-items.length,
     scope:selected==='wikipedia'?'wikipedia-articles':'general-web',
     count:Math.min(items.length,count),
     results,

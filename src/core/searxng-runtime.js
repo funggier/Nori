@@ -11,8 +11,19 @@ const launcher=path.join(bundle,'serve.py');
 const runtimeError=message=>Object.assign(new Error(message),{status:503});
 const missingMessage='ไม่พบ SearXNG สำหรับ Windows ใน Runtime/SearXNG กรุณาใช้ชุด Nori Portable';
 
-export const searxngDefaultEngines=Object.freeze(['bing','brave','wikipedia']);
-const managedEngineOverrides=[...searxngDefaultEngines,'duckduckgo','google'];
+export const searxngDefaultEngines=Object.freeze(['yandex','yahoo','mwmbl','wikipedia']);
+const priorEngineOverrides=['bing','brave','wikipedia','duckduckgo','google'];
+const managedEngineOverrides=[...new Set([...searxngDefaultEngines,...priorEngineOverrides])];
+function generatedSettings(secret,engines){
+ return ['use_default_settings: true','general:','  instance_name: "Nori SearXNG"','search:','  formats: [html, json]','server:','  secret_key: "'+secret+'"','  limiter: false','  image_proxy: false','engines:',...engines.flatMap(engine=>['  - name: '+engine,'    disabled: false']),''].join('\n');
+}
+// Only migrate the exact earlier Nori-generated configuration; preserve its
+// secret and never rewrite operator-edited YAML or external instances.
+export function upgradeGeneratedSearxngConfig(value){
+ const text=String(value).replace(/\r\n/g,'\n');
+ const secret=/^  secret_key: "([a-f0-9]{64})"$/m.exec(text)?.[1];
+ return secret&&text===generatedSettings(secret,priorEngineOverrides)?generatedSettings(secret,managedEngineOverrides):null;
+}
 
 function readConfiguredPort(env){
   const value=env.NORI_SEARXNG_PORT?.trim();
@@ -37,22 +48,19 @@ export function createSearxngRuntime(dataDir,{env=process.env}={}){
     if(!fs.existsSync(settings)){
       const secret=crypto.randomBytes(32).toString('hex');
       try{
-        fs.writeFileSync(settings,[
-          'use_default_settings: true',
-          'general:',
-          '  instance_name: "Nori SearXNG"',
-          'search:',
-          '  formats: [html, json]',
-          'server:',
-          '  secret_key: "'+secret+'"',
-          '  limiter: false',
-          '  image_proxy: false',
-          'engines:',
-          ...managedEngineOverrides.flatMap(engine=>['  - name: '+engine,'    disabled: false']),
-          ''
-        ].join('\n'),{flag:'wx',mode:0o600});
+        fs.writeFileSync(settings,generatedSettings(secret,managedEngineOverrides),{flag:'wx',mode:0o600});
       }catch(error){
         if(error.code!=='EEXIST')throw error;
+      }
+    }else{
+      const existing=fs.readFileSync(settings,'utf8');
+      const migrated=upgradeGeneratedSearxngConfig(existing);
+      if(migrated){
+        const temporary=settings+'.'+crypto.randomUUID()+'.tmp';
+        try{
+          fs.writeFileSync(temporary,migrated,{flag:'wx',mode:0o600});
+          if(fs.readFileSync(settings,'utf8')===existing)fs.renameSync(temporary,settings);
+        }finally{fs.rmSync(temporary,{force:true});}
       }
     }
     return {settings,cache};

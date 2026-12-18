@@ -225,7 +225,8 @@ test('Search coverage distinguishes empty, encyclopedia-only and general web res
  const wiki=await run([{url:'https://en.wikipedia.org/wiki/Test',title:'Test',engine:'wikipedia'}]);
  assert.equal(wiki.scope,'general-web');assert.equal(wiki.coverage,'wikipedia-only');
  assert.equal(wiki.unavailable[0].name,'bing');
- const mixed=await run([{url:'https://example.com/docs',title:'Docs',engine:'brave'}]);
+ const mixed=await run([{url:'https://example.com/docs',title:'Docs',engine:'brave'},{url:'http:///go/v1/test',title:'Malformed',engine:'brave'},{url:'http://127.0.0.1/foo',title:'Private',engine:'bing'}]);
+ assert.equal(mixed.discardedInvalidURLs,2);assert.equal(mixed.count,1);
  assert.equal(mixed.coverage,'public-web-results');assert.deepEqual(mixed.sources,['brave']);
 });
 test('WebAccess respects explicit legacy search overrides and does not silently substitute Wikipedia after a provider failure',async()=>{
@@ -244,4 +245,33 @@ test('WebAccess respects explicit legacy search overrides and does not silently 
   assert.equal((await invoke({provider:'wikipedia'})).result.structuredContent.provider,'wikipedia');
   assert.deepEqual(calls,['searxng','wikipedia']);
  }finally{await broker.close();fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('Requested live evidence gets one reconsideration, while banter and explicit refusals do not cause automatic actions',async()=>{
+ const dir=tmp(),store=createStore(dir),g=store.createGroup('Evidence reflection');
+ const registry=createPluginRegistry(plugins);store.setPluginAccess(g.id,'WebAccess',true,0);
+ const events=[],calls=[];let rounds=0;
+ const broker=createWebToolBroker({store,pluginDir:plugins,searchImpl:async(args)=>{calls.push(args.query);return {query:args.query,provider:'wikipedia',coverage:'wikipedia-only',results:[{url:'https://en.wikipedia.org/wiki/Test'}]};},env:{}});
+ try{
+  const model={async chat({messages}){
+   rounds++;
+   const outcomes=messages.filter(m=>m.role==='tool').length;
+   if(rounds===1)return {content:'I will check it. May I continue?',tool_calls:[]};
+   if(outcomes<2)assert.match(messages[0].content,/actual evidence or action/);
+   if(!outcomes){assert.match(messages[0].content,/previous draft ended without any attempted tool/);return {content:'',tool_calls:[fn('nori_find_tools',{pluginId:'WebAccess',query:'web_search'})]};}
+   if(outcomes===1)return {content:'',tool_calls:[fn('nori_use_tool',{pluginId:'WebAccess',name:'web_search',arguments:{query:'test'}})]};
+   return {content:'Search returned a Wikipedia-only result.',tool_calls:[]};
+  }};
+  const common={model:'fake',registry,broker:{},webBroker:broker,groupId:g.id,messages:[{role:'system',content:'Nori'},{role:'user',content:'Please check this live.'}],isPluginEnabled:p=>p.id==='WebAccess',onEvent:(n,v)=>events.push({n,...v})};
+  const done=await runAgentTurn({...common,modelBackend:model,needsLiveEvidence:()=>true,maxRounds:6});
+  assert.deepEqual(calls,['test']);assert.equal(done.trace.at(-1).status,'success');
+  assert.equal(events.filter(e=>e.reason==='unattempted_requested_evidence').length,1);
+  let casualRounds=0;
+  const casual=await runAgentTurn({...common,modelBackend:{async chat(){casualRounds++;return {content:'Haha!',tool_calls:[]};}},needsLiveEvidence:()=>false,maxRounds:6});
+  assert.equal(casual.content,'Haha!');assert.equal(casualRounds,1);
+  let noToolsRounds=0;
+  const unverified=await runAgentTurn({...common,modelBackend:{async chat(){noToolsRounds++;return {content:'It cannot work.',tool_calls:[]};}},needsLiveEvidence:()=>true,maxRounds:6});
+  assert.equal(noToolsRounds,2);assert.equal(unverified.reason,'evidence_not_attempted');assert.match(unverified.content,/remains unverified/);
+  assert.deepEqual(calls,['test']);
+ }finally{await broker.close();await fs.promises.rm(dir,{recursive:true,force:true});}
 });

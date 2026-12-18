@@ -49,7 +49,7 @@ async function expectStopped(url){
 try{
   const {settings,runtime}=await call('/settings');
   assert.equal(settings.mode,'managed');
-  assert.deepEqual(settings.engines,['bing','brave','wikipedia']);
+  assert.deepEqual(settings.engines,['yandex','yahoo','mwmbl','wikipedia']);
   assert.equal(runtime.state,'stopped');
   const denied=await fetch(route+'/runtime',{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'start'}),
@@ -135,5 +135,5 @@ try{
   for(const key of overrides){if(oldOverrides[key]===undefined)delete process.env[key];else process.env[key]=oldOverrides[key];}
   if(originalPort===undefined)delete process.env.NORI_SEARXNG_PORT;
   else process.env.NORI_SEARXNG_PORT=originalPort;
-  fs.rmSync(dataDir,{recursive:true,force:true,maxRetries:8,retryDelay:100});
+  await fs.promises.rm(dataDir,{recursive:true,force:true,maxRetries:15,retryDelay:200});
 }

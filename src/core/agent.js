@@ -100,7 +100,7 @@ export async function runAgentTurn({
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
   maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
-  prepareAnswerFirst=null,answerFirstPrompt=null
+  prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
   function discoverToolPlugin(id){
@@ -130,7 +130,7 @@ export async function runAgentTurn({
   const toolDefinitions=[...(publishResponse?[publishResponseTool]:[]),...definitions,...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
-  let promptedForPending=false,hasPublished=false,rejectedPreliminaryTool=false;
+  let promptedForPending=false,hasPublished=false,rejectedPreliminaryTool=false,reconsideredEvidence=false;
   let preliminaryText='',retryEmptyReply=false,directReadAttempted=false,directReadEvidence='';
   let observedOutcomes=0,publishedOutcomes=0,publishedInputCount=0;
   const recentResults=[];
@@ -210,6 +210,9 @@ export async function runAgentTurn({
           ' The runtime attempted the requested read. Review this tool result before planning any further authorized work: '+directReadEvidence:'';
         const empty=retryEmptyReply?' The previous generation was empty. Call an appropriate tool if work remains, or return the final result based on the evidence already obtained.':'';
         input=[{...system,content:system.content+'\n\nAn answer has already been delivered. Continue the remaining authorized work now and reply normally when finished. To read text from a supplied filesystem path, discover LocalComputer read_text_file. nori_read_plugin_file reads Plugin documentation only. Use direct evidence before stored knowledge. Preserve the actual file contents without the tool response wrapper.'+context+readContext+empty},...dialogue];
+      }
+      if(!answerBeforeWork&&needsLiveEvidence()&&!trace.length&&!evidenceOnly()&&input[0]?.role==='system'){
+        input=[{...input[0],content:input[0].content+'\n\nThe latest interpreted user goal requires actual evidence or action. Choose an appropriate authorized tool or check now, instead of asking again for routine permission already granted. Consider alternative ways to obtain evidence; no particular tool or procedure is mandatory. If there is a real blocker, name the observed blocker; do not invent one.'+(reconsideredEvidence?' Your previous draft ended without any attempted tool. Reconsider whether a live check is possible before finalizing.':'')},...input.slice(1)];
       }
       try{return await generateOnce(modelSignal,input);}
       catch(error){
@@ -305,6 +308,25 @@ export async function runAgentTurn({
       if(steering?.pending)continue;
     }
     if(!response.tool_calls.length){
+      // Reflect once only on a specifically requested live check that has not
+      // attempted any action. Do not replay denied/failed/dispatched tools,
+      // impose a workflow on ordinary chat, or manufacture a tool call.
+      if(needsLiveEvidence()&&!trace.length&&!evidenceOnly()&&!steering?.pending&&
+          !reconsideredEvidence&&round+1<roundLimit&&actionCount<actionLimit){
+        reconsideredEvidence=true;
+        transcript.pop();
+        if(streamedThinking)onEvent('draft_reset',{});
+        onEvent('provider_retry',{reason:'unattempted_requested_evidence'});
+        continue;
+      }
+      if(needsLiveEvidence()&&!trace.length&&!evidenceOnly()&&reconsideredEvidence){
+        const latest=transcript.findLast(entry=>entry.role==='user')?.content;
+        const message=typeof latest==='string'&&/[\u0e00-\u0e7f]/u.test(latest)
+          ?'ยังไม่มีผลตรวจจากเครื่องมือจริงในรอบนี้ จึงยังยืนยันข้อสรุปเกี่ยวกับความสามารถหรือผลการทำงานไม่ได้ครับ'
+          :'No actual tool result was obtained in this turn, so the requested external check remains unverified.';
+        onEvent('token',{text:message});
+        return {content:message,trace,tooling,reason:'evidence_not_attempted'};
+      }
       const [pending]=readyWorkStages(workflow?.current());
       if(pending&&!evidenceOnly()){
         if(!promptedForPending&&round+1<roundLimit){

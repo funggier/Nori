@@ -591,7 +591,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if(route.startsWith('/api/plugins/SearXNG/')){
           if(!plugins.discover().some(plugin=>plugin.id==='SearXNG'))throw requestError('Plugin not installed',404);
           if(route==='/api/plugins/SearXNG/settings'){
-            if(req.method==='GET')return json(res,200,{settings:searxngSettings.read(),runtime:await searxngSettings.status()});
+            if(req.method==='GET')return json(res,200,{settings:searxngSettings.read(),runtime:await searxngSettings.status(),defaultEngines:searxngSettings.defaultEngines});
             if(req.method==='PUT')return json(res,200,{settings:searxngSettings.update(await payload(req,4096))});
           }
           if(route==='/api/plugins/SearXNG/test'&&req.method==='POST')
@@ -1696,6 +1696,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,
                   onUsage:usage=>{latestUsage=usage;},onEvent,steering,
                   allowEmptyContinuation:useCoreEffects,publishResponse:useCoreEffects?publishResponse:null,
+                  needsLiveEvidence:()=>useCoreEffects&&!recoveryHold&&analysisRecord?.evidenceRequired===true,
                   answerFirstPrompt:prompt,prepareAnswerFirst:useCoreEffects?async signal=>{
                     await reviseForSteering(signal);
                     const latest=steering.appliedEntries().at(-1)?.content??content;
