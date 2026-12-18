@@ -18,12 +18,12 @@
   <div id="chatArea" class="chatArea"><div id="empty" class="empty"><div class="emptyIcon">の</div><h1>คุยกับ Nori</h1><p>พิมพ์ข้อความหรือบอกงานที่อยากให้ Nori ช่วย</p></div><div id="messages" class="messages"></div></div>
       <div id="chatSplit" class="chatSplit" role="separator" tabindex="0" aria-label="ปรับความกว้างงานของ Nori" aria-controls="activityPane" aria-orientation="vertical" aria-valuemin="24" aria-valuemax="56" aria-valuenow="34"></div>
       <aside id="activityPane" class="activityPane" aria-label="งานของ Nori">
-        <div class="activityHeader"><strong>งานของ Nori</strong><button id="activityOlder" type="button" class="secondary compact" hidden>ก่อนหน้า</button><button id="activityLatest" type="button" class="secondary compact" hidden>ไปล่าสุด</button></div>
+        <div class="activityHeader"><strong>งานของ Nori</strong><button id="activityOlder" type="button" class="secondary compact" hidden>โหลดก่อนหน้า</button><button id="activityLatest" type="button" class="secondary compact" hidden>ไปล่าสุด</button></div>
         <div id="activityAnalysis" class="activityAnalysis" role="status" hidden></div>
         <div id="activityScroll" class="activityScroll" tabindex="0">
           <p id="activityEmpty" class="hint">ยังไม่มีงานใน Session นี้</p>
           <div id="activityEntries" class="activityEntries"></div><div id="activityNotices" class="activityNotices"></div>
-          <div id="activityThinking"></div>
+          <button id="activityThinkingOlder" type="button" class="secondary compact" hidden>ความคิดก่อนหน้า</button><div id="activityThinkingHistory"></div><div id="activityThinking"></div>
         </div>
         <div id="activityPrompts" class="activityPrompts"></div>
       </aside>

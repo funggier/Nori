@@ -17,6 +17,8 @@ export function createChatActivity({api,notify}){
   const workspace=byId('chatWorkspace'),pane=byId('activityPane'),scroller=byId('activityScroll');
   const list=byId('activityEntries'),notices=byId('activityNotices'),prompts=byId('activityPrompts');
   const latest=byId('activityLatest'),older=byId('activityOlder'),toggle=byId('activityToggle');
+  const thinkingHistory=byId('activityThinkingHistory'),thinkingOlder=byId('activityThinkingOlder');
+  let thoughtBase=null,thoughtCursor=null,thoughtMore=false,thoughtLoading=false,thoughtInitialized=false,thoughts=new Map();
   const conversation=byId('conversationToggle'),split=byId('chatSplit');
   let scope=null,cursor=null,entries=new Map(),follow=true,newest=true,hasOlder=false,snapshot=null;
   const mobile=matchMedia('(max-width: 780px)');
@@ -76,10 +78,11 @@ export function createChatActivity({api,notify}){
     older.hidden=!hasOlder;
     latest.hidden=newest&&follow;
     byId('activityEmpty').hidden=entries.size>0||notices.childElementCount>0||prompts.childElementCount>0||
-      !byId('activityAnalysis').hidden||byId('activityThinking').childElementCount>0;
+      !byId('activityAnalysis').hidden||byId('activityThinking').childElementCount>0||thoughts.size>0||thoughtMore;
+    thinkingOlder.hidden=!thoughtMore;thinkingOlder.disabled=thoughtLoading;
   }
   scroller.addEventListener('scroll',controls,{passive:true});
-  function add(item){
+  function add(item,anchor=null){
     if(entries.has(item.id))return;
     const row=document.createElement('article');
     row.className='activityEntry';
@@ -111,7 +114,7 @@ export function createChatActivity({api,notify}){
       row.append(link);
     }
     entries.set(item.id,row);
-    list.append(row);
+    list.insertBefore(row,anchor);
   }
   function ingest(items){
     if(snapshot){
@@ -138,6 +141,8 @@ export function createChatActivity({api,notify}){
     if(scope===base)return;
     scope=base;cursor=null;follow=true;newest=true;hasOlder=false;snapshot=null;
     resetHistory();notices.replaceChildren();prompts.replaceChildren();byId('activityThinking').replaceChildren();
+    thoughtBase=gid&&sid?'/api/groups/'+gid+'/sessions/'+sid+'/messages':null;
+    thoughtCursor=null;thoughtMore=false;thoughtLoading=false;thoughtInitialized=false;thoughts=new Map();thinkingHistory.replaceChildren();
     byId('activityAnalysis').hidden=true;
     controls();
   }
@@ -175,13 +180,62 @@ export function createChatActivity({api,notify}){
     try{
       const batch=await api(base+'?before='+first+'&limit='+pageSize);
       if(scope!==base)return;
-      newest=false;follow=false;hasOlder=batch.hasMore;resetHistory();
-      for(const item of batch.events)add(item);
-      scroller.scrollTop=0;controls();
+      if(!batch.events.length){hasOlder=false;controls();return;}
+      const anchor=list.firstElementChild;
+      const anchorTop=anchor.getBoundingClientRect().top;
+      newest=false;follow=false;hasOlder=batch.hasMore;
+      for(const item of batch.events)add(item,anchor);
+      // Preserve chronological order and the reader's position; bound the DOM.
+      entries=new Map([...entries].sort((a,b)=>a[0]-b[0]));
+      while(entries.size>maxVisible){
+        const [id,node]=[...entries].at(-1);entries.delete(id);node.remove();
+      }
+      scroller.scrollTop+=anchor.getBoundingClientRect().top-anchorTop;
+      controls();
     }catch(error){notify(error.message);}
     finally{older.disabled=false;}
   };
   latest.onclick=()=>loadLatest().catch(error=>notify(error.message));
+  // Thinking is already saved with assistant messages. Reuse the paged
+  // transcript, not a second log or an extra model-context source.
+  function addThought(message){
+    if(message?.role!=='assistant'||!message.thinking||thoughts.has(message.id))return;
+    const panel=document.createElement('details');panel.className='modelThinking';
+    const title=document.createElement('summary');
+    const time=message.createdAt?new Date(message.createdAt).toLocaleString():'';
+    title.textContent='ความคิดของโมเดล'+(time?' · '+time:'');
+    const body=document.createElement('div');body.className='modelThinkingText';
+    body.textContent=message.thinking;panel.append(title,body);
+    thoughts.set(message.id,{panel,date:message.createdAt||''});
+    // Insert before the next newer item without re-rendering expanded history.
+    const next=[...thoughts.values()].filter(item=>item.panel!==panel&&item.date>(message.createdAt||''))
+      .sort((a,b)=>a.date.localeCompare(b.date))[0];
+    thinkingHistory.insertBefore(panel,next?.panel||null);
+  }
+  function ingestThinking(history){
+    if(!thoughtBase)return;
+    if(!thoughtInitialized){
+      thoughtInitialized=true;
+      thoughtCursor=history.paging?.nextCursor||null;thoughtMore=!!history.paging?.hasMore;
+    }
+    for(const message of history.messages||[])addThought(message);
+    controls();snap();
+  }
+  function recordThinking(message){addThought(message);controls();snap();}
+  thinkingOlder.onclick=async()=>{
+    if(!thoughtBase||!thoughtCursor||thoughtLoading)return;
+    const base=thoughtBase,first=thoughtCursor;
+    thoughtLoading=true;controls();
+    try{
+      const batch=await api(base+'?limit=80&before='+encodeURIComponent(first));
+      if(base!==thoughtBase||first!==thoughtCursor)return;
+      const oldHeight=scroller.scrollHeight,top=scroller.scrollTop;
+      for(const message of batch.messages||[])addThought(message);
+      thoughtCursor=batch.paging?.nextCursor||null;thoughtMore=!!batch.paging?.hasMore;
+      follow=false;scroller.scrollTop=top+scroller.scrollHeight-oldHeight;
+    }catch(error){notify(error.message);}
+    finally{if(base===thoughtBase){thoughtLoading=false;controls();}}
+  };
   function notice(text){
     const item=document.createElement('div');
     item.className='agentEvent';item.textContent=text;
@@ -213,5 +267,5 @@ export function createChatActivity({api,notify}){
     target?.scrollIntoView({block:'nearest'});
     target?.focus({preventScroll:true});
   }
-  return {setScope,loadLatest,sync,ingest,notice,prompts,reveal,showAnalysis,snap,controls,openPane};
+  return {setScope,loadLatest,sync,ingest,notice,prompts,reveal,showAnalysis,snap,controls,openPane,ingestThinking,recordThinking};
 }

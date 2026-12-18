@@ -258,6 +258,7 @@ test('Requested live evidence gets one reconsideration, while banter and explici
    const outcomes=messages.filter(m=>m.role==='tool').length;
    if(rounds===1)return {content:'I will check it. May I continue?',tool_calls:[]};
    if(outcomes<2)assert.match(messages[0].content,/actual evidence or action/);
+   else assert.match(messages[0].content,/reproduce complete observed URLs/);
    if(!outcomes){assert.match(messages[0].content,/previous draft ended without any attempted tool/);return {content:'',tool_calls:[fn('nori_find_tools',{pluginId:'WebAccess',query:'web_search'})]};}
    if(outcomes===1)return {content:'',tool_calls:[fn('nori_use_tool',{pluginId:'WebAccess',name:'web_search',arguments:{query:'test'}})]};
    return {content:'Search returned a Wikipedia-only result.',tool_calls:[]};

@@ -8,7 +8,8 @@ import {createApp} from '../src/server.js';
 import {safeHttpGet} from '../src/core/web-security.js';
 import {createSearxngRuntime,upgradeGeneratedSearxngConfig} from '../src/core/searxng-runtime.js';
 
-const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
+const listen=async server=>{await listenFetchSafe(server);return 'http://127.0.0.1:'+server.address().port;};
 const close=server=>new Promise(resolve=>server.close(resolve));
 
 test('SearXNG rejects invalid managed runtime ports before creating runtime files',async()=>{

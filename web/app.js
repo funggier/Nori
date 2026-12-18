@@ -553,9 +553,8 @@ async function showSession() {
       clearTranscript();
       if(continuation?.message)createMessage('user',continuation.message.content,'','',null,continuation.message.attachments);
       for(const m of view.history)renderStoredMessage(m);
-      const latestThinking=view.history.findLast(message=>message.thinking)?.thinking;
-      activityThinking.replaceChildren();
-      if(latestThinking)appendThinking(latestThinking);
+      activity.ingestThinking(history);
+      if(!waiting.activeChat)activityThinking.replaceChildren();
       renderWorkProgress($('activityNotices'),details.activeWork);
       void activity.sync().catch(error=>{if(current())toast(error.message);});
       state.messagePage={...paging,loading:false};
@@ -2346,6 +2345,10 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
   if(bubble.parentElement){
     bubble.parentElement.hidden=false;
     if(assistant.id)bubble.parentElement.dataset.messageId=assistant.id;
+  }
+  if(state.groupId===gid&&state.sessionId===sid){
+    activity.recordThinking(assistant);
+    activityThinking.replaceChildren();activity.controls();
   }
   renderWorkProgress($('activityNotices'),assistant.workProgress);
   scrollBottom();

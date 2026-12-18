@@ -214,6 +214,9 @@ export async function runAgentTurn({
       if(!answerBeforeWork&&needsLiveEvidence()&&!trace.length&&!evidenceOnly()&&input[0]?.role==='system'){
         input=[{...input[0],content:input[0].content+'\n\nThe latest interpreted user goal requires actual evidence or action. Choose an appropriate authorized tool or check now, instead of asking again for routine permission already granted. Consider alternative ways to obtain evidence; no particular tool or procedure is mandatory. If there is a real blocker, name the observed blocker; do not invent one.'+(reconsideredEvidence?' Your previous draft ended without any attempted tool. Reconsider whether a live check is possible before finalizing.':'')},...input.slice(1)];
       }
+      if(trace.length&&input[0]?.role==='system'){
+        input=[{...input[0],content:input[0].content+'\n\nWhen synthesizing tool results, use the latest user request’s language and conversational tone, not the language of the retrieved data. When providing source URLs, reproduce complete observed URLs, not shortened or guessed domains. Describe what this attempt establishes and what remains uncertain; address the idea or evidence rather than judging the user.'},...input.slice(1)];
+      }
       try{return await generateOnce(modelSignal,input);}
       catch(error){
         if(error.code!==ollamaToolCallXmlError)throw error;

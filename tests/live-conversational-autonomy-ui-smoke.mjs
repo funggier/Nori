@@ -15,6 +15,10 @@ const root=fs.mkdtempSync(path.join(process.env.NORI_UI_TEST_ROOT||os.tmpdir(),'
 const startTools=Promise.withResolvers(),finish=Promise.withResolvers();
 const early='คำตอบเบื้องต้น ผมจะตรวจไฟล์ตัวอย่างต่อ';
 const finding='ตรวจไฟล์ตัวอย่างเสร็จแล้ว';
+const secondFinding='คุยต่อใน Session เดิม';
+const firstThought='คิดเรื่องการตรวจไฟล์ครั้งแรก';
+const secondThought='คิดเรื่องการสนทนาครั้งที่สอง';
+const oldThought='ความคิดที่บันทึกไว้ก่อนหน้านี้';
 let analyses=0,actions=0,dispatches=0,saved=0;
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const backend={base:'mock://conversation-ui',models:async()=>[{id:'mock',name:'Mock'}],async chat(options){
@@ -22,13 +26,14 @@ const backend={base:'mock://conversation-ui',models:async()=>[{id:'mock',name:'M
   if(system.includes('pre-action Understanding Analysis module')){
     analyses++;
     return JSON.stringify({interpretation:'ตรวจงาน',goal:'ตรวจไฟล์ตัวอย่าง',context:'ทดสอบแชท',
-      uncertainty:'ตรวจสถานะจริง',approach:'ตรวจไฟล์ใน Session เดิม',continuation:false,answerFirst:true});
+      uncertainty:'ตรวจสถานะจริง',approach:'ตรวจไฟล์ใน Session เดิม',continuation:false,answerFirst:analyses===1});
   }
   if(system.includes('Maintain the CURRENT understanding')){
     saved++;
     return JSON.stringify({summary:'ตรวจแล้วในงานตัวอย่าง',nextSteps:[],userQuotes:[]});
   }
   actions++;
+  if(analyses>1)return {content:secondFinding,thinking:secondThought,tool_calls:[]};
   if(actions===1){
     assert.deepEqual(options.tools,[]);
     return {content:early,tool_calls:[]};
@@ -41,7 +46,7 @@ const backend={base:'mock://conversation-ui',models:async()=>[{id:'mock',name:'M
     function:{name:'nori_use_tool',arguments:{pluginId:'LocalComputer',name:'git_status',arguments:{repo_path:root}}}
   }))};
   if(!options.signal.aborted)await Promise.race([finish.promise,new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}))]);
-  return {content:finding,tool_calls:[]};
+  return {content:finding,thinking:firstThought,tool_calls:[]};
 }};
 const adapter={
   async listLocalComputerTools(){
@@ -59,9 +64,9 @@ try{
   const other=app.store.createGroup('Isolated');app.store.createSession(other.id,'Other','mock');
   app.store.setPluginAccess(group.id,'LocalComputer',true,0);
   app.store.setPluginPermission(group.id,'LocalComputer','allow',1,true);
-  for(let i=0;i<30;i++){
+  for(let i=0;i<50;i++){
     app.store.addMessage(group.id,session.id,'user','ข้อความก่อนหน้า '+i);
-    app.store.addMessage(group.id,session.id,'assistant','คำตอบก่อนหน้า '+i,{status:'complete'});
+    app.store.addMessage(group.id,session.id,'assistant','คำตอบก่อนหน้า '+i,{status:'complete',...(i===0?{thinking:oldThought}:{})});
   }
   await listenFetchSafe(app.server);
   browser=await chromium.launchPersistentContext(path.join(root,'Browser'),{
@@ -74,6 +79,8 @@ try{
   await page.goto('http://127.0.0.1:'+app.server.address().port,{waitUntil:'domcontentloaded'});
   await page.getByText('Autonomy',{exact:true}).first().click();
   await page.waitForFunction(()=>!document.getElementById('messageInput').disabled);
+  await page.locator('#activityThinkingOlder').click();
+  await page.waitForFunction(value=>document.getElementById('activityThinkingHistory').textContent.includes(value),oldThought);
   await page.locator('#messageInput').fill('ตอบก่อนแล้วตรวจไฟล์ตัวอย่าง');
   await page.locator('#sendBtn').click();
   await page.locator('#messages').getByText(early,{exact:true}).waitFor();
@@ -110,6 +117,23 @@ try{
   assert.equal(analyses,1);
   assert.equal(saved,1);
   assert.equal(dispatches,108);
+  await page.waitForFunction(value=>document.getElementById('activityThinkingHistory').textContent.includes(value),firstThought);
+  await page.waitForFunction(()=>document.getElementById('sendBtn').getAttribute('aria-label')==='ส่งข้อความ');
+  await page.locator('#messageInput').fill('คุยต่อได้เลย');
+  await page.locator('#sendBtn').click();
+  await page.locator('#messages').getByText(secondFinding,{exact:true}).waitFor();
+  await page.waitForFunction(value=>document.getElementById('activityThinkingHistory').textContent.includes(value),secondThought);
+  const archive=page.locator('#activityThinkingHistory');
+  assert.ok((await archive.textContent()).includes(firstThought));
+  assert.equal(await archive.locator('.modelThinkingText').filter({hasText:firstThought}).count(),1);
+  assert.ok(await page.locator('#activityEntries .activityEntry').count()>0);
+  await page.waitForFunction(()=>document.getElementById('sendBtn').getAttribute('aria-label')==='ส่งข้อความ');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator('#messages').getByText(secondFinding,{exact:true}).waitFor();
+  await page.waitForFunction(value=>document.getElementById('activityThinkingHistory').textContent.includes(value),secondThought);
+  assert.ok((await archive.textContent()).includes(firstThought));
+  await page.locator('#activityThinkingOlder').click();
+  await page.waitForFunction(value=>document.getElementById('activityThinkingHistory').textContent.includes(value),oldThought);
   await page.locator('#messages .activityLink').last().click();
   assert.equal(await page.locator('#activityPane').isVisible(),true);
   await page.setViewportSize({width:440,height:790});
@@ -125,10 +149,15 @@ try{
   await page.waitForFunction(()=>document.querySelector('#crumbGroup').textContent==='Isolated'&&
     !document.getElementById('activityEmpty').hidden);
   assert.equal(await page.locator('#activityEntries .activityEntry').count(),0);
+  assert.equal(await page.locator('#activityThinkingHistory .modelThinking').count(),0);
   assert.equal(await page.locator('#messages').getByText(early,{exact:true}).count(),0);
+  await page.getByText('Autonomy',{exact:true}).first().click();
+  await page.waitForFunction(value=>document.getElementById('activityThinkingHistory').textContent.includes(value),firstThought);
+  assert.ok((await page.locator('#activityThinkingHistory').textContent()).includes(secondThought));
+  await page.locator('#activityEntries .activityEntry').first().waitFor();
   assert.deepEqual(errors,[]);
   console.log('CONVERSATIONAL_AUTONOMY_UI_PASS',JSON.stringify({
-    early,dispatches,analyses,saved,independentScroll:true,reload:true,paging:true,resizable:true,narrow:true,isolated:true
+    early,dispatches,analyses,saved,independentScroll:true,reload:true,paging:true,thoughtHistory:true,multipleTurns:true,resizable:true,narrow:true,isolated:true
   }));
 }finally{
   startTools.resolve();finish.resolve();
