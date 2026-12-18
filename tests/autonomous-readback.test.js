@@ -47,6 +47,16 @@ for(const mode of ['missing','mismatch','wrongPath','unstable','ask'])test('Read
  await reconcilePendingEffects({life:f.life,broker:b,groupId:'fixture'});
  assert.equal(f.life.effects().unresolved.length,1);if(mode==='ask'){assert.equal(b.calls,0);assert.equal(b.discards,1);}
 });
+test('Uncertainty blocks the same resource but permits an independently identified file',t=>{
+ const f=fixture(t),first=path.join(f.dir,'index.html'),other=path.join(f.dir,'styles.css');
+ dispatch(f,'write_file',{path:first,content:'expected'});
+ const independent={pluginId:'LocalComputer',toolName:'write_file',args:{path:other,content:'independent'},risk:'file-write'};
+ const {id}=f.life.beforeEffect(f.turnId,independent);
+ assert.ok(id,'an unrelated file write can be journaled');
+ assert.equal(f.life.effectState(f.turnId,id,'dispatching').status,'dispatching');
+ const conflicting={...independent,args:{path:first,content:'replacement'}};
+ assert.throws(()=>f.life.beforeEffect(f.turnId,conflicting),/this resource remains uncertain/i);
+});
 test('Directory ready proof is a separate independent check',async t=>{
  const f=fixture(t),dir=path.join(f.dir,'css');const {id}=dispatch(f,'create_directory',{path:dir});fs.mkdirSync(dir);
  assert.deepEqual((await reconcilePendingEffects({life:f.life,broker:broker(),groupId:'fixture'}))[0].matched,[id]);

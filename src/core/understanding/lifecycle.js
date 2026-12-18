@@ -188,13 +188,24 @@ export function createUnderstandingLifecycle(store){
    return next;
   });
  }
+ function conflictsWithUncertainEffect(readback,excludeId=null){
+  const rows=db.prepare("SELECT id,readback FROM understanding_effects WHERE state='uncertain'").all();
+  return rows.some(row=>{
+   if(row.id===excludeId)return false;
+   if(!readback||!row.readback)return true;
+   let prior;
+   try{prior=JSON.parse(row.readback)}catch{return true;}
+   return !readback.target||!prior.target||readback.target===prior.target;
+  });
+ }
  function beforeEffect(turnId,action,{direct=false}={}){
   if(isReadOnlyAction(action.risk))return null;
+  const readback=readbackRecord(action.pluginId,action.toolName,action.args);
   return store.transact(()=>{
    const current=slot(1);
    if(!direct&&(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis))throw fail('Understanding Analysis must complete before a mutating tool is dispatched');
    if(direct&&current&&active.has(current.phase))throw fail('Understanding Analysis is active; direct mutation must wait until the interaction ends');
-   if(effects().unresolved.length)throw fail('An earlier external effect remains uncertain. Nori must inspect actual state with read-only tools before any further mutation; never ask the user to operate a review panel.');
+   if(conflictsWithUncertainEffect(readback))throw fail('An earlier external effect on this resource remains uncertain. Inspect and reconcile that resource before changing it; independent resources may proceed.');
    const fingerprint=hash(JSON.stringify([action.pluginId,action.toolName,canonicalArgs(action.args??{})]));
    if(db.prepare("SELECT id FROM understanding_effects WHERE fingerprint=? AND state='awaiting_approval' LIMIT 1").get(fingerprint))
     throw fail('The same effect already has a pending approval');
@@ -206,7 +217,7 @@ export function createUnderstandingLifecycle(store){
    const prior=[...matches,...legacyMatches].find(x=>['dismissed','superseded_unverified'].includes(x.state)||x.turn_id===turnId||(!direct&&current.analysis.continuation));
    if(prior&&!(prior.state==='succeeded'&&action.pluginId==='LocalComputer'&&action.toolName==='start_process'&&prior.turn_id!==turnId&&prior.managed_session&&action.closedProcessSessions?.has(prior.managed_session)))
     throw fail('The same effect is already recorded in this interaction or continued work. Inspect the existing receipt instead of repeating it.');
-   const id=crypto.randomUUID(),stamp=now(),readback=readbackRecord(action.pluginId,action.toolName,action.args);
+   const id=crypto.randomUUID(),stamp=now();
    db.prepare('INSERT INTO understanding_effects(id,turn_id,plugin,tool,risk,fingerprint,readback,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
     .run(id,turnId,clean(action.pluginId,96),clean(action.toolName,160),clean(action.risk,60)||'unknown',fingerprint,readback?JSON.stringify(readback):null,'awaiting_approval',stamp,stamp);
    if(readback){
@@ -230,7 +241,7 @@ export function createUnderstandingLifecycle(store){
     const current=slot(1),direct=turnId.startsWith('direct:');
     if(direct?current&&active.has(current.phase):current?.turnId!==turnId||current.phase!=='acting'||!current.analysis)
      throw fail('Effect approval no longer belongs to the active Understanding Analysis');
-    if(effects().unresolved.length)throw fail('Unresolved effect prevents dispatch');
+    if(conflictsWithUncertainEffect(row.readback?JSON.parse(row.readback):null,id))throw fail('An earlier external effect on this resource remains uncertain');
    }
    const managed=typeof details.managedSessionId==='string'&&/^proc-\d{1,20}-\d{1,12}$/.test(details.managedSessionId)?details.managedSessionId:null;
    db.prepare('UPDATE understanding_effects SET state=?,updated_at=?,external_id=?,managed_session=? WHERE id=?')

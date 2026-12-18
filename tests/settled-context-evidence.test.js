@@ -44,7 +44,7 @@ test('A dispatched failure cannot renew until independently reconciled, and cann
  life.effectState(turnId,id,'uncertain',{externalActionId:actionId});
  const trace=[{...action,status:'tool_error',journaled:true,journalId:id,actionId}];
  assert.equal(life.rolloverEvidence(turnId,trace),null);
- assert.throws(()=>life.beforeEffect(turnId,action),/earlier external effect remains uncertain/);
+ assert.throws(()=>life.beforeEffect(turnId,action),/earlier external effect on this resource remains uncertain/);
  life.resolve(id,{status:'verified_succeeded',note:'Independently matched fixture content'});
  assert.equal(life.rolloverEvidence(turnId,trace)[0].status,'reconciled_succeeded');
  assert.equal(life.rolloverEvidence(turnId,[{...trace[0],actionId:randomUUID()}]),null);

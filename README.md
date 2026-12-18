@@ -16,8 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — v0.43.4 (Windows x64)
+## Status — v0.43.5 (Windows x64)
 
+- **v0.43.5** Resource-scoped uncertain-effect blocking: independent resources can continue while the uncertain resource remains protected; adds regression coverage and preserves exact readback verification. [Thai release notes](docs/RELEASE_NOTES_v0.43.5_TH.md).
 - **v0.43.4** Chat-first autonomous effect readback, inspected continuation, work completion checks, current host date/environment, read-only Workspace and complete responsive Context counters. [Thai release notes](docs/RELEASE_NOTES_v0.43.4_TH.md).
 
 - **v0.43.3** Makes Ollama inference and Automatic Memory work timeouts unlimited by default; explicitly set 0 for unlimited or keep a positive configured timeout. Stop, foreground preemption and real connection failures remain effective. [Thai release notes](docs/RELEASE_NOTES_v0.43.3_TH.md).

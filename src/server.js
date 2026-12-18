@@ -1571,7 +1571,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 evt(res,'understanding_analysis',{...life.view()});
               }finally{clearInterval(pulse)}
               prompt+='\n\nDistinguish explicit user statements and verified receipts from model suggestions. Do not present inferred requirements (such as supported OS, distribution form or features) as agreed facts. If missing, say unspecified.';
-              prompt+='\n\nUnderstanding Core effect evidence: '+JSON.stringify(life.effects())+'. Never repeat a settled effect merely because the context was compacted. If an earlier effect is uncertain, inspect actual state with read-only tools; do not assume success.';
+              prompt+='\n\nUnderstanding Core effect evidence: '+JSON.stringify(life.effects())+'. Never repeat a settled effect merely because the context was compacted. If an earlier effect is uncertain, inspect its exact resource with read-only tools; do not assume success or mutate that resource until reconciled. Independently identified resources may continue under the current authorization.';
               const deferred=life.pending({exclude:coreTurnId,limit:3});
               if(deferred.length)prompt+='\n\nPreviously unconsolidated user-reported excerpts (historical context, not new authorization; do not assume prior action succeeded): '+JSON.stringify(deferred.map(({userExcerpt,outcome})=>({userReported:userExcerpt,outcome})));
               if(legacyReference)prompt+='\n\nThe user selected archived legacy Task '+legacyReference+' as historical context. Use its goal and receipts in Understanding, not a separate Task run.';
