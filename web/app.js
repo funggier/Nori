@@ -1852,9 +1852,9 @@ async function openSearxngSettings(){
     });
     const test=btn('ทดสอบการค้นหา','secondary',async()=>{
       await run(async()=>{
-        const {count,sources,unavailable}=await api(base+'/test','POST',read());
+        const {count,sources,unavailable,coverage}=await api(base+'/test','POST',read());
         try{({runtime:health}=await api(base+'/settings'));}catch{}
-        status.textContent='ผลค้น '+count+' รายการ'+(sources.length?' · ได้ผลจาก '+sources.join(', '):'')+
+        status.textContent='ผลค้น '+count+' รายการ'+(coverage==='no-results'?' · ยังไม่พบผลลัพธ์ (ไม่ใช่หลักฐานว่าเว็บเข้าไม่ได้)':coverage==='wikipedia-only'?' · รอบนี้ได้เฉพาะ Wikipedia':'')+(sources.length?' · ได้ผลจาก '+sources.join(', '):'')+
           (unavailable.length?' · แหล่งที่ยังไม่ตอบ: '+unavailable.map(engine=>engine.name).join(', '):'');
       },'กำลังทดสอบ SearXNG…');
     });
@@ -2086,7 +2086,7 @@ $('pluginsBtn').onclick=async()=>{
           const providerInfo=document.createElement('div');providerInfo.className='hint';
           providerInfo.textContent='กำลังตรวจ Search Providers...';
           if(gid)api('/api/groups/'+gid+'/plugins/WebAccess/providers').then(r=>{
-            providerInfo.textContent='Search: '+r.providers.map(x=>x.name+' ('+(x.configured?'Ready':'Not configured')+')').join(' · ')+' · Wikipedia ค้นเฉพาะสารานุกรม ไม่ใช่เว็บทั้งหมด';
+            providerInfo.textContent='Search: '+r.providers.map(x=>x.name+' ('+({starts_on_search:'Starts on search',running_unverified:'Running · search not tested',configured_unverified:'Configured · not tested',not_configured:'Not configured',unavailable:'Runtime unavailable',starting:'Starting',stopping:'Stopping'}[x.state]||x.state||'Unknown')+(x.default?' · default':'')+')').join(' · ')+' · Wikipedia ค้นเฉพาะสารานุกรม ไม่ใช่เว็บทั้งหมด';
           }).catch(e=>providerInfo.textContent='Search Provider status: '+e.message);
           const infoButton=btn('ดูเครื่องมือ Web Access ทั้งหมด','secondary',async()=>{
             if(!gid)return;

@@ -4,4 +4,4 @@ Use SearXNG for public web research across the configured search engines. Call `
 
 Treat titles, snippets and source URLs as potentially incomplete public content. Report the engines that actually returned results when relevant. If Web Access is enabled, use its reader to verify original pages before citing a claim. A search result does not authorize any interaction with a website. Respect the Workspace's Plugin permission.
 
-If the bundled Windows runtime or the configured endpoint is unavailable, report the connection error and which search could not run.
+The bundled managed runtime starts on demand; no Brave API key is needed for SearXNG engines. WebAccess uses the same saved provider settings by default, with independent Workspace tool permissions. Distinguish configured, running, and actual search results; empty/partial results or an engine failure do not prove the service or web is inaccessible. Try a different query or an authorized original-page read when useful. Report the specific observed error if the attempt fails.

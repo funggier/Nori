@@ -9,7 +9,7 @@
 - ตัวแปรภายใน `NORI_LAUNCH_*` ถูกกำหนดโดย Launcher เท่านั้น ห้ามแก้เอง
 - เก็บ Data, Runtime, Chromium และ Plugins ภายในโฟลเดอร์ Nori. สำหรับ `NORI_DATA_DIR` ใช้ `%~dp0..\Data` เพื่อให้ย้ายโฟลเดอร์ได้; อย่าตั้งพาธตายตัว
 - ค่า `NORI_OLLAMA_URL`, `NORI_OPENROUTER_API_KEY`, `NORI_OPENCODE_API_KEY` เป็น **fallback**. หากบันทึกค่าเดียวกันใน Settings ของ Nori, Settings ชนะ. ค่า Env อื่นที่ระบุไว้มีผลตรงตามการทำงานของโค้ด
-- ใช้ `NORI_SEARXNG_PORT` เพื่อกำหนดพอร์ตของ SearXNG ในตัว และตั้งแหล่งค้นหาหรือ URL ของเซิร์ฟเวอร์ภายนอกผ่าน **Plugins → SearXNG** ตัวแปร `NORI_SEARXNG_URL` ใช้กับ WebAccess เดิม
+- ใช้ `NORI_SEARXNG_PORT` เพื่อกำหนดพอร์ตของ SearXNG ในตัว และตั้งแหล่งค้นหาหรือ URL ของเซิร์ฟเวอร์ภายนอกผ่าน **Plugins → SearXNG** WebAccess ใช้การตั้งค่า SearXNG ชุดเดียวกันตามค่าเริ่มต้น; `NORI_SEARXNG_URL` เป็น override เฉพาะ WebAccess
 
 **ความปลอดภัย:** `Config\Local.cmd` มี API Keys ได้ ไม่รวมใน Release, ไม่ควร Commit, ไม่ควรส่งให้ผู้อื่น. Nori เริ่มเป็น Loopback เท่านั้นโดยค่าเริ่มต้น; โหมด LAN ต้องเลือก Private IPv4 เฉพาะเจาะจงและยืนยันด้วยรหัสผ่าน (สร้างอัตโนมัติใน `Data/Runtime/lan-password.txt` เมื่อไม่ตั้งเอง). HTTP Basic ไม่เข้ารหัสข้อมูล/รหัสผ่าน; ใช้เฉพาะ LAN ที่ไว้ใจได้ ห้ามเปิดสู่ Internet.
 - `NORI_OLLAMA_LOAD_TIMEOUT_MS` คือเวลาที่ Nori รอเมื่อ Ollama ไม่มีข้อมูลตอบกลับ รวมถึงตอนโหลดโมเดลหรือประมวลผล prompt ก่อนเริ่มสตรีม ค่าเริ่มต้น 240,000 มิลลิวินาที ตั้งได้ตั้งแต่ 30,000 มิลลิวินาทีตามเวลาที่เครื่องใช้จริง

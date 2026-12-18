@@ -37,6 +37,7 @@ export async function searchWeb({query,provider,language='th',limit=6,env=proces
     const endpoint=searxngURL||env.NORI_SEARXNG_URL;
     if(!endpoint)throw err('SearXNG is not configured',503);
     url=new URL(endpoint);
+    if(url.hostname==='localhost'&&url.protocol==='http:')url.hostname='127.0.0.1';
     if(!['http:','https:'].includes(url.protocol))throw err('SearXNG must use HTTP(S)');
     if(url.username||url.password)throw err('SearXNG URL credentials are not accepted',403);
     // The endpoint is configured by the Nori operator, not by the model.
@@ -84,17 +85,22 @@ export async function searchWeb({query,provider,language='th',limit=6,env=proces
   }));
   items=items.map(x=>({...x,url:safeResultURL(x.url)})).filter(x=>x.url);
   const results=trimItems(items,count);
-  const sources=[...new Set(items.flatMap(item=>item.sources||[]))].slice(0,24);
+  const sources=[...new Set(results.flatMap(item=>item.sources||[]))].slice(0,24);
   const unavailable=Array.isArray(parsed.unresponsive_engines)?parsed.unresponsive_engines
     .filter(x=>Array.isArray(x)&&typeof x[0]==='string').map(x=>({name:text(x[0],50),reason:text(x[1],120)})).slice(0,24):[];
+  const encyclopediaOnly=results.length>0&&results.every(item=>{
+    const hostname=new URL(item.url).hostname;
+    return hostname==='wikipedia.org'||hostname.endsWith('.wikipedia.org');
+  });
+  const coverage=!results.length?'no-results':encyclopediaOnly?'wikipedia-only':'public-web-results';
   return{
-    query,provider:selected,
+    query,provider:selected,coverage,
     scope:selected==='wikipedia'?'wikipedia-articles':'general-web',
     count:Math.min(items.length,count),
     results,
     ...(selected==='searxng'?{sources,unavailable}:{}),
     note:selected==='wikipedia'
       ?'Wikipedia article search only. This does not search the entire web. Set SearXNG or Brave to enable general-web results.'
-      :'Results are leads, not independently verified facts. Read original pages before citing them.'
+      :coverage==='no-results'?'No usable results for this query from this provider; not proof that the information or other sources do not exist. Try another query/provider or read a known URL.':coverage==='wikipedia-only'?'This response contains only Wikipedia pages; the provider can search general websites. Try different keywords or available engines for broader sources.':'Results are leads, not independently verified facts. Read original pages before citing them.'
   };
 }

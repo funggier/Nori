@@ -14,6 +14,9 @@ const dataDir=fs.mkdtempSync(path.join(dataRoot,'SearXNG-smoke-'));
 const originalCwd=process.cwd();
 const originalPath=process.env.PATH;
 const originalPort=process.env.NORI_SEARXNG_PORT;
+const overrides=['NORI_SEARXNG_URL','NORI_WEB_SEARCH_PROVIDER','NORI_BRAVE_SEARCH_API_KEY'];
+const oldOverrides=Object.fromEntries(overrides.map(key=>[key,process.env[key]]));
+for(const key of overrides)delete process.env[key];
 const windows=process.env.SystemRoot;
 process.chdir(windows);
 process.env.PATH=path.join(windows,'System32');
@@ -63,7 +66,35 @@ try{
   assert.equal(config.status,200);
   const engines=(await config.json()).engines.map(engine=>engine.name);
   for(const name of settings.engines) assert.ok(engines.includes(name),name+' did not register');
-  const result=await call('/test',{...settings,query:'SearXNG metasearch'});
+  // Exercise the user-facing WebAccess API, not only the settings test.
+  // No Brave API key and no legacy URL/provider overrides.
+  const g=app.store.createGroup('Portable web research');
+  const base='http://127.0.0.1:'+app.server.address().port+'/api/groups/'+g.id+'/plugins/WebAccess';
+  app.store.setPluginAccess(g.id,'WebAccess',true,app.store.getPluginAccess(g.id).revision);
+  app.store.setPluginPermission(g.id,'WebAccess','allow',app.store.getPluginAccess(g.id).revision,true);
+  const request=async(relative,body)=>{
+    const reply=await fetch(base+relative,{signal:AbortSignal.timeout(45000),...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});
+    const value=await reply.json();assert.equal(reply.ok,true,JSON.stringify(value));return value;
+  };
+  const invoke=async(toolName,args)=>{
+    const {approval}=await request('/prepare',{toolName,arguments:args});
+    return (await request('/execute',{ticketId:approval.ticketId,confirmed:true})).execution.result.structuredContent;
+  };
+  const providers=(await request('/providers')).providers;
+  assert.equal(providers.find(p=>p.id==='searxng').default,true);
+  assert.equal(providers.find(p=>p.id==='searxng').state,'running_unverified');
+  assert.equal(providers.find(p=>p.id==='brave').configured,false);
+  const search=await invoke('web_search',{query:'SearXNG metasearch official documentation',language:'en',limit:10});
+  assert.equal(search.provider,'searxng');
+  assert.equal(search.coverage,'public-web-results',JSON.stringify(search));
+  const original=search.results.find(r=>new URL(r.url).hostname==='docs.searxng.org');
+  assert.ok(original,'Expected official SearXNG documentation in live search');
+  const read=await invoke('web_read',{url:original.url});
+  assert.ok(read.content.length>100&&/searxng/i.test(read.content));
+  const download=await invoke('web_download',{url:'https://example.com/',filename:'example.html'});
+  assert.ok(download.saved&&download.bytes>0&&download.executed===false&&fs.existsSync(download.path));
+  console.log('WEB_SHARED_LIVE_PASS '+JSON.stringify({provider:search.provider,coverage:search.coverage,count:search.count,sources:search.sources,original:read.url,characters:read.content.length,downloadBytes:download.bytes}));
+    const result=await call('/test',{...settings,query:'SearXNG metasearch'});
   assert.ok(result.count>0&&result.sources.length>0,JSON.stringify(result));
   assert.ok(result.sources.every(source=>settings.engines.includes(source)));
   await call('/runtime',{action:'stop'});
@@ -86,6 +117,7 @@ try{
   await app.memory.close();
   process.chdir(originalCwd);
   process.env.PATH=originalPath;
+  for(const key of overrides){if(oldOverrides[key]===undefined)delete process.env[key];else process.env[key]=oldOverrides[key];}
   if(originalPort===undefined)delete process.env.NORI_SEARXNG_PORT;
   else process.env.NORI_SEARXNG_PORT=originalPort;
   fs.rmSync(dataDir,{recursive:true,force:true,maxRetries:8,retryDelay:100});

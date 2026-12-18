@@ -142,7 +142,7 @@ test('Core exposes Web Access tool APIs, trusted provider status and Group Ask/A
  const dir=tmp();
  const mock={base:'fake://',async models(){return[]},async chat(){return 'ok'}};
  const {server,store,tools,creativeTools,webTools,memory}=createApp({enableUnderstandingLifecycle:false,
-   dataDir:path.join(dir,'Data'),pluginDir:plugins,modelBackend:mock,webEnv:{}
+   dataDir:path.join(dir,'Data'),pluginDir:plugins,modelBackend:mock,webEnv:{},searxngRuntime:{status:async()=>({state:'unavailable'})}
  });
  let base='';
  try{
@@ -213,3 +213,35 @@ test('Browser operations isolate groups and require Ask approval; executable dow
  }finally{await broker.close();fs.rmSync(dir,{recursive:true,force:true})}
 });
 
+
+test('Search coverage distinguishes empty, encyclopedia-only and general web results despite engine failures',async()=>{
+ const env={NORI_SEARXNG_URL:'http://localhost:8080'};
+ const run=results=>searchWeb({query:'test',provider:'searxng',env,get:async(url,opts)=>{
+   assert.equal(opts.allowLocalOrigin,'http://127.0.0.1:8080');
+   return mockResponse(url,JSON.stringify({results,unresponsive_engines:[['bing','timeout']]}),'application/json');
+ }});
+ const empty=await run([]);
+ assert.equal(empty.coverage,'no-results');assert.equal(empty.count,0);assert.match(empty.note,/not proof/);
+ const wiki=await run([{url:'https://en.wikipedia.org/wiki/Test',title:'Test',engine:'wikipedia'}]);
+ assert.equal(wiki.scope,'general-web');assert.equal(wiki.coverage,'wikipedia-only');
+ assert.equal(wiki.unavailable[0].name,'bing');
+ const mixed=await run([{url:'https://example.com/docs',title:'Docs',engine:'brave'}]);
+ assert.equal(mixed.coverage,'public-web-results');assert.deepEqual(mixed.sources,['brave']);
+});
+test('WebAccess respects explicit legacy search overrides and does not silently substitute Wikipedia after a provider failure',async()=>{
+ const dir=tmp(),store=createStore(dir),g=store.createGroup('Web search');
+ const calls=[];
+ const broker=createWebToolBroker({store,pluginDir:plugins,env:{NORI_SEARXNG_URL:'http://127.0.0.1:8080'},
+  searxngSettings:{read(){throw Error('legacy must not read shared settings')}},
+  searchImpl:async(args)=>{calls.push(args.provider);if(args.provider==='searxng')throw Object.assign(Error('connection refused'),{status:503});return {provider:args.provider};}
+ });
+ try{
+  store.setPluginAccess(g.id,'WebAccess',true,0);
+  const list=await broker.providers();assert.equal(list.find(p=>p.id==='searxng').mode,'legacy_endpoint');
+  const invoke=async(args)=>{const t=await broker.prepare(g.id,'web_search',{query:'test',...args});return broker.execute(g.id,t.ticketId,false);};
+  await assert.rejects(()=>invoke({}),e=>e.status===503&&/searxng search attempt failed: connection refused/.test(e.message));
+  assert.deepEqual(calls,['searxng']);
+  assert.equal((await invoke({provider:'wikipedia'})).result.structuredContent.provider,'wikipedia');
+  assert.deepEqual(calls,['searxng','wikipedia']);
+ }finally{await broker.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

@@ -67,10 +67,10 @@ rem set "NORI_AUTOMEMORY_TIMEOUT_MS=90000"
 rem Continuity debug logging: 0 = off (default), 1 = on.
 rem set "NORI_DEBUG_CONTINUITY=0"
 
-rem --- Plugin / WebAccess: search (legacy environment fallback) ---
-rem This is not the SearXNG Plugin's UI-managed provider/engine selection.
-rem Allowed: wikipedia, searxng, brave. If unset: configured SearXNG URL,
-rem then configured Brave API key, otherwise Wikipedia article search.
+rem --- Plugin / WebAccess: optional search overrides ---
+rem Defaults to the bundled/UI-configured SearXNG service, then configured
+rem Brave API, otherwise Wikipedia articles. Allowed: wikipedia, searxng, brave.
+rem NORI_SEARXNG_URL is an explicit legacy WebAccess-only endpoint override.
 rem set "NORI_WEB_SEARCH_PROVIDER=searxng"
 rem External/self-hosted SearXNG JSON API endpoint (no credentials in URL).
 rem set "NORI_SEARXNG_URL=http://127.0.0.1:8080"

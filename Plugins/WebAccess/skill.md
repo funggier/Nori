@@ -7,7 +7,7 @@
 1. Search `nori_find_tools` directly with `pluginId: "WebAccess"`. Read this guide for details about providers or browser tools.
 2. The user must Enable Web Access in the current SessionGroup. Metadata/Skill may always be inspected while disabled.
 3. Find relevant tool schemas with `nori_find_tools({pluginId:"WebAccess",query:"search"})` or `query:"read"`, `query:"browser"`, `query:"download"`. When necessary Nori shows the complete eight-tool metadata catalog.
-4. Call `nori_use_tool({pluginId:"WebAccess",name:"web_search",arguments:{query:"...",provider:"searxng"}})`. Search provider is selectable; if no general-web search is configured, Wikipedia article-only search is available, **not equivalent to general web search**.
+4. Call `nori_use_tool({pluginId:"WebAccess",name:"web_search",arguments:{query:"..."}})`. Omit provider to use the current default: bundled/configured SearXNG (no API key), then configured Brave API, then Wikipedia article-only if no general provider is configured. A known public URL can be read or browsed without search. Check actual results: one error or empty result does not establish that other websites or tools cannot work.
 5. Call `web_read({url:"https://..."})` on sources relevant to the question. Reader reports final URL after redirects, title, article text and links.
 6. **Cite actual sources** by writing the original page URLs in your answer. Separate facts directly observed from page data versus uncertain inferences. Do not invent links or state that browsing succeeded until tools returned content.
 7. If the site depends on JavaScript, `web_browser_open` can launch an optional Playwright browser (Chromium by default; Firefox or WebKit if explicitly configured/installed) in an isolated per-Group profile. Use `web_browser_snapshot` to read visible text, and `web_browser_click` / `web_browser_fill` only on user-authorized interactions.
@@ -23,10 +23,10 @@
 ## Search providers
 
 - `wikipedia`: No API key; queries Wikipedia articles **only**, language th/en/ja/zh/ko.
-- `searxng`: Configured via `NORI_SEARXNG_URL` (operator-controlled, optionally `http://127.0.0.1:8080`). Needs JSON format enabled. This is an external service, not bundled in Nori.
+- `searxng`: Uses the bundled managed runtime or custom JSON endpoint/engines saved in Plugins → SearXNG. Explicit legacy `NORI_SEARXNG_URL` overrides WebAccess only. SearXNG Brave engine does not require the separate Brave API key.
 - `brave`: Configured via `NORI_BRAVE_SEARCH_API_KEY`; API key is not bundled or returned to the AI.
 
-General-web results require a configured provider. A plain URL can still be read without any search provider or API key.
+A working provider is confirmed by a real search, not a saved setting or running process. Scope and coverage describe this attempt only. A plain URL can still be read without any search provider or API key.
 
 ## Security / boundaries
 

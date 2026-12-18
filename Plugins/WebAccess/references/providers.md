@@ -6,12 +6,12 @@ MediaWiki action API article search is used for `th,en,ja,zh,ko`. Only Wikipedia
 
 ## SearXNG (general search)
 
-Set in `Config/Local.cmd`:
+By default WebAccess uses the bundled managed SearXNG or the custom endpoint and engines saved under Plugins → SearXNG. The service starts on demand. Optional legacy WebAccess override in `Config/Local.cmd`:
 ```batch
 set "NORI_SEARXNG_URL=http://127.0.0.1:8080"
 set "NORI_WEB_SEARCH_PROVIDER=searxng"
 ```
-A separately installed SearXNG instance must enable the JSON output format (`search.formats` includes `json`). Many public instances do not allow JSON queries, or impose rate limits. No SearXNG server is bundled. A locally configured 127.0.0.1 endpoint is a narrow exception for the operator-chosen Search Provider; AI-specified URL reads NEVER permit loopback.
+A separately installed SearXNG instance must enable the JSON output format (`search.formats` includes `json`). Many public instances do not allow JSON queries, or impose rate limits. The Nori Portable distribution bundles the managed server. The separate SearXNG Brave engine does not need a Brave Search API key. A running service is not evidence that every upstream engine responds. A locally configured 127.0.0.1 endpoint is a narrow exception for the operator-chosen Search Provider; AI-specified URL reads NEVER permit loopback.
 
 ## Brave Search API (general search)
 
@@ -25,4 +25,4 @@ Keep Config/Local.cmd excluded from Git/Release. Provider key is only sent to th
 
 Use `powershell -ExecutionPolicy Bypass -File scripts/Install-WebBrowser.ps1` to add Chromium to the Nori folder. Optional external installed Chromium executable:
 `set "NORI_WEB_BROWSER_EXECUTABLE=T:\\Apps\\Chromium\\chrome.exe"`.
-Optional `NORI_WEB_BROWSER_HEADLESS=0` launches visible browser windows. The Browser JavaScript module uses Playwright Core but does not bundle Chromium by default.
+Optional `NORI_WEB_BROWSER_HEADLESS=0` launches visible browser windows. The Nori Portable distribution includes Chromium; other browser engines require their own runtime.

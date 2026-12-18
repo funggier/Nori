@@ -37,6 +37,7 @@ AI จะค้นหา Web Access จากคำอธิบาย Plugin →
 
 ### เริ่มต้นแบบไม่ต้องมี API Key
 
+- ค้นเว็บทั่วไปผ่าน SearXNG ที่มากับ Nori เป็นค่าเริ่มต้น ทั้ง WebAccess และ SearXNG ใช้การตั้งค่าเดียวกัน ไม่ต้องใช้ Brave API key
 - ค้น **Wikipedia** ผ่าน API ของ Wikimedia ได้ 5 ภาษา: ไทย อังกฤษ ญี่ปุ่น จีน เกาหลี
 - การค้นแบบนี้ **จำกัดเฉพาะบทความ Wikipedia** ไม่ใช่ค้นหาทุกเว็บไซต์; ระบบจะระบุขอบเขตนี้ในผลลัพธ์เสมอ
 - `web_read` สามารถอ่าน URL สาธารณะที่ระบุได้ทันที ไม่ต้องมี Search API Key
@@ -49,9 +50,9 @@ AI จะค้นหา Web Access จากคำอธิบาย Plugin →
 
 กำหนดพอร์ตบริการในตัวได้ใน `Config/Local.cmd` เช่น `set "NORI_SEARXNG_PORT=8080"` แล้วปิดและเปิด Nori ใหม่ เมื่อเริ่ม SearXNG จะเปิดที่ `http://127.0.0.1:8080` ถ้าพอร์ตเปิดไม่ได้ Nori จะแจ้งข้อผิดพลาด เว้นค่าว่างหรือตั้งเป็น `0` เพื่อให้ระบบเลือกพอร์ตอัตโนมัติ การเชื่อมบริการของผู้ใช้เองยังอ้างอิง URL ที่ตั้งไว้ในปลั๊กอิน
 
-### เชื่อม SearXNG ผ่าน WebAccess เดิม
+### ตั้ง override เฉพาะ WebAccess (ทางเลือก)
 
-ติดตั้ง SearXNG แยกจาก Nori แล้วเปิด JSON format จากนั้นคัดลอก `Config/Local.example.cmd` เป็น `Config/Local.cmd` และเพิ่ม:
+ไม่ต้องตั้งค่าส่วนนี้เมื่อใช้ SearXNG ของ Nori; หากต้องการ override ไปบริการอื่นที่เปิด JSON format ให้คัดลอก `Config/Local.example.cmd` เป็น `Config/Local.cmd` และเพิ่ม:
 
 ```cmd
 set "NORI_WEB_SEARCH_PROVIDER=searxng"
@@ -95,7 +96,8 @@ set "NORI_BRAVE_SEARCH_API_KEY=YOUR_API_KEY"
 
 ## สถานะและข้อจำกัด
 
-- General Web Search ต้องมี SearXNG หรือ Brave; Wikipedia ไม่ใช่ Search Engine ทั่วเว็บ
+- General Web Search ใช้ SearXNG ที่มากับชุด Portable หรือ Brave API ที่ตั้งเพิ่ม; Wikipedia ไม่ใช่ Search Engine ทั่วเว็บ
+- สถานะ configured/running ไม่ได้แสดงว่าค้นจริงสำเร็จ; ผลค้น 0 หรือบาง engine ไม่ตอบเป็นข้อมูลเฉพาะคำค้นนั้น ไม่ใช่ข้อจำกัดทั้งหมดของเว็บ
 - Reader รองรับหน้า HTML, Plain Text และ JSON; PDF/Binary ให้ใช้ Download ไม่สามารถนำ PDF มาสกัดเป็นข้อความภายใน Web Reader โดยอัตโนมัติ
 - Browser UI/API เป็นการควบคุมจาก Core ภายในเครื่อง ไม่ใช่ ChatGPT Browser Extension ที่เชื่อมกับ Firefox Profile หลัก
 - ยังไม่มีระบบ Automation Scheduler สำหรับตรวจเว็บไซต์ซ้ำเป็นระยะ, OS Sandbox ของ Browser, หรือการยืนยันตัวตนสำหรับ LAN

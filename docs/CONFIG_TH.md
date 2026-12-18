@@ -38,7 +38,7 @@
 | Memory | `NORI_AUTOMEMORY_TIMEOUT_MS` | `90000`; จำกัด 10000–180000 ms | บังคับ Timeout ของ Background Memory |
 | Diagnostics | `NORI_DEBUG_CONTINUITY` | `0`; `1` เปิด Debug | บังคับการแสดง Continuity Diagnostics เพิ่มเติม |
 | WebAccess | `NORI_WEB_SEARCH_PROVIDER` | ไม่ตั้ง; เลือก `wikipedia`, `searxng`, `brave` | บังคับค่าเริ่มต้น Search Provider ของ WebAccess (Tool อาจส่ง Provider รายคำค้น) |
-| WebAccess | `NORI_SEARXNG_URL` | ไม่ตั้ง | ระบุ JSON API ของ SearXNG ที่ใช้กับ WebAccess เดิม |
+| WebAccess | `NORI_SEARXNG_URL` | ไม่ตั้ง | override JSON API เฉพาะ WebAccess; ถ้าไม่ตั้งจะใช้ SearXNG ที่ตั้งผ่าน Plugins |
 | SearXNG | `NORI_SEARXNG_PORT` | ไม่ตั้งหรือ `0` เลือกพอร์ตอัตโนมัติ กำหนดเองได้ตั้งแต่ 1–65535 | ให้ SearXNG ในตัวฟังที่ `127.0.0.1` ด้วยพอร์ตที่กำหนด ถ้าเปิดพอร์ตไม่ได้จะแจ้งข้อผิดพลาด |
 | WebAccess | `NORI_BRAVE_SEARCH_API_KEY` | ไม่ตั้ง | คีย์ค้นเว็บ Brave สำหรับ WebAccess |
 | WebAccess | `NORI_WEB_BROWSER_ENGINE` | `chromium`; หรือ `firefox`, `webkit` | บังคับ Engine; ตัวอื่นต้องบรรจุไบนารีเพิ่มไว้ใน Nori |

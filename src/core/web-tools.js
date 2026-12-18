@@ -10,10 +10,10 @@ const readable=new Set(['web_search','web_read','web_browser_snapshot','web_brow
 const tools=[
   {
     name:'web_search',
-    description:'Search the web using a configured general search provider (SearXNG or Brave), or Wikipedia article search when neither is configured. Return result titles, URLs and snippets. ALWAYS distinguish Wikipedia-only results from general-web search.',
+    description:'Search public websites. Omit provider for the configured/default SearXNG (including Nori bundled service), then Brave API if configured, then Wikipedia articles only. Read results and coverage; a provider error or empty result does not prove the web is inaccessible.',
     inputSchema:{type:'object',properties:{
       query:{type:'string',description:'Natural language search keywords, 2–400 characters'},
-      provider:{type:'string',enum:['wikipedia','searxng','brave'],description:'Optional; default configured general search or Wikipedia-only fallback'},
+      provider:{type:'string',enum:['wikipedia','searxng','brave'],description:'Optional; omit for automatic provider choice. SearXNG needs no Brave API key.'},
       language:{type:'string',enum:['th','en','ja','zh','ko'],description:'Language for Wikipedia and SearXNG'},
       limit:{type:'integer',minimum:1,maximum:10}},required:['query'],additionalProperties:false}
   },
@@ -164,18 +164,63 @@ export function createWebToolBroker({
     if(signal?.aborted)throw signal.reason;
     return searchImpl({...args,...options,env,signal,get:fetchImpl});
   };
+  // One search service configuration, two independently permissioned tool entrypoints.
+  // An explicit legacy endpoint still overrides WebAccess only; never accept a model URL.
+  const shared=()=>searxngSettings&&fs.existsSync(path.join(pluginDir,'SearXNG','plugin.json'));
+  async function providers(){
+    const list=availableSearchProviders(env).map(p=>({...p,state:p.configured?'configured_unverified':'not_configured'}));
+    const searx=list.find(p=>p.id==='searxng');
+    if(env.NORI_SEARXNG_URL){
+      searx.mode='legacy_endpoint';
+    }else if(shared()){
+      const settings=searxngSettings.read();
+      searx.mode=settings.mode;
+      if(settings.mode==='custom'){
+        searx.configured=!!settings.url;
+        searx.state=searx.configured?'configured_unverified':'not_configured';
+      }else{
+        const runtime=await searxngSettings.status();
+        searx.configured=runtime.state!=='unavailable';
+        searx.state=runtime.state==='stopped'?'starts_on_search':runtime.state==='running'?'running_unverified':runtime.state;
+      }
+      searx.engines=settings.engines;
+    }
+    const defaultProvider=env.NORI_WEB_SEARCH_PROVIDER||list.find(p=>p.id==='searxng'&&p.configured)?.id||
+      list.find(p=>p.id==='brave'&&p.configured)?.id||'wikipedia';
+    return list.map(p=>({...p,default:p.id===defaultProvider}));
+  }
+  async function runWebSearch(args,settings,signal){
+    const selected=args.provider||env.NORI_WEB_SEARCH_PROVIDER||(await providers()).find(p=>p.default)?.id;
+    try{
+      if(selected==='searxng'&&!env.NORI_SEARXNG_URL&&shared())
+        return await runSearxng(args,settings,signal);
+      return await searchImpl({...args,provider:selected,env,signal,get:fetchImpl});
+    }catch(e){
+      if(signal?.aborted)throw e;
+      // A failed provider is not a failed capability; keep its actual cause and status.
+      throw error(selected+' search attempt failed: '+e.message+
+        '. This does not establish that other providers or direct web_read/browser are unavailable.',e.status||502);
+    }
+  }
   return{
-    providers:()=>availableSearchProviders(env),
+    providers,
     async testSearxng(body){
       if(!installed())throw error(pluginLabel+' Plugin is not installed',404);
       const data=await runSearxng({query:'SearXNG metasearch',language:'en',limit:10},searxngSettings.validate(body));
-      return {count:data.count,sources:data.sources||[],unavailable:data.unavailable||[]};
+      return {count:data.count,sources:data.sources||[],unavailable:data.unavailable||[],coverage:data.coverage};
     },
     async tools(gid,query=''){
       access(gid);
       if(!installed())throw error(pluginLabel+' Plugin is not installed',404);
       const tokens=String(query).toLowerCase().trim().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-      return catalog.filter(t=>tokens.every(word=>searchable(t).includes(word)));
+      const matched=catalog.filter(t=>tokens.every(word=>searchable(t).includes(word)));
+      if(!matched.some(t=>t.name==='web_search'||t.name==='searxng_search'))return matched;
+      const status=searchOnly
+        ? [{id:'searxng',state:searxngSettings.read().mode==='custom'?'configured_unverified':(await searxngSettings.status()).state}]
+        : await providers();
+      const summary=status.map(p=>p.id+'='+p.state+(p.default?' (default)':'')).join('; ');
+      return matched.map(t=>t.name==='web_search'||t.name==='searxng_search'
+        ? {...t,description:t.description+' Current configuration: '+summary+'. Configuration/runtime is not a connectivity test.'}:t);
     },
     async prepare(gid,name,args={}){
       enabled(gid);prune();
@@ -183,12 +228,15 @@ export function createWebToolBroker({
       if(!tool)throw error('Web Access tool not found',404);
       if(!args||typeof args!=='object'||Array.isArray(args)||JSON.stringify(args).length>10000)
         throw error('Invalid Web Access arguments');
+      if(Object.keys(args).some(k=>!Object.hasOwn(tool.inputSchema.properties,k)))
+        throw error('Unknown '+name+' argument; use only the live tool schema');
       const required=tool.inputSchema.required||[];
       if(required.some(k=>!(k in args)))throw error('Missing required Web Access tool arguments');
       const current=access(gid),ticketId=crypto.randomUUID();
       const confirm=needsApproval(name)&&permission(gid)!=='allow';
       const risk=tool.metadata.safety;
-      const searchRevision=searchOnly?searxngSettings.read().revision:null;
+      const usesShared=searchOnly||(name==='web_search'&&shared()&&!env.NORI_SEARXNG_URL&&(!args.provider||args.provider==='searxng'));
+      const searchRevision=usesShared?searxngSettings.read().revision:null;
       pending.set(ticketId,{gid,name,args:JSON.parse(JSON.stringify(args)),revision:current.revision,searchRevision,expiresAt:Date.now()+110000});
       return{ticketId,plugin:pluginLabel,toolName:name,arguments:args,risk,
         permission:permission(gid),requiresConfirmation:confirm,
@@ -201,8 +249,8 @@ export function createWebToolBroker({
       if(access(gid).revision!==ticket.revision)throw error('Plugin permissions changed; retry the request',409);
       if(needsApproval(ticket.name)&&permission(gid)!=='allow'&&confirmed!==true)
         throw error(pluginLabel+' action needs confirmation',403);
-      const searchSettings=searchOnly?searxngSettings.read():undefined;
-      if(searchOnly&&searchSettings.revision!==ticket.searchRevision){
+      const searchSettings=ticket.searchRevision!==null?searxngSettings.read():undefined;
+      if(searchSettings&&searchSettings.revision!==ticket.searchRevision){
         pending.delete(ticketId);
         throw error('SearXNG settings changed; prepare a new search',409);
       }
@@ -213,7 +261,7 @@ export function createWebToolBroker({
         const {name,args}=ticket;
         let data;
         if(name==='searxng_search')data=await runSearxng(args,searchSettings,signal);
-        else if(name==='web_search')data=await searchImpl({...args,env,signal,get:fetchImpl});
+        else if(name==='web_search')data=await runWebSearch(args,searchSettings,signal);
         else if(name==='web_read')data=await read(args.url,signal);
         else if(name==='web_download')data=await download(args,signal);
         else{
