@@ -14,15 +14,23 @@ export function absoluteScopePath(input){
   return path.resolve(input);
 }
 
+function comparisonPath(value){
+  let normalized=String(value);
+  if(process.platform==='win32'){
+    normalized=normalized.replace(/^\\\\\?\\UNC\\/i,'\\\\').replace(/^\\\\\?\\/,'').toLowerCase();
+  }
+  return path.resolve(normalized);
+}
+
 export function withinScope(candidate,root){
-  const relative=path.relative(root,candidate);
+  const relative=path.relative(comparisonPath(root),comparisonPath(candidate));
   return !relative||(!path.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep));
 }
 
 export async function canonicalScopeRoot(input){
   const root=absoluteScopePath(input);
   const real=await fs.realpath(root);
-  if(path.relative(root,real)||!(await fs.stat(real)).isDirectory()||real===path.parse(real).root)
+  if(path.relative(comparisonPath(root),comparisonPath(real))||!(await fs.stat(real)).isDirectory()||real===path.parse(real).root)
     throw pathFailure('INVALID_LOCAL_SCOPE_ROOT','Use a specific existing directory at its canonical path');
   return real;
 }

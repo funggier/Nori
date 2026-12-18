@@ -18,7 +18,7 @@ Copied MIT components retain their original licenses: Local Computer (LConnect),
 
 ## Status — v0.43.5 (Windows x64)
 
-- **v0.43.5** Resource-scoped uncertain-effect blocking: independent resources can continue while the uncertain resource remains protected; adds regression coverage and preserves exact readback verification. [Thai release notes](docs/RELEASE_NOTES_v0.43.5_TH.md).
+- **v0.43.5** Resource-scoped uncertain-effect blocking, Windows extended-path normalization for LocalComputer, and regression coverage; independent resources continue while uncertain resources remain protected. [Thai release notes](docs/RELEASE_NOTES_v0.43.5_TH.md).
 - **v0.43.4** Chat-first autonomous effect readback, inspected continuation, work completion checks, current host date/environment, read-only Workspace and complete responsive Context counters. [Thai release notes](docs/RELEASE_NOTES_v0.43.4_TH.md).
 
 - **v0.43.3** Makes Ollama inference and Automatic Memory work timeouts unlimited by default; explicitly set 0 for unlimited or keep a positive configured timeout. Stop, foreground preemption and real connection failures remain effective. [Thai release notes](docs/RELEASE_NOTES_v0.43.3_TH.md).
