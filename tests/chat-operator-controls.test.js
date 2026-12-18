@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {mkdirSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -102,7 +103,7 @@ test('explicit chat path grant and revocation are recorded without a model call'
     {invokeScopedLocalComputer:()=>assert.fail('Grant must not make a read call')});
   const targetPath=join(dir,'Project files');
   mkdirSync(targetPath);
-  const target=realpathSync(targetPath);
+  const target=await fs.realpath(targetPath);
 
   app.store.setPluginAccess(group.id,'LocalComputer',true,0);
   const grant=await (await chat({content:'อนุญาตพาธ "'+target+'"',requestId:randomUUID()})).json();
