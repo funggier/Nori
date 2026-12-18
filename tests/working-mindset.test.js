@@ -20,6 +20,11 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
   assert.ok(guidance.length<=3500,'Chat reads the complete default guidance');
   assert.match(guidance,/Match the mood, not just the topic/);
   assert.match(guidance,/do not turn them into analysis, advice, lessons, or a task/);
+  for(const step of ['Goal','Understanding','Knowledge','Self','Capability','Confidence','Plan','Action','Reflection'])assert.ok(guidance.includes(step+' — '),step+' must be in the default guidance');
+  assert.match(guidance,/Use this workflow when useful/);
+  assert.match(guidance,/combine, revisit, or skip steps as appropriate/);
+  assert.match(guidance,/distinguish facts from assumptions or estimates/);
+  assert.match(guidance,/do not invent missing information/);
   assert.ok(registry.readFile(source.id,'references/collaboration.md')?.content);
 
   const calls=[];
@@ -69,7 +74,9 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
     assert.equal(app.durable.list(target.id).length,0);
     return calls.at(-1);
   }
+  const beforeDirect=calls.length;
   const direct=await chat(group,'What if an AI could learn from its previous work?');
+  assert.equal(calls.length,beforeDirect+1,'WorkingMindset must not add a model call');
   assert.ok(direct.prompt.includes(guidance));
   assert.ok(!direct.tools?.length);
   const agent=await chat(group,'What if the model kept the reasoning rules from experience?',true);

@@ -718,6 +718,8 @@ test('Exploration -> proposal -> agreed execution -> exploration uses one existi
  const f=await fixture(t,{onAgentAction:(options,n)=>{
   assert.match(options.messages[0].content,/Conversation is valuable in itself/i);
   assert.match(options.messages[0].content,/A hypothetical, a new idea or a possible next step is not permission/);
+  assert.match(options.messages[0].content,/Use this workflow when useful/);
+  assert.match(options.messages[0].content,/combine, revisit, or skip steps as appropriate/);
   const newest=options.messages.filter(m=>m.role==='user').at(-1)?.content;
   if(newest===agree)return null; // existing fixture exercises real broker/receipt path
   assert.ok([explore,propose,reflect].includes(newest),String(newest));

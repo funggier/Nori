@@ -16,7 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — v0.42.1 (Windows x64)
+## Status — v0.43.0 (Windows x64)
+
+- **v0.43.0** Integrates an optional Goal → Understanding → Knowledge → Self → Capability → Confidence → Plan → Action → Reflection workflow into WorkingMindset and the existing Understanding Analysis. No extra mandatory model calls or execution stages; normal conversation stays natural. [Thai release notes](docs/RELEASE_NOTES_v0.43.0_TH.md).
 
 - **v0.42.1** Unifies default WebAccess search with the bundled/configured SearXNG service, exposes configuration and per-attempt coverage, and improves evidence-calibrated, exploratory reasoning. [Thai release notes](docs/RELEASE_NOTES_v0.42.1_TH.md).
 

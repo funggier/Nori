@@ -10,6 +10,9 @@ test('Five complementary reasoning lenses share the existing analysis pass; full
  const thinking=thinkingGuidance(registry,{enabled:{}},{newestMessage:'Design an expandable system and test it'});
  for(const name of ['CNX:','AR:','EVO:','DFG:','FE:'])assert.ok(thinking.includes(name));
  assert.ok(thinking.length<1000);
+ for(const step of ['Goal','Understanding','Knowledge','Self','Capability','Confidence','Plan','Action','Reflection'])assert.match(thinking,new RegExp('\\b'+step+'\\b'));
+ assert.match(thinking,/Combine, revisit or skip as appropriate; no mandatory sequence/);
+ assert.match(thinking,/Action and Reflection belong to existing execution and outcome review/);
  const result=await analyzeUnderstanding({model:'mock',context:{newestMessage:'Design an expandable system'},thinking,chat:async options=>{
   calls++;assert.ok(options.messages[0].content.includes(thinking));
   for(const id of ['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','ThinkingForEfficiency'])assert.ok(!options.messages[0].content.includes(registry.readSkill(id).content));
@@ -21,6 +24,11 @@ test('Five complementary reasoning lenses share the existing analysis pass; full
  assert.equal(thinkingGuidance(registry,{enabled:{WorkingMindset:false}},{newestMessage:'Design'}),'');
  assert.equal(thinkingGuidance(registry,{enabled:{}},{newestMessage:'สวัสดีครับ'}),'');
  assert.match(thinkingGuidance(registry,{enabled:{}},{newestMessage:'Hello',hasAttachments:true}),/DFG:/);
+ const noLenses=Object.fromEntries(['ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','ThinkingForEfficiency'].map(id=>[id,false]));
+ const standalone=thinkingGuidance(registry,{enabled:noLenses},{newestMessage:'Check actual capability'});
+ assert.match(standalone,/Capability/);
+ assert.doesNotMatch(standalone,/CNX:|AR:|EVO:|DFG:|FE:/);
+ assert.equal(thinkingGuidance(registry,{enabled:{...noLenses,WorkingMindset:false}},{newestMessage:'Check'}),'');
 });
 test('Optional learning deferral is narrow and never removes ordinary Understanding consolidation',()=>{
  const turn={userId:'u',userExcerpt:'Hello!',outcome:'success',toolActivity:false};

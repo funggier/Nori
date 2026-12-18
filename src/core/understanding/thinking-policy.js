@@ -2,11 +2,11 @@
 // guidance, not a replacement for the installed Skills or a new model pass.
 import {isPluginEnabled} from '../plugins.js';
 const lenses={
- ThinkingCNX:'CNX: preserve goal and observable acceptance criteria; inspect, act and verify.',
- ThinkingAR:'AR: choose the least sufficient depth and raise it for uncertainty or impact.',
- ThinkingEVO:'EVO: when iterative refinement is requested or useful, compare tested candidates to baseline and best; retain the best.',
- ThinkingDesignForGrowth:'DFG: use a small complete usable increment and evidence-based extension seams; preserve full scope.',
- ThinkingForEfficiency:'FE: reduce avoidable total effort by reusing validated results and generalizing tested principles; preserve quality and evidence.'
+ ThinkingCNX:'CNX: preserve goal and testable criteria; inspect, act, verify.',
+ ThinkingAR:'AR: scale depth to uncertainty and impact.',
+ ThinkingEVO:'EVO: compare tested refinements to baseline and best; retain best.',
+ ThinkingDesignForGrowth:'DFG: usable increment, evidence-based extension paths; preserve scope.',
+ ThinkingForEfficiency:'FE: reuse validated results and generalize tested principles; preserve quality and evidence.'
 };
 export function isPureGreeting(value){
  if(typeof value!=='string')return false;
@@ -19,8 +19,10 @@ export function thinkingGuidance(registry,access,{newestMessage,hasAttachments=f
  const mindset=installed.find(x=>x.id==='WorkingMindset');
  if(!mindset||!isPluginEnabled(mindset,access))return '';
  const enabled=installed.filter(x=>lenses[x.id]&&x.capabilities.skill&&isPluginEnabled(x,access));
- if(!enabled.length)return '';
- return ['For substantial work use the relevant enabled reasoning lenses together in the existing Understanding lifecycle. These are selection hints, not mandatory passes; for ordinary conversation answer simply; for playful banter match the mood without treating it as a task. The action phase can read full Skill instructions on demand. Do not claim a Skill was applied merely because it is listed.',...enabled.map(x=>lenses[x.id])].join(' ');
+ // WorkingMindset remains useful even when all optional reasoning Skills are off.
+ // Guide the existing analysis, not a new phase or a nine-field schema.
+ const mindsetHint='When useful consider Goal (objective), Understanding (context/constraints), Knowledge (known/uncertain), Self (limits/assumptions), Capability (methods/tools), Confidence (reliability), Plan (approach). Action and Reflection belong to existing execution and outcome review. Combine, revisit or skip as appropriate; no mandatory sequence. Separate facts, assumptions and estimates; never invent missing information. For ordinary chat answer simply; for banter match the mood, not a task.';
+ return [mindsetHint,...(enabled.length?['For substantial work combine relevant enabled lenses; read full Skills on demand, never claim use merely because listed.',...enabled.map(x=>lenses[x.id])]:[])].join(' ');
 }
 export function deferOptionalLearning({turn,recent,analysis,effects,hasAttachments=false}){
  // Narrow positive match only: never infer that a short substantive request

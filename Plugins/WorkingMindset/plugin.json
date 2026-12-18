@@ -1,7 +1,7 @@
 {
   "id": "WorkingMindset",
   "name": "WorkingMindset",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Nori’s default conversational style. Think alongside the user, follow the rhythm of the conversation, and carry out clearly requested work. คุยเป็นกันเอง ช่วยคิดต่อ แลกมุมมอง และลงมือเมื่อผู้ใช้ขอ",
   "keywords": [
     "working mindset",
