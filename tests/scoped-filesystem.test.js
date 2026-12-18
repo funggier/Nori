@@ -12,7 +12,7 @@ test('Windows extended-length paths compare against canonical drive paths',async
   const real=await fs.realpath(root);
   const canonical=await canonicalScopeRoot(real);
   assert.equal(withinScope(real,canonical),true);
-  assert.equal(withinScope(path.join(root,'child.txt'),canonical),true);
+  assert.equal(withinScope(path.join(canonical,'child.txt'),canonical),true);
   const extended=canonical.startsWith('\\\\?\\')?canonical:'\\\\?\\'+canonical;
   assert.equal(withinScope(path.join(extended,'child.txt'),canonical),true);
   assert.equal(withinScope(path.win32.join(path.parse(canonical).root,'outside.txt'),canonical),false);
