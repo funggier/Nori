@@ -17,7 +17,11 @@ export function absoluteScopePath(input){
 function comparisonPath(value){
   let normalized=String(value);
   if(process.platform==='win32'){
-    normalized=normalized.replace(/^\\\\\?\\UNC\\/i,'\\\\').replace(/^\\\\\?\\/,'').toLowerCase();
+    const uncPrefix='\\\\?\\UNC\\';
+    const devicePrefix='\\\\?\\';
+    if(normalized.toLowerCase().startsWith(uncPrefix.toLowerCase()))normalized='\\\\'+normalized.slice(uncPrefix.length);
+    else if(normalized.startsWith(devicePrefix))normalized=normalized.slice(devicePrefix.length);
+    normalized=normalized.toLowerCase();
   }
   return path.resolve(normalized);
 }
