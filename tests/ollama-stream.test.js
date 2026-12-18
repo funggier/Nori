@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {createOllama} from '../src/core/ollama.js';
+import {configuredTimeoutMs} from '../src/core/timeouts.js';
 import {runAgentTurn} from '../src/core/agent.js';
 
 async function fixture(t,respond){
@@ -132,6 +133,67 @@ test('Ollama keeps structured routing nonstreaming and supports abort after resp
  assert.equal(await adapter.chat({...options,stream:false,format:'json'}),'{"intent":"resume"}');
  await assert.rejects(adapter.chat({...options,signal:abort.signal,onThinking:()=>abort.abort()}),{name:'AbortError'});
  await done;
+});
+
+test('Configurable model-work timeouts share zero/unset semantics and preserve positive bounds',()=>{
+ for(const value of [undefined,null,'',' ','0',0,'invalid','-1','Infinity']){
+  assert.equal(configuredTimeoutMs(value),0);
+  assert.equal(configuredTimeoutMs(value,{minMs:10000,maxMs:180000}),0);
+ }
+ assert.equal(configuredTimeoutMs('3600000'),3600000);
+ assert.equal(configuredTimeoutMs('1'),30000);
+ assert.equal(configuredTimeoutMs('9999999999'),2147483647);
+ assert.equal(configuredTimeoutMs('1',{minMs:10000,maxMs:180000}),10000);
+ assert.equal(configuredTimeoutMs('90000',{minMs:10000,maxMs:180000}),90000);
+ assert.equal(configuredTimeoutMs('3600000',{minMs:10000,maxMs:180000}),180000);
+});
+
+for(const configured of [undefined,'0'])test('Ollama '+(configured===undefined?'default':'explicit zero')+' waits across slow headers, slow body and stream gaps',async t=>{
+ const prior=process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS;
+ if(configured===undefined)delete process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS;
+ else process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS=configured;
+ t.after(()=>{if(prior===undefined)delete process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS;else process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS=prior;});
+ // Accelerate the former four-minute timer. Delays in the HTTP fixture
+ // exceed the accelerated deadline, so either old timer would fail the test.
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const realTimer=globalThis.setTimeout;
+ const timer=t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>realTimer(fn,ms===240000?8:ms,...args));
+ const realSocketTimeout=http.IncomingMessage.prototype.setTimeout;
+ const socketTimeout=t.mock.method(http.IncomingMessage.prototype,'setTimeout',function(ms,...args){return realSocketTimeout.call(this,ms===240000?8:ms,...args);});
+ const adapter=await fixture(t,async(body,res)=>{
+  await wait(35);
+  res.writeHead(200,{'Content-Type':'application/json'});
+  if(body.stream){
+   res.write(JSON.stringify({message:{content:'first '}})+'\n');
+   await wait(35);
+   res.end(JSON.stringify({message:{content:'second'},done:true})+'\n');
+  }else{
+   res.flushHeaders();
+   await wait(35);
+   res.end(JSON.stringify({message:{content:'structured'}}));
+  }
+ });
+ const options={model:'fixture',messages:[]};
+ assert.equal(await adapter.chat({...options,stream:false,format:'json'}),'structured');
+ assert.equal(await adapter.chat(options),'first second');
+ assert.equal(timer.mock.calls.filter(c=>c.arguments[1]===240000).length,0);
+ assert.equal(socketTimeout.mock.calls.filter(c=>c.arguments[0]===240000).length,0);
+ assert.ok(socketTimeout.mock.calls.some(c=>c.arguments[0]===0),'Disable response socket inactivity timer explicitly');
+});
+
+test('Ollama zero wait remains cancellable before headers; actual disconnection still fails',async t=>{
+ const prior=process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS;process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS='0';
+ t.after(()=>{if(prior===undefined)delete process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS;else process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS=prior;});
+ const entered=Promise.withResolvers(),closed=Promise.withResolvers();let calls=0;
+ const adapter=await fixture(t,(_body,res)=>{
+  if(++calls===1){res.once('close',closed.resolve);entered.resolve();return;}
+  res.socket.destroy();
+ });
+ const controller=new AbortController(),options={model:'fixture',messages:[]};
+ const cancelled=assert.rejects(adapter.chat({...options,signal:controller.signal}),{name:'AbortError'});
+ await entered.promise;controller.abort();await cancelled;await closed.promise;
+ await assert.rejects(adapter.chat(options),{status:503});
+ assert.equal(calls,2,'No unwanted retry for connection error');
 });
 
 test('Ollama honors an idle timeout longer than Node fetch defaults and reports its cause',async t=>{

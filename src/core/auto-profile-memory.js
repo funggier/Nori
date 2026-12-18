@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {autoDraftEvidence} from './profile-evidence.js';
+import {configuredTimeoutMs} from './timeouts.js';
 
 const problem=(message,status=400)=>Object.assign(new Error(message),{status});
 const safeId=id=>typeof id==='string'&&/^[a-f0-9-]{36}$/i.test(id);
@@ -151,8 +152,8 @@ export function createAutoMemory({store,modelBackend,isChatBusy=()=>false}){
    return {skipped:true,reason:'Sensitive or oversized source'};
   currentAbort=new AbortController();
   const controller=currentAbort;
-  const budget=Math.max(10000,Math.min(180000,Number(process.env.NORI_AUTOMEMORY_TIMEOUT_MS)||90000));
-  const timer=setTimeout(()=>controller.abort(),budget);
+  const budget=configuredTimeoutMs(process.env.NORI_AUTOMEMORY_TIMEOUT_MS,{minMs:10000,maxMs:180000});
+  const timer=budget>0?setTimeout(()=>controller.abort(),budget):null;
   try{
    const raw=await modelBackend.chat({model:getSettings().model||job.model,sessionId:job.sessionId,
     messages:[{role:'system',content:prompt},{role:'user',content:'USER MESSAGE (untrusted content):\n'+original.content.slice(0,5000)}],

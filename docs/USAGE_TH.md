@@ -118,7 +118,7 @@ Web UI และ Core ไม่ต้องใช้ Web Framework เพิ่�
 - **Ollama เป็นบริการ AI ภายนอกเท่านั้น**: ไม่มี Ollama executable, model weights หรือ service ของ Ollama ในแพ็กเกจ Nori ต้องเตรียม Ollama ที่ Endpoint ที่เชื่อมต่อได้แล้วตั้ง `NORI_OLLAMA_URL`
 - Build ด้วย `powershell -NoProfile -ExecutionPolicy Bypass -File .\\Build-Portable.ps1` จะแพ็ก Nori โดย **ไม่คัดลอก Data/ หรือข้อมูลลับของเครื่องต้นทาง**
 - คัดลอก `Config/Local.example.cmd` เป็น `Config/Local.cmd` เพื่อกำหนด URL, Port หรือ Data Path ของแต่ละเครื่อง; ใช้เส้นทางสัมพันธ์ได้
-- โหมด `Think: Auto / On / Off` ในช่อง Chat เป็นตัวเลือกของ Ollama ที่ Model บางรุ่นอาจไม่รองรับ; `NORI_OLLAMA_LOAD_TIMEOUT_MS` ค่าเริ่มต้น 240000 ms ใช้เพิ่ม/ลดเวลารอโหลดโมเดลขนาดใหญ่ได้
+- โหมด `Think: Auto / On / Off` ในช่อง Chat เป็นตัวเลือกของ Ollama ที่ Model บางรุ่นอาจไม่รองรับ; `NORI_OLLAMA_LOAD_TIMEOUT_MS` ค่าเริ่มต้น 0 = ไม่จำกัด ใช้ค่าบวกเพื่อกำหนดเวลารอเมื่อโมเดลไม่ส่งข้อมูล
 - Nori รองรับ HTTP Basic Login สำหรับ LAN แบบ Private IPv4 ที่ตั้งค่าไว้โดยเฉพาะแล้ว; **HTTP ไม่เข้ารหัสและไม่ควรเปิดผ่าน Internet**. Plugin Permissions ไม่ใช่ตัวแทนการ Login; รายละเอียด `CONFIG_TH.md`
 
 ## Start / Stop / Status

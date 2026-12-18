@@ -23,7 +23,7 @@ Nori เรียนรู้ Memory อัตโนมัติจากข้�
 - Queue เก็บที่ Data/SessionGroups/{GroupID}/profile-auto-queue.json เป็น Message/Session IDs และสถานะโดยไม่ทำสำเนาข้อความต้นฉบับซ้ำ
 - Resume งาน running เป็น queued เมื่อ Core เปิดใหม่; งานล้มเหลวจะถูกลองใหม่แบบจำกัดเมื่อมีงานใหม่หรือเปิด Core ใหม่ รวมสูงสุด 3 ครั้ง
 - เมื่อเริ่ม Chat ใหม่ จะยกเลิกโมเดลของ Worker เพื่อให้ Chat ทำงานก่อน
-- ตั้งค่า Timeout ด้วย NORI_AUTOMEMORY_TIMEOUT_MS ค่าเริ่มต้น 90000 ms จำกัด 10000–180000 ms
+- ตั้งค่า Timeout ด้วย NORI_AUTOMEMORY_TIMEOUT_MS ตั้งแต่ v0.43.3 ค่าเริ่มต้น 0 = ไม่จำกัดงบเวลาสกัด Memory, ค่าบวกจำกัด 10000–180000 ms; Chat ใหม่หรือการปิด Memory ยังคงยกเลิก Worker ตามเดิม
 - GET /api/memory/auto ดู enabled/model/revision
 - PUT /api/memory/auto กำหนด expectedRevision, enabled และ model (optional)
 - GET /api/groups/{gid}/memory/auto ดู queued/running/done/skipped/failed

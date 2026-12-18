@@ -259,7 +259,12 @@ test('Automatic extraction skips personal email/secret sources conservatively',a
  }finally{await worker.close();cleanup(dir)}
 });
 
-test('New Chat preempts Memory and pending extraction resumes after Chat completes',async()=>{
+for(const configured of [undefined,'0'])test('New Chat preempts unlimited Memory ('+(configured===undefined?'default':'explicit zero')+') and pending extraction resumes after Chat completes',async t=>{
+ const prior=process.env.NORI_AUTOMEMORY_TIMEOUT_MS;
+ if(configured===undefined)delete process.env.NORI_AUTOMEMORY_TIMEOUT_MS;else process.env.NORI_AUTOMEMORY_TIMEOUT_MS=configured;
+ t.after(()=>{if(prior===undefined)delete process.env.NORI_AUTOMEMORY_TIMEOUT_MS;else process.env.NORI_AUTOMEMORY_TIMEOUT_MS=prior;});
+ const realTimer=globalThis.setTimeout;
+ const timers=t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>realTimer(fn,ms===90000?8:ms,...args));
  const dir=temp(),store=createStore(path.join(dir,'Data')),g=store.createGroup('Latency');
  const session=store.createSession(g.id,'Chat','mock');
  let busy=false,calls=0,started;
@@ -280,6 +285,9 @@ test('New Chat preempts Memory and pending extraction resumes after Chat complet
   const user=store.addMessage(g.id,session.id,'user',message1);
   worker.enqueue({groupId:g.id,sessionId:session.id,message:user,model:'mock'});
   await onceStarted;
+  await new Promise(resolve=>setTimeout(resolve,35));
+  assert.equal(worker.status(g.id).running,1);
+  assert.equal(timers.mock.calls.filter(c=>c.arguments[1]===90000).length,0);
   busy=true;worker.chatStarted();
   await worker.idle();
   assert.equal(worker.status(g.id).queued,1);
@@ -288,6 +296,28 @@ test('New Chat preempts Memory and pending extraction resumes after Chat complet
   assert.equal(worker.status(g.id).done,1);
   assert.equal(store.getGlobal().entries.length,1);
   assert.equal(calls,2);
+ }finally{await worker.close();cleanup(dir)}
+});
+
+test('A positive Automatic Memory timeout still bounds the extraction attempt',async t=>{
+ const prior=process.env.NORI_AUTOMEMORY_TIMEOUT_MS;process.env.NORI_AUTOMEMORY_TIMEOUT_MS='10000';
+ t.after(()=>{if(prior===undefined)delete process.env.NORI_AUTOMEMORY_TIMEOUT_MS;else process.env.NORI_AUTOMEMORY_TIMEOUT_MS=prior;});
+ const realTimer=globalThis.setTimeout;
+ const timers=t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>realTimer(fn,ms===10000?12:ms,...args));
+ const dir=temp(),store=createStore(path.join(dir,'Data')),g=store.createGroup('Bounded memory');
+ const session=store.createSession(g.id,'Chat','mock');
+ const backend={base:'mock',chat:async({signal})=>await new Promise((resolve,reject)=>{
+  if(signal.aborted)return reject(signal.reason);
+  signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+ })};
+ const worker=createAutoMemory({store,modelBackend:backend});
+ try{
+  const user=store.addMessage(g.id,session.id,'user',message1);
+  worker.enqueue({groupId:g.id,sessionId:session.id,message:user,model:'mock'});
+  await worker.idle();
+  assert.equal(worker.status(g.id).failed,1);
+  assert.ok(timers.mock.calls.some(c=>c.arguments[1]===10000));
+  assert.equal(store.getGlobal().entries,undefined);
  }finally{await worker.close();cleanup(dir)}
 });
 

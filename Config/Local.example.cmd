@@ -46,11 +46,11 @@ rem --- Core / Settings > Ollama (the external model service) ---
 rem Default: http://127.0.0.1:11434. A saved Settings > Ollama URL wins.
 rem To use this fallback, clear the saved Ollama override in the UI.
 rem set "NORI_OLLAMA_URL=http://127.0.0.1:11434"
-rem Ollama idle timeout in milliseconds, default 240000, range 30000..2147483647.
+rem Ollama idle timeout in milliseconds: 0 (default) = unlimited, or 30000..2147483647.
 rem Applies while waiting for the first response and during gaps in the response stream.
 rem Foreground Understanding Analysis/re-analysis/consolidation honor this setting too.
 rem Nonstreaming structured output may be silent until the full response is ready.
-rem set "NORI_OLLAMA_LOAD_TIMEOUT_MS=480000"
+rem set "NORI_OLLAMA_LOAD_TIMEOUT_MS=0"
 
 rem --- Core: chat attachments ---
 rem Per-file upload limit in bytes. Default: 104857600 (100 MiB).
@@ -64,8 +64,9 @@ rem set "NORI_OPENROUTER_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 rem set "NORI_OPENCODE_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 
 rem --- Core / memory and diagnostics ---
-rem Auto-memory timeout in ms, default 90000, clamped 10000..180000.
-rem set "NORI_AUTOMEMORY_TIMEOUT_MS=90000"
+rem Auto-memory work timeout in ms: 0 (default) = unlimited, or clamped 10000..180000.
+rem Foreground Chat, disable and shutdown still cancel the background worker.
+rem set "NORI_AUTOMEMORY_TIMEOUT_MS=0"
 rem Continuity debug logging: 0 = off (default), 1 = on.
 rem set "NORI_DEBUG_CONTINUITY=0"
 

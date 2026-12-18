@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import {configuredTimeoutMs} from './timeouts.js';
 import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 
 const limitError = (message, status = 502) => Object.assign(new Error(message), { status });
@@ -87,8 +88,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
           ...(Number.isInteger(numPredict)&&numPredict>0?{num_predict:numPredict}:{}),
           ...(Number.isInteger(numCtx)&&numCtx>=1024?{num_ctx:numCtx}:{})
         }};
-      const configured=Number(process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS);
-      const timeout=Math.min(2147483647,Math.max(30000,Number.isFinite(configured)&&configured>0?Math.floor(configured):240000));
+      const timeout=configuredTimeoutMs(process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS);
       const response=await openChat(endpoint('/api/chat'),body,timeout,signal);
       try{
         if(response.statusCode<200||response.statusCode>=300){
@@ -128,8 +128,8 @@ function chatError(error,signal){
  return Object.assign(limitError('Ollama connection '+(code||'failed')+': '+error.message,503),{code,cause:error});
 }
 
-// Chat has its own configured idle timeout, including model load and initial
-// prompt evaluation, independent of the fetch client's default header timer.
+// Chat honors the configured idle timeout (zero = no Nori timer), including
+// model load and prompt evaluation. Native transport errors and Stop remain.
 async function openChat(address,body,timeout,signal){
  signal?.throwIfAborted();
  const url=new URL(address);
@@ -142,17 +142,19 @@ async function openChat(address,body,timeout,signal){
     'Content-Type':'application/json','Content-Length':Buffer.byteLength(payload),'Accept-Encoding':'identity'
    }},resolve);
    let timer;
-   const reset=()=>{
-    clearTimeout(timer);
+   if(timeout>0){
     timer=setTimeout(()=>request.destroy(idleTimeout(timeout)),timeout);
     timer.unref?.();
-   };
+   }else{
+    // Explicitly clear any inherited socket timeout when reusing a connection.
+    request.setTimeout(0);
+   }
    request.on('response',response=>{
     clearTimeout(timer);
-    response.setTimeout(timeout,()=>response.destroy(idleTimeout(timeout)));
+    if(timeout>0)response.setTimeout(timeout,()=>response.destroy(idleTimeout(timeout)));
+    else response.setTimeout(0);
    });
    request.on('error',error=>{clearTimeout(timer);reject(error);});
-   reset();
    request.end(payload);
   });
  }catch(error){throw chatError(error,signal);}
