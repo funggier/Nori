@@ -140,6 +140,18 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
       const tools=await availableTools(groupId);
       const found=tools.find(t=>t.name===toolName);
       if(!found)throw blocked('tool_unavailable',404);
+      // Reject malformed required parameters before a mutation can acquire a
+      // write-ahead journal. The live connector remains the full validator.
+      const schema=found.inputSchema;
+      for(const key of schema?.required??[]){
+        if(!Object.hasOwn(args,key))throw err('Missing required tool argument: '+key);
+        const rule=schema.properties?.[key],value=args[key];
+        if(rule?.type==='string'&&(typeof value!=='string'||(rule.minLength??0)>value.length))
+          throw err('Invalid string tool argument: '+key);
+        if(rule?.type==='array'&&!Array.isArray(value))throw err('Invalid array tool argument: '+key);
+        if(rule?.type==='integer'&&!Number.isInteger(value))throw err('Invalid integer tool argument: '+key);
+        if(rule?.type==='boolean'&&typeof value!=='boolean')throw err('Invalid boolean tool argument: '+key);
+      }
       if(toolName===lookupTool.name){
         const route=processQuery(args);
         if(!tools.some(tool=>tool.name===route.toolName&&tool.metadata?.safety==='read-only'))

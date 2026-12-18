@@ -139,7 +139,7 @@ function enableControls() {
   ui.send.title=label;
   ui.send.disabled=state.stopPending||(stopping?!state.chatStopUrl:
     !ready||!hasInput||state.steeringPending||(state.busy?!state.chatStopUrl:!(state.sessionId||(state.groupId&&ui.input.value.trim())||(state.online&&modelAvailable))));
-  $('workspaceMenu').disabled = !ready || !state.groupId || state.busy;
+  $('workspaceMenu').disabled = !ready || !state.groupId;
 }
 function appendThinking(text,live=false){
   let body=activityThinking.querySelector('.modelThinkingText');
@@ -384,23 +384,22 @@ function renderUnderstandingSidebar(){
   const effects=$('understandingEffects');effects.replaceChildren();
   for(const entry of [...(data?.unresolved||[]),...(data?.dismissed||[])]){
     const box=document.createElement('div');box.className='understandingWarn';
-    box.textContent=(entry.status==='dismissed'?'พักการตรวจทาน (ยังไม่ยืนยัน): ':'ผลเครื่องมือยังไม่ยืนยัน: ')+entry.pluginId+' / '+entry.toolName;
-    box.append(btn('ตรวจทานผล','secondary compact',()=>reviewUnderstandingEffect(entry,state.groupId)));effects.append(box);
+    box.textContent=(['dismissed','superseded_unverified'].includes(entry.status)?'ผลในอดีตยังไม่ยืนยัน (ไม่ทำซ้ำ): ':'ผลเครื่องมือยังไม่ยืนยัน: ')+entry.pluginId+' / '+entry.toolName;
+    if(!['dismissed','superseded_unverified'].includes(entry.status))box.append(document.createTextNode(' · Nori จะตรวจสอบจากหลักฐานจริง'));effects.append(box);
   }
   panelLine(effects,'ผลเครื่องมือล่าสุด',(data?.recent||[]).slice(0,6).map(e=>e.toolName+' · '+e.status));
   if(data?.legacyTasks?.length)panelLine(effects,'งานเดิมที่นำเข้า Core (ประวัติ)',data.legacyTasks.slice(0,5).map(t=>t.goal+' · '+t.status));
   const recovery=$('understandingRecovery');recovery.replaceChildren();
   if(data?.recovery?.state==='review_required'){
     const box=document.createElement('div');box.className='understandingWarn';
-    box.textContent='กู้คืนจาก Backup R'+data.recovery.restoredRevision+' · ระงับการแก้ไขภายนอกจนกว่าจะตรวจทานผลที่อาจขาดหาย';
-    box.append(btn('ยืนยันการตรวจทาน','secondary compact',()=>reviewRecovery(state.groupId)));recovery.append(box);
+    box.textContent='กู้คืนจาก Backup R'+data.recovery.restoredRevision+' · Nori ต้องตรวจสอบผลภายนอกที่อาจขาดหายก่อนเปลี่ยนแปลงต่อ';
+    recovery.append(box);
   }
   if(data?.damagedBackups?.length)panelLine(recovery,'Backup เสียหาย (เก็บไฟล์ไว้ตรวจสอบ)',String(data.damagedBackups.length));
   if(data?.pendingCount)panelLine(recovery,'รายการรอสังเคราะห์',String(data.pendingCount));
   const backup=data?.backups?.[0];
   if(backup)panelLine(recovery,'Backup ล่าสุด','R'+backup.revision+' · '+escapeTime(backup.createdAt));
   $('understandingHistory').disabled=!state.groupId||!record;
-  $('understandingBackup').disabled=!state.groupId||state.busy;
 }
 async function refreshUnderstandingSidebar(){
   const gid=state.groupId,seq=++understandingFetch;
@@ -411,22 +410,6 @@ async function refreshUnderstandingSidebar(){
     understandingState=result.lifecycle;understandingRecord=result.record;renderUnderstandingSidebar();
   }catch(error){if(seq===understandingFetch&&state.groupId===gid){$('understandingCore').textContent=error.message}}
 }
-function reviewUnderstandingEffect(entry,gid){
-  const reason=input('หลักฐานหรือเหตุผลที่ตรวจทานแล้ว','',true),choice=document.createElement('select');
-  for(const [value,label] of [['verified_succeeded','ตรวจสอบแล้วว่าสำเร็จ'],['verified_failed','ตรวจสอบแล้วว่าไม่สำเร็จ'],['not_executed','ตรวจสอบแล้วว่าไม่ได้ดำเนินการ'],['dismissed','ยังไม่ทราบผล แต่ยุติการตรวจทาน (ห้ามทำซ้ำอัตโนมัติ)']]){
-    const option=document.createElement('option');option.value=value;option.textContent=label;choice.append(option);
-  }
-  openModal('ตรวจทานผลเครื่องมือ',container=>{
-    const p=document.createElement('p');p.textContent=entry.toolName+' · ตรวจสอบสถานะจริงก่อนยืนยัน';container.append(p,choice,reason.wrapper);
-  },async()=>{await api(understandingBase(gid)+'effects/'+entry.id+'/review','POST',{status:choice.value,note:reason.el.value});await refreshUnderstandingSidebar()},'ยืนยันผลที่ตรวจทาน');
-}
-function reviewRecovery(gid){
-  const note=input('บันทึกสิ่งที่ตรวจสอบแล้วในช่วงที่หายไป','',true);
-  openModal('ตรวจทาน Recovery',container=>{
-    const warning=document.createElement('p');warning.className='deleteWarning';warning.textContent='Backup อาจขาดการดำเนินการล่าสุด ตรวจสอบไฟล์ โปรแกรม และผลภายนอกก่อนยกเลิกการระงับ';container.append(warning,note.wrapper);
-  },async()=>{await api(understandingBase(gid)+'recovery-review','POST',{note:note.el.value});await refreshUnderstandingSidebar()},'ยืนยันการตรวจทาน');
-}
-$('understandingBackup').onclick=async()=>{const gid=state.groupId;if(!gid)return;try{await api(understandingBase(gid)+'backup','POST',{});await refreshUnderstandingSidebar();toast('สร้าง Backup ที่ตรวจสอบแล้ว')}catch(e){toast(e.message)}};
 $('understandingHistory').onclick=async()=>{
   const gid=state.groupId;if(!gid)return;
   try{
@@ -436,11 +419,10 @@ $('understandingHistory').onclick=async()=>{
       const p=document.createElement('p');p.textContent='Integrity: '+(verified.verification.valid?'Verified':'Unverified')+' · '+result.history.total+' revisions';container.append(p);
       for(const item of result.history.revisions)container.append(btn('R'+item.revision+' · '+item.change_reason+' · '+escapeTime(item.created_at),'secondary',async()=>{
         try{
-          const {record}=await api(understandingBase(gid)+'revisions/'+item.revision),latest=await api(understandingBase(gid)+'versioned');
+          const {record}=await api(understandingBase(gid)+'revisions/'+item.revision);
           openModal('Understanding Core · R'+item.revision,c=>{
             const pre=document.createElement('pre');pre.textContent=JSON.stringify(record.understanding,null,2);c.append(pre);
-            if(item.revision!==latest.record.revision){const warning=document.createElement('p');warning.className='deleteWarning';warning.textContent='การกู้คืนจะสร้าง Revision ใหม่จากข้อมูลนี้ ไม่ลบ Revision เก่า และไม่ยืนยันผลเครื่องมือ';c.append(warning);}
-          },item.revision!==latest.record.revision?async()=>{await api(understandingBase(gid)+'restore','POST',{revision:item.revision,expectedRevision:latest.record.revision,confirm:true});await refreshUnderstandingSidebar()}:null,'กู้คืนเป็น Revision ใหม่');
+          });
         }catch(e){toast(e.message)}
       }));
     });
@@ -644,74 +626,30 @@ function renameSession() {
 }
 async function openContextBudget(){
   if(!state.groupId||!state.sessionId)return;
-  const gid=state.groupId,sid=state.sessionId;
   try{
-    const [r,details,auto]=await Promise.all([
-      api('/api/groups/'+gid+'/sessions/'+sid+'/context'),
-      api('/api/groups/'+gid+'/sessions/'+sid),
-      api('/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover')
-    ]);
-    const ctx=r.context,cloud=ctx.provider!=='ollama';
-    openModal('Context Budget · '+details.session.title,c=>{
-      const figures=document.createElement('p');figures.className='hint';
-      figures.textContent='ประวัติที่ส่งล่าสุด '+ctx.historyMessageCount+' ข้อความ · ~'+ctx.estimatedPromptTokens.toLocaleString()+
-        ' tokens (ประมาณจาก bytes ไม่ใช่ tokenizer)'+(ctx.configuredWindowTokens?' / เป้าหมาย '+ctx.configuredWindowTokens.toLocaleString():' / ไม่กำหนดขนาด Context ใน Nori');
-      const real=document.createElement('p');real.className='hint';
-      real.textContent=r.nativeUsage?
-        providerName(r.nativeUsage.provider||'ollama')+' ล่าสุด · Context '+contextNumber(r.nativeUsage.promptTokens)+
-        (r.nativeUsage.windowTokens?' / '+contextNumber(r.nativeUsage.windowTokens)+' ('+r.nativeUsage.percent+'% · '+
-          contextWindowLabel(r.nativeUsage.windowSource)+')':' tokens · ขนาดหน้าต่างยังไม่ทราบ')+
-        ' · output '+contextNumber(r.nativeUsage.completionTokens)+' tokens · '+escapeTime(r.nativeUsage.at):
-        'ยังไม่มี Prompt Tokens ที่โมเดลรายงานสำหรับ Session นี้';
-      const note=document.createElement('p');note.className='hint';
-      note.textContent=cloud?providerName(ctx.provider)+' รายงานจำนวน tokens ของคำขอ ขนาด Context อ้างอิงรายการโมเดล':
-        'Nori ใช้จำนวน Tokens ที่ Ollama รายงานจริง การต่อรอบใน Session เดิมรักษาค่าที่ตั้งไว้และหลักฐาน Tool; เพดานใช้ค่า Workspace หรือขนาดที่ Ollama รายงานหากเล็กกว่า';
-      const limit=input('เป้าหมาย Context (tokens; เว้นว่าง = ใช้ค่า Ollama เดิม)',ctx.configuredWindowTokens??'');
-      limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';limit.el.step='1024';
-      const row=document.createElement('p');row.className='hint';
-      row.textContent=ctx.status==='near_target'?'ใกล้ขนาดเป้าหมายแล้ว แนะนำส่งต่องาน':ctx.status==='over_target'?'ค่าประมาณเกินเป้าหมาย แนะนำส่งต่องานก่อนข้อความถัดไป':'การติดตามนี้ใช้เพื่อประกอบการตัดสินใจ ไม่ได้ตรวจจับ Context เต็มอย่างแม่นยำ';
-      const rollover=btn('Prepare Safe Rollover','secondary',()=>{
-        $('dialog').close();
-        openHandoff();
-      });
-      rollover.title='ให้โมเดลช่วยทำ Draft พร้อมอ้างอิงข้อความต้นทาง; ไม่มีการสั่ง Tools หรือสร้าง Session จนกว่าจะยืนยัน';
-      const recommend=document.createElement('p');recommend.className='hint';
-      recommend.textContent=r.rollover?.recommended?
-        'แนะนำให้เตรียมส่งต่อบริบท: '+Math.round((r.rollover.fraction||0)*100)+'% ของ Context ที่ร้องขอ (เป็นการประเมิน ไม่ใช่ Tokenizer/ขนาดหน้าต่างที่ยืนยันแล้ว)':
-        'ยังไม่จำเป็นต้องย้าย Session โดยอัตโนมัติ แต่สามารถเตรียมสรุปเพื่อส่งต่อเมื่อคุณต้องการ';
-      const autoLabel=document.createElement('p');autoLabel.className='hint';
-      autoLabel.id='autoRolloverStatus';
-      const labelAuto=()=>{
-        autoLabel.textContent=auto.mode==='execution_round'?'Automatic Execution Continuation: '+(auto.settings.enabled?'ON':'OFF')+' · Renew context in the same Session; verified checkpoints prevent replay.':'Automatic Safe Rollover: '+(auto.settings.enabled?'ON':'OFF');
-      };
-      labelAuto();
-      const toggleAuto=btn(auto.settings.enabled?'Disable Automatic Rollover':'Enable Automatic Rollover','secondary',async()=>{
-        const enabled=!auto.settings.enabled;
-        toggleAuto.disabled=true;
-        try{
-          const updated=await api('/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover','PUT',{
-            enabled,expectedRevision:auto.settings.revision,
-            model:ui.select.value||details.session.model||'',
-            acknowledgedUnattended:enabled
-          });
-          auto.settings=updated.settings;
-          toggleAuto.textContent=auto.settings.enabled?'Disable Automatic Rollover':'Enable Automatic Rollover';
-          labelAuto();
-          toast(auto.settings.enabled?'เปิด Auto Rollover แบบมีเงื่อนไขแล้ว':'ปิด Auto Rollover แล้ว');
-        }catch(e){toast(e.message)}
-        finally{toggleAuto.disabled=false}
-      });
-      c.append(figures,real);
-      if(r.liveUsage){const live=document.createElement('p');live.className='hint';live.textContent='Execution round '+r.liveUsage.round+' · '+(r.liveUsage.estimated?'Estimated ':'')+'Context '+contextNumber(r.liveUsage.contextTokens)+' tokens'+(r.liveUsage.windowTokens?' / budget '+contextNumber(r.liveUsage.windowTokens)+' ('+contextWindowLabel(r.liveUsage.windowSource)+')':'')+(r.liveUsage.configuredWindowTokens!=null&&r.liveUsage.reportedWindowTokens!=null&&r.liveUsage.configuredWindowTokens!==r.liveUsage.reportedWindowTokens?' · Ollama รายงาน '+contextNumber(r.liveUsage.reportedWindowTokens)+' tokens':'')+' · Understanding ≈'+contextNumber(r.liveUsage.understandingTokens)+' tokens'+(r.liveUsage.freshHeadroomTokens!=null?' · Fresh-round headroom '+(r.liveUsage.baseEstimated?'≈':'')+contextNumber(r.liveUsage.freshHeadroomTokens)+' tokens':'')+(r.liveUsage.multimodalEstimateIncomplete?' · image tokens not included in the text estimate':'');c.append(live);}
-      if(!cloud)c.append(limit.wrapper);
-      c.append(row,note,recommend,rollover);
-      if(!cloud||auto.mode==='execution_round')c.append(autoLabel,toggleAuto);
-    },cloud?null:async()=>{
-      const raw=$('contextWindowInput').value.trim(),contextWindow=raw===''?null:Number(raw);
-      await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{contextWindow});
-      toast('บันทึกเป้าหมาย Context ของ Session แล้ว');
-      await showSession();
-    },'บันทึก Context');
+    const gid=state.groupId,sid=state.sessionId;
+    const [r,details,auto,{workspace:policy}]=await Promise.all([api('/api/groups/'+gid+'/sessions/'+sid+'/context'),api('/api/groups/'+gid+'/sessions/'+sid),api('/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover'),api('/api/groups/'+gid+'/workspace')]);
+    openModal('Context · '+details.session.title,c=>{
+      const usage=r.liveUsage??r.nativeUsage;
+      panelLine(c,'Context',usage?contextNumber(usage.contextTokens??usage.promptTokens)+' / '+(usage.windowTokens?contextNumber(usage.windowTokens):'—')+(usage.estimated?' (estimated)':''):'—');
+      panelLine(c,'Understanding',usage?.understandingTokens!=null?contextNumber(usage.understandingTokens)+' tokens':'—');
+      panelLine(c,'Configured window',r.context.configuredWindowTokens?contextNumber(r.context.configuredWindowTokens):'Model default');
+      panelLine(c,'Automatic continuation',auto.settings.enabled?'ON':'OFF');
+      panelLine(c,'Execution round',String(usage?.round??1));
+      if(!state.busy){
+        if(r.context.provider==='ollama'){const limit=input('Context window (tokens; ว่าง = ค่าโมเดล)',r.context.configuredWindowTokens??'');limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';c.append(limit.wrapper);}
+        for(const [label,key] of [['Agent rounds (ว่าง = ไม่จำกัด)','agentRoundLimit'],['Tool calls (ว่าง = ไม่จำกัด)','agentToolCallLimit']]){
+          const field=input(label,policy[key]??'');field.el.id='runtime_'+key;field.el.type='number';field.el.min='1';field.el.step='1';c.append(field.wrapper);
+        }
+        const label=document.createElement('label'),toggle=document.createElement('input');toggle.type='checkbox';toggle.id='runtimeAutoContext';toggle.checked=auto.settings.enabled;label.append(toggle,document.createTextNode(' ต่อ Context อัตโนมัติ'));c.append(label);
+      }
+    },!state.busy?async()=>{
+      const raw=$('contextWindowInput')?.value.trim(),enabled=$('runtimeAutoContext').checked;
+      const desired={agentRoundLimit:readWorkspaceLimit($('runtime_agentRoundLimit')),agentToolCallLimit:readWorkspaceLimit($('runtime_agentToolCallLimit'))};
+      if(raw!==undefined)desired.contextWindow=raw===''?null:Number(raw);
+      if(enabled!==policy.autoRollover?.enabled)desired.autoRolloverEnabled=enabled;
+      await api('/api/groups/'+gid+'/workspace','PUT',{...desired,expectedRevision:policy.revision});await showSession();
+    }:null,'บันทึกค่าการรัน');
   }catch(e){toast(e.message);}
 }
 async function openHandoff(){
@@ -769,26 +707,19 @@ async function openHandoff(){
 }
 function openGroupWorkspace(){
   const gid=state.groupId,sid=state.sessionId,group=state.groups.find(item=>item.id===gid);
-  if(!group||state.busy)return;
+  if(!group)return;
   openModal('Workspace · '+group.name,c=>{
     const sections=[
       ['ความจำและความรู้',[
-        ['Group Memory','groupMemory',()=>openProfileMemory('group',gid)],
-        ['Global Memory','workspaceGlobalMemory',()=>openProfileMemory('global',null,true)],
+        ['Group Memory','groupMemory',()=>openWorkspaceMemory('group',gid)],
+        ['Global Memory','workspaceGlobalMemory',()=>openWorkspaceMemory('global')],
         ['OngoingUnderstanding','groupUnderstanding',()=>openGroupUnderstanding(gid)],
         ['Knowledge','groupKnowledge',()=>openGroupKnowledge(gid)]
       ]],
-      ['จัดการ Workspace',[
-        ['ตั้งค่า Workspace','groupDetails',()=>openGroupSettings(gid)],
-        ['Plugins และสิทธิ์','workspacePlugins',()=>$('pluginsBtn').click()]
+      ['สถานะ Workspace',[
+        ['Workspace settings','groupDetails',()=>openWorkspaceStatus(gid)]
       ]]
     ];
-    if(sid)sections.push(['Session ปัจจุบัน',[
-      ['Context','contextBudget',openContextBudget],
-      ['ส่งต่อ','handoffSession',openHandoff],
-      ['เปลี่ยนชื่อ','renameSession',renameSession],
-      ['ลบ Session','deleteSession',()=>confirmDeleteSession(gid,sid)]
-    ]]);
     for(const [label,links] of sections){
       const section=document.createElement('section');
       section.className='workspaceSection';
@@ -803,6 +734,34 @@ function openGroupWorkspace(){
   });
 }
 $('workspaceMenu').onclick=openGroupWorkspace;
+async function openWorkspaceMemory(scope,gid=null){
+  const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
+  const {memory:m}=await api(url);
+  openModal(scope==='global'?'Global Memory':'Group Memory',c=>{
+    workspaceBack(c);
+    panelLine(c,'Revision',String(m.revision));
+    for(const [key,label] of [['preferences','ความชอบ'],['notes','บริบท'],['observations','สิ่งที่สังเกต'],['inferences','ข้ออนุมาน']])panelLine(c,label,m[key]);
+    c.append(btn('Revision History','secondary',async()=>{
+      try{
+        const {history}=await api(url+'/revisions');
+        openModal('Memory · Revision History',d=>{
+          for(const entry of history.revisions)d.append(btn('Revision '+entry.revision+' · '+escapeTime(entry.updatedAt),'secondary',async()=>{
+            const {memory}=await api(url+'/revisions/'+entry.revision);openModal('Memory · R'+entry.revision,p=>{const pre=document.createElement('pre');pre.textContent=JSON.stringify(memory,null,2);p.append(pre);});
+          }));
+        });
+      }catch(e){toast(e.message);}
+    }));
+  });
+}
+async function openWorkspaceStatus(gid){
+  const [{group},{workspace:policy},{access}]=await Promise.all([api('/api/groups/'+gid),api('/api/groups/'+gid+'/workspace'),api('/api/groups/'+gid+'/plugin-access')]);
+  openModal('Workspace · '+group.name,c=>{
+    workspaceBack(c);panelLine(c,'เป้าหมาย',group.goal);panelLine(c,'Model',policy.model||'Default');panelLine(c,'Context',policy.contextWindow?String(policy.contextWindow):'Model default');
+    panelLine(c,'Tool use',policy.useTools===false?'OFF':'ON');panelLine(c,'Thinking',policy.thinkMode||'auto');panelLine(c,'Agent rounds',String(policy.agentRoundLimit??'Unlimited'));panelLine(c,'Tool calls',String(policy.agentToolCallLimit??'Unlimited'));
+    panelLine(c,'Automatic context renewal',policy.autoRollover?.enabled===false?'OFF':'ON');
+    panelLine(c,'Plugins',Object.entries(access.enabled||{}).map(([id,enabled])=>id+' · '+(enabled?(access.permissions?.[id]||'enabled'):'disabled')));
+  });
+}
 function workspaceBack(content){
   content.append(btn('‹ Workspace','secondary compact dialogBack',openGroupWorkspace));
 }
@@ -919,7 +878,6 @@ async function openGroupKnowledge(gid,view='history',kind='all',repo='',beforeGi
     }
     if(!access.enabled?.EpiWeave){
       hint.textContent='EpiWeave ปิดอยู่ใน Workspace นี้';
-      content.append(btn('เปิดหน้าตั้งค่า Plugins','secondary',()=>$('pluginsBtn').click()));
       return;
     }
     const query=input('ค้นหาข้อมูลที่บันทึกไว้');query.el.id='knowledgeQuery';query.el.maxLength=200;
@@ -971,12 +929,6 @@ async function openGroupKnowledge(gid,view='history',kind='all',repo='',beforeGi
       if(event.key==='Enter'&&!event.isComposing){event.preventDefault();search.click();}
     });
     content.append(query.wrapper,search,results);
-    const importOptions=document.createElement('details');
-    importOptions.className='knowledgeImport';
-    const label=document.createElement('summary');label.textContent='วิเคราะห์และอัปเดตคลังความรู้';
-    const body=document.createElement('div');body.className='workspaceSection';
-    importOptions.append(label,body);content.append(importOptions);
-    appendKnowledgeImportControls(body,gid,()=>access);
   });
 }
 function appendKnowledgeImportControls(container,gid,getAccess){
@@ -1219,8 +1171,7 @@ async function openGroupUnderstanding(gid){
       const heading=document.createElement('p');heading.className='hint';
       heading.textContent='Revision '+understanding.revision+
         (understanding.updatedAt?' · อัปเดต '+escapeTime(understanding.updatedAt):'');
-      const summary=input('สรุปสถานะงาน',understanding.summary,true);summary.el.id='editSummary';
-      c.append(heading,summary.wrapper);
+      c.append(heading);panelLine(c,'สรุปสถานะงาน',understanding.summary);
       for(const [label,items] of [
         ['การตัดสินใจ',understanding.decisions],['ข้อเท็จจริงที่บันทึก',understanding.facts],['ขั้นตอนถัดไป',understanding.nextSteps]
       ]){
@@ -1230,17 +1181,6 @@ async function openGroupUnderstanding(gid){
         for(const item of items){const li=document.createElement('li');li.textContent=item;list.append(li);}
         c.append(title,list);
       }
-      const auto=btn('สรุปจาก Session ปัจจุบันด้วยโมเดล','secondary',async()=>{
-        const model=ui.select.value;
-        if(!model)return toast('เลือกโมเดลก่อน');
-        auto.disabled=true;auto.textContent='กำลังสรุป…';
-        try{
-          await api('/api/groups/'+gid+'/understanding/refresh','POST',{sessionId:sid,model});
-          await openGroupUnderstanding(gid);
-        }catch(e){toast(e.message);}
-        finally{auto.disabled=false;auto.textContent='สรุปจาก Session ปัจจุบันด้วยโมเดล';}
-      });
-      if(sid)c.append(auto);
       const revisions=btn('Revision History','secondary',async()=>{
         try{
           const [history,verified]=await Promise.all([
@@ -1266,15 +1206,6 @@ async function openGroupUnderstanding(gid){
         }catch(e){toast(e.message);}
       });
       c.append(revisions,btn('ดูบันทึกงานอัตโนมัติ','secondary',()=>openWorkCheckpoints(gid)));
-  },async()=>{
-    const summary=$('editSummary').value;
-    if(summary===understanding.summary)return;
-    const {access}=await api('/api/groups/'+gid+'/plugin-access');
-    if(access.enabled?.OngoingUnderstanding===false)
-      throw new Error('เปิด OngoingUnderstanding สำหรับ Workspace นี้ก่อนบันทึก');
-    await api('/api/groups/'+gid+'/understanding','PUT',{
-      expectedRevision:understanding.revision,summary,
-      decisions:understanding.decisions,facts:understanding.facts,nextSteps:understanding.nextSteps,source:'manual'});
   });
 }
 async function openResearchHistory(gid,before=null){
@@ -1534,7 +1465,7 @@ async function openProfileMemory(scope,gid=null,fromWorkspace=scope==='group'){
       ' · เก็บย้อนหลัง '+updated.memory.retention+' รุ่น');
   });
 }
-$('globalMemory').onclick=()=>openProfileMemory('global').catch(e=>toast(e.message));
+$('globalMemory').onclick=()=>openWorkspaceMemory('global').catch(e=>toast(e.message));
 async function openSettings(){
   const {settings}=await api('/api/providers/settings');
   openModal('Settings',content=>{
@@ -2060,7 +1991,7 @@ $('pluginsBtn').onclick=async()=>{
             }catch(e){toast(e.message);}
           });
           box.append(hint,inspect);
-          if(gid)appendKnowledgeImportControls(box,gid,()=>access);
+          // Knowledge management is performed by Nori in chat; metadata remains inspectable.
         }
         if(p.id==='OngoingUnderstanding'){
           const inspect=btn('อ่านความจำ / Revision History','secondary',async()=>{

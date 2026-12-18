@@ -24,6 +24,9 @@ export function createUnderstandingLifecycle(store){
  CREATE TABLE IF NOT EXISTS understanding_effects(id TEXT PRIMARY KEY, turn_id TEXT NOT NULL, plugin TEXT NOT NULL, tool TEXT NOT NULL,
  risk TEXT NOT NULL, fingerprint TEXT NOT NULL, readback TEXT, state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  external_id TEXT, managed_session TEXT, resolution TEXT);
+ CREATE TABLE IF NOT EXISTS understanding_readback_targets(effect_id TEXT PRIMARY KEY REFERENCES understanding_effects(id), probe TEXT NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS understanding_readback_cleanup AFTER UPDATE OF state ON understanding_effects
+ WHEN NEW.state IN ('succeeded','blocked','denied','dismissed') BEGIN DELETE FROM understanding_readback_targets WHERE effect_id=NEW.id; END;
  CREATE INDEX IF NOT EXISTS understanding_effects_state ON understanding_effects(state,created_at);
  CREATE INDEX IF NOT EXISTS understanding_effects_fingerprint ON understanding_effects(fingerprint,created_at);
  CREATE TABLE IF NOT EXISTS understanding_pending(turn_id TEXT PRIMARY KEY, body TEXT NOT NULL, digest TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -84,7 +87,7 @@ export function createUnderstandingLifecycle(store){
  function effects(){
   const unresolved=db.prepare("SELECT * FROM understanding_effects WHERE state IN ('dispatching','uncertain') ORDER BY created_at").all().map(publicEffect);
   const recent=db.prepare("SELECT * FROM understanding_effects ORDER BY created_at DESC,rowid DESC LIMIT 24").all().map(publicEffect);
-  const dismissed=db.prepare("SELECT * FROM understanding_effects WHERE state='dismissed' ORDER BY created_at").all().map(publicEffect);
+  const dismissed=db.prepare("SELECT * FROM understanding_effects WHERE state IN ('dismissed','superseded_unverified') ORDER BY created_at").all().map(publicEffect);
   return {unresolved,recent,dismissed};
  }
  function countUnresolved(){return db.prepare("SELECT count(*) n FROM understanding_effects WHERE state IN ('dispatching','uncertain','dismissed')").get().n;}
@@ -191,23 +194,32 @@ export function createUnderstandingLifecycle(store){
    const current=slot(1);
    if(!direct&&(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis))throw fail('Understanding Analysis must complete before a mutating tool is dispatched');
    if(direct&&current&&active.has(current.phase))throw fail('Understanding Analysis is active; direct mutation must wait until the interaction ends');
-   if(effects().unresolved.length)throw fail('An earlier external effect remains uncertain. Inspect actual state or resolve it in Understanding before any further mutation.');
+   if(effects().unresolved.length)throw fail('An earlier external effect remains uncertain. Nori must inspect actual state with read-only tools before any further mutation; never ask the user to operate a review panel.');
    const fingerprint=hash(JSON.stringify([action.pluginId,action.toolName,canonicalArgs(action.args??{})]));
    if(db.prepare("SELECT id FROM understanding_effects WHERE fingerprint=? AND state='awaiting_approval' LIMIT 1").get(fingerprint))
     throw fail('The same effect already has a pending approval');
    if(db.prepare("SELECT id FROM understanding_effects WHERE turn_id=? AND fingerprint=? AND state='denied' LIMIT 1").get(turnId,fingerprint))
     throw fail('This interaction already declined the same effect. Do not repeat it without a new user request.');
-   const matches=db.prepare("SELECT * FROM understanding_effects WHERE fingerprint=? AND state IN ('succeeded','dismissed') ORDER BY created_at DESC").all(fingerprint);
+   const matches=db.prepare("SELECT * FROM understanding_effects WHERE fingerprint=? AND state IN ('succeeded','dismissed','superseded_unverified') ORDER BY created_at DESC").all(fingerprint);
    const rawDigest=hash(JSON.stringify(action.args??{})),canonicalDigest=hash(JSON.stringify(canonicalArgs(action.args??{})));
    const legacyMatches=db.prepare("SELECT e.* FROM understanding_effects e JOIN legacy_effect_keys k ON k.effect_id=e.id WHERE e.plugin=? AND e.tool=? AND e.state IN ('succeeded','dismissed') AND (k.canonical_digest=? OR k.args_digest=? OR k.args_digest=?) ORDER BY e.created_at DESC").all(action.pluginId,action.toolName,canonicalDigest,rawDigest,canonicalDigest);
-   const prior=[...matches,...legacyMatches].find(x=>x.state==='dismissed'||x.turn_id===turnId||(!direct&&current.analysis.continuation));
-   if(prior&&!(prior.state!=='dismissed'&&action.pluginId==='LocalComputer'&&action.toolName==='start_process'&&prior.turn_id!==turnId&&prior.managed_session&&action.closedProcessSessions?.has(prior.managed_session)))
+   const prior=[...matches,...legacyMatches].find(x=>['dismissed','superseded_unverified'].includes(x.state)||x.turn_id===turnId||(!direct&&current.analysis.continuation));
+   if(prior&&!(prior.state==='succeeded'&&action.pluginId==='LocalComputer'&&action.toolName==='start_process'&&prior.turn_id!==turnId&&prior.managed_session&&action.closedProcessSessions?.has(prior.managed_session)))
     throw fail('The same effect is already recorded in this interaction or continued work. Inspect the existing receipt instead of repeating it.');
    const id=crypto.randomUUID(),stamp=now(),readback=readbackRecord(action.pluginId,action.toolName,action.args);
    db.prepare('INSERT INTO understanding_effects(id,turn_id,plugin,tool,risk,fingerprint,readback,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
     .run(id,turnId,clean(action.pluginId,96),clean(action.toolName,160),clean(action.risk,60)||'unknown',fingerprint,readback?JSON.stringify(readback):null,'awaiting_approval',stamp,stamp);
+   if(readback){
+    const probe=readback.kind==='file_sha256'?{name:'file_hash',args:{path:action.args.path,algorithm:'sha256'}}:
+      readback.kind==='directory_exists'?{name:'get_file_info',args:{path:action.args.path}}:
+      readback.kind==='remote_ref'&&/^[a-z0-9][a-z0-9._/-]{0,127}$/i.test(action.args.remote)?{name:'git_remote_ref',args:{repo_path:action.args.repo_path,remote:action.args.remote,ref:action.args.destination}}:null;
+    if(probe)db.prepare('INSERT INTO understanding_readback_targets(effect_id,probe) VALUES(?,?)').run(id,JSON.stringify(probe));
+   }
    return {id};
   });
+ }
+ function pendingReadbacks(){
+  return db.prepare("SELECT e.id,t.probe FROM understanding_effects e JOIN understanding_readback_targets t ON t.effect_id=e.id WHERE e.state='uncertain' ORDER BY e.created_at").all().map(row=>({id:row.id,...JSON.parse(row.probe)}));
  }
  function effectState(turnId,id,state,details={}){
   return store.transact(()=>{
@@ -238,6 +250,17 @@ export function createUnderstandingLifecycle(store){
     matched.push(row.id);
    }
    return matched;
+  });
+ }
+ function supersedeHistoricalFileEffect(turnId,id,{receiptId,note}){
+  return store.transact(()=>{
+   const current=slot(1),row=db.prepare("SELECT * FROM understanding_effects WHERE id=? AND state='uncertain'").get(id);
+   if(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis?.continuation||!row||row.turn_id===turnId||
+      row.plugin!=='LocalComputer'||!['write_file','create_directory'].includes(row.tool)||row.readback!==null||
+      !validId(receiptId)||typeof note!=='string'||!note.trim())throw fail('Only an earlier uncheckable file effect may be superseded during inspected continuation');
+   db.prepare("UPDATE understanding_effects SET state='superseded_unverified',updated_at=?,resolution=? WHERE id=?")
+    .run(now(),'Historical outcome remains UNKNOWN; Nori inspected current project via '+receiptId+' and will not replay the old request. '+clean(note,300),id);
+   return publicEffect(db.prepare('SELECT * FROM understanding_effects WHERE id=?').get(id));
   });
  }
  function confirmKnowledgeImport(effectId,receiptId){
@@ -328,5 +351,5 @@ export function createUnderstandingLifecycle(store){
    return effects();
   });
  }
- return {view,begin,update,recover,workHistory:options=>readWorkHistory(db,options),effects,countUnresolved,importLegacy,legacyOverview,workCheckpoint,rolloverEvidence,transferSession,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,reconcileFromRead,confirmKnowledgeImport,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
+ return {view,begin,update,recover,workHistory:options=>readWorkHistory(db,options),effects,countUnresolved,importLegacy,legacyOverview,workCheckpoint,rolloverEvidence,transferSession,beforeEffect,beforeDirectEffect:(ticketId,action)=>beforeEffect('direct:'+ticketId,action,{direct:true}),effectState,pendingReadbacks,reconcileFromRead,supersedeHistoricalFileEffect,confirmKnowledgeImport,resolve,settle,pending,captureInput,pendingInputs,pendingCount,finishPending,markConsolidated};
 }

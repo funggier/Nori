@@ -100,7 +100,7 @@ export async function runAgentTurn({
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
   maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
-  prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false
+  prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false,recoverEffects=null,verifyWorkCompletion=()=>false,supersedeFileEffect=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
   function discoverToolPlugin(id){
@@ -127,7 +127,8 @@ export async function runAgentTurn({
     else transcript.unshift({role:'system',content});
   }
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
-  const toolDefinitions=[...(publishResponse?[publishResponseTool]:[]),...definitions,...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
+  const historicalFileRecoveryTool=definition('nori_resume_inspected_project','After inspecting current project files, set aside an earlier uncheckable write_file/create_directory receipt (missing original readback descriptor). This does NOT verify success or authorize replay. Continue only independently required remaining work, preserving existing files. Only available on continuation, with a successful LocalComputer filesystem observation from this interaction.',{effectId:{type:'string'},receiptId:{type:'string'},reason:{type:'string',maxLength:300}},['effectId','receiptId','reason']);
+  const toolDefinitions=[...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false,hasPublished=false,rejectedPreliminaryTool=false,reconsideredEvidence=false;
@@ -151,10 +152,17 @@ export async function runAgentTurn({
   const assertCurrentInput=()=>{
     if(steering?.pending)throw new Error('New user input superseded this tool proposal before dispatch.');
   };
-  let checkpointedTraceLength=0,renewedAtTraceLength=-1;
+  let checkpointedTraceLength=0,renewedAtTraceLength=-1,reviewedAtProgress=-1;
   const closedProcessSessions=new Set();
   for(let round=0;round<roundLimit;round++){
     raiseIfAborted(signal);
+    if(round===0&&recoverEffects){
+      const recovered=await recoverEffects();
+      if(recovered.length){
+        trace.push(...recovered.map(({matched,...receipt})=>receipt));
+        transcript[0]={...transcript[0],content:transcript[0].content+'\n\nAutomatic independent readback before resuming: '+reply(recovered)+'. Matched IDs are now settled; do not repeat their effects. Inspect current deliverables and continue the remaining work.'};
+      }
+    }
     steering?.appendTo(transcript);
     let usage=null,streamedThinking=false,answerBeforeWork=false,directRead=false;
     // Do not advertise the renewal control again until settled work advances.
@@ -319,6 +327,7 @@ export async function runAgentTurn({
         reconsideredEvidence=true;
         transcript.pop();
         if(streamedThinking)onEvent('draft_reset',{});
+        transcript[0]={...transcript[0],content:transcript[0].content+'\n\nThe user requested actual external work or verification. No tool has been attempted yet. Inspect the current state with permitted tools now rather than claiming an outcome.'};
         onEvent('provider_retry',{reason:'unattempted_requested_evidence'});
         continue;
       }
@@ -343,6 +352,23 @@ export async function runAgentTurn({
         }
         return {content:'พักที่ช่วง '+pending.id+' · '+pending.title+' พิมพ์ “ทำต่อ” ในแชทนี้เพื่อเริ่มจากจุดที่บันทึกไว้',
           trace,tooling,reason:'workflow_incomplete'};
+      }
+      // On resumed or mutating work, have the model reconsider a draft
+      // against the goal and current artifacts before issuing a final reply.
+      // Only repeat after actual new mutation progress, not after each read.
+      const progress=trace.filter(item=>item.readOnly!==true&&['success','reconciled_succeeded'].includes(item.status)).length;
+      if(verifyWorkCompletion(trace)&&reviewedAtProgress!==progress&&!steering?.pending&&round+1<roundLimit&&actionCount<actionLimit){
+        reviewedAtProgress=progress;
+        transcript.pop();
+        transcript[0]={...transcript[0],content:transcript[0].content+'\n\nCompletion check: Your draft is not yet a result. Compare the original user goal and every outstanding requirement with independently observed deliverables, not prior assistant claims or tool invocation counts. Inspect existing files and test actual behavior; keep good existing work, complete only missing items. If any authorized feasible work remains, call tools and continue now. If a genuine blocker remains, explain the specific missing item and evidence. Only claim completion when all accepted requirements are verified.'};
+        if(streamedThinking)onEvent('draft_reset',{});
+        onEvent('agent_step',{step:'verify_work_completion'});
+        continue;
+      }
+      const lastFileMutation=trace.findLastIndex(t=>t.pluginId==='LocalComputer'&&t.readOnly!==true&&t.status==='success'&&['write_file','edit_file','create_directory','move_file','copy_path'].includes(t.toolName));
+      if(verifyWorkCompletion(trace)&&lastFileMutation>=0&&!trace.slice(lastFileMutation+1).some(t=>t.readOnly===true&&t.status==='success'&&t.pluginId==='LocalComputer')){
+        const message='Nori บันทึกการเปลี่ยนแปลงแล้ว แต่ยังไม่มีผลตรวจสอบไฟล์หรือพฤติกรรมหลังการเปลี่ยนแปลงล่าสุด จึงยังไม่ยืนยันว่างานเสร็จครบ';
+        onEvent('token',{text:message});return {content:message,trace,tooling,reason:'verification_incomplete'};
       }
       const answer=assistant.content|| (tooling?'Agent finished without a text response.':'No response from the model.');
       onEvent('token',{text:answer});
@@ -443,6 +469,15 @@ export async function runAgentTurn({
             onEvent('agent_step',{step:'read_understanding',revision:record.revision});
           }catch(error){result={error:limited(error.message,240),status:error.status||400};}
         }
+      }else if(name==='nori_resume_inspected_project'){
+        const receipt=trace.find(item=>item.pluginId==='LocalComputer'&&item.actionId===args.receiptId&&item.readOnly===true&&item.status==='success'&&
+          ['list_directory','list_directory_with_sizes','directory_tree','read_text_file','read_file','get_file_info','file_hash','project_info'].includes(item.toolName));
+        if(!supersedeFileEffect||!receipt)result={error:'Inspect actual project files first. A successful filesystem observation from this interaction is required.'};
+        else try{
+          assertCurrentInput();
+          const effect=await supersedeFileEffect(args.effectId,{receiptId:receipt.actionId,note:args.reason});
+          result={status:effect.status,effect,notice:'Unknown historical result is retained. Do not repeat the earlier action. Use inspected current files to determine remaining work.'};
+        }catch(e){result={error:limited(e.message,350)};}
       }else if(name==='nori_read_work_checkpoints'){
         if(!memory?.enabled(groupId))result={error:'OngoingUnderstanding is disabled for this group'};
         else if(!inspected.has('OngoingUnderstanding'))result={error:'Discover and read OngoingUnderstanding skill.md first'};
@@ -744,6 +779,14 @@ export async function runAgentTurn({
           }
         }
       }else result={error:'Unknown Nori tool; use available discovery tools only'};
+      if(recoverEffects&&trace.slice(traceBefore).some(item=>item.journaled&&['tool_error','uncertain'].includes(item.status))&&!signal?.aborted&&!steering?.pending){
+        const recovered=await recoverEffects();
+        const matches=recovered.flatMap(item=>item.matched);
+        trace.push(...recovered.map(({matched,...receipt})=>receipt));
+        if(matches.length){
+          result={...result,automaticReadback:{matched:matches,observations:recovered,notice:'Independent readback verified the expected postcondition. Continue remaining work without replay.'}};
+        }else if(recovered.length)result={...result,automaticReadback:{observations:recovered,notice:'Outcome still uncertain. Inspect actual state; do not replay.'}};
+      }
       const newOutcomes=trace.slice(traceBefore);
       if(newOutcomes.some(item=>item.dispatched||
         ['success','unchanged','uncertain','reconciled_succeeded'].includes(item.status)))observedOutcomes++;

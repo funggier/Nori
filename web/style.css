@@ -151,3 +151,8 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
  .chatPanes .chatSplit,.chatWorkspace[data-activity="open"] .chatArea{display:none}
  .activityPane{margin:6px 10px}
 }
+
+/* Usage counters are evidence, not decoration: never ellipsize token counts. */
+.contextUsage{min-width:235px;max-width:none;width:max-content;flex-shrink:0}
+#contextUsageText,#understandingUsageText{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+@media(max-width:780px){#topbar{height:auto;min-height:64px;padding:6px 12px;flex-wrap:wrap}.topActions{flex:1 1 auto;justify-content:flex-end;flex-wrap:wrap;min-width:0}.contextUsage{min-width:205px;max-width:100%;width:auto;flex:1 1 205px;font-size:10px}}

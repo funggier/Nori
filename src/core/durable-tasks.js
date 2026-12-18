@@ -45,6 +45,10 @@ export function readbackRecord(pluginId,toolName,args){
   const target=absoluteTarget(args.path);
   if(target)return {kind:'file_sha256',target:hash(target),expected:hash(args.content)};
  }
+ if(toolName==='create_directory'){
+  const target=absoluteTarget(args?.path);
+  if(target)return {kind:'directory_exists',target:hash(target),expected:'directory'};
+ }
  if(toolName==='git_push_ref'&&exactCommit(args?.source)){
   const target=remoteTargetHash(args.repo_path,args.remote,args.destination);
   if(target)return {kind:'remote_ref',target,expected:args.source.toLowerCase()};
@@ -52,7 +56,7 @@ export function readbackRecord(pluginId,toolName,args){
 }
 export function extractReadback({pluginId,execution,args}){
  if(pluginId!=='LocalComputer'||execution?.success!==true||!uuid(execution.actionId)||execution.result?.isError)return null;
- const names=['file_hash','git_remote_ref'];
+ const names=['file_hash','git_remote_ref','get_file_info'];
  if(!names.includes(execution.toolName))return null;
  const result=execution.result?.structuredContent;
  let observed=result?.result??result;
@@ -60,6 +64,11 @@ export function extractReadback({pluginId,execution,args}){
   const block=execution.result?.content?.find(item=>item.type==='text'&&typeof item.text==='string');
   if(!block||block.text.length>150000)return null;
   try{observed=JSON.parse(block.text);}catch{return null;}
+ }
+ if(execution.toolName==='get_file_info'){
+  const target=absoluteTarget(args?.path);
+  if(!target||target!==absoluteTarget(observed?.path)||observed?.type!=='directory')return null;
+  return {kind:'directory_exists',target:hash(target),expected:'directory'};
  }
  if(execution.toolName==='file_hash'){
   if(observed?.algorithm!=='sha256'||observed.stability?.stable_observed!==true||

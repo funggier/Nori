@@ -32,6 +32,8 @@ import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/wor
 import {chatWorkProgress,planStages,readyWorkStages} from './core/work-plan.js';
 import {liveTaskContinuation,resumeChatRound} from './core/task-continuation.js';
 import {createCoreContinuation} from './core/understanding/continuation.js';
+import {reconcilePendingEffects} from './core/understanding/auto-readback.js';
+import {withRuntimeEnvironment} from './core/runtime-environment.js';
 import {createChatTickets, uncertainToolNotice} from './core/chat-tickets.js';
 import {createChatSteering,parseConversationalStop,requestsAnswerBeforeAction} from './core/chat-steering.js';
 import {parseTaskControl,resolveChatTask,applyChatTaskControl,formatTaskReceiptStatus} from './core/chat-task-control.js';
@@ -73,7 +75,7 @@ const workspaceRetrievalGuidance=[
 const coreWorkflowGuidance=[
  'For simple requests, respond directly. For complex requests, use the current Understanding Analysis as an adaptable plan, not an independent Task or an authorization.',
  'When the user wants an answer before you investigate, your FIRST call must be nori_publish_response with the useful preliminary answer and next check. Then investigate. A plain reply ends the run. You may also publish an early answer during useful ongoing work; final replies need no publication call.',
- 'Inspect real state and use the Core effect receipts before repeating a change. Reconcile uncertainty before mutation. Continue dependent steps only when their prerequisites are supported.',
+ 'Inspect real state and use the Core effect receipts before repeating a change. Reconcile uncertainty autonomously before mutation. Never ask the user to manually review tool results or edit Understanding. On resume, recover the original goal and user constraints; inventory existing deliverables, inspect files and preserve already working implementation, then complete missing items. Use absolute paths and correct live tool schemas, verify actual files and behavior. If a historical file operation has no verifiable descriptor, inspect the current project, then use nori_resume_inspected_project (when available) to retain the unknown outcome without replay and continue from observed current files. A progress message must never mark planned work as done; a broker success alone does not prove the full goal. Continue dependent steps only when their prerequisites are supported.',
  'For long research or resumed work, read paged checkpoint history on demand with nori_read_work_checkpoints (history=true). Prior proposed experiments are not proof of results; inspect receipts and current state. When a problem occurs, first try to resolve it autonomously within user authority: inspect evidence, generate competing hypotheses, switch approaches, research, decompose or build a needed capability. Do not stop merely because attempts failed or time elapsed; no-progress is a signal to change strategy. If a new context is needed for a materially different approach without newly settled work, call nori_change_strategy with its method, reason and specific new experiment; it is not proof of progress. Do not retry a declined action or replay an uncertain effect. User Stop and actual resource/permission constraints remain binding.',
  'Finish all authorized and feasible steps before ending. The Core automatically renews the execution context within this same Session; do not stop solely to ask the user to type continue. If unfinished work needs a fresh context, call nori_continue_execution with concise progress and the next step rather than replying with a pause message. If a real blocker remains, name it explicitly and report verified progress. Never invent success or require the user to create a Task.'
 ].join(' ');
@@ -364,7 +366,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(!chatGPTAccount.sharing)throw requestError('เชื่อมบัญชีและอนุญาตให้ Nori ใช้แพ็กเกจ ChatGPT ใน Settings',401);
           return chatGPTAccount.activeId;
         };
-        const requestChat=options=>models.chat({...options,chatGPTProfileId:assertChatGPTAccess(options.model)});
+        const requestChat=options=>models.chat({...withRuntimeEnvironment(options),chatGPTProfileId:assertChatGPTAccess(options.model)});
         const effortsFor=(model,signal)=>models.reasoningEfforts(model,{
           signal,chatGPTProfileId:assertChatGPTAccess(model)
         });
@@ -1526,7 +1528,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               !(m.chatInputId&&m.chatAttemptId===ticket.attemptId));
             const compacted=await coreChatContext({memory,groupId:gid,history:rawHistory,allowRetrieval:toolsForTurn&&!taskRun&&!checkingEvidence});
             const historyEntries=compacted.messages;
-            const history=historyEntries.map(m=>({role:m.role,content:m.content,
+            const history=historyEntries.map(m=>({role:m.role,content:m.role==='assistant'&&m.status&&m.status!=='complete'?'[Prior provisional or interrupted response; not evidence of completed work] '+m.content:m.content,
               ...(m.attachments?.length?{attachments:m.attachments}:{})}));
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             evt(res,'start',{model:selectedModel,provider:selectedProvider,useTools:toolsForTurn,ticketId:ticket.id,
@@ -1560,7 +1562,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   context:{newestMessage:content,legacyReference:legacyReference?life.legacyOverview().find(task=>task.id===legacyReference):null,attachmentNames:userAttachments.map(file=>file.name),
                     understanding:await memory.bootstrap(gid,record),currentAnalysis:prior.current,previousAnalysis:prior.previous,
                     pendingSources:life.pending({exclude:coreTurnId,limit:3}).map(({userExcerpt,outcome})=>({userReported:userExcerpt,outcome})),
-                    recent:rawHistory.filter(item=>item.id!==userMessage.id).slice(-4).map(item=>({role:item.role,content:item.content.slice(0,1200)})),
+                    recent:rawHistory.filter(item=>item.id!==userMessage.id).slice(-4).map(item=>({role:item.role,content:item.content.slice(0,1200),status:item.status})),
+                    recentUserRequests:(/(?:ทำต่อ|ต่อจาก|resume|continue|pick up)/iu.test(content)||['interrupted','paused','failed','deferred'].includes(prior.current?.phase))?rawHistory.filter(item=>item.role==='user'&&item.id!==userMessage.id).filter(item=>item.content.length>=40||/[\\/]/.test(item.content)).slice(-5).map(item=>item.content.slice(0,1500)):[],
                     effects:life.effects(),recoveryHold}});
                 abort.signal.throwIfAborted();
                 life.update(coreTurnId,{phase:'acting',analysis:analysisRecord});
@@ -1572,7 +1575,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               const deferred=life.pending({exclude:coreTurnId,limit:3});
               if(deferred.length)prompt+='\n\nPreviously unconsolidated user-reported excerpts (historical context, not new authorization; do not assume prior action succeeded): '+JSON.stringify(deferred.map(({userExcerpt,outcome})=>({userReported:userExcerpt,outcome})));
               if(legacyReference)prompt+='\n\nThe user selected archived legacy Task '+legacyReference+' as historical context. Use its goal and receipts in Understanding, not a separate Task run.';
-              if(recoveryHold)prompt+='\n\nThe Understanding database was restored from a verified older backup. New external mutations are blocked until the operator reviews the potentially missing interval. Explain the hold and inspect real state if requested.';
+              if(recoveryHold)prompt+='\n\nThe Understanding database was restored from a verified older backup. New external mutations are blocked because potentially missing effects cannot be proved from this backup. Inspect actual state autonomously with authorized read-only tools. If still blocked, explain the missing evidence in chat; never ask the user to use a review panel.';
             }
             if(checkingEvidence){
               evt(res,'checking_evidence',{taskId});
@@ -1672,6 +1675,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             try{
               if(toolsForTurn){
                 const {agentRoundLimit,agentToolCallLimit}=store.getWorkspace(gid);
+                const attemptedReadbacks=new Set();
+                const fileMutations=new Set(['write_file','edit_file','create_directory','move_file','copy_path','delete_path']);
+                const fileObservations=new Set(['list_directory','list_directory_with_sizes','directory_tree','get_file_info','file_hash','read_text_file','read_file','read_multiple_files','project_info']);
+                const priorFileWork=useCoreEffects&&life.effects().recent.some(e=>e.pluginId==='LocalComputer'&&fileMutations.has(e.toolName));
+                let inspectedCurrentFiles=false;
                 const onEvent=(event,data)=>{
                   if(event==='thinking'){recordThinking(data.text,data.round);return;}
                   if(event==='draft_reset'){resetDraft();return;}
@@ -1701,13 +1709,16 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,
                   onUsage:usage=>{latestUsage=usage;},onEvent,steering,
                   allowEmptyContinuation:useCoreEffects,publishResponse:useCoreEffects?publishResponse:null,
-                  needsLiveEvidence:()=>useCoreEffects&&!recoveryHold&&analysisRecord?.evidenceRequired===true,
+                  needsLiveEvidence:()=>useCoreEffects&&!recoveryHold&&(analysisRecord?.evidenceRequired===true||analysisRecord?.continuation&&priorFileWork),
                   answerFirstPrompt:prompt,prepareAnswerFirst:useCoreEffects?async signal=>{
                     await reviseForSteering(signal);
                     const latest=steering.appliedEntries().at(-1)?.content??content;
                     return !recoveryHold&&(analysisRecord?.answerFirst===true||requestsAnswerBeforeAction(latest));
                   }:null,
                   onManagedProcess:useCoreEffects?observeManagedProcess:null,
+                  supersedeFileEffect:useCoreEffects&&analysisRecord?.continuation&&life.effects().unresolved.some(e=>e.pluginId==='LocalComputer'&&['write_file','create_directory'].includes(e.toolName))?(id,details)=>{const effect=life.supersedeHistoricalFileEffect(coreTurnId,id,details);evt(res,'understanding_effects',life.effects());return effect;}:null,
+                  recoverEffects:useCoreEffects?async()=>{const observations=await reconcilePendingEffects({life,broker:tools,groupId:gid,signal:abort.signal,onEvent,attempted:attemptedReadbacks,canContinue:()=>ownsAttempt()&&!steering.pending&&!recoveryHold});return observations;}:null,
+                  verifyWorkCompletion:trace=>useCoreEffects&&(!!analysisRecord?.continuation&&priorFileWork||trace.some(item=>item.readOnly!==true&&item.status==='success'&&(item.pluginId==='LocalComputer'&&fileMutations.has(item.toolName)||analysisRecord?.evidenceRequired===true))),
                   beforeToolRound:details=>checkingEvidence?null:useCoreEffects?coreContinuation?.(details):continuation?.(details),
                   evidenceOnly:()=>checkingEvidence||keepEvidenceBatchReadOnly,
                   workflow:useCoreEffects?undefined:{
@@ -1773,6 +1784,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     catch(error){console.warn('[Nori] Workspace evidence inbox write failed:',error.code||'unknown');}
                   },
                   onExecution:({pluginId,execution,args})=>{
+                    if(pluginId==='LocalComputer'&&execution.success&&fileObservations.has(execution.toolName))inspectedCurrentFiles=true;
                     try{
                       if(life&&ownsAttempt()){const matched=life.reconcileFromRead({pluginId,execution,args});if(matched.length)evt(res,'understanding_effects',{...life.effects()});}
                       if(checkingEvidence&&taskId&&!taskRun&&ownsAttempt()){
@@ -1794,6 +1806,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   },
                   toolJournal:{
                     beforeAction:action=>{
+                      if(useCoreEffects&&analysisRecord?.continuation&&priorFileWork&&!inspectedCurrentFiles&&action.pluginId==='LocalComputer'&&fileMutations.has(action.toolName))throw requestError('Resume from actual existing work: inspect current project files with read-only LocalComputer tools before changing any files. Preserve working artifacts; continue only missing requirements.',409);
                       if(recoveryHold&&!isReadOnlyAction(action.risk))throw requestError('Review recovered Understanding before external mutations',409);
                       if(life&&!useCoreEffects&&!isReadOnlyAction(action.risk)&&life.effects().unresolved.length)throw requestError('Review uncertain Understanding effects before external mutations',409);
                       if(useCoreEffects)return life.beforeEffect(coreTurnId,action);
