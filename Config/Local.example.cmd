@@ -48,6 +48,8 @@ rem To use this fallback, clear the saved Ollama override in the UI.
 rem set "NORI_OLLAMA_URL=http://127.0.0.1:11434"
 rem Ollama idle timeout in milliseconds, default 240000, range 30000..2147483647.
 rem Applies while waiting for the first response and during gaps in the response stream.
+rem Foreground Understanding Analysis/re-analysis/consolidation honor this setting too.
+rem Nonstreaming structured output may be silent until the full response is ready.
 rem set "NORI_OLLAMA_LOAD_TIMEOUT_MS=480000"
 
 rem --- Core: chat attachments ---

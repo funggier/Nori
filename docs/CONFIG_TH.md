@@ -31,7 +31,7 @@
 | Core | `NORI_PORT` | `8787`; จำนวนเต็ม 1–65535 | บังคับ Port ตอนเริ่ม |
 | Core | `NORI_DATA_DIR` | `Data` ภายในโฟลเดอร์ Nori | Override ตำแหน่ง Data; อย่าเลือกนอก Nori ถ้าต้องการ Portable |
 | Model | `NORI_OLLAMA_URL` | `http://127.0.0.1:11434` | **Fallback**; URL ใน Settings > Ollama ชนะ |
-| Model | `NORI_OLLAMA_LOAD_TIMEOUT_MS` | `240000`; 30000–2147483647 ms | เวลารอขณะ Ollama ยังไม่ส่งข้อมูล ก่อนหรือระหว่างสตรีม |
+| Model | `NORI_OLLAMA_LOAD_TIMEOUT_MS` | `240000`; 30000–2147483647 ms | เวลารอขณะ Ollama ยังไม่ส่งข้อมูล ก่อนหรือระหว่างสตรีม รวม Understanding Analysis, การวิเคราะห์ข้อความเสริม และการสังเคราะห์ระหว่าง Chat |
 | Core | `NORI_ATTACHMENT_MAX_BYTES` | `104857600`; 1024–1073741824 ไบต์ | ขนาดสูงสุดต่อไฟล์แนบใน Chat อ่านเพิ่มใน [คู่มือไฟล์แนบ](CHAT_ATTACHMENTS_TH.md) |
 | Model | `NORI_OPENROUTER_API_KEY` | ไม่ตั้ง | **Fallback** หากไม่มี Key ใน Settings |
 | Model | `NORI_OPENCODE_API_KEY` | ไม่ตั้ง | **Fallback** หากไม่มี Key ใน Settings |
@@ -161,3 +161,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Assert-BundledChro
 - Windows อาจสร้าง System Temporary/Crash Reporting/Network หรือ Windows Security Data ที่ระบบปฏิบัติการเป็นผู้จัดการเอง. การเก็บข้อมูล **ที่ Nori ควบคุม** ไว้ในโฟลเดอร์ Nori ไม่ใช่การรับประกันว่า Windows จะไม่เขียนไฟล์ใดภายนอกเลย.
 - Browser Profiles/Session Auth อาจต้องยืนยันตัวตนใหม่เมื่อย้ายเครื่อง (เช่นการเข้ารหัสที่ผูกกับ Windows Account). ห้ามรับประกันว่าคุกกี้จะใช้งานข้ามเครื่องได้.
 - ไฟล์ Config ที่ชี้ไปยัง Executable, Data หรือ API ภายนอกอย่างชัดแจ้งถือเป็น **การเลือกเชื่อมภายนอกเอง** ไม่ใช่ค่า Default ของชุด Portable.
+### เวลารองาน Ollama (v0.43.2)
+
+งาน Understanding ใน Chat ใช้ idle timeout จาก `NORI_OLLAMA_LOAD_TIMEOUT_MS` เช่นเดียวกับ Action ไม่มีเพดาน 120 วินาทีซ้อน หากโมเดลคืน JSON แบบไม่สตรีม อาจยังไม่มีข้อมูลส่งกลับจนกว่าจะสร้างคำตอบเสร็จ สำหรับ Context ใหญ่และ CPU ช้า สามารถตั้ง เช่น `3600000` (60 นาที) ใน Config/Local.cmd แล้วเริ่มโปรแกรมใหม่ ปุ่ม Stop ยกเลิกงานได้ตลอด ส่วนตัวประมวลผล background memory, legacy rollover และ hosted provider ยังคงมีงบเวลาของงานนั้นแยกต่างหาก ไม่เปลี่ยน Context หรือโมเดลให้อัตโนมัติ

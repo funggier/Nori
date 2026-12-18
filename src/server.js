@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createStore,workspacePolicyFields } from './core/storage.js';
-import {createModelProviders,providerForModel,providerLabel} from './core/model-providers.js';
+import {createModelProviders,providerForModel,providerLabel,foregroundModelSignal} from './core/model-providers.js';
 import {validateReasoningEffort} from './core/reasoning-effort.js';
 import {createChatGPTAuth} from './core/chatgpt-auth.js';
 import { createPluginRegistry, groupToolPluginIds, isPluginEnabled, mentionedSkillGuidance, pluginMode, resolvePluginAccess } from './core/plugins.js';
@@ -1327,7 +1327,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 life.update(coreTurnId,{phase:'analyzing',notice:'New user input; revising the current Understanding Analysis'});
                 analysisPersisted=false;evt(res,'understanding_analysis',life.view());
                 const next=await analyzeUnderstanding({chat:analysisChat,model:selectedModel,sessionId:sid,
-                  signal:AbortSignal.any([signal??abort.signal,AbortSignal.timeout(120000)]),
+                  signal:foregroundModelSignal(selectedModel,signal??abort.signal),
                   thinking:thinkingGuidance(plugins,store.getPluginAccess(gid),{newestMessage:latest.content,live:true}),
                   attachments:[...new Map([...userAttachments,...additions.flatMap(x=>x.attachments??[])].map(x=>[x.id,x])).values()],
                   context:{newestMessage:latest.content,originalRequest:content,liveInputs:additions.map(x=>({content:x.content,attachmentNames:(x.attachments??[]).map(f=>f.name)})),
@@ -1555,7 +1555,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   return trackedChat({...options,messages:prepared,reasoningEffort:'default'});
                 };
                 analysisRecord=await analyzeUnderstanding({chat:analysisChat,model:selectedModel,sessionId:sid,
-                  signal:AbortSignal.any([abort.signal,AbortSignal.timeout(120000)]),attachments:userAttachments,
+                  signal:foregroundModelSignal(selectedModel,abort.signal),attachments:userAttachments,
                   thinking:thinkingGuidance(plugins,store.getPluginAccess(gid),{newestMessage:content,hasAttachments:userAttachments.length>0}),
                   context:{newestMessage:content,legacyReference:legacyReference?life.legacyOverview().find(task=>task.id===legacyReference):null,attachmentNames:userAttachments.map(file=>file.name),
                     understanding:await memory.bootstrap(gid,record),currentAnalysis:prior.current,previousAnalysis:prior.previous,

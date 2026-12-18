@@ -7,6 +7,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import {createApp} from '../src/server.js';
 import {executionContextWindow} from '../src/core/context-budget.js';
+import {foregroundModelSignal} from '../src/core/model-providers.js';
 import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 
 const tool=(name,args)=>({role:'assistant',content:'',tool_calls:[{function:{name,arguments:args}}]});
@@ -23,9 +24,25 @@ test('The execution budget respects a smaller operator request, smaller runtime,
  assert.deepEqual(executionContextWindow({provider:'openrouter',configured:16384,reported:65536}),{configuredWindowTokens:null,reportedWindowTokens:65536,windowTokens:65536,windowSource:'openrouter_model_catalog'});
 });
 
+test('Foreground Ollama inherits caller cancellation; hosted still has its bounded analysis deadline',async t=>{
+ const parent=new AbortController(),real=AbortSignal.timeout.bind(AbortSignal);
+ const deadlines=t.mock.method(AbortSignal,'timeout',ms=>real(ms===120000?10:ms));
+ assert.equal(foregroundModelSignal('fixture',parent.signal),parent.signal);
+ assert.equal(deadlines.mock.callCount(),0);
+ const cloud=foregroundModelSignal('openrouter://fixture',parent.signal);
+ await new Promise(resolve=>setTimeout(resolve,30));
+ assert.ok(cloud.aborted);assert.equal(cloud.reason.name,'TimeoutError');assert.equal(parent.signal.aborted,false);
+ assert.equal(deadlines.mock.calls[0].arguments[0],120000);
+ parent.abort();assert.equal(foregroundModelSignal('fixture',parent.signal).reason.name,'AbortError');
+});
+
 for(const reported of [32768,null])test('Ollama wire settings survive two same-Session renewals when runtime reports '+reported,async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-round-settings-'));
  const model='round-settings:fixture',calls=[],reads=[];
+ // Accelerate only the old hardcoded 120s deadline, not Ollama's configured
+ // transport timeout. A slow structured response must not be cut off by it.
+ const realTimeout=AbortSignal.timeout.bind(AbortSignal);
+ const deadlines=t.mock.method(AbortSignal,'timeout',ms=>realTimeout(ms===120000?10:ms));
  let action=0,app,group,session,sibling,base,backendError=null,checked=false;
  const patch=async(url,body,method='PATCH')=>fetch(base+url,{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
  const server=http.createServer(async(req,res)=>{
@@ -69,6 +86,7 @@ for(const reported of [32768,null])test('Ollama wire settings survive two same-S
      message={role:'assistant',content:'Two fixture checks completed',tool_calls:[]};
     }
    }
+   if(phase==='analysis'||phase==='consolidation')await new Promise(resolve=>setTimeout(resolve,35));
    calls.push({phase,model:body.model,options:body.options,think:body.think,tools:body.tools?.map(t=>t.function.name)??[]});
    send({message,done:true,done_reason:'stop',prompt_eval_count:usage,eval_count:20});
   }catch(error){backendError=error;res.statusCode=500;res.end(JSON.stringify({error:error.message}));}
@@ -136,4 +154,5 @@ for(const reported of [32768,null])test('Ollama wire settings survive two same-S
   assert.equal(call.think,false);assert.equal(call.tools.length,0);
  }
  assert.equal(newCalls[1].options.num_predict,128);
+ assert.equal(deadlines.mock.calls.filter(c=>c.arguments[0]===120000).length,0,'Foreground Ollama must not receive the hidden deadline');
 });

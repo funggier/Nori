@@ -16,7 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — v0.43.1 (Windows x64)
+## Status — v0.43.2 (Windows x64)
+
+- **v0.43.2** Removes the hidden two-minute deadline from foreground Ollama Understanding Analysis, live re-analysis and consolidation; the configured Ollama idle timeout and user Stop remain effective. [Thai release notes](docs/RELEASE_NOTES_v0.43.2_TH.md).
 
 - **v0.43.1** Preserves the selected Ollama context allocation and Workspace execution settings across same-Session context renewal, distinguishes requested and reported context sizes, and protects the active Group policy from concurrent changes. [Thai release notes](docs/RELEASE_NOTES_v0.43.1_TH.md).
 

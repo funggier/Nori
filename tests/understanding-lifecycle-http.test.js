@@ -10,7 +10,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -19,6 +19,7 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
   if(system.includes('pre-action Understanding Analysis module')){
    phases.push('analysis');turn++;
    const context=JSON.parse(options.messages[1].content);captured.push(context);
+   if(onAnalysis)await onAnalysis(options,context);
    if(badAnalysis)return 'bad JSON';
    if(truncatedAnalysis)options.onFinish?.('length');
    return JSON.stringify({...analysis,interpretation:'Understand: '+context.newestMessage,continuation:context.newestMessage==='ทำต่อ',answerFirst});
@@ -26,7 +27,7 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
   if(system.includes('Maintain the CURRENT understanding')){
    phases.push('consolidation');
    const payload=JSON.parse(options.messages[1].content);
-   if(onConsolidation)await onConsolidation(payload);
+   if(onConsolidation)await onConsolidation(payload,options);
    if(truncatedConsolidation)options.onFinish?.('length');
    assert.equal(payload.analysis.goal,analysis.goal);
    const source=payload.recent.at(-1);
@@ -107,6 +108,30 @@ test('Default lifecycle: analyze -> action -> persisted understanding -> final r
  assert.equal((await f.view(f.other.id)).current,null);
  assert.deepEqual(f.app.durable.list(f.group.id),[]);
 });
+for(const phase of ['analysis','consolidation'])test('Stop cancels foreground Ollama '+phase+' without a forced deadline', {timeout:10000},async t=>{
+ const entered=Promise.withResolvers();
+ const waitForStop=async options=>{
+  entered.resolve();
+  if(!options.signal.aborted)await new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}));
+  options.signal.throwIfAborted();
+ };
+ const f=await fixture(t,{...(phase==='analysis'?{onAnalysis:waitForStop}:{onConsolidation:(_payload,options)=>waitForStop(options)})});
+ const root=f.base+'/api/groups/'+f.group.id, requestId=crypto.randomUUID(),ticket=root+'/chat/requests/'+requestId;
+ const post=(url,body)=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ const response=await post(root+'/sessions/'+f.sid+'/chat',{requestId,content:'Hello',model:'mock',useTools:false});
+ try{
+  await entered.promise;
+  const before=await (await fetch(ticket)).json();
+  const stop=await post(ticket+'/stop',{attemptId:before.ticket.attemptId});
+  assert.ok(stop.ok,await stop.text());
+  const output=await response.text();assert.doesNotMatch(output,/Ollama error: The operation was aborted due to timeout/);
+  const after=await (await fetch(ticket)).json();
+  assert.equal(after.ticket.status,'cancelled');assert.equal(after.ticket.reason,'user_stop');
+  assert.equal(f.invoked,0);assert.equal((await f.app.memory.read(f.group.id)).revision,0);
+  assert.equal((await f.view()).current.phase,'interrupted');
+ }finally{await post(ticket+'/stop',{}).catch(()=>{});}
+});
+
 test('Invalid analysis fails before any tool dispatch, final state and previous Core retained',async t=>{
  const f=await fixture(t,{badAnalysis:true});
  const result=await f.chat('Mutate the fixture');
@@ -202,15 +227,18 @@ test('Unconfirmed Chat attachment publication leaves the file identifiable and b
 });
 test('Live steering is durable, reanalyzed in the same turn and fenced during final consolidation', {timeout:10000},async t=>{
  const entered=Promise.withResolvers(),release=Promise.withResolvers(),consolidating=Promise.withResolvers(),finish=Promise.withResolvers();
+ const realTimeout=AbortSignal.timeout.bind(AbortSignal);
+ const deadline=t.mock.method(AbortSignal,'timeout',ms=>realTimeout(ms===120000?10:ms));
  let calls=0,seen;
  const f=await fixture(t,{
+  onAnalysis:async options=>{await new Promise(resolve=>setTimeout(resolve,35));options.signal.throwIfAborted();},
   onAction:async options=>{
    if(++calls===1){entered.resolve();await release.promise;return 'Stale draft';}
    assert.match(options.messages[0].content,/Understand: Keep Windows only/);
    assert.equal(options.messages.at(-1).content,'Keep Windows only');
    return 'Revised response';
   },
-  onConsolidation:async payload=>{seen=payload;consolidating.resolve();await finish.promise;}
+  onConsolidation:async (payload,options)=>{await new Promise(resolve=>setTimeout(resolve,35));options.signal.throwIfAborted();seen=payload;consolidating.resolve();await finish.promise;}
  });
  const requestId=crypto.randomUUID(),groupPath=f.base+'/api/groups/'+f.group.id;
  const chatPromise=fetch(groupPath+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Make it portable',model:'mock',useTools:false})}).then(r=>r.text());
@@ -241,6 +269,7 @@ test('Live steering is durable, reanalyzed in the same turn and fenced during fi
   assert.equal((await f.view()).current.phase,'completed');
   assert.equal(life.pendingCount(),0);
   assert.deepEqual(f.phases,['analysis','action','analysis','action','consolidation']);
+  assert.equal(deadline.mock.calls.filter(c=>c.arguments[0]===120000).length,0);
   assert.ok((await f.app.memory.read(f.group.id)).source_refs.includes('user-message:'+accepted.body.message.id));
  }finally{release.resolve();finish.resolve();await chatPromise.catch(()=>{});}
 });

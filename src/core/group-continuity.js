@@ -1,3 +1,4 @@
+import {foregroundModelSignal} from './model-providers.js';
 import {consolidationSchema,learningConsolidationSchema,parseConsolidation,reconcileGrounded,safeExcerpt} from './understanding/structured.js';
 import {learningInstruction} from './workspace-learning.js';
 import {deferOptionalLearning} from './understanding/thinking-policy.js';
@@ -48,7 +49,10 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
         if(input.effectEvidence)input.effectEvidence={unresolved:effects.unresolved.map(e=>({tool:e.toolName,status:e.status,id:e.id})),recent:effects.recent.slice(0,8).map(e=>({tool:e.toolName,status:e.status,id:e.id}))};
         if(input.previousUnderstanding){const u=input.previousUnderstanding;input.previousUnderstanding={...u,evidence:u.evidence.slice(-12)};}
       }
-      const modelSignal=signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000);
+      // Foreground consolidation belongs to the same cancellable user
+      // interaction. Background/legacy synthesis retains its bounded budget.
+      const modelSignal=turn&&signal?foregroundModelSignal(model,signal):
+        signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000);
       modelSignal.throwIfAborted();
       let finishReason=null;
       const learn=!!(turn&&workspaceKnowledge?.enabled(groupId)&&!deferOptionalLearning({turn,recent,analysis,effects,hasAttachments}));

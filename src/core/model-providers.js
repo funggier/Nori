@@ -17,6 +17,14 @@ const hosted=ids.filter(id=>definitions[id].key);
 export const providerForModel=model=>ids.find(id=>definitions[id].prefix&&
   typeof model==='string'&&model.startsWith(definitions[id].prefix))||'ollama';
 export const providerLabel=id=>definitions[id]?.label||id;
+// Ollama's transport already applies the operator-configured idle timeout.
+// A fixed outer wall-clock deadline can expire during healthy slow generation
+// or while queued before the model even receives the request. Keep cancellation.
+export function foregroundModelSignal(model,signal){
+  if(providerForModel(model)==='ollama')return signal;
+  const deadline=AbortSignal.timeout(120000);
+  return signal?AbortSignal.any([signal,deadline]):deadline;
+}
 const providerModel=(model,id)=>typeof model==='string'?model.slice(definitions[id].prefix.length):model;
 const safeText=value=>typeof value==='string'?value.trim():'';
 
