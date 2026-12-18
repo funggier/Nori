@@ -3,6 +3,19 @@
 export function estimateTextTokens(text) {
   return Math.ceil(Buffer.byteLength(String(text ?? ''), 'utf8') / 3);
 }
+// Bound each execution round by the requested Ollama allocation and any
+// smaller reported runtime window. A larger/global runtime allocation must
+// not raise an operator-selected budget. The reported size is still separate.
+export function executionContextWindow({provider='ollama',configured=null,reported=null}={}){
+ const valid=value=>Number.isInteger(value)&&value>=1024?value:null;
+ const configuredWindowTokens=provider==='ollama'?valid(configured):null;
+ const reportedWindowTokens=valid(reported);
+ const useConfigured=configuredWindowTokens!==null&&(reportedWindowTokens===null||configuredWindowTokens<reportedWindowTokens);
+ return {configuredWindowTokens,reportedWindowTokens,
+  windowTokens:useConfigured?configuredWindowTokens:reportedWindowTokens,
+  windowSource:useConfigured?'operator_requested':reportedWindowTokens===null?null:
+    provider==='ollama'?'ollama_active_runtime':provider+'_model_catalog'};
+}
 export function summarizeContext({messages=[],systemPrompt='',windowTokens=null,lastUsage=null}={}) {
   const history=messages.filter(m=>['user','assistant','system','tool'].includes(m.role));
   const historyBytes=history.reduce((sum,m)=>sum+Buffer.byteLength(String(m.content??''),'utf8'),0);

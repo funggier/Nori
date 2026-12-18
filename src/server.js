@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { createStore } from './core/storage.js';
+import { createStore,workspacePolicyFields } from './core/storage.js';
 import {createModelProviders,providerForModel,providerLabel} from './core/model-providers.js';
 import {validateReasoningEffort} from './core/reasoning-effort.js';
 import {createChatGPTAuth} from './core/chatgpt-auth.js';
@@ -20,7 +20,7 @@ import {coreChatContext} from './core/understanding/context.js';
 import {analyzeUnderstanding} from './core/understanding/analysis.js';
 import {createWorkResources} from './core/understanding/work-history.js';
 import { createDurableTasks, isReadOnlyAction } from './core/durable-tasks.js';
-import { summarizeContext,rolloverAdvice } from './core/context-budget.js';
+import { summarizeContext,rolloverAdvice,executionContextWindow } from './core/context-budget.js';
 import {createContextTelemetry,createContextPublisher} from './core/context-telemetry.js';
 import {promptEvidence} from './core/profile-evidence.js';
 import {createAutoMemory} from './core/auto-profile-memory.js';
@@ -950,10 +950,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const [,gid,sid]=match,key=gid+':'+sid;
           if(active.has(key))throw requestError('Cannot change a Session while Chat is active',409);
           const body=await payload(req),current=store.getSession(gid,sid);
+          const workspacePatch=body&&workspacePolicyFields.some(field=>Object.hasOwn(body,field));
+          const workspaceBusy=()=>[...active.keys()].some(k=>k.startsWith(gid+':'))||summaryBusy.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid);
+          // Session settings are shared by the whole Group. An idle sibling
+          // must not change the policy pinned by a running interaction.
+          const revision=store.getWorkspace(gid).revision;
+          if(workspacePatch&&workspaceBusy())throw requestError('SessionGroup is currently active; update its policy after the current work finishes',409);
           const {patch,reset}=await reasoningPatch(current,body);
-          const latest=store.getSession(gid,sid);
-          if(active.has(key)||['model','thinkMode','reasoningEffort'].some(field=>latest[field]!==current[field]))
-            throw requestError('การตั้งค่า Session เปลี่ยนแล้ว กรุณาลองอีกครั้ง',409);
+          if(active.has(key)||(workspacePatch&&(workspaceBusy()||store.getWorkspace(gid).revision!==revision)))
+            throw requestError('การตั้งค่า Session เปลี่ยนแล้วหรือกำลังทำงาน กรุณาลองอีกครั้ง',409);
           return json(res,200,{session:store.updateSession(gid,sid,patch),...(reset?{reasoningEffortReset:true}:{})});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/context$/i);
@@ -990,6 +995,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         if(match&&req.method==='PUT'){
           const [gid,sid]=match.slice(1),body=await payload(req);
+          if([...active.keys()].some(k=>k.startsWith(gid+':')))throw requestError('Finish the current Chat before changing Auto Rollover',409);
           if(body.enabled===true&&(autoRollover.isBusy(gid)||safeRollover.isBusy(gid)))
             throw requestError('Rollover generation in progress',409);
           if(!enableUnderstandingLifecycle&&providerForModel(body?.model)==='chatgpt')
@@ -1218,6 +1224,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           }
           if (!selectedModel || selectedModel.length > 200) throw requestError('Select a model first');
           const selectedProvider=providerForModel(selectedModel);
+          // The active interaction pins the operator's Ollama allocation.
+          // Apply it to all same-model calls, including structured helpers.
+          const requestedContextWindow=selectedProvider==='ollama'?s.contextWindow:null;
           assertChatGPTAccess(selectedModel);
           const thinkMode = body.thinkMode ?? s.thinkMode ?? 'auto';
           if (!['auto', 'on', 'off'].includes(thinkMode)) throw requestError('Invalid thinking mode');
@@ -1295,11 +1304,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             throw error;
           }
           let bindingFailed=false;
-          let understandingText='',roundUnderstanding='',executionRound=1,latestContext=null,baseContext=null,telemetryWindow=null,telemetryWindowSource=null;
+          let understandingText='',roundUnderstanding='',executionRound=1,latestContext=null,baseContext=null,telemetryWindow=executionContextWindow({provider:selectedProvider,configured:requestedContextWindow});
           let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null;
           let life=null,analysisRecord=null,recoveryHold=false,analysisBegun=false,analysisPersisted=false,analysisChat=null,analyzedInputs=0;
           const coreTurnId=ticket.attemptId,useCoreEffects=enableUnderstandingLifecycle&&!legacyMode;
-          const workResources=createWorkResources(),trackedChat=options=>workResources.chat(requestChat,options);
+          const workResources=createWorkResources(),trackedChat=options=>workResources.chat(requestChat,
+            options.model===selectedModel&&requestedContextWindow!==null?{...options,numCtx:requestedContextWindow}:options);
           const saveAssistant=(value,extras)=>analysisBegun?{id:crypto.randomUUID(),role:'assistant',content:String(value),createdAt:new Date().toISOString(),...extras}:store.addMessage(gid,sid,'assistant',value,extras);
           const outputAttachments=[],outputReceipts=new Map(),publishedHashes=new Set(),recentResponses=[];
           let publishedAttachmentCount=0;
@@ -1349,16 +1359,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 try{
                   activeWindow=selectedProvider==='ollama'?await models.activeContextWindow?.(selectedModel):(await models.modelInfo?.(selectedModel))?.contextLength;
                 }catch{/* Optional telemetry must not fail the turn. */}
-                if(Number.isInteger(activeWindow)&&activeWindow>=1024){
-                  telemetryWindow=activeWindow;telemetryWindowSource=selectedProvider==='ollama'?'ollama_active_runtime':selectedProvider+'_model_catalog';
-                }else if(selectedProvider==='ollama'){
-                  telemetryWindow=Number.isInteger(s.contextWindow)&&s.contextWindow>=1024?s.contextWindow:null;
-                  telemetryWindowSource=telemetryWindow?'operator_requested':null;
-                }
+                telemetryWindow=executionContextWindow({provider:selectedProvider,configured:requestedContextWindow,reported:activeWindow});
               };
-              if(selectedProvider==='ollama'||!telemetryWindow)await refreshWindow();
+              if(selectedProvider==='ollama'||!telemetryWindow.windowTokens)await refreshWindow();
               const telemetry=createContextTelemetry({messages,tools:options.tools,understanding:[understandingText,roundUnderstanding,analysisBegun&&analysisRecord?JSON.stringify(analysisRecord):''],
-                windowTokens:telemetryWindow,windowSource:telemetryWindowSource,provider:selectedProvider,model:selectedModel,round:executionRound});
+                ...telemetryWindow,provider:selectedProvider,model:selectedModel,round:executionRound});
               const isBase=!baseContext;
               const publisher=createContextPublisher({
                 active:()=>!options.signal?.aborted&&ownsAttempt(),
@@ -1367,7 +1372,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               });
               const publish=(force=false)=>{
                 if(options.signal?.aborted||!ownsAttempt())return;
-                const snapshot={...telemetry.snapshot(),windowTokens:telemetryWindow,windowSource:telemetryWindowSource,phase:'execution'};
+                const snapshot={...telemetry.snapshot(),...telemetryWindow,phase:'execution'};
                 if(isBase)baseContext={tokens:snapshot.promptTokens,estimated:snapshot.estimated};
                 const free=snapshot.windowTokens&&baseContext?Math.max(0,snapshot.windowTokens-baseContext.tokens):null;
                 publisher.publish({...snapshot,basePromptTokens:baseContext?.tokens??null,baseEstimated:baseContext?.estimated??true,freshHeadroomTokens:free},force);
@@ -1530,8 +1535,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             runningChat.notifyInput=message=>evt(res,'chat_input',{message});
             publishWork();
             let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle,value=>{understandingText=value;});
-            const initialContext=createContextTelemetry({messages:[{role:'system',content:prompt},...history],understanding:[understandingText],windowTokens:selectedProvider==='ollama'?s.contextWindow:null,windowSource:selectedProvider==='ollama'&&s.contextWindow?'operator_requested':null,provider:selectedProvider,model:selectedModel,round:executionRound}).snapshot();
-            latestContext=runningChat.contextUsage={...initialContext,phase:'preparing'};evt(res,'context_usage_live',latestContext);
+            const initialContext=createContextTelemetry({messages:[{role:'system',content:prompt},...history],understanding:[understandingText],...telemetryWindow,provider:selectedProvider,model:selectedModel,round:executionRound}).snapshot();
+            latestContext=runningChat.contextUsage={...initialContext,...telemetryWindow,phase:'preparing'};evt(res,'context_usage_live',latestContext);
             if(enableUnderstandingLifecycle){
               life=await memory.lifecycle(gid);
               const prior=life.view(),record=await memory.read(gid);
@@ -1637,17 +1642,17 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 updateTicket({sessionId:sid,handoff:{sourceSessionId:sourceSid,successorSessionId:sid,status:'committed'}});
                 evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId,ticketId:ticket.id,attemptId:ticket.attemptId});
               }}):null;
-            const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),
+            const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),provider:selectedProvider,configuredWindowTokens:requestedContextWindow,
               publishedMessages:()=>recentResponses,resourceUsage:()=>workResources.snapshot(),
               canMove:()=>ownsAttempt()&&!steering.pending&&!pendingApprovals.has(key)&&!deletingGroups.has(gid)&&!recoveryHold&&!upgradeQuiesce.isDraining()&&store.getSession(gid,sid).status==='running',
               onPressure:details=>evt(res,'context_pressure',details),
-              onMove:({sourceSessionId,checkpoint,actualPromptTokens,windowTokens,understanding})=>{
+              onMove:({sourceSessionId,checkpoint,actualPromptTokens,windowTokens,windowSource,configuredWindowTokens,reportedWindowTokens,understanding})=>{
                 executionRound++;roundUnderstanding=understanding;baseContext=null;
                 updateTicket({checkpoint:{reason:'context_pressure',sessionId:sourceSessionId,understandingCheckpoint:checkpoint}});
                 latestUsage=null;
                 store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,understandingCheckpoint:checkpoint,turnId:coreTurnId});
                 noteActivity('round_continued',{round:executionRound});
-                evt(res,'round_continued',{sessionId:sid,ticketId:ticket.id,attemptId:ticket.attemptId,actualPromptTokens,windowTokens});
+                evt(res,'round_continued',{sessionId:sid,ticketId:ticket.id,attemptId:ticket.attemptId,actualPromptTokens,windowTokens,windowSource,configuredWindowTokens,reportedWindowTokens});
                 evt(res,'understanding_analysis',life.view());
               }}):null;
             let continuation=taskRun&&toolsForTurn?makeContinuation():null;
@@ -1692,7 +1697,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   webBroker:webTools,epiweaveBroker,searxngBroker:searxngTools,
                   groupId:gid,sessionId:sid,signal:abort.signal,memory:memory.available()?memory:null,workspaceKnowledge,toolExperience,searchHistory:options=>store.searchChatHistory(gid,options),
                   isPluginEnabled:p=>isPluginEnabled(p,store.getPluginAccess(gid)),
-                  think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:s.contextWindow,
+                  think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:requestedContextWindow,
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,
                   onUsage:usage=>{latestUsage=usage;},onEvent,steering,
                   allowEmptyContinuation:useCoreEffects,publishResponse:useCoreEffects?publishResponse:null,
@@ -1842,7 +1847,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   steering.appendTo(messages);
                   let finishReason=null;
                   const draft=await steering.watch(abort.signal,signal=>chatModel.chat({model:selectedModel,sessionId:sid,messages,
-                    signal,think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:s.contextWindow,
+                    signal,think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:requestedContextWindow,
                     onUsage:usage=>{if(!signal.aborted)latestUsage=usage;},
                     onThinking:value=>{if(!signal.aborted)recordThinking(value);},
                     onFinish:reason=>{if(!signal.aborted)finishReason=reason;},

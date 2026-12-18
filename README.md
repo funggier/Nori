@@ -6,7 +6,7 @@
 
 Use **Settings** in the sidebar to configure the Ollama address or enter an OpenRouter or OpenCode Console API key. Select the provider beside the model list in Chat, then choose a model. Use **Test connection** in Settings to verify a saved connection. For ChatGPT, open **Settings → ChatGPT → Continue with ChatGPT** in a browser on the Nori host. Approve use of your ChatGPT plan, then choose **ChatGPT** and a model in Chat.
 
-Hosted model providers receive the prompt, relevant Workspace context and any tool results passed to the selected model. Usage may incur charges. Ordinary hosted chat does not trigger a second model call for background summaries. You can select a separate model under Global Memory for automatic memory. In Understanding Core, automatic execution continuation uses available native usage and a known runtime/model-catalog window, or a model-requested checkpoint, without creating a new Session. Legacy rollover is retained for compatibility. The API key is kept in the local Data directory and is not returned to the browser after saving. A fallback key may be configured in [Local.example.cmd](Config/Local.example.cmd).
+Hosted model providers receive the prompt, relevant Workspace context and any tool results passed to the selected model. Usage may incur charges. Ordinary hosted chat does not trigger a second model call for background summaries. You can select a separate model under Global Memory for automatic memory. In Understanding Core, automatic execution continuation uses available native usage and a known effective context budget (including an explicit Ollama request or provider runtime/model-catalog window), or a model-requested checkpoint, without creating a new Session. Legacy rollover is retained for compatibility. The API key is kept in the local Data directory and is not returned to the browser after saving. A fallback key may be configured in [Local.example.cmd](Config/Local.example.cmd).
 
 OpenCode lists Console models from its authenticated inference catalog. The Workspace catalog supplies entitled Go models and connected providers. Workspace connections use their OpenCode gateway and the Chat Completions or Responses protocol listed in the catalog. The connection test checks the key and model list without requesting generation. The Nori model picker skips app-only free models that the OpenCode API cannot run.
 
@@ -16,7 +16,9 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — v0.43.0 (Windows x64)
+## Status — v0.43.1 (Windows x64)
+
+- **v0.43.1** Preserves the selected Ollama context allocation and Workspace execution settings across same-Session context renewal, distinguishes requested and reported context sizes, and protects the active Group policy from concurrent changes. [Thai release notes](docs/RELEASE_NOTES_v0.43.1_TH.md).
 
 - **v0.43.0** Integrates an optional Goal → Understanding → Knowledge → Self → Capability → Confidence → Plan → Action → Reflection workflow into WorkingMindset and the existing Understanding Analysis. No extra mandatory model calls or execution stages; normal conversation stays natural. [Thai release notes](docs/RELEASE_NOTES_v0.43.0_TH.md).
 

@@ -27,6 +27,7 @@ const trustedTools=trustedAgent?{LocalComputer:true,CreativeApps:true,WebAccess:
 const trustedPermissions=trustedAgent?{LocalComputer:'allow',CreativeApps:'allow',WebAccess:'allow'}:{};
 const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true,...trustedTools});
 const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow',...trustedPermissions});
+export const workspacePolicyFields=Object.freeze(['model','thinkMode','reasoningEffort','useTools','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules']);
 const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,thinkMode:'auto',
   reasoningEffort:defaultReasoningEffort,
   contextWindow:null,agentRoundLimit:null,agentToolCallLimit:null,agentRules:'',
@@ -83,10 +84,9 @@ export function createStore(baseDir) {
     writeJson(file,policy);
     return policy;
   };
-  const policyFields=['model','thinkMode','reasoningEffort','useTools','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules'];
   const checkPolicyChanges=(before,changes)=>{
     const patch={};
-    for(const key of policyFields){
+    for(const key of workspacePolicyFields){
       if(!(key in changes))continue;
       const value=changes[key];
       if(key==='model'){

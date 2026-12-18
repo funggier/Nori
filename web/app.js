@@ -331,6 +331,7 @@ function renderContextUsage(usage){
      contextWindowLabel(usage.windowSource)+')':' · ไม่ทราบขนาด Context')+
    ' · ไม่ใช่ยอด Token สะสม';
  }
+ if(usage?.configuredWindowTokens!=null&&usage?.reportedWindowTokens!=null&&usage.configuredWindowTokens!==usage.reportedWindowTokens)control.title+=' · Workspace '+contextNumber(usage.configuredWindowTokens)+' / Ollama รายงาน '+contextNumber(usage.reportedWindowTokens)+' tokens';
  if(usage?.freshHeadroomTokens!=null)control.title+=' · Fresh-round headroom '+(usage.baseEstimated?'≈':'')+contextNumber(usage.freshHeadroomTokens)+' tokens (base prompt incl. Understanding, system and tools)';
  control.setAttribute('aria-label',control.title+' · เปิดรายละเอียด Context');
 }
@@ -664,7 +665,7 @@ async function openContextBudget(){
         'ยังไม่มี Prompt Tokens ที่โมเดลรายงานสำหรับ Session นี้';
       const note=document.createElement('p');note.className='hint';
       note.textContent=cloud?providerName(ctx.provider)+' รายงานจำนวน tokens ของคำขอ ขนาด Context อ้างอิงรายการโมเดล':
-        'Nori ใช้จำนวน Tokens ที่ Ollama รายงานจริง การส่งต่อระหว่างรอบงานต้องผูก Task และมีหลักฐานเรียก Tool ครบ การส่งต่อหลังจบแชทใช้เงื่อนไขปลอดภัยเดิม';
+        'Nori ใช้จำนวน Tokens ที่ Ollama รายงานจริง การต่อรอบใน Session เดิมรักษาค่าที่ตั้งไว้และหลักฐาน Tool; เพดานใช้ค่า Workspace หรือขนาดที่ Ollama รายงานหากเล็กกว่า';
       const limit=input('เป้าหมาย Context (tokens; เว้นว่าง = ใช้ค่า Ollama เดิม)',ctx.configuredWindowTokens??'');
       limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';limit.el.step='1024';
       const row=document.createElement('p');row.className='hint';
@@ -701,7 +702,7 @@ async function openContextBudget(){
         finally{toggleAuto.disabled=false}
       });
       c.append(figures,real);
-      if(r.liveUsage){const live=document.createElement('p');live.className='hint';live.textContent='Execution round '+r.liveUsage.round+' · '+(r.liveUsage.estimated?'Estimated ':'')+'Context '+contextNumber(r.liveUsage.contextTokens)+' tokens · Understanding ≈'+contextNumber(r.liveUsage.understandingTokens)+' tokens'+(r.liveUsage.freshHeadroomTokens!=null?' · Fresh-round headroom '+(r.liveUsage.baseEstimated?'≈':'')+contextNumber(r.liveUsage.freshHeadroomTokens)+' tokens':'')+(r.liveUsage.multimodalEstimateIncomplete?' · image tokens not included in the text estimate':'');c.append(live);}
+      if(r.liveUsage){const live=document.createElement('p');live.className='hint';live.textContent='Execution round '+r.liveUsage.round+' · '+(r.liveUsage.estimated?'Estimated ':'')+'Context '+contextNumber(r.liveUsage.contextTokens)+' tokens'+(r.liveUsage.windowTokens?' / budget '+contextNumber(r.liveUsage.windowTokens)+' ('+contextWindowLabel(r.liveUsage.windowSource)+')':'')+(r.liveUsage.configuredWindowTokens!=null&&r.liveUsage.reportedWindowTokens!=null&&r.liveUsage.configuredWindowTokens!==r.liveUsage.reportedWindowTokens?' · Ollama รายงาน '+contextNumber(r.liveUsage.reportedWindowTokens)+' tokens':'')+' · Understanding ≈'+contextNumber(r.liveUsage.understandingTokens)+' tokens'+(r.liveUsage.freshHeadroomTokens!=null?' · Fresh-round headroom '+(r.liveUsage.baseEstimated?'≈':'')+contextNumber(r.liveUsage.freshHeadroomTokens)+' tokens':'')+(r.liveUsage.multimodalEstimateIncomplete?' · image tokens not included in the text estimate':'');c.append(live);}
       if(!cloud)c.append(limit.wrapper);
       c.append(row,note,recommend,rollover);
       if(!cloud||auto.mode==='execution_round')c.append(autoLabel,toggleAuto);

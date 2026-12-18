@@ -1,16 +1,18 @@
 import {safeExcerpt} from './structured.js';
 import {normalizeStrategy} from './strategy.js';
 import {createContextTelemetry} from '../context-telemetry.js';
+import {executionContextWindow} from '../context-budget.js';
 
 // Renew the execution transcript in the SAME Session at a settled tool boundary, using measured native prompt usage.
 // The original user request and initial system/history stay intact. Only the
 // accumulated intra-turn tool dialogue is replaced by source-linked receipts.
 export function createCoreContinuation({store,memory,life,modelBackend,gid,turnId,model,sourceSid,userMessage,ticket,signal,
- currentSession,canMove,onMove,onPressure=()=>{},liveMessages=()=>[],publishedMessages=()=>[],resourceUsage=()=>null}){
- let lastTraceLength=-1,windowTokens=null,controlAcknowledged=false;
+ currentSession,canMove,onMove,onPressure=()=>{},liveMessages=()=>[],publishedMessages=()=>[],resourceUsage=()=>null,
+ provider='ollama',configuredWindowTokens=null}){
+ let lastTraceLength=-1,windowTokens=null,controlAcknowledged=false,window={};
  let lastOutcomeKeys=null;
  const exploredStrategies=new Set();
- const pause=(reason,message)=>{onPressure({reason,message,windowTokens});return {pause:true,reason:'context_pressure',content:message};};
+ const pause=(reason,message)=>{onPressure({reason,message,...window,windowTokens});return {pause:true,reason:'context_pressure',content:message};};
  return async({usage,trace,recentResults,roundsCompleted,baseMessages,tools=[],requested=false,request=null})=>{
   if(signal.aborted||!canMove())return null;
   const hasUsage=Number.isInteger(usage?.promptTokens)&&usage.promptTokens>=0;
@@ -18,7 +20,10 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
   const sid=currentSession(),settings=store.autoRolloverSettings(gid,sid);
   if(!settings.enabled)return null;
   const used=hasUsage?usage.promptTokens+(Number.isInteger(usage.completionTokens)?usage.completionTokens:0):null;
-  try{windowTokens=await modelBackend.activeContextWindow(model);}catch{windowTokens=null}
+  let reported=null;
+  try{reported=await modelBackend.activeContextWindow(model);}catch{/* The requested allocation may still provide a conservative budget. */}
+  window=executionContextWindow({provider,configured:configuredWindowTokens,reported});
+  windowTokens=window.windowTokens;
   if(!Number.isInteger(windowTokens)||windowTokens<1024)return requested?pause('unknown_context_window','Automatic continuation stopped: the active model context window could not be established. The work evidence remains recorded.'):null;
   if(!requested&&used/windowTokens<settings.thresholdPercent/100)return null;
   if(!canMove()||signal.aborted)return null;
@@ -93,7 +98,7 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
   try{await memory.backup(gid)}catch{return pause('checkpoint_backup','Automatic continuation stopped: the work checkpoint backup could not be verified.');}
   if(!stillCurrent())return signal.aborted||!canMove()?null:pause('state_changed','Automatic continuation stopped: the active request or permissions changed during checkpointing.');
   const checkpointRef={revision:checkpoint.historyRevision,hash:checkpoint.historyHash};
-  onMove({sourceSessionId:sid,checkpoint:checkpointRef,actualPromptTokens:hasUsage?usage.promptTokens:null,windowTokens,understanding:compacted});
+  onMove({sourceSessionId:sid,checkpoint:checkpointRef,actualPromptTokens:hasUsage?usage.promptTokens:null,...window,understanding:compacted});
   lastTraceLength=trace.length;lastOutcomeKeys=outcomeKeys;controlAcknowledged=false;
   if(freshStrategy)exploredStrategies.add(proposed.key);
   return {sessionId:sid,messages};
