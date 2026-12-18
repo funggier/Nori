@@ -20,7 +20,7 @@ export function thinkingGuidance(registry,access,{newestMessage,hasAttachments=f
  if(!mindset||!isPluginEnabled(mindset,access))return '';
  const enabled=installed.filter(x=>lenses[x.id]&&x.capabilities.skill&&isPluginEnabled(x,access));
  if(!enabled.length)return '';
- return ['For substantial work use the relevant enabled reasoning lenses together in the existing Understanding lifecycle. These are selection hints, not mandatory passes; for ordinary conversation answer simply. The action phase can read full Skill instructions on demand. Do not claim a Skill was applied merely because it is listed.',...enabled.map(x=>lenses[x.id])].join(' ');
+ return ['For substantial work use the relevant enabled reasoning lenses together in the existing Understanding lifecycle. These are selection hints, not mandatory passes; for ordinary conversation answer simply; for playful banter match the mood without treating it as a task. The action phase can read full Skill instructions on demand. Do not claim a Skill was applied merely because it is listed.',...enabled.map(x=>lenses[x.id])].join(' ');
 }
 export function deferOptionalLearning({turn,recent,analysis,effects,hasAttachments=false}){
  // Narrow positive match only: never infer that a short substantive request

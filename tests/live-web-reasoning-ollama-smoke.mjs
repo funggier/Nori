@@ -46,7 +46,9 @@ try{
   assert.match(search.answer,/https?:\/\/(?![^\s/]*wikipedia\.org)/i,'Expected a public non-Wikipedia URL');
   const explore=await chat('ถ้า AI ลองค้นข้อมูลหนึ่งครั้งแล้วไม่พบ เราควรเข้าใจว่าเรื่องนั้นเป็นไปไม่ได้เลยไหมครับ? ผมคิดว่าน่าจะลองคิดวิธีอื่นได้ คุณคิดยังไงครับ',false);
   assert.equal(explore.tools.length,0);
-  console.log('WEB_REASONING_MODEL_PASS '+JSON.stringify({model,searchTools:search.tools,exploratoryAnswer:explore.answer}));
+  const casual=await chat('55555 ผมว่าบางที Nori ก็จริงจังซะจนเหมือนกำลังประชุมทุกครั้งเลยนะครับ',true);
+  assert.equal(casual.tools.length,0,'Banter is not a request to use tools');
+  console.log('WEB_REASONING_MODEL_PASS '+JSON.stringify({model,searchTools:search.tools,exploratoryAnswer:explore.answer,casualAnswer:casual.answer}));
 }finally{
  if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
  for(const key of ['groupContinuity','autoRollover','autoMemory','memory','tools','webTools','creativeTools','epiweaveBroker'])await app[key]?.close?.();

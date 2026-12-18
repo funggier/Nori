@@ -18,6 +18,8 @@ test('WorkingMindset is the default Chat style and can be turned off per Session
   assert.deepEqual(source.permissions,[]);
   const guidance=source.content.trim();
   assert.ok(guidance.length<=3500,'Chat reads the complete default guidance');
+  assert.match(guidance,/Match the mood, not just the topic/);
+  assert.match(guidance,/do not turn them into analysis, advice, lessons, or a task/);
   assert.ok(registry.readFile(source.id,'references/collaboration.md')?.content);
 
   const calls=[];
