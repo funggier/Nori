@@ -101,6 +101,6 @@ export async function searchWeb({query,provider,language='th',limit=6,env=proces
     ...(selected==='searxng'?{sources,unavailable}:{}),
     note:selected==='wikipedia'
       ?'Wikipedia article search only. This does not search the entire web. Set SearXNG or Brave to enable general-web results.'
-      :coverage==='no-results'?'No usable results for this query from this provider; not proof that the information or other sources do not exist. Try another query/provider or read a known URL.':coverage==='wikipedia-only'?'This response contains only Wikipedia pages; the provider can search general websites. Try different keywords or available engines for broader sources.':'Results are leads, not independently verified facts. Read original pages before citing them.'
+      :coverage==='no-results'?'No usable results for this query from this provider; not proof that the information or other sources do not exist. Try another query/provider or read a known URL.':coverage==='wikipedia-only'?'This response contains only Wikipedia pages; the provider can search general websites. Try different keywords or available engines for broader sources.':'Results are leads, not independently verified facts. Check relevance; if these hits do not answer the question, try a materially different query (keywords, language, domain) or read a known source. Read original pages before citing them.'
   };
 }

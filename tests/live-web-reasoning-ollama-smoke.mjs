@@ -50,7 +50,10 @@ try{
   assert.equal(casual.tools.length,0,'Banter is not a request to use tools');
   console.log('WEB_REASONING_MODEL_PASS '+JSON.stringify({model,searchTools:search.tools,exploratoryAnswer:explore.answer,casualAnswer:casual.answer}));
 }finally{
- if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
+ if(app.server.listening){
+  try{await fetch('http://127.0.0.1:'+app.server.address().port+'/api/plugins/SearXNG/runtime',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'stop'}),signal:AbortSignal.timeout(15000)});}catch(error){console.error('Live model runtime cleanup:',error.message);}
+  await new Promise(resolve=>app.server.close(resolve));
+ }
  for(const key of ['groupContinuity','autoRollover','autoMemory','memory','tools','webTools','creativeTools','epiweaveBroker'])await app[key]?.close?.();
  fs.rmSync(dataDir,{recursive:true,force:true,maxRetries:8,retryDelay:100});
 }
