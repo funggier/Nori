@@ -5,16 +5,14 @@ if(!$status.running){
   if($status.record){Write-Warning 'State exists but process identity does not match. No process was terminated.'}
   exit 0
 }
-$processId=[int]$status.record.processId
+$rootProcess=$status.instance
 $secondCheck=Get-NoriIdentity $status.record
-if(!$secondCheck){throw 'Process identity changed before termination; refusing to stop.'}
-Write-Host "[Nori] Stopping owned Nori instance PID $processId ... "
-& taskkill.exe /PID $processId /T /F | Out-Host
-$taskkillExit=$LASTEXITCODE
-for($i=0;$i -lt 20;$i++){
-  Start-Sleep -Milliseconds 100
-  if(!(Get-NoriIdentity $status.record)){break}
+if(!$secondCheck -or [int]$secondCheck.ProcessId -ne [int]$rootProcess.ProcessId -or
+   $secondCheck.CreationDate.ToUniversalTime().Ticks -ne $rootProcess.CreationDate.ToUniversalTime().Ticks){
+  throw 'Process identity changed before termination; refusing to stop.'
 }
-if(Get-NoriIdentity $status.record){throw "Access denied or process is still running (taskkill exit $taskkillExit)."}
+Write-Host "[Nori] Stopping owned Nori process tree rooted at PID $($rootProcess.ProcessId) ..."
+$treeResult=Stop-NoriProcessTree $rootProcess
+if(Get-NoriIdentity $status.record){throw 'Nori Core is still running after process-tree shutdown.'}
 if(Test-Path -LiteralPath $NoriState){Remove-Item -LiteralPath $NoriState -Force}
-Write-Host '[Nori] STOPPED successfully. External Ollama was not stopped.'
+Write-Host "[Nori] STOPPED successfully. Verified shutdown of $($treeResult.stoppedProcessCount) owned process(es). External Ollama was not stopped."

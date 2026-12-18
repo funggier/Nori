@@ -32,3 +32,6 @@ jobs:
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Run complete test suite
         run: npm test
+      - name: Verify Windows process-tree shutdown
+        shell: powershell
+        run: .\tests\windows-process-tree-stop-smoke.ps1
