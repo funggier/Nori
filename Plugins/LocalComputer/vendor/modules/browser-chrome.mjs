@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {fileURLToPath} from "node:url";
 import net from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 
@@ -48,11 +49,27 @@ function assertChromeStartOptions(options) {
   }
 }
 
+export function resolveBundledChromeBinary(noriRoot) {
+  try {
+    const root=path.resolve(noriRoot);
+    const manifestPath=path.join(root,"Plugins","WebAccess","vendor","node_modules","playwright-core","browsers.json");
+    const manifest=JSON.parse(fs.readFileSync(manifestPath,"utf8"));
+    const revision=manifest.browsers?.find((browser)=>browser.name==="chromium")?.revision;
+    if(!revision)return null;
+    const binary=path.join(root,"Runtime","Browsers",`chromium-${revision}`,"chrome-win64","chrome.exe");
+    return existsFile(binary)?path.resolve(binary):null;
+  } catch { return null; }
+}
+
+
 export function resolveChromeBinary(options = {}) {
   const localAppData = process.env.LOCALAPPDATA;
+  const noriRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"../../../..");
   const candidates = [
     options.chrome_binary,
     process.env.LCONNECT_CHROME_BINARY,
+    process.env.LCONNECT_CHROME_BINARY,
+    resolveBundledChromeBinary(noriRoot),
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
     localAppData ? path.join(localAppData, "Google", "Chrome", "Application", "chrome.exe") : null,

@@ -65,4 +65,16 @@ test('Both portable builders require bundled Chromium, and relocation tests laun
   assert.match(relocation,/--test-concurrency=1/);
   assert.match(file('src/core/web-tools.js'),/path\.resolve\(path\.resolve\(pluginDir,'\.\.'\),env\.NORI_WEB_BROWSER_EXECUTABLE\)/);
   assert.match(file('Plugins/WebAccess/vendor/browser.mjs'),/BrowserTemp/);
+  const browserAssert=file('scripts/Assert-BundledChromium.ps1');
+  assert.match(browserAssert,/name -eq 'chromium'/);
+  assert.match(browserAssert,/name -eq 'chromium-headless-shell'/);
+  assert.match(browserAssert,/chrome-win64.*chrome\.exe/);
+  assert.match(browserAssert,/chrome-headless-shell-win64.*chrome-headless-shell\.exe/);
+  assert.doesNotMatch(browserAssert,/RequireHeadlessOnly/);
+  const browserSmoke=file('tests/portable-bundled-browser-smoke.mjs');
+  assert.match(browserSmoke,/BUNDLED_FULL_CHROME_OFFLINE_LAUNCH_OK/);
+  assert.match(browserSmoke,/BUNDLED_CHROMIUM_HEADLESS_SHELL_OFFLINE_LAUNCH_OK/);
+  assert.match(browserSmoke,/LOCALCOMPUTER_BUNDLED_FULL_CHROME_RESOLUTION_OK/);
+  assert.match(file('scripts/Build-Portable-From-Base.ps1'),/browser-chrome-launch-handoff\.test\.js/);
+  assert.match(relocation,/browser-chrome-launch-handoff\.test\.js/);
 });

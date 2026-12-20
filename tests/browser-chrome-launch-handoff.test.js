@@ -4,8 +4,18 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import {ChromeAdapter} from '../Plugins/LocalComputer/vendor/modules/browser-chrome.mjs';
+import {ChromeAdapter,resolveBundledChromeBinary} from '../Plugins/LocalComputer/vendor/modules/browser-chrome.mjs';
 
+test('LocalComputer prefers Nori-bundled Full Chrome from the portable root',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-bundled-chrome-'));
+ const browserDir=path.join(root,'Runtime','Browsers','chromium-1255','chrome-win64');
+ const manifestDir=path.join(root,'Plugins','WebAccess','vendor','node_modules','playwright-core');
+ fs.mkdirSync(browserDir,{recursive:true});fs.mkdirSync(manifestDir,{recursive:true});
+ const binary=path.join(browserDir,'chrome.exe');
+ fs.writeFileSync(binary,'portable chrome fixture');
+ fs.writeFileSync(path.join(manifestDir,'browsers.json'),JSON.stringify({browsers:[{name:'chromium',revision:'1255'}]}));
+ try{assert.equal(resolveBundledChromeBinary(root),binary)}finally{fs.rmSync(root,{recursive:true,force:true})}
+});
 test('Chrome CDP readiness survives an exited Windows launcher handoff', async()=>{
  const profile=fs.mkdtempSync(path.join(os.tmpdir(),'nori-chrome-handoff-'));
  let ready=false;

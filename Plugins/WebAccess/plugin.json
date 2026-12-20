@@ -2,7 +2,7 @@
   "id": "WebAccess",
   "name": "Web Access",
   "version": "0.1.1",
-  "description": "Search current public websites (configurable SearXNG/Brave; Wikipedia fallback), read and cite HTML pages, use optional JavaScript Chromium browser, interact with pages, and download files safely into portable Data. SSRF guards and per-SessionGroup permissions.",
+  "description": "Search current public websites (configurable SearXNG/Brave; Wikipedia fallback), read and cite HTML pages, use bundled Full Chrome and Chromium Headless Shell browser, interact with pages, and download files safely into portable Data. SSRF guards and per-SessionGroup permissions.",
   "capabilities": {
     "skill": true,
     "tools": true

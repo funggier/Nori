@@ -61,9 +61,11 @@ try{
     & $node (Join-Path $relocated 'tests\live-managed-process-evidence-smoke.js')
     if($LASTEXITCODE -ne 0){throw "Relocated real LocalComputer MCP acceptance failed (exit $LASTEXITCODE)"}
   }finally{Pop-Location}
-  $browserCheck = & (Join-Path $relocated 'scripts\Assert-BundledChromium.ps1') -PortableRoot $relocated -RequireHeadlessOnly
+  $browserCheck = & (Join-Path $relocated 'scripts\Assert-BundledChromium.ps1') -PortableRoot $relocated
   & $node (Join-Path $relocated 'tests\portable-bundled-browser-smoke.mjs') $relocated
   if($LASTEXITCODE -ne 0){throw 'Relocated bundled Chromium failed offline launch smoke'}
+  & $node --test (Join-Path $relocated 'tests\browser-chrome-launch-handoff.test.js')
+  if($LASTEXITCODE -ne 0){throw 'Relocated LocalComputer bundled Chrome regression failed'}
   $safeSuspensionTests=@(
     'safe-suspension.test.js',
     'safe-suspension-http.test.js',

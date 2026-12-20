@@ -16,7 +16,7 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — v0.44.1 (Windows x64)
+## Status — v0.44.2 (Windows x64)
 
 For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
 
@@ -33,6 +33,7 @@ For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.
 - **v0.43.2** Removes the hidden two-minute deadline from foreground Ollama Understanding Analysis, live re-analysis and consolidation; the configured Ollama idle timeout and user Stop remain effective. [Thai release notes](docs/RELEASE_NOTES_v0.43.2_TH.md).
 
 - **v0.43.1** Preserves the selected Ollama context allocation and Workspace execution settings across same-Session context renewal, distinguishes requested and reported context sizes, and protects the active Group policy from concurrent changes. [Thai release notes](docs/RELEASE_NOTES_v0.43.1_TH.md).
+- **v0.44.2** Restores and verifies both bundled Full Chrome and Chromium Headless Shell in the Portable Runtime. [Thai release notes](docs/RELEASE_NOTES_v0.44.2_TH.md).
 
 - **v0.43.0** Integrates an optional Goal → Understanding → Knowledge → Self → Capability → Confidence → Plan → Action → Reflection workflow into WorkingMindset and the existing Understanding Analysis. No extra mandatory model calls or execution stages; normal conversation stays natural. [Thai release notes](docs/RELEASE_NOTES_v0.43.0_TH.md).
 
