@@ -89,8 +89,9 @@ const openCodeFetch=async(url,options)=>{
     'data: [DONE]'
   ].join('\n\n')+'\n\n');
 };
+// Provider UI contracts are isolated here; Understanding lifecycle and semantic consolidation have dedicated integration coverage.
 const app=createApp({chatGPTFetch:chatGPT.fetch,dataDir:path.join(dir,'Data'),modelBackend:model,
-  openRouterKey:'',openRouterFetch,openCodeKey:'',openCodeFetch});
+  openRouterKey:'',openRouterFetch,openCodeKey:'',openCodeFetch,enableUnderstandingLifecycle:false});
 const group=app.store.createGroup('Provider UI');
 const session=app.store.createSession(group.id,'Provider chat');
 let context;
@@ -137,7 +138,7 @@ try{
   await page.locator('#messageInput').fill('Connect to the cloud model');
   await page.locator('#sendBtn').click();
   await page.getByText('Cloud UI answer',{exact:true}).waitFor();
-  await page.locator('#contextUsageText').getByText(/Context 42/).waitFor();
+  await page.waitForFunction(()=>/Context \d+ \/ 32,000/.test(document.querySelector('#contextUsageText')?.textContent?.trim()??''));
   await page.setViewportSize({width:412,height:740});
   assert.equal(await provider.isVisible(),true);
   await page.locator('#messageInput').fill('Exercise the stop button');

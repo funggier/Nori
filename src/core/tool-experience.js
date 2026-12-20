@@ -23,7 +23,10 @@ export function createToolExperience({dataDir}){
   if(!readOnly)fs.mkdirSync(path.dirname(file),{recursive:true});
   const d=new DatabaseSync(path.toNamespacedPath(file),{readOnly,timeout:3000});
   try{
-   if(!readOnly)d.exec('CREATE TABLE IF NOT EXISTS patterns (identity TEXT NOT NULL, shape TEXT NOT NULL, count INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(identity,shape))');
+   if(!readOnly){
+    d.exec('CREATE TABLE IF NOT EXISTS patterns (identity TEXT NOT NULL, shape TEXT NOT NULL, count INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(identity,shape))');
+    d.exec('CREATE TABLE IF NOT EXISTS failures (identity TEXT NOT NULL, shape TEXT NOT NULL, failure_kind TEXT NOT NULL, count INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(identity,shape,failure_kind))');
+   }
    return d;
   }catch(error){d.close();throw error;}
  }
@@ -47,6 +50,44 @@ export function createToolExperience({dataDir}){
    d.prepare('DELETE FROM patterns WHERE rowid IN (SELECT rowid FROM patterns ORDER BY last_seen DESC, rowid DESC LIMIT -1 OFFSET ?)').run(MAX_RECORDS);
   }finally{d.close();}
  }
+ function learnFailure({pluginId,skill,tool,execution,args,readOnly,groupId}){
+  const id=identity(pluginId,skill,tool,groupId);
+  const failureKinds=new Set(['invalid_arguments','tool_reported_error','timeout','connector_unavailable','tool_unavailable',
+   'path_scope','path_link','path_missing','os_permission','desktop_target','desktop_unavailable','desktop_input_rejected']);
+  if(!id||readOnly!==true||execution?.success!==false||execution.toolName!==tool.name)return;
+  const reportedKind=execution.blocker?.kind;
+  if(reportedKind&&!failureKinds.has(reportedKind))return;
+  const failureKind=reportedKind||'tool_reported_error';
+  const properties=tool.inputSchema?.properties;
+  if(!properties||typeof properties!=='object'||!args||typeof args!=='object'||Array.isArray(args))return;
+  const keys=Object.keys(args).sort();
+  if(keys.length>24||keys.some(k=>!safeName(k)||!Object.hasOwn(properties,k)))return;
+  const parameters=keys.map(name=>({name,type:shapeType(args[name])}));
+  if(parameters.some(x=>!jsonTypes.has(x.type)))return;
+  const shape=JSON.stringify({parameters});
+  const d=db();
+  try{
+   d.prepare('INSERT INTO failures VALUES(?,?,?,1,?) ON CONFLICT(identity,shape,failure_kind) DO UPDATE SET count=count+1,last_seen=excluded.last_seen')
+    .run(id,shape,failureKind,Date.now());
+   d.prepare('DELETE FROM failures WHERE rowid IN (SELECT rowid FROM failures ORDER BY last_seen DESC, rowid DESC LIMIT -1 OFFSET ?)').run(MAX_RECORDS);
+  }finally{d.close();}
+ }
+ function recallFailures({pluginId,skill,tool,groupId}){
+  const id=identity(pluginId,skill,tool,groupId);
+  if(!id||!fs.existsSync(file))return [];
+  const d=db();
+  try{
+   return d.prepare('SELECT shape,failure_kind,count FROM failures WHERE identity=? ORDER BY count DESC,last_seen DESC LIMIT 5').all(id)
+    .flatMap(row=>{
+     try{
+      const value=JSON.parse(row.shape),properties=tool.inputSchema.properties??{};
+      if(!Array.isArray(value.parameters)||value.parameters.length>24||!Number.isSafeInteger(row.count)||row.count<1||
+       value.parameters.some(x=>!safeName(x?.name)||!Object.hasOwn(properties,x.name)||!jsonTypes.has(x.type)))return [];
+      return [{parameters:value.parameters.map(({name,type})=>({name,type})),failureKind:row.failure_kind,observations:row.count}];
+     }catch{return [];}
+    });
+  }finally{d.close();}
+ }
  function recall({pluginId,skill,tool,groupId}){
   const id=identity(pluginId,skill,tool,groupId);
   if(!id||!fs.existsSync(file))return [];
@@ -63,5 +104,5 @@ export function createToolExperience({dataDir}){
    });
   }finally{d.close();}
  }
- return {learn,recall};
+ return {learn,learnFailure,recall,recallFailures};
 }

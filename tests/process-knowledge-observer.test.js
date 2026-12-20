@@ -17,14 +17,14 @@ const waitUntil=async(predicate,ms=2500)=>{
  assert.ok(predicate(),'Expected async observer to reach terminal state');
 };
 function fixture(t,{permission='allow',risk='read-only',resultCodes=[null,0]}={}){
- const baseDir=path.resolve('dist','observer-fixtures',uuid());
+ const baseDir=path.resolve('f-'+uuid());
  fs.mkdirSync(baseDir,{recursive:true});
  const gid=uuid(),sid=uuid(),taskId=uuid(),session='proc-123456-7890';
  let currentPermission=permission,currentRisk=risk,enabled=true;
  const store={baseDir,getGroup:()=>({id:gid}),getPluginAccess:()=>({enabled:{EpiWeave:enabled,LocalComputer:enabled},permissions:{LocalComputer:currentPermission}})};
  const knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
  const startActionId=uuid();
- const project=path.resolve('dist','observer-fixtures','synthetic-project');
+ const project=path.join(baseDir,'p-fixture');
  assert.equal(knowledge.observe(gid,{sessionId:sid,taskId,pluginId:'LocalComputer',args:{project_path:project},
   execution:{success:true,actionId:startActionId,toolName:'run_tests',result:reply({
    started:true,operation:'test',project_path:project,
@@ -119,9 +119,9 @@ test('A completed process with nonzero exit code is failed, never passed',async 
 });
 
 test('Normal authorized Chat run_tests produces one automatic completion receipt without a second user instruction',async t=>{
- const baseDir=path.resolve('dist','observer-integration',uuid());
+ const baseDir=path.resolve('i-'+uuid());
  fs.mkdirSync(baseDir,{recursive:true});
- const project=path.resolve('dist','observer-integration','synthetic-project');
+ const project=path.join(baseDir,'p-integration');
  let modelRound=0,startCalls=0,readCalls=0;
  const rounds=[
   {tool_calls:[{function:{name:'nori_find_plugins',arguments:{query:'local computer'}}}]},
@@ -168,8 +168,9 @@ test('Normal authorized Chat run_tests produces one automatic completion receipt
    method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({model:'mock',content:'Run the synthetic tests'})
   });
- assert.equal(chat.status,200);
- await chat.text();
+ const chatBody=await chat.text();
+ assert.equal(chat.status,200,'Chat request failed: '+chatBody);
+
  await waitUntil(()=>app.workspaceKnowledge.listProcesses(g.id)[0]?.status==='passed',7500);
  assert.equal(startCalls,1,'no rerun of Test process');
  assert.equal(readCalls,1,'one Core broker-authorized status read');

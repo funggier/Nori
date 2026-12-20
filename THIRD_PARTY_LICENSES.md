@@ -78,23 +78,32 @@ After changing dependencies, regenerate and review the inventory:
 node scripts/generate-dependency-licenses.mjs
 ```
 
-## Playwright Chromium browser runtime (optional portable payload)
+## Playwright Chromium Headless Shell in the Portable ZIP
 
-Nori Web Access uses **Playwright Core** (see npm inventory) and can include
-Chromium/Chrome for Testing browser binaries in \`Runtime/Browsers/\` when
-installed through \`scripts/Install-WebBrowser.ps1\`. Browser binaries are
-**not authored by Nori**, and their own copyright and redistribution terms
-apply; the Chromium-derived headless shell ships its own LICENSE and
-FFmpeg ships COPYING.LGPLv2.1 when downloaded through Playwright.
+Nori Web Access uses **Playwright Core** (see npm inventory). The v0.44.1
+Portable ZIP includes only the Chromium-derived **Headless Shell** under
+`Runtime/Browsers/chromium_headless_shell-*/`. It is the runtime used by
+Nori Web Access's default headless browser automation.
 
-Nori retains upstream public license texts at
-[third_party/chromium/LICENSE](third_party/chromium/LICENSE) (Chromium BSD)
-and [third_party/chrome-for-testing/LICENSE](third_party/chrome-for-testing/LICENSE)
-(Chrome for Testing project's repository license). These texts do not
-necessarily replace any distinct binary distribution agreement for Google
-Chrome/Chrome for Testing; inspect the downloaded browser payload and
-applicable terms before public redistribution. Do not state that Apache-2.0
-on Nori Core licenses the browser binaries.
+The Headless Shell payload retains its upstream
+`LICENSE.headless_shell` notice and the FFmpeg `COPYING.LGPLv2.1` notice
+where supplied. These upstream notices must remain with the corresponding
+binary. The full Chrome for Testing browser executable is intentionally
+excluded from the public Portable ZIP because its binary redistribution
+terms were not established for this release.
+
+Headed/visible browser automation through LocalComputer uses a separately
+installed Chrome executable or an operator-configured browser path; it is
+not included in the v0.44.1 Portable ZIP. Users who install additional
+browsers are responsible for obtaining them from the upstream provider and
+following the applicable terms.
+
+Nori retains upstream reference license texts at
+[third_party/chromium/LICENSE](third_party/chromium/LICENSE) and
+[third_party/chrome-for-testing/LICENSE](third_party/chrome-for-testing/LICENSE).
+The Chrome for Testing repository LICENSE is not represented as a license
+for the excluded Google browser binary. Apache-2.0 on Nori Core does not
+license third-party browser binaries.
 
 ## SearXNG Windows runtime in the Portable ZIP
 

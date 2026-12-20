@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import {isReadOnlyAction} from './durable-tasks.js';
+import {isReadOnlyAction,canonicalArgs} from './durable-tasks.js';
 import {readyWorkStages} from './work-plan.js';
 import {CreativeLocationRejected} from './creative-tools.js';
 import {understandingReadView} from './understanding/projection.js';
@@ -58,14 +58,31 @@ export const DISCOVERY_TOOLS=[
     {stage:{type:'integer',minimum:1,maximum:8},summary:{type:'string',maxLength:400}},['stage','summary']),
   definition('nori_reopen_work_stage','Reopen a checkpointed stage when a fresh observation shows its outcome no longer holds. Dependent steps become pending while independent steps are retained.',
     {stage:{type:'integer',minimum:1,maximum:8},summary:{type:'string',maxLength:400}},['stage','summary']),
-  definition('nori_find_tools','Search live callable Tool metadata by plugin ID or exact tool name. CreativeApps connects to editors; WebAccess reads web pages; SearXNG searches multiple engines; EpiWeave queries the shared temporal graph. Call directly. LocalComputer includes the complete catalog on the first search. Reading skill.md is optional. Discovery does not grant execution.',
+  definition('nori_find_tools','Search live callable Tool metadata by purpose or exact name. If no direct match is found, Nori searches the full live catalog and returns heuristic candidates; inspect further pages with offset or use an empty query for an overview. Metadata and prior experience never grant execution permission.',
     {pluginId:{type:'string',description:'Exact Plugin ID: WebAccess, SearXNG, CreativeApps, EpiWeave or LocalComputer. Defaults to LocalComputer for backward compatibility.'},
-     query:{type:'string',description:'Search by purpose or exact name, e.g. local_process_lookup for PID/port/name, vgate_provider_connections for editor MCP, searxng_search, web_read, list_directory.'}},['query']),
+     query:{type:'string',description:'Natural-language purpose, synonyms or exact tool name. On no match, retry with a shorter concept or empty query.'},offset:{type:'integer',minimum:0,maximum:5000,description:'Catalog page offset; default 0.'}}),
   definition('nori_use_tool','Invoke a discovered Web Access, Local Computer, Creative Apps or EpiWeave tool with its validated arguments. A user can tell you where a program is installed in normal conversation; for Creative Apps select creative_set_program_location and supply the absolute path the user gave. Requires per-Group Plugin enablement and Ask/Allow permission.',
     {pluginId:{type:'string',description:'Plugin ID: WebAccess, SearXNG, CreativeApps, EpiWeave or LocalComputer; defaults LocalComputer'},
      name:{type:'string',description:'Exact tool name in the live catalog or returned by nori_find_tools'},
      arguments:{type:'object',description:'Tool input arguments matching its schema, e.g. {"path":"T:\\Space"}'}},['name','arguments'])
 ];
+function rankToolMetadata(tools,query){
+  const normalize=value=>String(value??'').toLowerCase().replace(/[_-]/g,' ').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const tokens=value=>new Set(normalize(value).split(/\s+/).map(canonical).filter(Boolean));
+  const ignored=new Set(['a','an','the','my','please','find','use','tool','tools','to','for','with','in','on','how','can','could','help','me','no','not','none','without','any']);
+  const canonical=word=>({writing:'write',writer:'write',writes:'write',reading:'read',reader:'read',running:'run',runner:'run',
+    tests:'test',testing:'test',files:'file',folders:'folder',directories:'directory',ports:'port',processes:'process'}[word]||word);
+  const terms=[...new Set(normalize(query).split(/\s+/).map(canonical).filter(word=>word.length>1&&!ignored.has(word)))];
+  if(!terms.length)return tools;
+  return tools.map((tool,index)=>{
+    const name=tokens(tool.name),description=tokens(tool.description),family=tokens(tool.metadata?.family);
+    const properties=tokens(Object.keys(tool.inputSchema?.properties??{}).join(' '));
+    const schemaText=tokens(Object.values(tool.inputSchema?.properties??{}).map(value=>value?.description??'').join(' '));
+    const score=terms.reduce((sum,word)=>sum+(name.has(word)?6:0)+(properties.has(word)?4:0)+
+      (family.has(word)?3:0)+(description.has(word)?2:0)+(schemaText.has(word)?1:0),0);
+    return {tool,index,score};
+  }).sort((a,b)=>b.score-a.score||a.index-b.index).map(item=>item.tool);
+}
 const parseArgs=(value)=>{
   if(typeof value==='string'){
     try{value=JSON.parse(value)}catch{return null}
@@ -76,6 +93,7 @@ const limited=(s,max=12000)=>String(s??'').slice(0,max);
 const reply=(value)=>JSON.stringify(value);
 const disabledSkill=id=>id+' is disabled in the current SessionGroup. Enable it in Plugins for this Workspace.';
 const raiseIfAborted=(signal)=>{if(signal?.aborted)throw Object.assign(new Error('Agent stopped'),{name:'AbortError'})};
+const suspendedResult=(trace,tooling)=>({content:'พักงาน ณ จุดปลอดภัยแล้ว ผลการทำงานและรายการเครื่องมือที่ยืนยันได้ถูกเก็บไว้',trace,tooling,reason:'suspended'});
 const canObserve=(pluginId,name,risk)=>isReadOnlyAction(risk)&&
   !(pluginId==='WebAccess'&&name==='web_browser_close');
 const journalReference=action=>action?{journaled:true,journalId:action.id}:{journaled:false};
@@ -100,7 +118,7 @@ export async function runAgentTurn({
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
   maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
-  prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false,recoverEffects=null,verifyWorkCompletion=()=>false,supersedeFileEffect=null
+  prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false,recoverEffects=null,verifyWorkCompletion=()=>false,supersedeFileEffect=null,suspension=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
   function discoverToolPlugin(id){
@@ -152,10 +170,20 @@ export async function runAgentTurn({
   const assertCurrentInput=()=>{
     if(steering?.pending)throw new Error('New user input superseded this tool proposal before dispatch.');
   };
-  let checkpointedTraceLength=0,renewedAtTraceLength=-1,reviewedAtProgress=-1;
+  let checkpointedTraceLength=0,renewedAtTraceLength=-1,reviewedAtProgress=-1,strategyChanges=0;
+  const blockedMutationProgress=new Map();
+  const progressStamp=()=>`${observedOutcomes}:${steering?.appliedCount??0}:${strategyChanges}`;
+
+  let blockedMutationProgressStamp=progressStamp();
+  const refreshBlockedMutationProgress=()=>{
+    const stamp=progressStamp();
+    if(stamp!==blockedMutationProgressStamp){blockedMutationProgress.clear();blockedMutationProgressStamp=stamp;}
+    return stamp;
+  };
   const closedProcessSessions=new Set();
   for(let round=0;round<roundLimit;round++){
     raiseIfAborted(signal);
+    if(suspension?.requested)return suspendedResult(trace,tooling);
     if(round===0&&recoverEffects){
       const recovered=await recoverEffects();
       if(recovered.length){
@@ -246,12 +274,14 @@ export async function runAgentTurn({
         return failedToolFormat;
       }
     };
-    const draft=steering?await steering.watch(signal,generate):{value:await generate(signal)};
+    const draft=steering?await steering.watch(signal,modelSignal=>suspension?suspension.watchGeneration(signal,generationSignal=>generate(AbortSignal.any([generationSignal,modelSignal]))):generate(modelSignal)):
+      {value:suspension?await suspension.watchGeneration(signal,generate):await generate(signal)};
     raiseIfAborted(signal);
     if(draft.changed){
       if(streamedThinking)onEvent('draft_reset',{});
       continue;
     }
+    if(draft.value?.suspended||suspension?.requested)return suspendedResult(trace,tooling);
     const response=draft.value;
     if(response===failedToolFormat){
       if(streamedThinking)onEvent('draft_reset',{});
@@ -278,6 +308,7 @@ export async function runAgentTurn({
       const continuation=allowEmptyContinuation&&beforeToolRound&&usage&&round+1<roundLimit&&actionCount<actionLimit
         ?await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:toolDefinitions}):null;
       raiseIfAborted(signal);
+      if(suspension?.requested)return suspendedResult(trace,tooling);
       if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
       if(continuation){
         if(allowEmptyContinuation)renewedAtTraceLength=trace.length;
@@ -395,6 +426,7 @@ export async function runAgentTurn({
     if(beforeToolRound&&(usage||continuationCall)&&(trace.length||allowEmptyContinuation)&&round+1<roundLimit&&actionCount<actionLimit){
       const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:toolDefinitions,requested:!!continuationCall,request:continuationCall?.function?.name==='nori_change_strategy'?{strategyChange:parseArgs(continuationCall.function.arguments)}:parseArgs(continuationCall?.function?.arguments)});
       raiseIfAborted(signal);
+      if(suspension?.requested)return suspendedResult(trace,tooling);
       if(continuation?.controlAcknowledgment&&continuationCall){
         for(const call of response.tool_calls){
           const name=call?.function?.name;
@@ -409,6 +441,12 @@ export async function runAgentTurn({
       }
       if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
       if(continuation){
+        if(continuationCall?.function?.name==='nori_change_strategy')strategyChanges++;
+        else{
+          const stamp=refreshBlockedMutationProgress();
+          for(const blocked of blockedMutationProgress.values())
+            if(blocked.stamp===stamp&&!blocked.renewalUsed)blocked.renewalAllowed=true;
+        }
         if(allowEmptyContinuation)renewedAtTraceLength=trace.length;
         sessionId=continuation.sessionId;
         renewTranscript(continuation);
@@ -419,6 +457,7 @@ export async function runAgentTurn({
     if(continuationCall)return {content:'Automatic continuation could not safely start a fresh execution round under the current limits or settings. Work evidence remains recorded.',trace,tooling,reason:'context_pressure'};
     for(const call of response.tool_calls){
       raiseIfAborted(signal);
+      if(suspension?.requested)return suspendedResult(trace,tooling);
       const traceBefore=trace.length;
       const fn=call?.function||{};
       const name=fn.name;
@@ -429,9 +468,10 @@ export async function runAgentTurn({
       else if(name==='nori_find_plugins'){
         const query=limited(args.query,120).toLowerCase();
         const matches=registry.discover(query);
+        const queryFallback=!!query&&matches.length===0;
         const plugins=(matches.length?matches:registry.discover('')).slice(0,12);
         for(const plugin of plugins)discovered.set(plugin.id,plugin);
-        result={plugins:plugins.map(p=>({id:p.id,name:p.name,description:p.description,capabilities:p.capabilities,enabled:!!isPluginEnabled(p)})),note:'The enabled field shows Plugin activation in this SessionGroup. Ask/Allow permission applies only after activation. If a required Plugin is disabled, direct the user to Plugins → SessionGroup Plugins & Permissions. Metadata remains readable in the UI. Skill-only Plugins provide guidance, never tool execution rights.'};
+        result={plugins:plugins.map(p=>({id:p.id,name:p.name,description:p.description,capabilities:p.capabilities,enabled:!!isPluginEnabled(p)})),queryFallback,note:'The enabled field shows Plugin activation in this SessionGroup. Ask/Allow permission applies only after activation. If a required Plugin is disabled, direct the user to Plugins → SessionGroup Plugins & Permissions. Metadata remains readable in the UI. Skill-only Plugins provide guidance, never tool execution rights.'};
         onEvent('agent_step',{step:'discover_plugins',count:plugins.length});
       }else if(name==='nori_read_skill'){
         const id=String(args.pluginId||'');
@@ -564,9 +604,11 @@ export async function runAgentTurn({
             if(toolJournal)journalAction=await toolJournal.beforeAction({pluginId:'OngoingUnderstanding',
               toolName:'nori_record_understanding',args:approval.arguments,risk:approval.risk});
             assertCurrentInput();
+            if(suspension?.requested){if(journalAction)await toolJournal.actionState(journalAction.id,'blocked',{note:'Suspended before approval or dispatch'});return suspendedResult(trace,tooling);}
             const consent=approval.requiresConfirmation?await requestApproval(approval,signal):true;
             raiseIfAborted(signal);
             assertCurrentInput();
+            if(suspension?.requested){if(journalAction)await toolJournal.actionState(journalAction.id,'blocked',{note:'Suspended after approval wait; no dispatch'});return suspendedResult(trace,tooling);}
             if(!consent){
               if(journalAction)await toolJournal.actionState(journalAction.id,'denied');
               result={error:'User declined the memory write. Do not retry this save without a new user request.',status:'denied'};
@@ -582,6 +624,7 @@ export async function runAgentTurn({
               raiseIfAborted(signal);
               assertCurrentInput();
               dispatched=true;
+              if(suspension?.requested){if(journalAction)await toolJournal.actionState(journalAction.id,'blocked',{note:'Suspended before dispatch'});return suspendedResult(trace,tooling);}
               const record=await memory.note(groupId,{kind:args.kind,text:args.text,
                 expectedRevision:args.expectedRevision,source:'Conversation: user-reported'});
               const actionId=crypto.randomUUID();
@@ -621,7 +664,7 @@ export async function runAgentTurn({
         if(!Object.hasOwn(brokers,pluginId))result={error:'Plugin does not provide supported executable Tool Broker'};
         else if(!brokers[pluginId])result={error:pluginId+' Broker is not installed'};
         else try{
-          const query=limited(args.query,160),selected=brokers[pluginId];
+          const query=limited(args.query,160),offset=Number.isInteger(args.offset)?Math.max(0,Math.min(5000,args.offset)):0,selected=brokers[pluginId];
           const firstLocalSearch=pluginId==='LocalComputer'&&!localCatalog?.groups;
           const localTools=firstLocalSearch?observableTools(pluginId,await selected.tools(groupId,'')):null;
           const plugin=discoverToolPlugin(pluginId);
@@ -629,26 +672,30 @@ export async function runAgentTurn({
           if(firstSearch)inspectedSkills.set(pluginId,plugin?registry.readSkill(pluginId):null);
           const matched=query||!localTools?await selected.tools(groupId,query):localTools;
           // An imprecise query can fall back to the first metadata page.
-          const fallback=['CreativeApps','WebAccess','EpiWeave','SearXNG'].includes(pluginId)&&matched.length===0;
+          const fallback=!!query&&matched.length===0;
           const tools=fallback?await selected.tools(groupId,''):matched;
           const available=observableTools(pluginId,tools);
-          const subset=available.slice(0,12);
+          const ranked=fallback?rankToolMetadata(available,query):available;
+          const subset=ranked.slice(offset,offset+12);
           result={pluginId,tools:subset.map(t=>{
-            let experience=[];
+            let experience=[],knownFailures=[];
             if(toolExperience&&plugin&&isPluginEnabled(plugin))try{
               experience=toolExperience.recall({pluginId,groupId,skill:inspectedSkills.get(pluginId),tool:t});
+              knownFailures=toolExperience.recallFailures({pluginId,groupId,skill:inspectedSkills.get(pluginId),tool:t});
             }catch{/* Optional memory cannot block current metadata discovery. */}
             return {name:t.name,description:limited(t.description,1400),inputSchema:t.inputSchema,risk:t.metadata?.safety,
-              ...(experience.length?{experience,experienceNotice:'Previously successful parameter shapes and observed tool order, not argument values, proof of task completion or permission. Use the live schema and current authorization.'}:{})};
+              ...(experience.length?{experience,experienceNotice:'Previously successful parameter shapes and observed tool order, not argument values, proof of task completion or permission. Use the live schema and current authorization.'}:{}),
+              ...(knownFailures.length?{knownFailures,knownFailuresNotice:'Prior read-only failures by parameter shape and safe error category only. They are caution signals, not proof of a current failure or a prohibition; inspect current state and choose a materially better parameter or method.'}:{})};
           }),
-            total:available.length,queryFallback:fallback,
+            total:ranked.length,queryFallback:fallback,searchMode:fallback?'catalog_ranked_fallback':'direct',page:{offset,returned:subset.length,nextOffset:offset+subset.length<ranked.length?offset+subset.length:null},
             ...(firstSearch&&inspectedSkills.get(pluginId)&&!firstLocalSearch
               ?{guidance:limited(inspectedSkills.get(pluginId).content,1800)}:{}),
-            notice:'Metadata is read-only. Execution requires Plugin enablement and the SessionGroup tool permission.'};
+            notice:fallback?'No direct match. Candidates are ranked heuristically from the full live catalog, not semantically verified. Inspect schemas, retry with shorter synonyms, or request the next page. Metadata is read-only; execution still requires current Plugin enablement and SessionGroup permission.':'Metadata is read-only. Execution requires Plugin enablement and the SessionGroup tool permission.'};
           // Experience must never displace the live schema in the bounded response.
-          if(reply(result).length>14500)for(const item of result.tools){delete item.experience;delete item.experienceNotice;}
+          if(reply(result).length>14500)for(const item of result.tools){delete item.experience;delete item.experienceNotice;delete item.knownFailures;delete item.knownFailuresNotice;}
           const schemaBudget=firstLocalSearch?5000:14500;
           while(result.tools.length>1&&reply(result).length>schemaBudget)result.tools.pop();
+          if(result.page){result.page.returned=result.tools.length;const next=offset+result.tools.length;result.page.nextOffset=next<ranked.length?next:null;}
           if(reply(result).length>14500){
             result={pluginId,error:'This tool schema exceeds the model metadata budget.',total:available.length};
           }else{
@@ -677,16 +724,36 @@ export async function runAgentTurn({
         else if(!visibleTools.has(pluginId+':'+args.name))result={error:'Use a tool name from the live catalog or request its exact schema with nori_find_tools'};
         else{
           actionCount++;
-          let journalAction=null,dispatched=false,approval=null,readOnly=false;
+          let journalAction=null,dispatched=false,approval=null,readOnly=false,proposalFingerprint=null;
           try{
             approval=await selected.prepare(groupId,args.name,args.arguments,{sessionId});
+            readOnly=isReadOnlyAction(approval.risk);
+            assertCurrentInput();
+
+            if(!readOnly){
+              proposalFingerprint=crypto.createHash('sha256').update(JSON.stringify([pluginId,args.name,canonicalArgs(args.arguments??{})])).digest('hex');
+              refreshBlockedMutationProgress();
+              const blocked=blockedMutationProgress.get(proposalFingerprint);
+              if(blocked){
+                if(blocked.renewalAllowed){blocked.renewalAllowed=false;blocked.renewalUsed=true;}
+                else{
+                  selected.discard(groupId,approval.ticketId);
+                  const message='The same mutating Tool proposal was blocked again without new independent evidence. I did not dispatch it again. Inspect or reconcile the existing effect, or choose a materially different authorized approach.';
+                  trace.push({pluginId,toolName:approval.toolName,status:'blocked',readOnly:false,dispatched:false});
+                  onEvent('tool_result',{toolName:approval.toolName,success:false,status:'blocked',readOnly:false});
+                  onEvent('agent_step',{step:'repeated_mutation_blocked',toolName:approval.toolName});
+                  onEvent('token',{text:message});
+                  return {content:message,trace,tooling,reason:'repeated_blocked_effect'};
+                }
+              }
+            }
             assertCurrentInput();
             // Write-ahead journal BEFORE approval or any external action.
             // If journaling fails, fail closed: never dispatch a Tool.
             const startedProcess=pluginId==='LocalComputer'&&args.name==='start_process';
             const action={pluginId,toolName:args.name,args:args.arguments,risk:approval.risk,
               ...(startedProcess?{closedProcessSessions}:{})};
-            readOnly=isReadOnlyAction(approval.risk);
+
             if(directRead&&!readOnly)throw new Error('The selected file tool is no longer read-only');
             if(evidenceOnly()&&!canObserve(pluginId,args.name,approval.risk))
               throw new Error('Only read-only tools are available while checking an uncertain outcome');
@@ -695,9 +762,11 @@ export async function runAgentTurn({
             onEvent('tool_proposed',{plugin:approval.plugin,toolName:approval.toolName,risk:approval.risk,readOnly,
               permission:approval.permission,requiresConfirmation:approval.requiresConfirmation,
               ticketId:approval.ticketId,arguments:approval.arguments,expiresAt:approval.expiresAt});
+            if(suspension?.requested){selected.discard(groupId,approval.ticketId);if(journalAction)await toolJournal.actionState(journalAction.id,'blocked',{note:'Suspended before approval or dispatch'});return suspendedResult(trace,tooling);}
             const allowed=approval.requiresConfirmation?await requestApproval(approval,signal):true;
             raiseIfAborted(signal);
             assertCurrentInput();
+            if(suspension?.requested){selected.discard(groupId,approval.ticketId);if(journalAction)await toolJournal.actionState(journalAction.id,'blocked',{note:'Suspended after approval wait; no dispatch'});return suspendedResult(trace,tooling);}
             if(!allowed){
               selected.discard(groupId,approval.ticketId);
               if(journalAction)await toolJournal.actionState(journalAction.id,'denied');
@@ -711,6 +780,7 @@ export async function runAgentTurn({
               raiseIfAborted(signal);
               assertCurrentInput();
               dispatched=true;
+              if(suspension?.requested){selected.discard(groupId,approval.ticketId);if(journalAction)await toolJournal.actionState(journalAction.id,'blocked',{note:'Suspended before dispatch'});return suspendedResult(trace,tooling);}
               const execution=await selected.execute(groupId,approval.ticketId,approval.requiresConfirmation);
               const processStatus=pluginId==='LocalComputer'&&args.name==='session_status';
               const startsManagedProcess=pluginId==='LocalComputer'&&
@@ -738,10 +808,15 @@ export async function runAgentTurn({
                 ...(blocker?{blocker,error:blocker.message}:{output:limited(output,10000),
                   ...(fileText!==null?{outputFormat:'file_text'}:{}),
                   ...(typeof output==='string'&&output.length>10000?{outputTruncated:true}:{})})};
-              if(execution.success&&toolExperience&&isPluginEnabled(discovered.get(pluginId))){
-                try{toolExperience.learn({pluginId,groupId,skill:inspectedSkills.get(pluginId),tool:visibleTools.get(pluginId+':'+args.name),execution,args:args.arguments,previous:previousSuccessfulTool});}
+              if(!execution.success&&readOnly)result.recoveryHint='This read-only attempt failed. Do not repeat the same parameters unchanged; inspect the error category and current state, correct the parameter or discover an alternative tool. A failed read does not establish that the capability is unavailable.';
+              if(toolExperience&&isPluginEnabled(discovered.get(pluginId))){
+                try{
+                  const experienceInput={pluginId,groupId,skill:inspectedSkills.get(pluginId),tool:visibleTools.get(pluginId+':'+args.name),execution,args:args.arguments,previous:previousSuccessfulTool};
+                  if(execution.success)toolExperience.learn(experienceInput);
+                  else if(readOnly)toolExperience.learnFailure({...experienceInput,readOnly:true});
+                }
                 catch{/* Learning is optional; never change the broker outcome. */}
-                previousSuccessfulTool={pluginId,toolName:args.name};
+                if(execution.success)previousSuccessfulTool={pluginId,toolName:args.name};
               }
               if(execution.success&&onExecution)await onExecution({pluginId,execution,args:args.arguments});
               const fullFileText=fileText!==null&&fileText.length<=10000&&!args.arguments?.head&&!args.arguments?.tail&&
@@ -760,9 +835,21 @@ export async function runAgentTurn({
           }catch(error){
             // A prepared but never dispatched ticket must be invalidated; no
             // stale approval may survive a journal refusal or model error.
+            const knownTool=visibleTools.get(pluginId+':'+args.name);
+            if(!dispatched&&error.status===400&&!error.blocker&&toolExperience&&knownTool&&
+                isReadOnlyAction(knownTool.metadata?.safety)&&isPluginEnabled(discovered.get(pluginId))){
+              try{toolExperience.learnFailure({pluginId,groupId,skill:inspectedSkills.get(pluginId),tool:knownTool,
+                execution:{success:false,toolName:args.name,blocker:{kind:'invalid_arguments'}},args:args.arguments,readOnly:true});}
+              catch{/* Validation learning is optional and never changes the broker outcome. */}
+            }
             if(!dispatched&&approval?.ticketId)selected.discard?.(groupId,approval.ticketId);
             const rejected=error instanceof CreativeLocationRejected;
             const status=dispatched&&!readOnly&&!rejected?'uncertain':'blocked';
+            if(status==='blocked'&&!dispatched&&!readOnly&&proposalFingerprint){
+              const stamp=refreshBlockedMutationProgress(),previous=blockedMutationProgress.get(proposalFingerprint);
+              blockedMutationProgress.set(proposalFingerprint,{stamp,renewalAllowed:false,
+                renewalUsed:previous?.stamp===stamp?previous.renewalUsed:false});
+            }
             if(journalAction){
               const note=status==='uncertain'?'Tool dispatch was attempted; external outcome cannot be assumed'
                 :rejected?'Creative Apps rejected the location before changing it'
@@ -799,6 +886,7 @@ export async function runAgentTurn({
         if(recentResults.length>2)recentResults.shift();
       }
       if(fileReply!==null&&!steering?.pending){
+        if(suspension?.requested)return suspendedResult(trace,tooling);
         raiseIfAborted(signal);
         onEvent('token',{text:fileReply});
         return {content:fileReply,trace,tooling};
@@ -811,6 +899,7 @@ export async function runAgentTurn({
       transcript.push({role:'tool',tool_name:toolName,content:limited(reply(result),15000),
         ...(typeof call.id==='string'?{tool_call_id:call.id}:{})});
     }
+    if(suspension?.requested)return suspendedResult(trace,tooling);
     const roundsCompleted=round+1;
     if(onRoundCheckpoint&&roundsCompleted<roundLimit&&roundsCompleted%checkpointInterval===0&&
       trace.length>checkpointedTraceLength&&actionCount<actionLimit){

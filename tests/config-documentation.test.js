@@ -26,7 +26,7 @@ for(const p of runtimeSources){
   const body=fs.readFileSync(p,'utf8');
   for(const m of body.matchAll(envPattern)){
     const key=m[1]||m[2];
-    if(!key.startsWith('NORI_LAUNCH_'))expected.add(key);
+    if(!key.startsWith('NORI_LAUNCH_')&&!['NORI_RUN_BROWSER_E2E','NORI_TEST_CHROME_BINARY','NORI_SHUTDOWN_TOKEN'].includes(key))expected.add(key);
   }
 }
 
@@ -51,10 +51,18 @@ test('Both portable builders require bundled Chromium, and relocation tests laun
     const body=file(p);
     assert.match(body,/Assert-BundledChromium\.ps1/);
     assert.match(body,/portable-bundled-browser-smoke\.mjs/);
+    assert.match(body,/safe-suspension\.js/,'Portable builder must retain the Safe Suspension Core module');
+    assert.match(body,/browser-chrome\.mjs/,'Portable builder must include the LocalComputer Chrome lifecycle fix');
+    assert.match(body,/browser-chrome-launch-handoff\.test\.js/,'Portable builder must carry the Chrome handoff regression test');
+    assert.match(body,/--test-concurrency=1/,'Portable regression suites must run sequentially to avoid false timeout failures');
   }
   const relocation=file('scripts/Test-Portable-Relocation.ps1');
   assert.match(relocation,/Assert-BundledChromium\.ps1/);
   assert.match(relocation,/portable-bundled-browser-smoke\.mjs/);
+  assert.match(relocation,/safe-suspension\.test\.js/);
+  assert.match(relocation,/safe-suspension-browser-integration\.test\.js/);
+  assert.match(relocation,/NORI_RUN_BROWSER_E2E/);
+  assert.match(relocation,/--test-concurrency=1/);
   assert.match(file('src/core/web-tools.js'),/path\.resolve\(path\.resolve\(pluginDir,'\.\.'\),env\.NORI_WEB_BROWSER_EXECUTABLE\)/);
   assert.match(file('Plugins/WebAccess/vendor/browser.mjs'),/BrowserTemp/);
 });

@@ -126,15 +126,22 @@ async function fetchJson(url, timeoutMs = 8000) {
 async function waitCdpReady(endpoint, processHandle, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   let lastError = null;
+  let launcherExitCode = null;
   while (Date.now() < deadline) {
-    if (processHandle?.exitCode != null) {
-      throw chromeError("CHROME_PROCESS_EXITED", `Chrome exited before CDP readiness with code ${processHandle.exitCode}.`);
-    }
+    // On Windows, an elevated Chrome launcher can hand off to a separate
+    // unelevated browser process and exit before that process exposes CDP.
+    // The endpoint is the authoritative readiness signal; do not mistake the
+    // short-lived launcher for the managed browser process.
     try {
       const version = await fetchJson(`${endpoint}/json/version`, Math.min(1500, timeoutMs));
       if (version?.webSocketDebuggerUrl) return version;
     } catch (error) { lastError = error; }
+    if (processHandle?.exitCode != null) launcherExitCode = processHandle.exitCode;
     await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (launcherExitCode != null) {
+    throw chromeError("CHROME_PROCESS_EXITED",
+      `Chrome launcher exited with code ${launcherExitCode} before its CDP endpoint became ready.`, lastError);
   }
   throw chromeError("CHROME_CDP_NOT_READY", `Chrome CDP did not become ready within ${timeoutMs} ms.`, lastError);
 }
@@ -159,18 +166,76 @@ function stopOwnedChrome(child) {
   return { attempted: true, exited: child.exitCode != null || taskkill_status === 0, forced, pid, exit_code: child.exitCode, taskkill_status };
 }
 
+function stopChromeByProfile(profilePath) {
+  if (process.platform !== "win32" || !profilePath) return { attempted: false, killed_count: 0 };
+  const escapedProfile = String(profilePath).replace(/'/g, "''");
+  const script = `$userDataPath = '${escapedProfile}'; $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue); $roots = @($all | Where-Object { $_.Name -in @('chrome.exe','chromium.exe') -and $_.CommandLine -and $_.CommandLine.IndexOf($userDataPath,[StringComparison]::OrdinalIgnoreCase) -ge 0 }); $ids = @($roots | ForEach-Object { [int]$_.ProcessId }); $changed = $true; while ($changed) { $changed = $false; foreach ($p in $all) { if (($ids -contains [int]$p.ParentProcessId) -and ($ids -notcontains [int]$p.ProcessId)) { $ids += [int]$p.ProcessId; $changed = $true } } }; $items = @($all | Where-Object { $name = $_.Name; $matchesTree = $ids -contains [int]$_.ProcessId; ($name -notin @('powershell.exe','pwsh.exe','node.exe')) -and $matchesTree }); foreach ($item in $items) { Stop-Process -Id $item.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 250; Write-Output $items.Count`;
+  try {
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      windowsHide: true, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: 7000,
+    });
+    return { attempted: true, killed_count: Number(String(result.stdout || "").trim()) || 0, status: result.status, error: result.error?.message ?? null };
+  } catch (error) {
+    return { attempted: true, killed_count: 0, status: -1, error: error.message };
+  }
+}
+
+function hasErrorCode(error, code) {
+  const seen = new Set();
+  for (let current = error; current && !seen.has(current); current = current.cause) {
+    seen.add(current);
+    if (current.code === code) return true;
+  }
+  return false;
+}
+
+async function waitForChromeShutdown(endpoint, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  let refused = 0;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      await fetchJson(`${endpoint}/json/version`, 750);
+      return { stopped: false, reason: "cdp_endpoint_responding" };
+    } catch (error) {
+      lastError = error;
+      if (hasErrorCode(error, "ECONNREFUSED")) {
+        refused++;
+        if (refused >= 2) return { stopped: true, error: error.message };
+      } else {
+        refused = 0;
+        if (error?.code === "CHROME_CDP_HTTP_ERROR" || error?.code === "CHROME_CDP_PROTOCOL_ERROR")
+          return { stopped: false, error: error.message };
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return { stopped: false, ...(lastError ? { error: lastError.message } : {}) };
+}
+
 function cleanupRoot(root, enabled = true) {
   const evidence = { attempted: Boolean(root && enabled), succeeded: null, path: root ?? null, residue_exists: null };
   if (!root || !enabled) return { ...evidence, succeeded: false, residue_exists: root ? fs.existsSync(root) : false };
   try {
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    evidence.succeeded = true;
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   } catch (error) {
-    evidence.succeeded = false;
     evidence.error = error.message;
   }
   evidence.residue_exists = fs.existsSync(root);
-  if (evidence.residue_exists) evidence.succeeded = false;
+  if (evidence.residue_exists && process.platform === "win32") {
+    const escapedPath = String(root).replace(/'/g, "''");
+    const command = `$ErrorActionPreference = 'Stop'; $target = '${escapedPath}'; for ($attempt = 0; $attempt -lt 6 -and (Test-Path -LiteralPath $target); $attempt++) { try { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop } catch { if ($attempt -eq 5) { throw }; Start-Sleep -Milliseconds 500 } }`;
+    const fallback = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
+      encoding: "utf8",
+      timeout: 15000,
+      windowsHide: true,
+    });
+    evidence.fallback = "powershell";
+    if (fallback.error) evidence.fallback_error = fallback.error.message;
+    else if (fallback.status !== 0) evidence.fallback_error = String(fallback.stderr || fallback.stdout || `PowerShell exited ${fallback.status}`).trim();
+    evidence.residue_exists = fs.existsSync(root);
+  }
+  evidence.succeeded = !evidence.residue_exists;
   return evidence;
 }
 
@@ -282,17 +347,45 @@ function jsString(value) {
   return JSON.stringify(String(value));
 }
 
-async function waitReadyState(connection, targetState = "complete", timeoutMs = 30000) {
+
+async function waitForInitialNavigation(connection, timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
   let state = null;
   while (Date.now() < deadline) {
-    state = await evaluate(connection, "document.readyState");
-    if (targetState === "interactive" && (state === "interactive" || state === "complete")) return state;
-    if (targetState === "complete" && state === "complete") return state;
+    state = await evaluate(connection, "({ href: location.href, readyState: document.readyState })");
+    if (state?.href && state.href !== "about:blank" && state.readyState === "complete") return state;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw chromeError("CHROME_NAVIGATION_TIMEOUT", `document.readyState did not reach ${targetState} within ${timeoutMs} ms (last=${state}).`);
+  throw chromeError("CHROME_NAVIGATION_TIMEOUT", `Initial document navigation did not commit within ${timeoutMs} ms (last=${JSON.stringify(state)}).`);
 }
+
+async function waitForNavigation(connection, previous, navigation, targetState, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  const loaderId = navigation?.loaderId ?? null;
+  let state = null;
+  while (Date.now() < deadline) {
+    let loaderMatches = false;
+    if (loaderId) {
+      try {
+        const remaining = Math.max(100, Math.min(1000, deadline - Date.now()));
+        const tree = await connection.command("Page.getFrameTree", {}, remaining);
+        loaderMatches = tree?.frameTree?.frame?.loaderId === loaderId;
+      } catch { /* The new document may still be committing. */ }
+    }
+    state = await evaluate(connection, "({ href: location.href, readyState: document.readyState, timeOrigin: performance.timeOrigin })");
+    const changed = state?.href !== previous?.href || state?.timeOrigin !== previous?.timeOrigin;
+    const committed = changed && (!loaderId || loaderMatches);
+    const ready = targetState === "interactive"
+      ? state?.readyState === "interactive" || state?.readyState === "complete"
+      : state?.readyState === "complete";
+    if (committed && ready) return state.readyState;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw chromeError("CHROME_NAVIGATION_TIMEOUT", `Document navigation did not reach ${targetState} within ${timeoutMs} ms (last=${JSON.stringify(state)}).`);
+}
+
+
+
 
 function screenshotResult(base64, maxBytes) {
   if (typeof base64 !== "string") throw chromeError("CHROME_CDP_PROTOCOL_ERROR", "Page.captureScreenshot returned no base64 data.");
@@ -334,26 +427,55 @@ export class ChromeAdapter {
     if (Array.isArray(options.chrome_args)) {
       for (const arg of options.chrome_args.slice(0, 32)) args.push(String(arg));
     }
-    args.push(url || "about:blank");
+    // Create the requested page through CDP after Chrome is ready.
+    args.push("about:blank");
 
     const child = this.spawnImpl(chromeBinary, args, { stdio: "ignore", windowsHide: true, env: process.env });
+    const handle = {
+      endpoint,
+      managed: true,
+      chromeProcess: child,
+      userDataDir,
+      cleanupUserDataDir: !externalUserDataDir,
+      timeoutMs: options.timeout_ms ?? 10000,
+      defaultTargetId: null,
+    };
     try {
       const version = await waitCdpReady(endpoint, child, options.startup_timeout_ms ?? 15000);
-      const initialTargets = await listTargets(endpoint, options.timeout_ms ?? 10000);
-      const primaryTarget = (url ? initialTargets.find((x) => x.url === url) : null)
-        ?? initialTargets.find((x) => !String(x.url || "").startsWith("chrome://"))
-        ?? initialTargets[0]
-        ?? null;
+      if (url && url !== "about:blank") {
+        const browserConnection = await CdpConnection.connect(version.webSocketDebuggerUrl, options.timeout_ms ?? 10000);
+        try {
+          const created = await browserConnection.command("Target.createTarget", { url }, options.timeout_ms ?? 10000);
+          if (!created?.targetId) throw chromeError("CHROME_TARGET_CREATE_FAILED", "Chrome did not return a target ID for the initial page.");
+          handle.defaultTargetId = created.targetId;
+          await browserConnection.command("Target.activateTarget", { targetId: created.targetId }, options.timeout_ms ?? 10000);
+        } finally {
+          browserConnection.close();
+        }
+        const targetDeadline = Date.now() + 5000;
+        let targetReady = false;
+        while (Date.now() < targetDeadline) {
+          const targets = await listTargets(endpoint, options.timeout_ms ?? 10000);
+          if (targets.some((x) => x.id === handle.defaultTargetId)) {
+            targetReady = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (!targetReady) throw chromeError("CHROME_TARGET_NOT_READY", "Chrome did not expose the initial page target after creation.");
+        await withTarget(handle, handle.defaultTargetId, async (connection) => {
+          await connection.command("Page.enable");
+          await waitForInitialNavigation(connection, 20000);
+        });
+      } else {
+        const initialTargets = await listTargets(endpoint, options.timeout_ms ?? 10000);
+        const primaryTarget = initialTargets.find((x) => !String(x.url || "").startsWith("chrome://"))
+          ?? initialTargets[0]
+          ?? null;
+        handle.defaultTargetId = primaryTarget?.id ?? null;
+      }
       return {
-        handle: {
-          endpoint,
-          managed: true,
-          chromeProcess: child,
-          userDataDir,
-          cleanupUserDataDir: !externalUserDataDir,
-          timeoutMs: options.timeout_ms ?? 10000,
-          defaultTargetId: primaryTarget?.id ?? null,
-        },
+        handle,
         product: "Chrome",
         browser_version: String(version.Browser || "").replace(/^Chrome\//, "") || null,
         protocol_version: version["Protocol-Version"] ?? null,
@@ -364,8 +486,16 @@ export class ChromeAdapter {
         profile_cleanup_on_stop: !externalUserDataDir,
       };
     } catch (error) {
-      stopOwnedChrome(child);
-      cleanupRoot(userDataDir, !externalUserDataDir);
+      try {
+        const stopped = await this.stop(handle);
+        if (stopped?.browser_shutdown_confirmed === true && stopped?.profile_cleanup?.succeeded !== true)
+          cleanupRoot(userDataDir, !externalUserDataDir);
+      } catch {
+        stopOwnedChrome(child);
+        if (!externalUserDataDir) stopChromeByProfile(userDataDir);
+        const shutdown = await waitForChromeShutdown(endpoint, 3000);
+        if (shutdown.stopped) cleanupRoot(userDataDir, !externalUserDataDir);
+      }
       throw error?.code ? error : chromeError("CHROME_START_FAILED", "Failed to start managed Chrome CDP session.", error);
     }
   }
@@ -447,9 +577,17 @@ export class ChromeAdapter {
       };
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 250));
     const processCleanup = stopOwnedChrome(handle.chromeProcess);
-    const profileCleanup = cleanupRoot(handle.userDataDir, handle.cleanupUserDataDir);
+    let shutdown = await waitForChromeShutdown(handle.endpoint, 3000);
+    let profileProcessCleanup = { attempted: false, killed_count: 0 };
+    if (handle.cleanupUserDataDir) {
+      profileProcessCleanup = stopChromeByProfile(handle.userDataDir);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      shutdown = await waitForChromeShutdown(handle.endpoint, 1000);
+    }
+    const profileCleanup = cleanupRoot(handle.userDataDir, handle.cleanupUserDataDir && shutdown.stopped);
+    if (handle.cleanupUserDataDir && !shutdown.stopped)
+      profileCleanup.deferred_reason = "browser_shutdown_unconfirmed";
     return {
       stopped: true,
       process_owned: true,
@@ -457,7 +595,9 @@ export class ChromeAdapter {
       remote_session_closed: null,
       browser_close_attempted: closeAttempted,
       browser_close_succeeded: closeSucceeded,
+      browser_shutdown_confirmed: shutdown.stopped,
       process_cleanup: processCleanup,
+      profile_process_cleanup: profileProcessCleanup,
       profile_cleanup: profileCleanup,
       ...(closeWarning ? { close_warning: closeWarning } : {}),
     };
@@ -476,15 +616,20 @@ export class ChromeAdapter {
   }
 
   async navigate(handle, args = {}) {
+    if (!args.url) throw chromeError("CHROME_NAVIGATION_URL_REQUIRED", "browser_navigate requires a URL.");
     return await withTarget(handle, args.tab_id, async (connection) => {
       const wait = args.wait ?? "complete";
       const timeoutMs = args.timeout_ms ?? 30000;
       await connection.command("Page.enable");
-      await connection.command("Page.navigate", { url: args.url }, timeoutMs);
-      const ready = wait === "none" ? null : await waitReadyState(connection, wait, timeoutMs);
+      const previous = wait === "none" ? null : await evaluate(connection, "({ href: location.href, timeOrigin: performance.timeOrigin })");
+      const navigation = await connection.command("Page.navigate", { url: args.url }, timeoutMs);
+      if (navigation?.errorText) {
+        throw chromeError("CHROME_NAVIGATION_FAILED", `Chrome could not navigate to the requested URL: ${navigation.errorText}`);
+      }
       if (wait === "none") {
         return { url: args.url, title: null, ready_state: null, wait, transport: "cdp" };
       }
+      const ready = await waitForNavigation(connection, previous, navigation, wait, timeoutMs);
       const [finalUrl, title] = await Promise.all([
         evaluate(connection, "location.href"),
         evaluate(connection, "document.title"),

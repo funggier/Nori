@@ -64,7 +64,8 @@ test('live chat status does not cancel the active attempt and pause settles the 
   assert.equal((await (await api(route)).json()).ticket.status,'running');
   const command={content:'พักไว้ก่อน',inputId:randomUUID(),attemptId:ticket.attemptId};
   const paused=await (await api(route+'/input','POST',command)).json();
-  assert.match(paused.assistant.content,/กำลังพัก/);
+  assert.match(paused.assistant.content,/รับคำขอพักแล้ว/);
+  assert.match(paused.assistant.content,/กำลังรอ/);
   await stream.text();
   assert.equal(app.durable.get(group.id,task.id).status,'paused');
   assert.equal((await (await api(route+'/input','POST',command)).json()).replayed,true);

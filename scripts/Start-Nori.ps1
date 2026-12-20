@@ -9,7 +9,10 @@ if($status.record){Write-Warning 'Stale state detected. No matching Nori process
 $nodeCandidates=@((Join-Path $NoriRoot 'Runtime\node.exe'),(Join-Path $NoriRoot 'Runtime\node\node.exe'))
 $node=$nodeCandidates | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf} | Select-Object -First 1
 if(!$node){$found=Get-Command node.exe -ErrorAction SilentlyContinue;if($found){$node=$found.Source}}
-if(!$node){throw 'Node.js not found. Use Nori Portable ZIP with Runtime\node.exe or install Node.js 22+.'}
+if(!$node){throw 'Node.js 24+ is required. Use Nori Portable ZIP with Runtime\node.exe or install Node.js 24+.'}
+$nodeVersionText=(& $node --version 2>$null | Out-String).Trim()
+if($LASTEXITCODE -ne 0 -or $nodeVersionText -notmatch '^v(?<major>\d+)\.') {throw "Cannot verify the Node.js runtime version: $nodeVersionText"}
+if([int]$Matches.major -lt 24){throw "Node.js 24+ is required by package.json; found $nodeVersionText."}
 if(!$env:NORI_HOST){$env:NORI_HOST='127.0.0.1'}
 if(!$env:NORI_PORT){$env:NORI_PORT='8787'}
 if(!$env:NORI_OLLAMA_URL){$env:NORI_OLLAMA_URL='http://127.0.0.1:11434'}
@@ -81,13 +84,24 @@ $logErr=Join-Path $NoriRuntime 'nori.stderr.log'
 # writing the managed lifecycle state; never store the supervisor's PID.
 $launcherFile=Join-Path $PSScriptRoot 'Launch-Nori-Detached.cmd'
 if(!(Test-Path -LiteralPath $launcherFile -PathType Leaf)){throw 'Missing Nori detached launcher.'}
+$oldShutdownToken=[Environment]::GetEnvironmentVariable('NORI_SHUTDOWN_TOKEN','Process')
+$shutdownBytes=New-Object byte[] 32
+$shutdownRng=[System.Security.Cryptography.RandomNumberGenerator]::Create()
+try{$shutdownRng.GetBytes($shutdownBytes)}finally{$shutdownRng.Dispose()}
+$shutdownToken=[Convert]::ToBase64String($shutdownBytes).TrimEnd('=').Replace('+','-').Replace('/','_')
 $env:NORI_LAUNCH_NODE=[System.IO.Path]::GetFullPath($node)
 $env:NORI_LAUNCH_ENTRY=$NoriServer
 $env:NORI_LAUNCH_OUT=$logOut
 $env:NORI_LAUNCH_ERR=$logErr
 Set-Content -LiteralPath $logOut -Value '' -NoNewline
 Set-Content -LiteralPath $logErr -Value '' -NoNewline
-$launcher=Start-Process -FilePath $env:ComSpec -ArgumentList @('/D','/V:OFF','/C',('"' + $launcherFile + '"')) -WorkingDirectory $NoriRoot -PassThru -WindowStyle Hidden
+try{
+  $env:NORI_SHUTDOWN_TOKEN=$shutdownToken
+  $launcher=Start-Process -FilePath $env:ComSpec -ArgumentList @('/D','/V:OFF','/C',('"' + $launcherFile + '"')) -WorkingDirectory $NoriRoot -PassThru -WindowStyle Hidden
+}finally{
+  if($null -eq $oldShutdownToken){Remove-Item Env:NORI_SHUTDOWN_TOKEN -ErrorAction SilentlyContinue}
+  else{$env:NORI_SHUTDOWN_TOKEN=$oldShutdownToken}
+}
 $created=$null
 for($i=0;$i -lt 30;$i++){
   Start-Sleep -Milliseconds 100
@@ -104,7 +118,7 @@ for($i=0;$i -lt 30;$i++){
       if(([string]$live.CommandLine).Replace('/','\').IndexOf($NoriServer.Replace('/','\'),[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
       $created=$live.CreationDate.ToUniversalTime().ToString('o')
       $record=[pscustomobject]@{
-        processId=$childPid;createdUtc=$created;root=$NoriRoot;server=$NoriServer
+        processId=$childPid;createdUtc=$created;root=$NoriRoot;server=$NoriServer;shutdownToken=$shutdownToken
         url="http://${serverHost}:$portNumber";createdAt=(Get-Date).ToUniversalTime().ToString('o')
       }
       Write-NoriState $record

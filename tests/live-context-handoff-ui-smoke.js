@@ -13,6 +13,14 @@ let stopObserved=false,reloadCalls=0;
 const reloadAnswer=Promise.withResolvers();
 const model={base:'fake://',async models(){return[{id:'mock-model',name:'Mock Model'}]},
   async chat(input){
+    if(input.format?.properties?.interpretation)return JSON.stringify({
+      interpretation:'The user asks for the current task goal from the saved handoff context.',
+      goal:'Answer the question using the handoff summary.',
+      context:'A prior session was handed off; no tool use is needed.',
+      uncertainty:'None.',
+      approach:'Read the handoff summary and answer concisely.',
+      continuation:false,answerFirst:true,evidenceRequired:false,workIntent:'conversation'
+    });
     if(input.format?.properties?.intent)return JSON.stringify({intent:'resume',taskLabel:'task_1'});
     if(input.returnMessage)return {content:'No additional observation in this fixture',tool_calls:[]};
     if(input.messages.at(-1)?.content==='Reload this response'){
@@ -29,10 +37,12 @@ const model={base:'fake://',async models(){return[{id:'mock-model',name:'Mock Mo
       stopObserved=true;
       throw new Error('Stopped test response');
     }
+    const unresolved=input.messages.find(message=>message.role==='system'&&message.content.includes('ยังยืนยันผลคำสั่ง'));
+    if(unresolved)return unresolved.content;
     input.onUsage?.({promptTokens:333,completionTokens:9});
     return 'Handoff context accepted';
   }};
-const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model});
+const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:model,enableUnderstandingLifecycle:false});
 let context;
 try{
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
@@ -51,8 +61,7 @@ try{
  await page.reload({waitUntil:'domcontentloaded'});
  const prior=app.store.listSessions(gid);
  const source=prior[0];
- await page.locator('#workspaceMenu').click();
- await page.locator('#contextBudget').click();
+ await page.locator('#contextUsage').click();
  await page.locator('#contextWindowInput').fill('8192');
  await page.locator('#dialogSave').click();
  await page.locator('#dialog').waitFor({state:'hidden'});

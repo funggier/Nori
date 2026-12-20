@@ -23,7 +23,8 @@ process.env.PATH=path.join(windows,'System32');
 const occupied=http.createServer((_req,res)=>res.end('occupied'));
 const fixedPort=await listenFetchSafe(occupied);
 process.env.NORI_SEARXNG_PORT=String(fixedPort);
-const app=createApp({dataDir,enableAutomaticMemory:false});
+const app=createApp({dataDir,pluginDir:path.join(root,'Plugins'),webDir:path.join(root,'web'),
+ attachmentRuntimeDir:path.join(root,'Runtime','Attachments'),enableAutomaticMemory:false});
 await listenFetchSafe(app.server);
 const route='http://127.0.0.1:'+app.server.address().port+'/api/plugins/SearXNG';
 

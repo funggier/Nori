@@ -52,7 +52,8 @@ const adapter={
   return {isError:false,content:[{type:'text',text:'Fixture confirmed '+args.operation}]};
  }
 };
-const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend,toolAdapter:adapter,enableAutomaticMemory:false});
+const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend,toolAdapter:adapter,
+ enableAutomaticMemory:false,enableUnderstandingLifecycle:false});
 let browser,g;
 try{
  if(native){

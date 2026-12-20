@@ -16,7 +16,12 @@ OpenCode lists Console models from its authenticated inference catalog. The Work
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — v0.43.6 (Windows x64)
+## Status — v0.44.1 (Windows x64)
+
+For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
+
+- **v0.44.1** Adds a bundled Headless Shell-only Portable Browser runtime and verified Graceful Shutdown with Process Tree Fallback, listener-port ownership checks, and actual move/delete acceptance. [Thai release notes](docs/RELEASE_NOTES_v0.44.1_TH.md).
+- **v0.44.0** Adds lifecycle-aware Safe Suspension and safe Resume, prevents stale approval replay, gives parent cancellation precedence, and reconciles interruption during consolidation. Recovers Tool Discovery from the full live catalog, validates live schemas before dispatch, and hardens Browser navigation and profile shutdown. [Thai release notes](docs/RELEASE_NOTES_v0.44.0_TH.md).
 
 - **v0.43.6** Stop-Nori verifies and terminates the complete owned Windows process tree, including nested Node/MCP child processes, before reporting success or clearing lifecycle state. PID creation-time checks protect unrelated processes. [Thai release notes](docs/RELEASE_NOTES_v0.43.6_TH.md).
 

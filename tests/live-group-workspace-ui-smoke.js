@@ -24,7 +24,7 @@ const backend={base:'mock://workspace-ui',models:async()=>[{id:'mock',name:'Mock
   args.onToken?.('A normal response');return 'A normal response';
  }};
 const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(root,'Plugins'),
- webDir:path.join(root,'web'),modelBackend:backend,enableAutomaticMemory:false});
+ webDir:path.join(root,'web'),modelBackend:backend,enableAutomaticMemory:false,enableUnderstandingLifecycle:false});
 let browser;
 try{
  const a=app.store.createGroup('Permanent A','Build Group agent');
@@ -41,7 +41,7 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll('.groupTitle').length===2,null,{timeout:12000});
  await page.locator('.groupTitle').filter({hasText:'Permanent A'}).click();
  await page.locator('#workspaceMenu').click();
- await page.locator('#groupDetails').click();
+ await page.locator('#groupSettings').click();
  await page.waitForFunction(()=>!!document.getElementById('groupAgentRules'),null,{timeout:7000});
  await page.locator('#groupAgentRules').fill('Check code and evidence before claiming any task is complete.');
  await page.locator('#groupWorkspaceTools').uncheck();
@@ -94,8 +94,9 @@ try{
  assert.equal(await page.locator('#agentTools').isChecked(),false);
  assert.equal(await page.locator('#thinkMode').inputValue(),'off');
  await page.locator('#workspaceMenu').click();
- await page.locator('#groupDetails').click();
+ await page.locator('#groupSettings').click();
  assert.match(await page.locator('#groupContinuitySummary').innerText(),/1 ช่วง/);
+  await page.waitForFunction(()=>!!document.getElementById('groupAgentRules'),null,{timeout:7000});
  assert.equal(await page.locator('#groupAgentRules').inputValue(),policy.agentRules);
  assert.equal(await page.locator('#groupWorkspaceAutoRollover').isChecked(),false);
  assert.equal(await page.locator('#groupWorkspaceAgentRoundLimit').inputValue(),'10000');
