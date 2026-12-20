@@ -16,7 +16,9 @@ export function normalizeAnalysis(value){
  if(!value||typeof value!=='object'||typeof value.interpretation!=='string'||!value.interpretation.trim()||
   typeof value.goal!=='string'||!value.goal.trim()||typeof value.approach!=='string'||!value.approach.trim()||
   typeof value.continuation!=='boolean')throw fail('Model did not return a valid observable Understanding Analysis',422);
- return {...Object.fromEntries(fields.map(key=>[key,clean(value[key])])),continuation:value.continuation,...(value.answerFirst===true?{answerFirst:true}:{}),...(value.evidenceRequired===true?{evidenceRequired:true}:{})};
+ const workIntent=['continue','revise','conversation','cancel','new'].includes(value.workIntent)?value.workIntent:value.continuation?'continue':'new';
+ const continuation=workIntent==='continue'||workIntent==='revise';
+ return {...Object.fromEntries(fields.map(key=>[key,clean(value[key])])),continuation,...(value.answerFirst===true?{answerFirst:true}:{}),...(value.evidenceRequired===true?{evidenceRequired:true}:{}),workIntent};
 }
 export function createUnderstandingLifecycle(store){
  const db=store.db;

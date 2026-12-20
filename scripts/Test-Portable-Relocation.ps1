@@ -17,6 +17,8 @@ $destination=Join-Path $root ('dist\Portable Acceptance '+[guid]::NewGuid().ToSt
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 $previousTemp=$env:TEMP
 $previousTmp=$env:TMP
+$previousBrowserE2E=$env:NORI_RUN_BROWSER_E2E
+$previousTestChromeBinary=$env:NORI_TEST_CHROME_BINARY
 try{
   $env:TEMP=$destination
   $env:TMP=$destination
@@ -56,9 +58,29 @@ try{
     & $node (Join-Path $relocated 'tests\live-managed-process-evidence-smoke.js')
     if($LASTEXITCODE -ne 0){throw "Relocated real LocalComputer MCP acceptance failed (exit $LASTEXITCODE)"}
   }finally{Pop-Location}
-  & (Join-Path $relocated 'scripts\Assert-BundledChromium.ps1') -PortableRoot $relocated | Out-Null
+  $browserCheck = & (Join-Path $relocated 'scripts\Assert-BundledChromium.ps1') -PortableRoot $relocated
   & $node (Join-Path $relocated 'tests\portable-bundled-browser-smoke.mjs') $relocated
   if($LASTEXITCODE -ne 0){throw 'Relocated bundled Chromium failed offline launch smoke'}
+  $safeSuspensionTests=@(
+    'safe-suspension.test.js',
+    'safe-suspension-http.test.js',
+    'safe-suspension-approval-http.test.js',
+    'safe-suspension-stale-approval-replay.test.js',
+    'safe-suspension-tool-http.test.js',
+    'tool-discovery-recovery.test.js',
+    'tool-experience.test.js',
+    'analysis-intent-guard.test.js',
+    'agent-loop-changed-args.test.js',
+    'agent-loop-no-progress.test.js',
+    'agent-loop-progress-reset.test.js',
+    'browser-chrome-launch-handoff.test.js'
+  ) | ForEach-Object {Join-Path $relocated ('tests\'+$_)}
+  & $node --test --test-concurrency=1 @safeSuspensionTests
+  if($LASTEXITCODE -ne 0){throw 'Relocated Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
+  $env:NORI_RUN_BROWSER_E2E='1'
+  $env:NORI_TEST_CHROME_BINARY=Join-Path $relocated ('Runtime\Browsers\chromium-'+$browserCheck.chromiumRevision+'\chrome-win64\chrome.exe')
+  & $node --test (Join-Path $relocated 'tests\safe-suspension-browser-integration.test.js')
+  if($LASTEXITCODE -ne 0){throw 'Relocated real LocalComputer Browser Safe Suspension integration failed'}
   # Verify actual Windows LAN Start/Status/Stop with an automatically
   # generated credential and unauthorized HTTP rejection after relocating.
   & (Join-Path $relocated 'tests\live-lan-lifecycle-smoke.ps1')
@@ -99,6 +121,8 @@ try{
 finally{
   $env:TEMP=$previousTemp
   $env:TMP=$previousTmp
+  $env:NORI_RUN_BROWSER_E2E=$previousBrowserE2E
+  $env:NORI_TEST_CHROME_BINARY=$previousTestChromeBinary
   # This directory is created under dist using a fresh GUID for the current test.
   # It contains only ephemeral synthetic test data; never remove any user installation.
   if(Test-Path -LiteralPath $destination){

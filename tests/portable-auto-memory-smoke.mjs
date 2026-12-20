@@ -1,4 +1,4 @@
-// Nori v0.18 portable relocation acceptance: automatic Memory without any human confirmation.
+// Portable relocation acceptance: automatic Memory without any human confirmation.
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -9,6 +9,15 @@ const {createApp}=await import(pathToFileURL(path.join(folder,'src','server.js')
 const source='I prefer Thai explanations in every project, and for this specific group I prefer detailed logs.';
 const backend={base:'mock://auto-packaged',models:async()=>[{id:'mock',name:'Mock'}],
  chat:async ({format,onToken})=>{
+  if(format?.properties?.interpretation)return JSON.stringify({
+   interpretation:'The user shared stable preferences for response language and project logs.',
+   goal:'Acknowledge the preferences and preserve only the explicitly stated details.',
+   context:'Thai explanations apply globally; detailed logs apply to this group.',
+   uncertainty:'None.',
+   approach:'Respond briefly and let automatic memory extract the supported preferences.',
+   continuation:false,answerFirst:false,evidenceRequired:false,workIntent:'conversation'
+  });
+  if(format?.properties?.summary&&format?.properties?.nextSteps)return JSON.stringify({summary:'The user shared stable preferences.',nextSteps:[],userQuotes:[]});
   if(format)return JSON.stringify({items:[
    {scope:'global',kind:'explicit',topic:'preferred-language',text:'User prefers Thai explanations in every project',
     sourceQuote:'I prefer Thai explanations in every project',confidence:null},

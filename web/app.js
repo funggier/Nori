@@ -4,8 +4,8 @@ import {createSkillPicker} from './skill-picker.js';
 import {createChatActivity} from './chat-activity.js';
 
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
-const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), select:$('modelSelect'), toast:$('toast')};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, pausePending:false, pauseRequested:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), pause:$('pauseBtn'), select:$('modelSelect'), toast:$('toast')};
 const activity=createChatActivity({api,notify:toast});
 const activityThinking=$('activityThinking');
 const fileDraft=createAttachmentComposer({
@@ -139,6 +139,8 @@ function enableControls() {
   ui.send.title=label;
   ui.send.disabled=state.stopPending||(stopping?!state.chatStopUrl:
     !ready||!hasInput||state.steeringPending||(state.busy?!state.chatStopUrl:!(state.sessionId||(state.groupId&&ui.input.value.trim())||(state.online&&modelAvailable))));
+  ui.pause.hidden=!state.busy||!state.chatStopUrl;
+  ui.pause.disabled=state.stopPending||state.steeringPending||state.pausePending||state.pauseRequested;
   $('workspaceMenu').disabled = !ready || !state.groupId;
 }
 function appendThinking(text,live=false){
@@ -367,7 +369,8 @@ function panelAnalysis(id,entry){
   container.append(status);
   if(!entry)return;
   for(const [label,key] of [['ความเข้าใจข้อความ','interpretation'],['เป้าหมาย','goal'],['บริบทที่เกี่ยวข้อง','context'],['สิ่งที่ยังไม่แน่ใจ','uncertainty'],['แนวทางดำเนินการ','approach']])panelLine(container,label,entry.analysis?.[key]);
-  if(entry.workCheckpoint)panelLine(container,'Checkpoint ระหว่างงาน','รอบโมเดล '+entry.workCheckpoint.roundsCompleted+' · '+escapeTime(entry.workCheckpoint.recordedAt));
+  if(entry.analysis?.workIntent)panelLine(container,'Work intent',entry.analysis.workIntent);
+  if(entry.workCheckpoint)panelLine(container,'Work Checkpoint','Round '+entry.workCheckpoint.roundsCompleted+' · '+escapeTime(entry.workCheckpoint.recordedAt));
   if(entry.notice)panelLine(container,'สถานะ',entry.notice);
 }
 function renderUnderstandingSidebar(){
@@ -716,8 +719,10 @@ function openGroupWorkspace(){
         ['OngoingUnderstanding','groupUnderstanding',()=>openGroupUnderstanding(gid)],
         ['Knowledge','groupKnowledge',()=>openGroupKnowledge(gid)]
       ]],
-      ['สถานะ Workspace',[
-        ['Workspace settings','groupDetails',()=>openWorkspaceStatus(gid)]
+      ['Workspace',[
+        ['Workspace settings','groupSettings',()=>openGroupSettings(gid)],
+        ['Workspace status','groupDetails',()=>openWorkspaceStatus(gid)],
+        ['Continue in new Session','handoffSession',()=>openHandoff()]
       ]]
     ];
     for(const [label,links] of sections){
@@ -2121,6 +2126,21 @@ ui.input.onkeydown=e=>{
   if(skillPicker.handleKey(e))return;
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendMessage();}
 };
+async function pauseChat(){
+  if(!state.chatStopUrl||state.pausePending)return;
+  const attemptId=state.chatAttemptId;
+  state.pausePending=true;enableControls();
+  try{
+    const url=state.chatStopUrl.slice(0,-5)+'/input';
+    const result=await api(url,'POST',{inputId:newChatRequestId(),content:'pause',attemptId});
+    if(result.message)renderChatInput(result.message);
+    if(result.assistant)insertLiveMessage(result.assistant);
+    if(result.pauseAccepted===true){if(state.chatAttemptId===attemptId)state.pauseRequested=true;toast('Safe pause requested; waiting for a safe point.');}
+    else if(result.pauseAccepted===false)toast('Safe pause was not accepted; the active turn may already have finished.');
+    else toast('Pause request sent.');
+  }catch(error){toast(error.message);}
+  finally{state.pausePending=false;enableControls();}
+}
 async function stopChat(){
   if(!state.chatStopUrl||state.stopPending)return;
   state.stopPending=true;enableControls();
@@ -2131,6 +2151,7 @@ async function stopChat(){
   }catch(e){toast(e.message);}
   finally{state.stopPending=false;enableControls();}
 }
+ui.pause.onclick=pauseChat;
 ui.send.onclick=()=>state.busy&&!hasChatInput()?stopChat():sendMessage();
 function showAgentEvent(message){activity.notice(message);}
 function showApproval(gid,sid,pending){
@@ -2423,6 +2444,8 @@ async function sendMessage(){
       }
       if(type==='approval_required'){showApproval(gid,sid,item);}
       if(type==='approval_resolved'){const card=document.getElementById('approval-'+item.ticketId);if(card)card.remove();activity.controls();}
+      if(type==='suspension_state')showAgentEvent('สถานะพักงาน: '+(item.state||'unknown'));
+      if(type==='suspension_checkpoint'){showAgentEvent(item.persisted===true?'Execution Checkpoint saved':'Paused safely; execution checkpoint not created yet.');}
       if(type==='work_checkpoint_error')toast('บันทึกงานลง OngoingUnderstanding ไม่สำเร็จ');
       if(type==='error'){lastError=item.error||'เกิดข้อผิดพลาดจากผู้ให้บริการโมเดล';}
       if(type==='done'||type==='paused'||type==='failed'){
@@ -2451,7 +2474,7 @@ async function sendMessage(){
       toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';
     }
   }finally{
-    state.chatStopUrl=null;state.chatAttemptId=null;state.activeBubble=null;state.steeringDraft=null;enableControls();
+    state.chatStopUrl=null;state.chatAttemptId=null;state.activeBubble=null;state.steeringDraft=null;state.pausePending=false;state.pauseRequested=false;enableControls();
     try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
     state.busy=false;enableControls();ui.input.focus({preventScroll:true});void refreshUnderstandingSidebar();
     // The Core may still be creating the successor after the completed Chat

@@ -120,14 +120,15 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
       // Natural language and MCP snake_case names differ. Rank read-only metadata;
       // execution still requires exact discovered tool names and Group permissions.
       const norm=s=>String(s||'').toLowerCase().replace(/[_-]/g,' ').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
-      const ignored=new Set(['a','an','the','my','please','find','use','tool','tools','to','for','with','in','on','new']);
+      const tokens=s=>new Set(norm(s).split(/\s+/).map(canonical).filter(Boolean));
+      const ignored=new Set(['a','an','the','my','please','find','use','tool','tools','to','for','with','in','on','new','no','not','none','without','any']);
       const canonical=w=>({writing:'write',writer:'write',writes:'write',reading:'read',reader:'read',
-        running:'run',runner:'run',tests:'test',testing:'test',files:'file',directories:'directory'}[w]||w);
+        running:'run',runner:'run',tests:'test',testing:'test',files:'file',folders:'folder',directories:'directory',ports:'port',processes:'process'}[w]||w);
       const terms=[...new Set(norm(q).split(/\s+/).map(canonical).filter(w=>w&&w.length>1&&!ignored.has(w)))];
       if(!terms.length)return [];
       return list.map(t=>{
-        const name=norm(t.name),info=norm(t.description+' '+(t.metadata?.family||''));
-        const score=terms.reduce((n,word)=>n+(name.includes(word)?5:info.includes(word)?1:0),0);
+        const name=tokens(t.name),info=tokens(t.description+' '+(t.metadata?.family||''));
+        const score=terms.reduce((n,word)=>n+(name.has(word)?5:info.has(word)?1:0),0);
         return {tool:t,score};
       }).filter(v=>v.score>0).sort((a,b)=>b.score-a.score||a.tool.name.localeCompare(b.tool.name)).map(v=>v.tool);
     },

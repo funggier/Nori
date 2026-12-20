@@ -55,6 +55,27 @@ foreach($item in $items) {
   if (-not (Test-Path -LiteralPath $source)) { throw "Required source not found: $item" }
   Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
 }
+$requiredPortable=@(
+  'src\core\safe-suspension.js',
+  'src\core\agent.js',
+  'src\core\plugin-tools.js',
+  'src\core\tool-experience.js',
+  'src\server.js',
+  'Plugins\LocalComputer\vendor\modules\browser-chrome.mjs',
+  'tests\safe-suspension.test.js',
+  'tests\safe-suspension-http.test.js',
+  'tests\safe-suspension-approval-http.test.js',
+  'tests\safe-suspension-stale-approval-replay.test.js',
+  'tests\safe-suspension-tool-http.test.js',
+  'tests\safe-suspension-browser-integration.test.js',
+  'tests\browser-chrome-launch-handoff.test.js',
+  'tests\tool-discovery-recovery.test.js',
+  'tests\tool-experience.test.js',
+  'tests\analysis-intent-guard.test.js'
+)
+foreach($relative in $requiredPortable){
+  if(-not(Test-Path -LiteralPath (Join-Path $stage $relative) -PathType Leaf)){throw "Portable Safe Suspension component missing: $relative"}
+}
 $runtimeDir = Join-Path $stage 'Runtime'
 New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
 Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $runtimeDir 'node.exe') -Force
@@ -79,7 +100,7 @@ Copy-Item -LiteralPath $browserDir -Destination (Join-Path $runtimeDir 'Browsers
 $browserInstallRegistry=Join-Path $runtimeDir 'Browsers\.links'
 if(Test-Path -LiteralPath $browserInstallRegistry){Remove-Item -LiteralPath $browserInstallRegistry -Recurse -Force}
 Get-ChildItem -LiteralPath (Join-Path $runtimeDir 'Browsers') -Filter 'debug.log' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
-& (Join-Path $root 'scripts\Assert-BundledChromium.ps1') -PortableRoot $stage | Out-Null
+$browserCheck = & (Join-Path $root 'scripts\Assert-BundledChromium.ps1') -PortableRoot $stage
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Data') | Out-Null
 # Do not copy source Data, credentials, local overrides, or Git history.
 $localCmd = Join-Path $stage 'Config\Local.cmd'
@@ -88,6 +109,33 @@ if (Test-Path -LiteralPath $localCmd) { Remove-Item -LiteralPath $localCmd -Forc
 if ($LASTEXITCODE -ne 0) { throw 'Packaged runtime failed server syntax check' }
 & (Join-Path $runtimeDir 'node.exe') (Join-Path $stage 'tests\portable-bundled-browser-smoke.mjs') $stage
 if($LASTEXITCODE -ne 0){throw 'Bundled Chromium failed the packaged launch smoke test'}
+$safeSuspensionTests=@(
+  'safe-suspension.test.js',
+  'safe-suspension-http.test.js',
+  'safe-suspension-approval-http.test.js',
+  'safe-suspension-stale-approval-replay.test.js',
+  'safe-suspension-tool-http.test.js',
+  'tool-discovery-recovery.test.js',
+  'tool-experience.test.js',
+  'analysis-intent-guard.test.js',
+  'agent-loop-changed-args.test.js',
+  'agent-loop-no-progress.test.js',
+  'agent-loop-progress-reset.test.js',
+  'browser-chrome-launch-handoff.test.js'
+) | ForEach-Object {Join-Path $stage ('tests\'+$_)}
+& (Join-Path $runtimeDir 'node.exe') --test --test-concurrency=1 @safeSuspensionTests
+if($LASTEXITCODE -ne 0){throw 'Packaged Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
+$previousBrowserE2E=$env:NORI_RUN_BROWSER_E2E
+$previousTestChromeBinary=$env:NORI_TEST_CHROME_BINARY
+try{
+  $env:NORI_RUN_BROWSER_E2E='1'
+  $env:NORI_TEST_CHROME_BINARY=Join-Path $runtimeDir ('Browsers\chromium-'+$browserCheck.chromiumRevision+'\chrome-win64\chrome.exe')
+  & (Join-Path $runtimeDir 'node.exe') --test (Join-Path $stage 'tests\safe-suspension-browser-integration.test.js')
+  if($LASTEXITCODE -ne 0){throw 'Packaged real LocalComputer Browser Safe Suspension integration failed'}
+}finally{
+  $env:NORI_RUN_BROWSER_E2E=$previousBrowserE2E
+  $env:NORI_TEST_CHROME_BINARY=$previousTestChromeBinary
+}
 $privateData=@(Get-ChildItem -LiteralPath (Join-Path $stage 'Data') -File -Recurse -Force -ErrorAction SilentlyContinue)
 if($privateData.Count){throw 'Packaged Data contains files after acceptance test; refusing to distribute'}
 if (-not $NoZip) {

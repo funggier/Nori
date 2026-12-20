@@ -48,7 +48,7 @@ const backend={base:'mock://plugins-ui',models:async()=>[{id:'mock',name:'Mock'}
  }
 };
 const app=createApp({dataDir:path.join(folder,'Data'),pluginDir:path.join(root,'Plugins'),
- webDir:path.join(root,'web'),modelBackend:backend,enableAutomaticMemory:false,
+ webDir:path.join(root,'web'),modelBackend:backend,enableAutomaticMemory:false,enableUnderstandingLifecycle:false,
  creativeAdapter:{listCreativeAppsTools:async()=>[]},
  toolAdapter:{
   listLocalComputerTools:async()=>[{name:'test_read',description:'Read test data',inputSchema:{type:'object'}}],
@@ -198,7 +198,7 @@ try{
  await page.locator('#dialogClose').click();
  await page.locator('.groupTitle').filter({hasText:'Group Alpha'}).click();
  await page.locator('#workspaceMenu').click();
- await page.locator('#groupDetails').click();
+ await page.locator('#groupSettings').click();
  await page.getByRole('button',{name:'Plugin Permissions · SessionGroup'}).click();
  await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent==='SessionGroup Plugins & Permissions',null,{timeout:8000});
  assert.equal(await page.locator('#groupPermission-LocalComputer').inputValue(),'allow');

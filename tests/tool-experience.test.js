@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {createToolExperience} from '../src/core/tool-experience.js';
 import {runAgentTurn} from '../src/core/agent.js';
 const skill={id:'LocalComputer',version:'1',content:'Inspect first.',capabilities:{skill:true,tools:true}};
@@ -98,4 +99,27 @@ test('Actual Windows LocalComputer read feeds procedural memory without exposing
   assert.deepEqual(learned,[{parameters:[{name:'path',type:'string'}],previousTool:null,brokerSuccesses:1}]);
   assert.doesNotMatch(JSON.stringify(learned),/private-fixture|secret-windows-fixture-value/);
  }finally{await broker.close();}
+});
+
+
+test('Patterns-only Tool Experience database migrates failure storage without losing learned success patterns',t=>{
+ const {dataDir,experience}=fixture(t);
+ const input={pluginId:'LocalComputer',skill,tool,execution:result,args:{path:'legacy-success-shape'}};
+ experience.learn(input);
+ const file=path.join(dataDir,'Global','ToolExperience','experience.sqlite');
+ const legacy=new DatabaseSync(file);
+ legacy.exec('DROP TABLE failures');
+ legacy.close();
+ const migrated=createToolExperience({dataDir});
+ assert.deepEqual(migrated.recall(input),[{parameters:[{name:'path',type:'string'}],previousTool:null,brokerSuccesses:1}]);
+ assert.deepEqual(migrated.recallFailures(input),[]);
+ const failureDb=new DatabaseSync(file,{readOnly:true});
+ try{
+  const tables=failureDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row=>row.name);
+  assert.ok(tables.includes('patterns'));
+  assert.ok(tables.includes('failures'));
+ }finally{failureDb.close();}
+ migrated.learnFailure({...input,args:{path:42},readOnly:true,execution:{success:false,toolName:'inspect',blocker:{kind:'invalid_arguments'}}});
+ assert.deepEqual(migrated.recallFailures(input),[{parameters:[{name:'path',type:'number'}],failureKind:'invalid_arguments',observations:1}]);
+ assert.deepEqual(migrated.recall(input),[{parameters:[{name:'path',type:'string'}],previousTool:null,brokerSuccesses:1}]);
 });

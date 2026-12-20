@@ -1,4 +1,4 @@
-// Extracted, relocated Windows ZIP acceptance of default-off and opt-in Core Auto Rollover.
+// Extracted, relocated Windows ZIP acceptance of default-on guarded Core Auto Rollover.
 // Run using packaged Runtime/node.exe and with an initially empty bundled Data directory.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,7 +19,7 @@ const model={base:'mock://portable-automatic',models:async()=>[{id:'mock',name:'
   return 'Done';
  }};
 const app=createApp({dataDir:path.join(root,'Data'),pluginDir:path.join(root,'Plugins'),
- webDir:path.join(root,'web'),modelBackend:model,enableAutomaticMemory:false});
+ webDir:path.join(root,'web'),modelBackend:model,enableAutomaticMemory:false,enableUnderstandingLifecycle:false});
 const g=app.store.createGroup('Portable synthetic opt-in rollover');
 try{
  const s=app.store.createSession(g.id,'Before move','mock');

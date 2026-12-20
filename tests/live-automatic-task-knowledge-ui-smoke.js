@@ -41,6 +41,14 @@ const backend={
  models:async()=>[{id:model,name:model}],
  activeContextWindow:async()=>windowTokens,
  async chat(command){
+  if(command.format?.properties?.interpretation)return JSON.stringify({
+   interpretation:'The user requests a concrete Git commit in the prepared synthetic repository.',
+   goal:'Inspect the repository and commit the authorized change.',
+   context:'LocalComputer is enabled and permission is Allow; only the prepared fixture change is intended.',
+   uncertainty:'None.',
+   approach:'Discover Git tools, inspect status, then commit the existing staged fixture change.',
+   continuation:false,answerFirst:false,evidenceRequired:true,workIntent:'new'
+  });
   if(command.format)return JSON.stringify({summary:'Synthetic fixture only',nextSteps:[]});
   const i=index++;
   if(i<rounds.length){
@@ -77,7 +85,8 @@ const adapter={
    repo_root:repo,committed:true,commit_sha:committed,before_sha:initial,message:args.message})}]};
  }
 };
-const app=createApp({dataDir:path.join(temp,'Data'),modelBackend:backend,toolAdapter:adapter,enableAutomaticMemory:false});
+const app=createApp({dataDir:path.join(temp,'Data'),modelBackend:backend,toolAdapter:adapter,
+ enableAutomaticMemory:false,enableUnderstandingLifecycle:false});
 try{
  if(native){
   windowTokens=await native.activeContextWindow(model);
