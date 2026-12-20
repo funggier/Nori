@@ -19,6 +19,7 @@ $previousTemp=$env:TEMP
 $previousTmp=$env:TMP
 $previousBrowserE2E=$env:NORI_RUN_BROWSER_E2E
 $previousTestChromeBinary=$env:NORI_TEST_CHROME_BINARY
+$pushRelocatedRoot=$false
 try{
   $env:TEMP=$destination
   $env:TMP=$destination
@@ -34,22 +35,24 @@ try{
     & $node (Join-Path $relocated ('tests\'+$script)) $relocated
     if($LASTEXITCODE -ne 0){throw "Portable acceptance test failed: $script (exit $LASTEXITCODE)"}
   }
+  Push-Location -LiteralPath $relocated
+  $pushRelocatedRoot=$true
   & $node --test (Join-Path $relocated 'tests\chat-attachments.test.js')
   if($LASTEXITCODE -ne 0){throw "Relocated attachment storage and API tests failed (exit $LASTEXITCODE)"}
   & $node --test (Join-Path $relocated 'tests\chatgpt.test.js')
   if($LASTEXITCODE -ne 0){throw "Relocated ChatGPT provider and protected credentials failed (exit $LASTEXITCODE)"}
   $controlSuites=@('chat-operator-controls.test.js','chat-task-control.test.js','local-scope.test.js','reasoning-effort.test.js') |
     ForEach-Object {Join-Path $relocated ('tests\'+$_)}
-  & $node --test @controlSuites
+  & $node --test --test-concurrency=1 @controlSuites
   if($LASTEXITCODE -ne 0){throw "Relocated Chat controls, path scope or Reasoning effort failed (exit $LASTEXITCODE)"}
 
   $taskSuites=@('chat-tickets.test.js','ollama-stream.test.js','durable-tasks.test.js','work-checkpoints.test.js','live-task-continuation.test.js','automatic-chat-task.test.js','workspace-process-knowledge.test.js','process-knowledge-observer.test.js','workspace-knowledge-query.test.js') |
     ForEach-Object {Join-Path $relocated ('tests\'+$_)}
-  & $node --test @taskSuites
+  & $node --test --test-concurrency=1 @taskSuites
   if($LASTEXITCODE -ne 0){throw "Relocated Task and Git Knowledge tests failed (exit $LASTEXITCODE)"}
   $upgradeSuites=@('self-evolution-backup.test.js','self-evolution-supervisor.test.js','self-evolution-real-core.test.js') |
     ForEach-Object {Join-Path $relocated ('tests\'+$_)}
-  & $node --test @upgradeSuites
+  & $node --test --test-concurrency=1 @upgradeSuites
   if($LASTEXITCODE -ne 0){throw "Relocated experimental A/B and Data rollback tests failed (exit $LASTEXITCODE)"}
   # Real bundled MCP process acceptance: one synthetic Test run, automatic read-only
   # completion, verified exit code and exactly-once execution after relocation.
@@ -58,7 +61,7 @@ try{
     & $node (Join-Path $relocated 'tests\live-managed-process-evidence-smoke.js')
     if($LASTEXITCODE -ne 0){throw "Relocated real LocalComputer MCP acceptance failed (exit $LASTEXITCODE)"}
   }finally{Pop-Location}
-  $browserCheck = & (Join-Path $relocated 'scripts\Assert-BundledChromium.ps1') -PortableRoot $relocated
+  $browserCheck = & (Join-Path $relocated 'scripts\Assert-BundledChromium.ps1') -PortableRoot $relocated -RequireHeadlessOnly
   & $node (Join-Path $relocated 'tests\portable-bundled-browser-smoke.mjs') $relocated
   if($LASTEXITCODE -ne 0){throw 'Relocated bundled Chromium failed offline launch smoke'}
   $safeSuspensionTests=@(
@@ -75,10 +78,14 @@ try{
     'agent-loop-progress-reset.test.js',
     'browser-chrome-launch-handoff.test.js'
   ) | ForEach-Object {Join-Path $relocated ('tests\'+$_)}
-  & $node --test --test-concurrency=1 @safeSuspensionTests
+  Push-Location -LiteralPath $relocated
+  try{
+    & $node --test --test-concurrency=1 @safeSuspensionTests
+    if($LASTEXITCODE -ne 0){throw 'Relocated Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
+  }finally{Pop-Location}
   if($LASTEXITCODE -ne 0){throw 'Relocated Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
   $env:NORI_RUN_BROWSER_E2E='1'
-  $env:NORI_TEST_CHROME_BINARY=Join-Path $relocated ('Runtime\Browsers\chromium-'+$browserCheck.chromiumRevision+'\chrome-win64\chrome.exe')
+  $env:NORI_TEST_CHROME_BINARY=Join-Path (Join-Path (Join-Path $relocated 'Runtime\Browsers') ('chromium_headless_shell-'+$browserCheck.chromiumHeadlessShellRevision)) 'chrome-headless-shell-win64\chrome-headless-shell.exe'
   & $node --test (Join-Path $relocated 'tests\safe-suspension-browser-integration.test.js')
   if($LASTEXITCODE -ne 0){throw 'Relocated real LocalComputer Browser Safe Suspension integration failed'}
   # Verify actual Windows LAN Start/Status/Stop with an automatically
@@ -114,11 +121,15 @@ try{
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium model provider smoke failed (exit $LASTEXITCODE)"}
     }finally{Pop-Location}
   }
+  Pop-Location
+  $pushRelocatedRoot=$false
   $data=Join-Path $relocated 'Data\Global\EpiWeave\epiweave.sqlite'
   if(-not(Test-Path -LiteralPath $data)){throw 'Relocated Global Knowledge SQLite not created in portable Data'}
-  'PORTABLE_RELOCATION_ALL_IMPORTS_TASKS_KNOWLEDGE_AND_REAL_MCP_VERIFIED'
+  & (Join-Path $relocated 'scripts\Test-Portable-Stop-Move-Delete.ps1') -PortableRoot $relocated
+  'PORTABLE_RELOCATION_ALL_IMPORTS_TASKS_KNOWLEDGE_REAL_MCP_AND_STOP_MOVE_DELETE_VERIFIED'
 }
 finally{
+  if($pushRelocatedRoot){Pop-Location}
   $env:TEMP=$previousTemp
   $env:TMP=$previousTmp
   $env:NORI_RUN_BROWSER_E2E=$previousBrowserE2E

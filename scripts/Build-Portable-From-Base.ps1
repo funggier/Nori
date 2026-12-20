@@ -38,20 +38,26 @@ $sourceFolders=@('src','web','docs','scripts','tests')
 # Source-owned directories come from the checkout so deleted files cannot
 # survive an upgrade of the base archive.
 $excluded=@('Data','Backups','Manager','Development','Runtime\SearXNG','Runtime\Attachments','third_party\attachments','Plugins\OngoingUnderstanding')+$sourceFolders | ForEach-Object {Join-Path $base $_}
+$excluded+=Join-Path (Join-Path $base 'Runtime') 'Browsers'
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS /XD @excluded | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
 # Windows robocopy can return successfully while browser resource subdirectories
 # are still missing in some nested Chromium trees. Retry only that subtree,
 # then explicitly verify expected Chromium assets before ZIP creation.
-$browserSource=Join-Path $base 'Runtime\Browsers'
-$browserTarget=Join-Path $stage 'Runtime\Browsers'
-if(-not(Test-Path -LiteralPath $browserSource)){throw 'Bundled Chromium is required in the base portable package'}
+$browserManifest=Join-Path (Join-Path (Join-Path (Join-Path $base 'Plugins') 'WebAccess') 'vendor\node_modules\playwright-core') 'browsers.json'
+$browserEntries=@((Get-Content -LiteralPath $browserManifest -Raw | ConvertFrom-Json).browsers)
+$headlessShell=$browserEntries | Where-Object {$_.name -eq 'chromium-headless-shell'} | Select-Object -First 1
+if(-not $headlessShell -or -not $headlessShell.revision){throw 'Playwright Chromium Headless Shell revision is missing'}
+$browserSource=Join-Path (Join-Path $base 'Runtime\Browsers') ('chromium_headless_shell-'+$headlessShell.revision)
+$browserTarget=Join-Path (Join-Path $stage 'Runtime\Browsers') ('chromium_headless_shell-'+$headlessShell.revision)
+if(-not(Test-Path -LiteralPath $browserSource)){throw 'Redistributable Chromium Headless Shell is required in the base portable package'}
 if(Test-Path -LiteralPath $browserSource){
   & robocopy.exe $browserSource $browserTarget /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
-  if($LASTEXITCODE -ge 8){throw "Robocopy browser resources failed: $LASTEXITCODE"}
+  if($LASTEXITCODE -ge 8){throw "Robocopy Chromium Headless Shell resources failed: $LASTEXITCODE"}
   foreach($relative in @(
-    'chromium-1255\chrome-win64\hyphen-data',
-    'chromium-1255\chrome-win64\chrome.exe'
+    'chrome-headless-shell-win64\hyphen-data',
+    'chrome-headless-shell-win64\chrome-headless-shell.exe',
+    'chrome-headless-shell-win64\LICENSE.headless_shell'
   )){
     $from=Join-Path $browserSource $relative
     if((Test-Path -LiteralPath $from)-and -not(Test-Path -LiteralPath (Join-Path $browserTarget $relative))){
@@ -62,7 +68,7 @@ if(Test-Path -LiteralPath $browserSource){
 $browserInstallRegistry=Join-Path $browserTarget '.links'
 if(Test-Path -LiteralPath $browserInstallRegistry){Remove-Item -LiteralPath $browserInstallRegistry -Recurse -Force}
 Get-ChildItem -LiteralPath $browserTarget -Filter 'debug.log' -Recurse -File -ErrorAction SilentlyContinue |Remove-Item -Force
-$browserCheck=& (Join-Path $root 'scripts\Assert-BundledChromium.ps1') -PortableRoot $stage
+$browserCheck=& (Join-Path $root 'scripts\Assert-BundledChromium.ps1') -PortableRoot $stage -RequireHeadlessOnly
 # Overlay first-party WebAccess sources without touching the self-contained
 # vendor node_modules copied from the tested portable base.
 $sourceWeb=Join-Path $root 'Plugins\WebAccess'
@@ -155,6 +161,7 @@ $requiredRelease=@(
   'scripts\self-evolution.mjs',
   'scripts\self-evolution-supervisor.mjs',
   'scripts\self-evolution-manager.mjs',
+  'scripts\Test-Portable-Stop-Move-Delete.ps1',
   'scripts\self-evolution-backup.mjs',
   'src\core\upgrade-quiesce.js',
   'src\core\upgrade-ipc.js',
@@ -216,6 +223,7 @@ $requiredRelease=@(
   'docs\KNOWLEDGE_IMPORT_TH.md',
   'Runtime\LICENSE-Node.js.txt',
   'docs\CONFIG_TH.md',
+  'docs\PORTABLE_SHUTDOWN_TH.md',
   'tests\config-documentation.test.js',
   'tests\safe-suspension.test.js',
   'tests\safe-suspension-http.test.js',
@@ -261,7 +269,7 @@ $previousBrowserE2E=$env:NORI_RUN_BROWSER_E2E
 $previousTestChromeBinary=$env:NORI_TEST_CHROME_BINARY
 try{
   $env:NORI_RUN_BROWSER_E2E='1'
-  $env:NORI_TEST_CHROME_BINARY=Join-Path $stage ('Runtime\Browsers\chromium-'+$browserCheck.chromiumRevision+'\chrome-win64\chrome.exe')
+  $env:NORI_TEST_CHROME_BINARY=Join-Path (Join-Path $browserTarget 'chrome-headless-shell-win64') 'chrome-headless-shell.exe'
   & $runtime --test (Join-Path $stage 'tests\safe-suspension-browser-integration.test.js')
   if($LASTEXITCODE -ne 0){throw 'Staged real LocalComputer Browser Safe Suspension integration failed'}
 }finally{
@@ -326,6 +334,7 @@ try {
     'scripts/self-evolution.mjs',
     'scripts/self-evolution-supervisor.mjs',
     'scripts/self-evolution-manager.mjs',
+    'scripts/Test-Portable-Stop-Move-Delete.ps1',
     'scripts/self-evolution-backup.mjs',
     'src/core/upgrade-quiesce.js',
     'src/core/upgrade-ipc.js',
@@ -370,6 +379,7 @@ try {
     'tests/live-automatic-task-knowledge-ui-smoke.js',
     ('docs/RELEASE_NOTES_v'+$version+'_TH.md'),
     'docs/CONFIG_TH.md',
+    'docs/PORTABLE_SHUTDOWN_TH.md',
     'tests/config-documentation.test.js',
     'tests/safe-suspension.test.js',
     'tests/safe-suspension-http.test.js',

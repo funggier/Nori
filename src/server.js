@@ -351,6 +351,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     return control.operation?null:enableUnderstandingLifecycle?{task:null,message:'ไม่มี Task ที่ทำงานอยู่ในวงจร Understanding ปัจจุบัน'}:resolveChatTask({store,durable,groupId:gid,session,control,activeTaskId:running?.taskId});
   }
 
+  let shutdownRequested=false;
+  let closeRuntimePromise=null;
   const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -366,6 +368,27 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         const {remoteAddress,localAddress}=req.socket;
         const localClient=!!remoteAddress&&(remoteAddress===localAddress||
           isLoopbackHost(remoteAddress)&&isLoopbackHost(localAddress));
+        if(req.method==='POST'&&route==='/api/shutdown'){
+          const expected=Buffer.from(process.env.NORI_SHUTDOWN_TOKEN||'');
+          const provided=Buffer.from(String(req.headers['x-nori-shutdown-token']||''));
+          if(!localClient||!expected.length||expected.length!==provided.length||!crypto.timingSafeEqual(expected,provided))
+            throw requestError('Local shutdown authentication failed',403);
+          if(shutdownRequested)return json(res,202,{ok:true,shutdown:'already_requested'});
+          shutdownRequested=true;
+          json(res,202,{ok:true,shutdown:'accepted'});
+          setImmediate(()=>{void (async()=>{
+            const closed=new Promise(resolve=>server.close(error=>resolve(!error)));
+            server.closeIdleConnections?.();
+            const forceTimer=setTimeout(()=>server.closeAllConnections?.(),10000);
+            forceTimer.unref?.();
+            const closedCleanly=await closed;
+            clearTimeout(forceTimer);
+            await closeRuntime();
+            if(!closedCleanly)process.exitCode=1;
+            process.exit(0);
+          })().catch(error=>{console.error('[Nori] Graceful shutdown failed:',error.message);process.exit(1);});});
+          return;
+        }
         const chatGPTAccount=chatGPTAuth.visible();
         const allowChatGPT=localClient||chatGPTAccount.allowLan;
         const assertChatGPTAccess=model=>{
@@ -412,7 +435,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           // Gate all mutating API requests before parsing their bodies or performing
           // asynchronous writes. Only Stop is admitted during drain to cancel an
           // existing Chat turn; rejected actions are never dispatched.
-          const stopRoute=/^\/api\/groups\/[0-9a-f-]+\/(?:chat\/requests\/[0-9a-f-]+\/stop|sessions\/[0-9a-f-]+\/chat\/stop)$/i.test(route);
+          const stopRoute=route==='/api/shutdown'||/^\/api\/groups\/[0-9a-f-]+\/(?:chat\/requests\/[0-9a-f-]+\/stop|sessions\/[0-9a-f-]+\/chat\/stop)$/i.test(route);
           releaseMutation=upgradeQuiesce.admitMutation({allowDuringDrain:stopRoute});
           if(!releaseMutation){
             res.setHeader('Retry-After','2');
@@ -2124,12 +2147,47 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       }
     })().finally(()=>{recoveringTasks=false;});
   });
-  server.on('close',()=>{
-    chatGPTAuth.close();
-    processObserver.close();autoMemory.close().catch(()=>{});tools.close().catch(()=>{});creativeTools.close().catch(()=>{});
-    webTools.close().catch(()=>{});Promise.resolve(searxngSettings.close()).catch(()=>{});epiweaveBroker.close().catch(()=>{});workspaceKnowledge.close();chatTickets.close();
-    Promise.allSettled([recoveryWork,autoRollover.close(),groupContinuity.close()]).then(()=>memory.close()).catch(()=>{});
-  });
+  async function closeRuntime(){
+    if(closeRuntimePromise)return closeRuntimePromise;
+    closeRuntimePromise=(async()=>{
+
+
+      const settled=await Promise.allSettled([
+        Promise.resolve().then(()=>chatGPTAuth['close']()),
+        Promise.resolve().then(()=>processObserver.close()),
+        Promise.resolve().then(()=>autoMemory.close()),
+        Promise.resolve().then(()=>tools.close()),
+        Promise.resolve().then(()=>creativeTools.close()),
+        Promise.resolve().then(()=>webTools.close()),
+        Promise.resolve().then(()=>searxngSettings.close()),
+        Promise.resolve().then(()=>epiweaveBroker.close()),
+        Promise.resolve().then(()=>autoRollover.close()),
+        Promise.resolve().then(()=>groupContinuity.close()),
+        Promise.resolve().then(()=>workspaceKnowledge.close()),
+        Promise.resolve().then(()=>chatTickets.close())
+      ]);
+
+
+      await Promise.allSettled([recoveryWork]);
+      await memory.close();
+      const failures=settled.filter(item=>item.status==='rejected');
+      if(failures.length)throw new Error('Runtime shutdown had '+failures.length+' resource close failure(s)');
+    })();
+    return closeRuntimePromise;
+  }
+  const nativeServerClose=server.close.bind(server);
+  server.close=function(callback){
+    const afterRuntime=error=>{
+      void closeRuntime().then(()=>{
+        if(typeof callback==='function')callback(error);
+      },cleanupError=>{
+        if(typeof callback==='function')callback(cleanupError);
+        else console.error('[Nori] Runtime cleanup:',cleanupError.message);
+      });
+    };
+    return nativeServerClose(afterRuntime);
+  };
+  server.on('close',()=>{void closeRuntime().catch(error=>console.error('[Nori] Runtime cleanup:',error.message));});
   return { server, store, ollama:models, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity, upgradeControl };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

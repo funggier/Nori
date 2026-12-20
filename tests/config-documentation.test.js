@@ -26,7 +26,7 @@ for(const p of runtimeSources){
   const body=fs.readFileSync(p,'utf8');
   for(const m of body.matchAll(envPattern)){
     const key=m[1]||m[2];
-    if(!key.startsWith('NORI_LAUNCH_')&&!['NORI_RUN_BROWSER_E2E','NORI_TEST_CHROME_BINARY'].includes(key))expected.add(key);
+    if(!key.startsWith('NORI_LAUNCH_')&&!['NORI_RUN_BROWSER_E2E','NORI_TEST_CHROME_BINARY','NORI_SHUTDOWN_TOKEN'].includes(key))expected.add(key);
   }
 }
 

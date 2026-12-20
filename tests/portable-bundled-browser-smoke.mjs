@@ -14,6 +14,13 @@ const profile=path.join(dataDir,'Profile');
 const marker=path.join(root,'Plugins','WebAccess','vendor','node_modules','playwright-core','package.json');
 if(!fs.existsSync(marker))throw Error('Missing bundled Playwright Core inside Nori');
 if(!fs.existsSync(browsersDir))throw Error('Missing Runtime/Browsers inside Nori');
+const browserManifest=JSON.parse(fs.readFileSync(path.join(root,'Plugins','WebAccess','vendor','node_modules','playwright-core','browsers.json'),'utf8'));
+const shellRevision=browserManifest.browsers.find(browser=>browser.name==='chromium-headless-shell')?.revision;
+if(!shellRevision)throw Error('Playwright Chromium Headless Shell revision is missing');
+const shellBinary=path.join(browsersDir,'chromium_headless_shell-'+shellRevision,'chrome-headless-shell-win64','chrome-headless-shell.exe');
+if(!fs.existsSync(shellBinary))throw Error('Bundled Chromium Headless Shell executable is missing');
+if(fs.readdirSync(browsersDir,{withFileTypes:true}).some(entry=>entry.isDirectory()&&/^chromium-\d+$/.test(entry.name)))
+  throw Error('Portable package unexpectedly contains the full Chrome for Testing browser binary');
 fs.mkdirSync(scratch,{recursive:true});
 const old={PLAYWRIGHT_BROWSERS_PATH:process.env.PLAYWRIGHT_BROWSERS_PATH,TEMP:process.env.TEMP,TMP:process.env.TMP};
 process.env.PLAYWRIGHT_BROWSERS_PATH=browsersDir;
@@ -33,7 +40,7 @@ try {
   const text=await page.locator('#test').innerText();
   if(text!=='portable ready')throw Error('Bundled Chromium failed local page rendering');
   if(!path.resolve(profile).toLowerCase().startsWith(path.resolve(root).toLowerCase()+path.sep))throw Error('Browser profile escaped Nori root');
-  console.log('BUNDLED_CHROMIUM_OFFLINE_LAUNCH_OK '+chromium.executablePath());
+  console.log('BUNDLED_CHROMIUM_HEADLESS_SHELL_OFFLINE_LAUNCH_OK '+shellBinary);
 } finally {
   if(context)await context.close().catch(()=>{});
   fs.rmSync(dataDir,{recursive:true,force:true,maxRetries:3,retryDelay:100});

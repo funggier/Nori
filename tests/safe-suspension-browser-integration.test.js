@@ -212,7 +212,7 @@ test('Browser E2E: scripted model reaches LocalComputer Ask approval, Pause pers
           mode:'dom',
           include_state:true
         });
-        return snapshotText(snapshot).includes('messageInput')?snapshot:null;
+        return snapshotText(snapshot).includes('messageInput')&&snapshot.result?.state?.disabled===false?snapshot:null;
       }catch{return null;}
     },'Nori UI composer in the isolated browser');
     assert.equal(initialSnapshot.result?.state?.disabled,false,'Composer must be enabled before sending');
