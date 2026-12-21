@@ -49,6 +49,7 @@ import {createProcessKnowledgeObserver} from './core/process-knowledge-observer.
 import {checkServerAccess,isLoopbackHost,validateBindHost} from './core/lan-access.js';
 import {createUpgradeQuiesce} from './core/upgrade-quiesce.js';
 import {attachExperimentalUpgradeIpc} from './core/upgrade-ipc.js';
+import {acquireInstanceLock} from './core/instance-lock.js';
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appVersion = JSON.parse(fs.readFileSync(path.join(projectDir, 'package.json'), 'utf8')).version;
@@ -2314,6 +2315,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const port = Number(process.env.NORI_PORT || '8787');
   try { validateBindHost(host,process.env.NORI_LAN_PASSWORD); }
   catch(error){ console.error('[Nori]',error.message); process.exit(2); }
+  let instanceLock;
+  try {
+    instanceLock=acquireInstanceLock({root:projectDir});
+    process.once('exit',instanceLock.release);
+  } catch(error) {
+    console.error('[Nori]',error.message);
+    process.exit(error.code==='NORI_INSTANCE_ALREADY_RUNNING'?0:2);
+  }
   const { server, ollama, upgradeControl } = createApp();
   // Only a directly spawning experimental Manager with a private Node IPC
   // channel can request drain/resume. There is no HTTP upgrade endpoint.

@@ -18,6 +18,15 @@ function Get-NoriIdentity([object]$record) {
   $expected=$NoriServer.Replace('/','\')
   $cmdline=[string]$actual.CommandLine
   if(!$cmdline -or $cmdline.Replace('/','\').IndexOf($expected,[StringComparison]::OrdinalIgnoreCase) -lt 0){return $null}
+  $actualExe=[string]$actual.ExecutablePath
+  if(!$actualExe){return $null}
+  $nodeCandidates=@((Join-Path $NoriRoot 'Runtime\node.exe'),(Join-Path $NoriRoot 'Runtime\node\node.exe'))
+  $found=Get-Command node.exe -ErrorAction SilentlyContinue
+  if($found -and $found.Source){$nodeCandidates+=([IO.Path]::GetFullPath($found.Source))}
+  $allowed=@($nodeCandidates|Where-Object{$_ -and (Test-Path -LiteralPath $_ -PathType Leaf)}|ForEach-Object{[IO.Path]::GetFullPath($_)})
+  $actualExeFull=[IO.Path]::GetFullPath($actualExe)
+  if(-not($allowed|Where-Object{[string]::Equals($_,$actualExeFull,[StringComparison]::OrdinalIgnoreCase)})){return $null}
+  if($record.executablePath -and -not[string]::Equals([IO.Path]::GetFullPath([string]$record.executablePath),$actualExeFull,[StringComparison]::OrdinalIgnoreCase)){return $null}
   if($record.createdUtc){
     $reported=[DateTime]::Parse([string]$record.createdUtc).ToUniversalTime()
     $observed=$actual.CreationDate.ToUniversalTime()
@@ -25,10 +34,68 @@ function Get-NoriIdentity([object]$record) {
   }
   return $actual
 }
+function Find-NoriDiscoveredInstance {
+  $expected=$NoriServer.Replace('/','\')
+  $nodeCandidates=@((Join-Path $NoriRoot 'Runtime\node.exe'),(Join-Path $NoriRoot 'Runtime\node\node.exe'))
+  $found=Get-Command node.exe -ErrorAction SilentlyContinue
+  if($found -and $found.Source){$nodeCandidates+=([IO.Path]::GetFullPath($found.Source))}
+  $allowed=@($nodeCandidates | Where-Object {$_ -and (Test-Path -LiteralPath $_ -PathType Leaf)} | ForEach-Object {[IO.Path]::GetFullPath($_)})
+  foreach($candidate in @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue)){
+    $exe=[string]$candidate.ExecutablePath
+    $cmd=([string]$candidate.CommandLine).Replace('/','\')
+    if(!$exe -or !$cmd){continue}
+    $exeFull=[IO.Path]::GetFullPath($exe)
+    if(-not ($allowed | Where-Object {[string]::Equals($_,$exeFull,[StringComparison]::OrdinalIgnoreCase)})){continue}
+    if($cmd.IndexOf($expected,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
+    $listener=@(Get-NetTCPConnection -State Listen -OwningProcess ([int]$candidate.ProcessId) -ErrorAction SilentlyContinue | Select-Object -First 1)
+    $url=$null;$shutdownToken=$null
+    $lockPath=Join-Path $NoriRoot 'Data\Runtime\nori-instance.lock'
+    if(Test-Path -LiteralPath $lockPath -PathType Leaf){
+      try{
+        $lock=Get-Content -LiteralPath $lockPath -Raw -Encoding UTF8|ConvertFrom-Json
+        if([int]$lock.pid -eq [int]$candidate.ProcessId -and
+           [string]::Equals([string]$lock.root,$NoriRoot,[StringComparison]::OrdinalIgnoreCase)){
+          $shutdownToken=[string]$lock.shutdownToken
+          $url=[string]$lock.url
+        }
+      }catch{}
+    }
+    if(!$url -and $listener.Count){
+      $listenHost=if($env:NORI_HOST){$env:NORI_HOST}elseif($listener[0].LocalAddress -in @('0.0.0.0','::')){'127.0.0.1'}else{$listener[0].LocalAddress}
+      if($listenHost -eq '::1'){$listenHost='[::1]'}
+      $url='http://'+$listenHost+':'+[string]$listener[0].LocalPort
+    }
+    return [pscustomobject]@{
+      ProcessId=[int]$candidate.ProcessId
+      CreationDate=$candidate.CreationDate
+      ExecutablePath=$exeFull
+      CommandLine=$candidate.CommandLine
+      ParentProcessId=[int]$candidate.ParentProcessId
+      Record=[pscustomobject]@{
+        processId=[int]$candidate.ProcessId
+        executablePath=$exeFull
+        createdUtc=$candidate.CreationDate.ToUniversalTime().ToString('o')
+        root=$NoriRoot;server=$NoriServer;url=$url;shutdownToken=$shutdownToken
+      }
+    }
+  }
+  return $null
+}
 function Read-NoriStatus {
   $record=Get-NoriRecord
   $instance=Get-NoriIdentity $record
-  return [pscustomobject]@{ record=$record; instance=$instance; running=[bool]$instance }
+  $unverified=@()
+  if(!$instance){
+    $discovered=Find-NoriDiscoveredInstance
+    if($discovered){$record=$discovered.Record;$instance=$discovered}
+    else{
+      $expected=$NoriServer.Replace('/','\')
+      $unverified=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
+        ([string]$_.CommandLine).Replace('/','\').IndexOf($expected,[StringComparison]::OrdinalIgnoreCase) -ge 0
+      })
+    }
+  }
+  return [pscustomobject]@{ record=$record; instance=$instance; running=[bool]$instance; unverified=$unverified }
 }
 function Get-NoriProcessTree([int]$RootProcessId) {
   $all=@(Get-CimInstance Win32_Process -ErrorAction Stop)

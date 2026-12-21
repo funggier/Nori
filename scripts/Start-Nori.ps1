@@ -1,10 +1,12 @@
 . (Join-Path $PSScriptRoot 'Nori-Lifecycle.ps1')
 $status=Read-NoriStatus
 if($status.running){
+  if(!(Test-Path -LiteralPath $NoriState -PathType Leaf)){Write-NoriState $status.record;Write-Host '[Nori] Recovered missing lifecycle state from verified process identity.'}
   Write-Host "[Nori] Already running (PID $($status.record.processId))."
   Write-Host "[Nori] URL: $($status.record.url)"
   exit 0
 }
+if($status.unverified.Count){throw 'A process is running this installation server entry point, but its executable identity could not be verified. Refusing to launch a second instance.'}
 if($status.record){Write-Warning 'Stale state detected. No matching Nori process; clearing stale state only.';Remove-Item -LiteralPath $NoriState -Force}
 $nodeCandidates=@((Join-Path $NoriRoot 'Runtime\node.exe'),(Join-Path $NoriRoot 'Runtime\node\node.exe'))
 $node=$nodeCandidates | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf} | Select-Object -First 1
@@ -118,7 +120,7 @@ for($i=0;$i -lt 30;$i++){
       if(([string]$live.CommandLine).Replace('/','\').IndexOf($NoriServer.Replace('/','\'),[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
       $created=$live.CreationDate.ToUniversalTime().ToString('o')
       $record=[pscustomobject]@{
-        processId=$childPid;createdUtc=$created;root=$NoriRoot;server=$NoriServer;shutdownToken=$shutdownToken
+        processId=$childPid;executablePath=[IO.Path]::GetFullPath($env:NORI_LAUNCH_NODE);createdUtc=$created;root=$NoriRoot;server=$NoriServer;shutdownToken=$shutdownToken
         url="http://${serverHost}:$portNumber";createdAt=(Get-Date).ToUniversalTime().ToString('o')
       }
       Write-NoriState $record
@@ -135,6 +137,15 @@ for($i=0;$i -lt 30;$i++){
       exit 0
     }
   } catch {}
+}
+# A concurrent start may have won the installation lock after our first check.
+# Reconcile against the verified installation identity before reporting failure.
+$existing=Read-NoriStatus
+if($existing.running -and [int]$existing.record.processId -ne [int]$launcher.Id){
+  if(!(Test-Path -LiteralPath $NoriState -PathType Leaf)){Write-NoriState $existing.record}
+  Write-Host "[Nori] Already running (PID $($existing.record.processId)); duplicate launch prevented."
+  Write-Host "[Nori] URL: $($existing.record.url)"
+  exit 0
 }
 # If another process held the port, never misidentify it as our child.
 # Kill only the supervisor started by this exact attempt and its process tree.

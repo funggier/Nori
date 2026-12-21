@@ -35,3 +35,6 @@ jobs:
       - name: Verify Windows process-tree shutdown
         shell: powershell
         run: .\tests\windows-process-tree-stop-smoke.ps1
+      - name: Verify single-instance and missing-state lifecycle
+        shell: powershell
+        run: .\tests\windows-instance-lifecycle-smoke.ps1

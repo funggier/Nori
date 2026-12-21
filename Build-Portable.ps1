@@ -61,6 +61,7 @@ $stagedTunnelData = Join-Path $stage 'Data\Runtime\ChatGPT-MCP-Tunnel'
 if (Test-Path -LiteralPath $stagedTunnelData) { Remove-Item -LiteralPath $stagedTunnelData -Recurse -Force }
 $requiredPortable=@(
   'src\core\chatgpt-mcp\tunnel-settings.js',
+  'src\core\instance-lock.js',
   'src\core\safe-suspension.js',
   'src\core\agent.js',
   'src\core\plugin-tools.js',
@@ -77,6 +78,8 @@ $requiredPortable=@(
   'tests\chatgpt-mcp-tunnel-settings.test.js',
   'tests\chatgpt-mcp-tunnel.test.ps1',
   'tests\chatgpt-mcp-tunnel-contract.test.js',
+  'tests\instance-lock.test.js',
+  'tests\windows-instance-lifecycle-smoke.ps1',
   'docs\CHATGPT_MCP_TUNNEL_TH.md',
   'third_party\tunnel-client\LICENSE',
   'third_party\tunnel-client\SHA256SUMS-v0.0.23.txt',
@@ -149,12 +152,17 @@ $safeSuspensionTests=@(
   'agent-loop-progress-reset.test.js',
   'browser-chrome-launch-handoff.test.js',
   'chatgpt-mcp-tunnel-settings.test.js',
+  'instance-lock.test.js',
   'chatgpt-mcp-tunnel-http.test.js'
 ) | ForEach-Object {Join-Path $stage ('tests\'+$_)}
 & (Join-Path $runtimeDir 'node.exe') --test --test-concurrency=1 @safeSuspensionTests
 if($LASTEXITCODE -ne 0){throw 'Packaged Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage 'tests\chatgpt-mcp-tunnel.test.ps1') -PortableRoot $stage
 if($LASTEXITCODE -ne 0){throw 'Packaged ChatGPT-MCP Tunnel credential/profile/runtime acceptance test failed'}
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage 'tests\windows-process-tree-stop-smoke.ps1')
+if($LASTEXITCODE -ne 0){throw 'Packaged Windows process-tree shutdown smoke test failed'}
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage 'tests\windows-instance-lifecycle-smoke.ps1')
+if($LASTEXITCODE -ne 0){throw 'Packaged single-instance and missing-state lifecycle smoke test failed'}
 $previousBrowserE2E=$env:NORI_RUN_BROWSER_E2E
 $previousTestChromeBinary=$env:NORI_TEST_CHROME_BINARY
 try{

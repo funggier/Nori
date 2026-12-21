@@ -20,9 +20,13 @@ The experimental **ChatGPT-MCP External Intelligence bridge** exposes a separate
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — v0.45.0 (Windows x64)
+## Status — v0.45.2 (Windows x64)
 
 For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
+
+- **v0.45.2** Enforces one Nori Core instance per installation folder with an atomic root-scoped lock, serialized stale-lock recovery, fail-closed handling of malformed locks, and duplicate-start recovery. Stop can rediscover a verified instance when its lifecycle state file is missing and verifies process-tree and listener shutdown before cleanup. [Thai release notes](docs/RELEASE_NOTES_v0.45.2_TH.md).
+
+- **v0.45.1** Adds ChatGPT-MCP External Intelligence Mode, with separate control-channel selection and backend enforcement. [Thai release notes](docs/RELEASE_NOTES_v0.45.1_TH.md).
 
 - **v0.45.0** Adds the experimental ChatGPT-MCP External Intelligence bridge and a Settings UI for Secure Tunnel credentials and Start/Stop lifecycle. ChatGPT can read Nori Core state and operate approved tools through Nori's own permissions, effect journal and activity audit without invoking a Nori model. Disabled by default. See [release notes](docs/RELEASE_NOTES_v0.45.0_TH.md), [Thai MCP guide](docs/CHATGPT_MCP_PROVIDER_TH.md), [Tunnel settings guide](docs/CHATGPT_MCP_TUNNEL_TH.md) and [direct Nori Tools guide](docs/CHATGPT_DIRECT_NORI_TOOLS_TH.md).
 

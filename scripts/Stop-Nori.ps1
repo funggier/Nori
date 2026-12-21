@@ -1,6 +1,7 @@
 . (Join-Path $PSScriptRoot 'Nori-Lifecycle.ps1')
 $status=Read-NoriStatus
 if(!$status.running){
+  if($status.unverified.Count){throw 'A process is running this installation server entry point, but its executable identity could not be verified. Refusing to report STOPPED or terminate it.'}
   Write-Host '[Nori] STOPPED: no running Nori process owned by this folder.'
   if($status.record){Write-Warning 'State exists but process identity does not match. No process was terminated.'}
   exit 0
@@ -95,4 +96,17 @@ if($status.record.url){
   }
 }
 if(Test-Path -LiteralPath $NoriState){Remove-Item -LiteralPath $NoriState -Force}
+# Remove only this installation's lock, and only after the original PID is gone.
+$instanceLockPath=Join-Path $NoriRoot 'Data\Runtime\nori-instance.lock'
+if(Test-Path -LiteralPath $instanceLockPath -PathType Leaf){
+  try{
+    $lockRecord=Get-Content -LiteralPath $instanceLockPath -Raw -Encoding UTF8|ConvertFrom-Json
+    if([int]$lockRecord.pid -eq [int]$rootProcess.ProcessId -and
+       [string]::Equals([string]$lockRecord.root,$NoriRoot,[StringComparison]::OrdinalIgnoreCase)){
+      $pidAfterStop=Get-CimInstance Win32_Process -Filter "ProcessId=$($rootProcess.ProcessId)" -ErrorAction SilentlyContinue
+      if(!$pidAfterStop){Remove-Item -LiteralPath $instanceLockPath -Force}
+      else{Write-Warning 'Instance lock retained because the original PID is occupied; it was not safe to remove.'}
+    }
+  }catch{Write-Warning ('Could not reconcile the instance lock: '+$_.Exception.Message)}
+}
 Write-Host "[Nori] STOPPED successfully. Verified shutdown of $stoppedCount owned process(es) ($shutdownMode). External Ollama and unrelated browser profiles were not stopped."

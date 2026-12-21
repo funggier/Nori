@@ -1,6 +1,7 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '..\scripts\Nori-Lifecycle.ps1')
-$node=(Get-Command node.exe -ErrorAction Stop).Source
+$node=Join-Path (Split-Path $PSScriptRoot -Parent) 'Runtime\node.exe'
+if(-not(Test-Path -LiteralPath $node -PathType Leaf)){$node=(Get-Command node.exe -ErrorAction Stop).Source}
 $temp=Join-Path $env:TEMP ('nori-process-tree-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $temp|Out-Null
 $pidFile=Join-Path $temp 'tree.json'
