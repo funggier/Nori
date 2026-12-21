@@ -40,6 +40,11 @@ $excluded=@('Data','Backups','Manager','Development','Runtime\SearXNG','Runtime\
 $excluded+=Join-Path (Join-Path $base 'Runtime') 'Browsers'
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS /XD @excluded | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
+$legacyTunnelWrappers=@('Setup-Nori-ChatGPT-MCP-Tunnel.cmd','Start-Nori-ChatGPT-MCP-Tunnel.cmd','Status-Nori-ChatGPT-MCP-Tunnel.cmd','Stop-Nori-ChatGPT-MCP-Tunnel.cmd')
+foreach($wrapper in $legacyTunnelWrappers){
+  $legacyTunnelWrapper=Join-Path $stage $wrapper
+  if(Test-Path -LiteralPath $legacyTunnelWrapper){Remove-Item -LiteralPath $legacyTunnelWrapper -Force}
+}
 $legacyLauncher=Join-Path $stage 'Start-Nori-8898.cmd'
 if(Test-Path -LiteralPath $legacyLauncher){Remove-Item -LiteralPath $legacyLauncher -Force}
 # Copy the complete Nori-owned Full Chrome and Headless Shell payloads.

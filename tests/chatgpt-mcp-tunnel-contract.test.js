@@ -51,6 +51,8 @@ test('portable build pins and verifies the official OpenAI tunnel-client release
   const builder=read('scripts/Build-TunnelClient-Runtime.ps1');
   const mainBuild=read('Build-Portable.ps1');
   const baseBuild=read('scripts/Build-Portable-From-Base.ps1');
+  assert.ok(baseBuild.includes('Setup-Nori-ChatGPT-MCP-Tunnel.cmd'));
+  assert.ok(baseBuild.includes('Remove-Item -LiteralPath $legacyTunnelWrapper -Force'));
   const manifest=read('third_party/tunnel-client/BINARY-SHA256.txt');
   assert.ok(builder.includes('0.0.23'));
   assert.ok(builder.includes('Get-FileHash'));
