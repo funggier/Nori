@@ -45,7 +45,7 @@ try {
     Write-Host "[Nori] Credential: DPAPI CurrentUser; ACL restricted=$($CredentialResult.acl_hardened)"
     Write-Host "[Nori] Health listener: 127.0.0.1:$HealthPort"
     Write-Host '[Nori] LConnect files and active tunnel were not modified.'
-    Write-Host '[Nori] Tunnel startup remains manual; it is not started automatically with Nori.'
+    Write-Host '[Nori] Open Nori Settings to connect now; configured tunnels auto-connect on the next Core startup.'
 }
 finally {
     Remove-Variable RuntimeApiKey, Stored, LConnectSettings, Secure, Bstr -ErrorAction SilentlyContinue

@@ -418,6 +418,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   let shutdownRequested=false;
   let closeRuntimePromise=null;
   let server,mcpServer;
+  let runtimeClosing=false;
+  let chatgptMcpAutoConnectPromise=null;
   const mcpEndpointFile=path.join(store.baseDir,'Runtime','chatgpt-mcp-loopback.json');
   const handleRequest=async (req,res,listener)=>{
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -707,16 +709,27 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             return json(res,200,{settings:await chatgptMcpTunnel.status()});
           if(route==='/api/chatgpt-mcp/tunnel/settings'&&req.method==='PUT'){
             const body=await payload(req,8192);
-            const settings=await chatgptMcpTunnel.save(body);
+            const saved=await chatgptMcpTunnel.save(body);
             await bindChatGPTMcpListener(Number(body.mcpPort)||8899);
-            return json(res,200,{settings});
+            let settings=saved,connectionError='';
+            if(saved.configured&&!saved.running){
+              try{settings=await connectConfiguredChatGPTMcpTunnel()||saved;}
+              catch(error){
+                connectionError=error.message;
+                try{settings=await chatgptMcpTunnel.status();}catch{}
+              }
+            }
+            return json(res,200,{settings,connectionError});
           }
           if(route==='/api/chatgpt-mcp/tunnel/clear'&&req.method==='POST')
             return json(res,200,{settings:await chatgptMcpTunnel.clear()});
           if(route==='/api/chatgpt-mcp/tunnel/runtime'&&req.method==='POST'){
             const body=await payload(req,1024);
-            if(body.action==='start')return json(res,200,{settings:await chatgptMcpTunnel.start()});
-            if(body.action==='stop')return json(res,200,{settings:await chatgptMcpTunnel.stop()});
+            if(body.action==='start')return json(res,200,{settings:await connectConfiguredChatGPTMcpTunnel()});
+            if(body.action==='stop'){
+              if(chatgptMcpAutoConnectPromise)await Promise.allSettled([chatgptMcpAutoConnectPromise]);
+              return json(res,200,{settings:await chatgptMcpTunnel.stop()});
+            }
             throw requestError('Invalid ChatGPT-MCP Tunnel action');
           }
         }
@@ -2234,7 +2247,31 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     finally { releaseMutation?.(); }
   };
   server=http.createServer((req,res)=>handleRequest(req,res,server));
-async function bindChatGPTMcpListener(port=0,{autoConnect=false}={}){
+async function connectConfiguredChatGPTMcpTunnel({retryStartup=false}={}){
+    if(runtimeClosing||!chatgptMcp.enabled())return null;
+    if(chatgptMcpAutoConnectPromise)return chatgptMcpAutoConnectPromise;
+    chatgptMcpAutoConnectPromise=(async()=>{
+      const maxAttempts=retryStartup?24:1;
+      let lastError=null;
+      for(let attempt=0;attempt<maxAttempts;attempt++){
+        if(runtimeClosing)return null;
+        try{
+          const status=await chatgptMcpTunnel.status();
+          if(!status.configured||status.running)return status;
+          const result=await chatgptMcpTunnel.start();
+          if(result?.running)console.log('[Nori] ChatGPT-MCP Tunnel connected (PID '+result.process_id+').');
+          return result;
+        }catch(error){
+          lastError=error;
+          if(!retryStartup||!/NORI_NOT_RUNNING|CHATGPT_MCP_LOOPBACK_STALE|CHATGPT_MCP_UNAVAILABLE/.test(error.message))throw error;
+          if(attempt+1<maxAttempts)await new Promise(resolve=>setTimeout(resolve,250));
+        }
+      }
+      throw lastError||new Error('ChatGPT-MCP startup connection did not become ready.');
+    })().finally(()=>{chatgptMcpAutoConnectPromise=null;});
+    return chatgptMcpAutoConnectPromise;
+  }
+async function bindChatGPTMcpListener(port=0){
     if(!chatgptMcp.enabled())return null;
     if(mcpServer?.listening&&Number(mcpServer.address()?.port)===Number(port||mcpServer.address()?.port))return mcpServer.address();
     let next;
@@ -2259,18 +2296,20 @@ async function bindChatGPTMcpListener(port=0,{autoConnect=false}={}){
     catch(error){await new Promise(resolve=>next.close(()=>resolve()));throw error;}
     if(previous?.listening)await new Promise(resolve=>previous.close(()=>resolve()));
     console.log('[Nori] ChatGPT-MCP loopback: '+record.url+'/mcp/chatgpt');
-    const tunnelSettingsFile=path.join(store.baseDir,'Runtime','ChatGPT-MCP-Tunnel','connection.json');
-    if(autoConnect&&fs.existsSync(tunnelSettingsFile))chatgptMcpTunnel.status().then(status=>{if(status.configured&&!status.running)return chatgptMcpTunnel.start();return null;}).then(result=>{if(result?.running)console.log('[Nori] ChatGPT-MCP Tunnel connected automatically (PID '+result.process_id+').');}).catch(error=>console.error('[Nori] ChatGPT-MCP automatic connection failed:',error.message));
     return address;
   }
   if(chatgptMcp.enabled()){
     const tunnelSettingsFile=path.join(store.baseDir,'Runtime','ChatGPT-MCP-Tunnel','connection.json');
     let configuredMcpPort=0;
     try{const saved=JSON.parse(fs.readFileSync(tunnelSettingsFile,'utf8'));const candidate=Number(saved.mcp_port);if(Number.isInteger(candidate)&&candidate>=1024&&candidate<=65535)configuredMcpPort=candidate;}catch{}
-    bindChatGPTMcpListener(configuredMcpPort,{autoConnect:true}).catch(error=>console.error('[Nori] Could not start ChatGPT-MCP loopback listener:',error.message));
+    bindChatGPTMcpListener(configuredMcpPort).catch(error=>console.error('[Nori] Could not start ChatGPT-MCP loopback listener:',error.message));
   }
   let recoveryWork=Promise.resolve();
   server.on('listening',()=>{
+    if(chatgptMcp.enabled()&&fs.existsSync(chatgptMcpSettingsFile)){
+      void connectConfiguredChatGPTMcpTunnel({retryStartup:true})
+        .catch(error=>console.error('[Nori] ChatGPT-MCP automatic connection failed:',error.message));
+    }
     attachments.cleanup();
     autoMemory.resume();
     // Only rebuild metadata from recovered ledger records. Never resume a Tool here.
@@ -2287,7 +2326,9 @@ async function bindChatGPTMcpListener(port=0,{autoConnect=false}={}){
   });
   async function closeRuntime(){
     if(closeRuntimePromise)return closeRuntimePromise;
+    runtimeClosing=true;
     closeRuntimePromise=(async()=>{
+      if(chatgptMcpAutoConnectPromise)await Promise.allSettled([chatgptMcpAutoConnectPromise]);
       try{await chatgptMcpTunnel.stop();}catch(error){console.error('[Nori] ChatGPT-MCP tunnel shutdown:',error.message);}
        if(mcpServer?.listening)await new Promise(resolve=>mcpServer.close(()=>resolve()));
       try{const record=JSON.parse(fs.readFileSync(mcpEndpointFile,'utf8'));if(record.processId===process.pid)fs.rmSync(mcpEndpointFile,{force:true});}catch{}

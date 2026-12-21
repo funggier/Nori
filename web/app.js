@@ -1501,7 +1501,7 @@ $('settingsBtn').onclick=()=>openSettings().catch(e=>toast(e.message));
 async function openChatGPTMcpTunnelSettings(){
   const base='/api/chatgpt-mcp/tunnel';
   const {settings:initial}=await api(base+'/settings');
-  let status=initial,busy=false;
+  let status=initial,busy=false,connectionError='';
   const tunnelId=input('Tunnel ID',status.tunnel_id||'');
   tunnelId.el.autocomplete='off';
   const organizationId=input('Organization ID',status.organization_id||'');
@@ -1515,17 +1515,19 @@ async function openChatGPTMcpTunnelSettings(){
   const lifecycle=btn('', 'secondary',async()=>{
     const action=status.running?'stop':'start';
     await run(action==='start'?'Connecting ChatGPT-MCP Tunnel…':'Stopping ChatGPT-MCP Tunnel…',async()=>{
-      ({settings:status}=await api(base+'/runtime','POST',{action}));
+      ({settings:status}=await api(base+'/runtime','POST',{action}));connectionError='';
     });
   });
   const save=btn('\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01','primary',async()=>{
     await run('Saving ChatGPT-MCP settings…',async()=>{
-      ({settings:status}=await api(base+'/settings','PUT',{
+      const result=await api(base+'/settings','PUT',{
         tunnelId:tunnelId.el.value.trim(),organizationId:organizationId.el.value.trim(),apiKey:apiKey.el.value,mcpPort:Number(mcpPort.el.value)
-      }));
+      });
+      status=result.settings;connectionError=result.connectionError||'';
       apiKey.el.value='';
-      apiKey.el.placeholder=status.credential_present?'Saved API key · leave blank to keep it':'Enter Runtime API key';
-      toast('ChatGPT-MCP settings saved');
+      apiKey.el.placeholder=status.credential_present?'Saved API key — leave blank to keep it':'Enter Runtime API key';
+      toast(connectionError?'Settings saved, but Tunnel connection failed: '+connectionError:
+        status.running?'ChatGPT-MCP Tunnel connected':'ChatGPT-MCP settings saved');
     });
   });
   const clear=btn('\u0e25\u0e49\u0e32\u0e07\u0e04\u0e48\u0e32','danger',async()=>{
@@ -1538,7 +1540,7 @@ async function openChatGPTMcpTunnelSettings(){
     });
   });
   function refresh(){
-    panel.textContent=status.running?'Connected · PID '+status.process_id+' · '+(status.client_version||'Tunnel client'):
+    panel.textContent=connectionError?'Settings saved, but Tunnel connection failed: '+connectionError:status.running?'Connected · PID '+status.process_id+' · '+(status.client_version||'Tunnel client'):
       status.configured?'Settings saved · ready to connect'+(status.client_version?' · Tunnel client '+status.client_version:''):
       'ChatGPT-MCP Tunnel is not configured';
     lifecycle.textContent=status.running?'\u0e15\u0e31\u0e14\u0e01\u0e32\u0e23\u0e40\u0e0a\u0e37\u0e48\u0e2d\u0e21\u0e15\u0e48\u0e2d':'\u0e40\u0e0a\u0e37\u0e48\u0e2d\u0e21\u0e15\u0e48\u0e2d';

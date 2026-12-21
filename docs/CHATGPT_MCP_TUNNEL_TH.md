@@ -17,8 +17,8 @@ Nori รองรับการเชื่อม ChatGPT Web เข้าก�
    - **Runtime API Key** — API key สำหรับ Secure MCP Tunnel
    - **Organization ID** — OpenAI Organization ID
    - **MCP Server Port** — พอร์ต Loopback ที่ ChatGPT ใช้เชื่อมต่อ MCP (1024–65535, ค่าเริ่มต้น 8899)
-4. กด **บันทึก**
-5. กด **Connect** หากต้องการเชื่อมต่อทันที แล้วรอให้ readiness และ control-plane health check ผ่าน; เมื่อบันทึกการตั้งค่าไว้แล้ว Nori จะเชื่อมต่อ Tunnel อัตโนมัติเมื่อเริ่ม Core ครั้งถัดไป
+4. ตรวจสอบค่า MCP Server Port และข้อมูลการเชื่อมต่อให้ถูกต้อง
+5. กด **บันทึก** เพื่อบันทึกการตั้งค่า Nori จะเริ่มเชื่อมต่อ Tunnel ให้อัตโนมัติทันทีเมื่อบันทึกสำเร็จ และจะเชื่อมต่อใหม่เมื่อเริ่ม Core ครั้งถัดไป; หากต้องการหยุด ให้กด **ตัดการเชื่อมต่อ**
 
 หน้า Settings แสดงสถานะการทำงานและ PID เมื่อ Tunnel ทำงานอยู่ กด **Disconnect** เพื่อหยุดเฉพาะ Tunnel client โดยไม่หยุด Nori Core
 
