@@ -39,4 +39,8 @@ Tunnel เป็น manual lifecycle ไม่เริ่มอัตโนม�
 - PowerShell integration: Save → DPAPI CurrentUser + ACL → Status → Clear ผ่าน; ตรวจยืนยันว่า credential file ไม่มี plaintext API key
 - JavaScript syntax checks สำหรับ server, UI และ tunnel manager: ผ่าน
 - PowerShell parser ตรวจสอบ management script: ผ่าน
-- Portable release build: กำลังดำเนินการตรวจสอบขั้นสุดท้ายก่อนเผยแพร่
+- Portable qualification: packaged regression 61/61, Tunnel acceptance, Full Chrome/Headless Shell offline launch และ Browser E2E 1/1 ผ่าน
+- Portable release ZIP: 502,451,379 bytes
+- SHA-256: `1FC79BF3CB9C3E9F1503ED3C7977814E5F7B0C155E816A7D3C2FE42C9C29DB9A`
+- ตรวจ ZIP แล้ว: มี Tunnel manager, Settings UI module และคู่มือครบ; ไม่มี `Config/Local.cmd`, User Data หรือ Tunnel credentials
+
