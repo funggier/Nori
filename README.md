@@ -20,9 +20,12 @@ The experimental **ChatGPT-MCP External Intelligence bridge** exposes a separate
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — v0.45.2 (Windows x64)
+## Status — v0.45.7 (Windows x64)
 
 For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
+
+- **v0.45.7** Makes Stop-Nori.cmd close the complete installation lifecycle: Nori Core and its process tree, detached ChatGPT-MCP Tunnel roots and descendants, and any still-running Tunnel startup launcher. It also reconciles stale Core/Tunnel runtime markers without terminating unrelated processes. DPAPI credential ACLs are re-hardened after ZIP extraction under the same Windows account. Portable acceptance extracts, starts, stops, moves the folder to a path with spaces, and starts/stops again. [Thai release notes](docs/RELEASE_NOTES_v0.45.7_TH.md).
+- **v0.45.6** Makes ChatGPT-MCP Tunnel auto-connect reliable after Core startup and Settings save, with bounded readiness retries and serialized starts. [Thai release notes](docs/RELEASE_NOTES_v0.45.6_TH.md).
 
 - **v0.45.2** Enforces one Nori Core instance per installation folder with an atomic root-scoped lock, serialized stale-lock recovery, fail-closed handling of malformed locks, and duplicate-start recovery. Stop can rediscover a verified instance when its lifecycle state file is missing and verifies process-tree and listener shutdown before cleanup. [Thai release notes](docs/RELEASE_NOTES_v0.45.2_TH.md).
 

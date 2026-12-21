@@ -23,6 +23,20 @@ try {
     $Decrypted = Read-NoriChatGPTTunnelCredential -Paths $Paths
     if ($Decrypted.RuntimeApiKey -ne $TestApiKey) { throw 'FAIL: DPAPI credential round-trip mismatch.' }
 
+    # ZIP/extract may replace NTFS ACL inheritance. Verify same-user recovery.
+    $Archive = Join-Path $TestRoot 'tunnel-data.zip'
+    $ExtractRoot = Join-Path $TestRoot 'Extracted'
+    Compress-Archive -LiteralPath $TestData -DestinationPath $Archive -CompressionLevel Optimal
+    Expand-Archive -LiteralPath $Archive -DestinationPath $ExtractRoot -Force
+    $ExtractedPaths = Get-NoriChatGPTTunnelPaths -Root $PortableRoot -DataRoot (Join-Path $ExtractRoot 'Data')
+    if (Test-NoriChatGPTTunnelCredentialAcl -Path $ExtractedPaths.CredentialFile) {
+        throw 'FAIL: ZIP extraction unexpectedly preserved restricted ACL; ACL recovery test did not exercise repair.'
+    }
+    $ExtractedCredential = Read-NoriChatGPTTunnelCredential -Paths $ExtractedPaths
+    if ($ExtractedCredential.RuntimeApiKey -ne $TestApiKey) { throw 'FAIL: DPAPI credential could not be read after ZIP/extract under the same Windows user.' }
+    if (-not (Test-NoriChatGPTTunnelCredentialAcl -Path $ExtractedPaths.CredentialFile)) { throw 'FAIL: credential ACL was not re-hardened after ZIP/extract.' }
+    Write-Host 'PASS: ZIP/extract under the same Windows user restores DPAPI credential access and re-hardens ACL.'
+
     $Endpoint = 'http://127.0.0.1:8899/mcp/chatgpt'
     Write-NoriChatGPTTunnelProfile -Paths $Paths -Settings $Settings -McpEndpoint $Endpoint | Out-Null
     $Profile = Get-Content -LiteralPath $Paths.ProfileFile -Raw

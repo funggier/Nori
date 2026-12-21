@@ -22,6 +22,8 @@ Nori รองรับการเชื่อม ChatGPT Web เข้าก�
 
 หน้า Settings แสดงสถานะการทำงานและ PID เมื่อ Tunnel ทำงานอยู่ กด **Disconnect** เพื่อหยุดเฉพาะ Tunnel client โดยไม่หยุด Nori Core
 
+หากต้องการปิด Nori ทั้งชุดเพื่อ ZIP, ย้าย หรือลบโฟลเดอร์ ให้ใช้ `Stop-Nori.cmd` ที่โฟลเดอร์หลักแทน ปุ่ม Disconnect ใน Settings หยุดเฉพาะ Tunnel เท่านั้น `Stop-Nori.cmd` จะหยุด Nori Core และ Process Tree ก่อน จากนั้นหยุด Tunnel client ที่ตรงกับ Executable/Profile ของ Installation นี้ แม้ Core จะปิดไปก่อนแล้ว พร้อมตรวจว่า Process และ Runtime markers ของ Tunnel ถูกปิด/ลบแล้ว หากสคริปต์รายงานข้อผิดพลาดหรือยังมี Process ค้าง อย่าเพิ่ง ZIP หรือย้ายโฟลเดอร์
+
 หากเปลี่ยน Tunnel ID หรือ Organization ID ให้ Stop MCP ก่อน แล้วแก้ไขและบันทึกใหม่ หากต้องการเปลี่ยน API key ให้กรอก key ใหม่; หากเว้นช่อง API key ว่างไว้ Nori จะเก็บ credential เดิมไว้
 
 ปุ่ม **ล้างการตั้งค่า** ใช้ลบ Tunnel ID, Organization ID, credential และ profile ที่ Nori สร้างไว้ ต้อง Stop MCP ก่อนจึงจะล้างได้ หลังล้างสามารถกรอกข้อมูลและบันทึกใหม่ได้
@@ -35,7 +37,7 @@ Nori รองรับการเชื่อม ChatGPT Web เข้าก�
 - Tunnel health listener bind เฉพาะ 127.0.0.1
 - Nori ตรวจสอบ process identity ก่อน Stop เพื่อไม่หยุด Tunnel client ของโปรแกรมอื่น
 
-Credential ที่เข้ารหัสด้วย DPAPI CurrentUser ใช้ได้ภายใต้ Windows account เดิมเท่านั้น หากย้าย Nori ไปอีกเครื่องหรือ Windows account ต้องตั้งค่า credential ใหม่
+เมื่อ ZIP แล้ว Extract ในเครื่องเดิม ACL ของ NTFS อาจไม่ติดไปกับ Archive; Nori จะตรวจและ re-harden ACL ของโฟลเดอร์ Credential ก่อนถอดรหัสอัตโนมัติ โดยยังจำกัดสิทธิ์เฉพาะ Windows user ปัจจุบันและ SYSTEM การถอดรหัส DPAPI ยังผูกกับ Windows CurrentUser เดิม ดังนั้นหากย้ายไปอีกเครื่องหรือ Windows account ต้องตั้งค่า Runtime API key ใหม่
 
 ## การทำงานและการแก้ปัญหา
 
@@ -46,7 +48,7 @@ Credential ที่เข้ารหัสด้วย DPAPI CurrentUser ใ�
 - **CREDENTIAL_DECRYPT_FAILED:** ตั้งค่า Runtime API key ใหม่ภายใต้ Windows account ที่ใช้งาน
 - **TUNNEL_ID_ALREADY_ACTIVE:** ตรวจว่ามี Tunnel client จาก installation อื่นใช้ Tunnel ID เดียวกันอยู่หรือไม่
 
-Tunnel lifecycle ถูกจัดการผ่านหน้า Settings ของ Nori: เมื่อมีการตั้งค่าและ Credential ครบ Nori จะเริ่ม Tunnel อัตโนมัติหลัง MCP loopback listener พร้อม และจะหยุด Tunnel ที่ Nori เป็นเจ้าของเมื่อปิด Core ต้องไม่ใช้ Tunnel ID เดียวกันจาก Tunnel client หลายตัวพร้อมกัน
+Tunnel lifecycle ถูกจัดการผ่านหน้า Settings ของ Nori: เมื่อมีการตั้งค่าและ Credential ครบ Nori จะเริ่ม Tunnel อัตโนมัติหลัง MCP loopback listener พร้อม ส่วน `Stop-Nori.cmd` เป็นการปิดทั้ง Installation โดยหยุด Core, Process Tree และ Tunnel ที่ตรงกับ Executable/Profile ของโฟลเดอร์นั้น รวมถึงกรณีที่ Core หยุดไปก่อนแล้ว ต้องตรวจผล STOPPED และไม่มี Process/Listener ของ Nori ค้างก่อน ZIP หรือย้ายโฟลเดอร์ ต้องไม่ใช้ Tunnel ID เดียวกันจาก Tunnel client หลายตัวพร้อมกัน
 
 ## Portable และ Third-party
 

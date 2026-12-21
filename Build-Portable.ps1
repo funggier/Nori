@@ -68,9 +68,11 @@ $requiredPortable=@(
   'src\core\tool-experience.js',
   'src\server.js',
   'scripts\ChatGPT-MCP-Tunnel.psm1',
+  'scripts\Nori-Lifecycle.ps1',
   'scripts\Manage-Nori-ChatGPT-MCP-Tunnel.ps1',
   'scripts\Setup-Nori-ChatGPT-MCP-Tunnel.ps1',
   'scripts\Start-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Stop-Nori.ps1',
   'scripts\Stop-Nori-ChatGPT-MCP-Tunnel.ps1',
   'scripts\Status-Nori-ChatGPT-MCP-Tunnel.ps1',
   'scripts\Build-TunnelClient-Runtime.ps1',
@@ -78,9 +80,15 @@ $requiredPortable=@(
   'tests\chatgpt-mcp-tunnel-settings.test.js',
   'tests\chatgpt-mcp-tunnel.test.ps1',
   'tests\chatgpt-mcp-tunnel-contract.test.js',
+  'tests\stop-nori-complete-shutdown.test.js',
+  'tests\portable-lifecycle-smoke.ps1',
+  'tests\portable-relocation-smoke.ps1',
+  'tests\tunnel-stop-process-tree-smoke.ps1',
   'tests\instance-lock.test.js',
   'tests\windows-instance-lifecycle-smoke.ps1',
   'docs\CHATGPT_MCP_TUNNEL_TH.md',
+  'docs\PORTABLE_SHUTDOWN_TH.md',
+  ('docs\RELEASE_NOTES_v'+$version+'_TH.md'),
   'third_party\tunnel-client\LICENSE',
   'third_party\tunnel-client\SHA256SUMS-v0.0.23.txt',
   'third_party\tunnel-client\BINARY-SHA256.txt',
@@ -152,6 +160,7 @@ $safeSuspensionTests=@(
   'agent-loop-progress-reset.test.js',
   'browser-chrome-launch-handoff.test.js',
   'chatgpt-mcp-tunnel-settings.test.js',
+  'stop-nori-complete-shutdown.test.js',
   'instance-lock.test.js',
   'chatgpt-mcp-tunnel-http.test.js'
 ) | ForEach-Object {Join-Path $stage ('tests\'+$_)}
@@ -161,6 +170,8 @@ if($LASTEXITCODE -ne 0){throw 'Packaged Safe Suspension, Tool Discovery or Brows
 if($LASTEXITCODE -ne 0){throw 'Packaged ChatGPT-MCP Tunnel credential/profile/runtime acceptance test failed'}
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage 'tests\windows-process-tree-stop-smoke.ps1')
 if($LASTEXITCODE -ne 0){throw 'Packaged Windows process-tree shutdown smoke test failed'}
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage 'tests\tunnel-stop-process-tree-smoke.ps1')
+if($LASTEXITCODE -ne 0){throw 'Packaged detached Tunnel process-tree shutdown smoke test failed'}
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage 'tests\windows-instance-lifecycle-smoke.ps1')
 if($LASTEXITCODE -ne 0){throw 'Packaged single-instance and missing-state lifecycle smoke test failed'}
 $previousBrowserE2E=$env:NORI_RUN_BROWSER_E2E
@@ -178,7 +189,26 @@ $privateData=@(Get-ChildItem -LiteralPath (Join-Path $stage 'Data') -File -Recur
 if($privateData.Count){throw 'Packaged Data contains files after acceptance test; refusing to distribute'}
 if (-not $NoZip) {
   if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
-  Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Optimal
+  $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+  if ($tar) {
+    Write-Host '[Nori] Packaging Portable ZIP with native tar.exe.'
+    & $tar.Source -a -c -f $zip -C $buildRoot 'Nori-Portable-Windows-x64'
+    if($LASTEXITCODE -ne 0){
+      if(Test-Path -LiteralPath $zip){Remove-Item -LiteralPath $zip -Force}
+      Write-Warning '[Nori] Native ZIP packaging failed; falling back to Compress-Archive.'
+      Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Fastest
+    }
+  } else {
+    Write-Host '[Nori] tar.exe unavailable; using Compress-Archive Fastest.'
+    Compress-Archive -LiteralPath $stage -DestinationPath $zip -CompressionLevel Fastest
+  }
+  try {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage 'tests\portable-lifecycle-smoke.ps1') -Archive $zip
+    if($LASTEXITCODE -ne 0){throw 'Portable ZIP extract/start/stop/move/restart acceptance failed'}
+  } catch {
+    if(Test-Path -LiteralPath $zip){Remove-Item -LiteralPath $zip -Force}
+    throw
+  }
   $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
   Write-Host "Portable ZIP: $zip"
   Write-Host "SHA256: $hash"

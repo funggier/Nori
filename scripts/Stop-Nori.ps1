@@ -1,9 +1,134 @@
 . (Join-Path $PSScriptRoot 'Nori-Lifecycle.ps1')
+
+function Clear-NoriStaleRuntimeMarkers([object]$Record) {
+  $recordPid = if ($Record -and ($Record.processId -as [int])) { [int]$Record.processId } else { 0 }
+  if ($recordPid -gt 0) {
+    $live = Get-CimInstance Win32_Process -Filter "ProcessId=$recordPid" -ErrorAction SilentlyContinue
+    if ($live -and $Record.createdUtc) {
+      $reported = [DateTime]::Parse([string]$Record.createdUtc).ToUniversalTime()
+      if ([Math]::Abs(($live.CreationDate.ToUniversalTime() - $reported).TotalSeconds) -le 3) {
+        throw "NORI_PROCESS_STILL_PRESENT: PID $recordPid still matches the recorded Nori process identity."
+      }
+    }
+  }
+
+  if (Test-Path -LiteralPath $NoriState -PathType Leaf) {
+    try {
+      $current = Get-Content -LiteralPath $NoriState -Raw -Encoding UTF8 | ConvertFrom-Json
+      $rootMatches = [string]::Equals([string]$current.root, $NoriRoot, [StringComparison]::OrdinalIgnoreCase)
+      $pidMatches = ($recordPid -le 0) -or ([int]$current.processId -eq $recordPid)
+      if (-not $Record -or ($rootMatches -and $pidMatches)) {
+        Remove-Item -LiteralPath $NoriState -Force
+      }
+    } catch {
+      if (-not $Record) { Remove-Item -LiteralPath $NoriState -Force }
+      else { throw "NORI_STATE_RECONCILIATION_FAILED: $($_.Exception.Message)" }
+    }
+  }
+
+  $mcpStatePath = Join-Path $NoriRuntime 'chatgpt-mcp-loopback.json'
+  if (Test-Path -LiteralPath $mcpStatePath -PathType Leaf) {
+    try {
+      $mcpState = Get-Content -LiteralPath $mcpStatePath -Raw -Encoding UTF8 | ConvertFrom-Json
+      $mcpPid = [int]$mcpState.processId
+      $mcpLive = if ($mcpPid -gt 0) { Get-CimInstance Win32_Process -Filter "ProcessId=$mcpPid" -ErrorAction SilentlyContinue } else { $null }
+      $mcpSame = $false
+      if ($mcpLive -and $mcpState.createdUtc) {
+        $mcpCreated = [DateTime]::Parse([string]$mcpState.createdUtc).ToUniversalTime()
+        $mcpSame = [Math]::Abs(($mcpLive.CreationDate.ToUniversalTime() - $mcpCreated).TotalSeconds) -le 3
+      }
+      if ($mcpSame) {
+        throw "NORI_MCP_STATE_STILL_OWNED: PID $mcpPid still matches the MCP loopback process identity."
+      }
+      if (-not $Record -or $mcpPid -eq $recordPid) {
+        Remove-Item -LiteralPath $mcpStatePath -Force
+      }
+    } catch {
+      if (-not $Record) { Remove-Item -LiteralPath $mcpStatePath -Force }
+      else { throw "NORI_MCP_STATE_RECONCILIATION_FAILED: $($_.Exception.Message)" }
+    }
+  }
+
+  # The installation lock is deliberately stored under the app root, even
+  # when NORI_DATA_DIR points elsewhere. Remove it only when its exact owner
+  # PID + creation time is no longer alive.
+  $instanceLockPath = Join-Path $NoriRoot 'Data\Runtime\nori-instance.lock'
+  if (Test-Path -LiteralPath $instanceLockPath -PathType Leaf) {
+    try {
+      $lockRecord = Get-Content -LiteralPath $instanceLockPath -Raw -Encoding UTF8 | ConvertFrom-Json
+      $lockPid = [int]$lockRecord.pid
+      $lockProcess = if ($lockPid -gt 0) { Get-CimInstance Win32_Process -Filter "ProcessId=$lockPid" -ErrorAction SilentlyContinue } else { $null }
+      if ($lockProcess) {
+        if (-not $lockRecord.createdAt) {
+          throw 'NORI_INSTANCE_LOCK_UNVERIFIABLE: Live lock PID has no creation timestamp.'
+        }
+        $lockCreated = [DateTime]::Parse([string]$lockRecord.createdAt).ToUniversalTime()
+        $sameLockOwner = [Math]::Abs(($lockProcess.CreationDate.ToUniversalTime() - $lockCreated).TotalSeconds) -le 3
+        if ($sameLockOwner) {
+          throw "NORI_INSTANCE_LOCK_STILL_OWNED: PID $lockPid still matches this installation's lock."
+        }
+      }
+      Remove-Item -LiteralPath $instanceLockPath -Force
+    } catch {
+      if ($_.Exception.Message -like 'NORI_INSTANCE_LOCK_STILL_OWNED:*' -or
+          $_.Exception.Message -like 'NORI_INSTANCE_LOCK_UNVERIFIABLE:*') { throw }
+      throw "NORI_INSTANCE_LOCK_RECONCILIATION_FAILED: $($_.Exception.Message)"
+    }
+  }
+  $remainingMarkers = @()
+  if (Test-Path -LiteralPath $NoriState -PathType Leaf) { $remainingMarkers += 'nori-process.json' }
+  if (Test-Path -LiteralPath $mcpStatePath -PathType Leaf) { $remainingMarkers += 'chatgpt-mcp-loopback.json' }
+  if (Test-Path -LiteralPath $instanceLockPath -PathType Leaf) { $remainingMarkers += 'nori-instance.lock' }
+  if ($remainingMarkers.Count) {
+    throw ('NORI_RUNTIME_MARKERS_REMAIN: Refusing to report STOPPED while unverified marker(s) remain: ' + ($remainingMarkers -join ', '))
+  }
+  Write-Host '[Nori] Verified stale Core, MCP loopback and installation-lock markers are reconciled.'
+}
+
+function Stop-NoriOwnedTunnel {
+  $tunnelStop = Join-Path $PSScriptRoot 'Stop-Nori-ChatGPT-MCP-Tunnel.ps1'
+  if (-not (Test-Path -LiteralPath $tunnelStop -PathType Leaf)) {
+    throw "NORI_TUNNEL_STOP_SCRIPT_MISSING: $tunnelStop"
+  }
+  Write-Host '[Nori] Stopping this installation ChatGPT-MCP Tunnel ...'
+  $output = @(& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tunnelStop 2>&1)
+  $exitCode = $LASTEXITCODE
+  foreach ($line in $output) { Write-Host ([string]$line) }
+  if ($exitCode -ne 0) {
+    throw "NORI_TUNNEL_SHUTDOWN_FAILED: Stop-Nori-ChatGPT-MCP-Tunnel.ps1 exited $exitCode."
+  }
+  Import-Module (Join-Path $PSScriptRoot 'ChatGPT-MCP-Tunnel.psm1') -Force
+  $paths = Get-NoriChatGPTTunnelPaths
+  $remaining = @(
+    Get-CimInstance Win32_Process -Filter "Name='tunnel-client.exe'" -ErrorAction SilentlyContinue |
+    Where-Object {
+      $exe = [string]$_.ExecutablePath
+      $command = ([string]$_.CommandLine).Replace('/','\')
+      if ([string]::IsNullOrWhiteSpace($exe)) { return $false }
+      try { $exe = [IO.Path]::GetFullPath($exe) } catch { return $false }
+      [string]::Equals($exe, [IO.Path]::GetFullPath($paths.ClientFile), [StringComparison]::OrdinalIgnoreCase) -and
+        $command.IndexOf([IO.Path]::GetFullPath($paths.ProfileFile).Replace('/','\'), [StringComparison]::OrdinalIgnoreCase) -ge 0
+    }
+  )
+  if ($remaining.Count) {
+    $ids = @($remaining | ForEach-Object { [int]$_.ProcessId }) -join ', '
+    throw "NORI_TUNNEL_SHUTDOWN_FAILED: This installation still has tunnel-client process(es): $ids"
+  }
+  $remainingMarkers = @($paths.StateFile, $paths.PidFile, $paths.HealthUrlFile) |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+  if ($remainingMarkers.Count) {
+    throw ('NORI_TUNNEL_MARKERS_REMAIN: Refusing to report STOPPED while Tunnel marker(s) remain: ' + ($remainingMarkers -join ', '))
+  }
+}
+
 $status=Read-NoriStatus
 if(!$status.running){
-  if($status.unverified.Count){throw 'A process is running this installation server entry point, but its executable identity could not be verified. Refusing to report STOPPED or terminate it.'}
-  Write-Host '[Nori] STOPPED: no running Nori process owned by this folder.'
-  if($status.record){Write-Warning 'State exists but process identity does not match. No process was terminated.'}
+  if($status.unverified.Count){
+    throw 'A process is running this installation server entry point, but its executable identity could not be verified. Refusing to report STOPPED or terminate it.'
+  }
+  Stop-NoriOwnedTunnel
+  Clear-NoriStaleRuntimeMarkers -Record $status.record
+  Write-Host '[Nori] STOPPED: no running Nori Core process or owned Tunnel remains.'
   exit 0
 }
 $rootProcess=$status.instance
@@ -57,10 +182,6 @@ if(Get-NoriIdentity $status.record){
   $tracked=@{}
   foreach($entry in $owned){$tracked[[int]$entry.process.ProcessId]=$entry}
   for($attempt=0;$attempt -lt 60;$attempt++){
-    # After the Core exits, never discover descendants by ParentProcessId:
-    # Windows may already have recycled a parent PID for an unrelated process.
-    # Only the PID + CreationTime identities captured while Nori was alive
-    # are eligible for this post-graceful cleanup sweep.
     foreach($entry in @($tracked.Values | Sort-Object depth -Descending)){
       if(Test-NoriSameProcessInstance $entry){
         Stop-Process -Id ([int]$entry.process.ProcessId) -Force -ErrorAction SilentlyContinue
@@ -77,9 +198,6 @@ if(Get-NoriIdentity $status.record){
 if(Get-NoriIdentity $status.record){throw 'Nori Core is still running after process-tree shutdown.'}
 $remainingOwned=@($owned | Where-Object {Test-NoriSameProcessInstance $_} | ForEach-Object {[int]$_.process.ProcessId})
 if($remainingOwned.Count){throw "Nori still owns running child processes: $($remainingOwned -join ', ')"}
-# Recheck the recorded listener port after process shutdown. Never terminate a
-# new listener that reused the port; only fail when the exact captured Nori
-# process instance still owns that listening socket.
 if($status.record.url){
   $noriUri=[Uri]$status.record.url
   $portListeners=@(Get-NetTCPConnection -State Listen -LocalPort $noriUri.Port -ErrorAction SilentlyContinue)
@@ -89,24 +207,11 @@ if($status.record.url){
       throw "Nori listener remains on port $($noriUri.Port), owned by verified PID $($listener.OwningProcess)."
     }
   }
-  if($portListeners.Count){
-    Write-Warning "Port $($noriUri.Port) is now owned by another process; it was not stopped."
-  }else{
-    Write-Host "[Nori] Verified listener port $($noriUri.Port) is released."
-  }
+  if($portListeners.Count){Write-Warning "Port $($noriUri.Port) is now owned by another process; it was not stopped."}
+  else{Write-Host "[Nori] Verified listener port $($noriUri.Port) is released."}
 }
-if(Test-Path -LiteralPath $NoriState){Remove-Item -LiteralPath $NoriState -Force}
-# Remove only this installation's lock, and only after the original PID is gone.
-$instanceLockPath=Join-Path $NoriRoot 'Data\Runtime\nori-instance.lock'
-if(Test-Path -LiteralPath $instanceLockPath -PathType Leaf){
-  try{
-    $lockRecord=Get-Content -LiteralPath $instanceLockPath -Raw -Encoding UTF8|ConvertFrom-Json
-    if([int]$lockRecord.pid -eq [int]$rootProcess.ProcessId -and
-       [string]::Equals([string]$lockRecord.root,$NoriRoot,[StringComparison]::OrdinalIgnoreCase)){
-      $pidAfterStop=Get-CimInstance Win32_Process -Filter "ProcessId=$($rootProcess.ProcessId)" -ErrorAction SilentlyContinue
-      if(!$pidAfterStop){Remove-Item -LiteralPath $instanceLockPath -Force}
-      else{Write-Warning 'Instance lock retained because the original PID is occupied; it was not safe to remove.'}
-    }
-  }catch{Write-Warning ('Could not reconcile the instance lock: '+$_.Exception.Message)}
-}
-Write-Host "[Nori] STOPPED successfully. Verified shutdown of $stoppedCount owned process(es) ($shutdownMode). External Ollama and unrelated browser profiles were not stopped."
+# Tunnel is a detached process, not a child of Nori Core. Stop and verify it
+# only after Core shutdown has fenced any automatic reconnect/startup work.
+Stop-NoriOwnedTunnel
+Clear-NoriStaleRuntimeMarkers -Record $status.record
+Write-Host "[Nori] STOPPED successfully. Verified shutdown of $stoppedCount Nori process(es) plus this installation's Tunnel ($shutdownMode). External Ollama and unrelated applications were not stopped."

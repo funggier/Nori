@@ -101,6 +101,29 @@ function Test-NoriChatGPTTunnelCredentialAcl {
     catch { return $false }
 }
 
+function Set-NoriChatGPTTunnelCredentialAcl {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'CREDENTIAL_ACL_FAILED: Credential file is missing.' }
+    $Directory = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { throw 'CREDENTIAL_ACL_FAILED: Credential directory is missing.' }
+    Set-NoriChatGPTTunnelDirectoryAcl -Path $Directory
+    $CurrentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $SystemSid = New-Object Security.Principal.SecurityIdentifier('S-1-5-18')
+    $Acl = New-Object Security.AccessControl.FileSecurity
+    $Acl.SetAccessRuleProtection($true, $false)
+    foreach ($Sid in @($CurrentSid, $SystemSid)) {
+        $Rule = New-Object Security.AccessControl.FileSystemAccessRule(
+            $Sid,
+            [Security.AccessControl.FileSystemRights]::FullControl,
+            [Security.AccessControl.AccessControlType]::Allow
+        )
+        [void]$Acl.AddAccessRule($Rule)
+    }
+    [IO.File]::SetAccessControl($Path, $Acl)
+    if (-not (Test-NoriChatGPTTunnelCredentialAcl -Path $Path)) { throw 'CREDENTIAL_ACL_FAILED: Credential ACL could not be restricted to the current user and SYSTEM.' }
+}
+
 function Write-NoriChatGPTTunnelCredential {
     [CmdletBinding()]
     param(
@@ -158,7 +181,10 @@ function Read-NoriChatGPTTunnelCredential {
         throw 'CREDENTIAL_NOT_CONFIGURED: Configure ChatGPT-MCP in Nori Settings first.'
     }
     if (-not (Test-NoriChatGPTTunnelCredentialAcl -Path $Paths.CredentialFile)) {
-        throw 'CREDENTIAL_ACL_FAILED: Credential file ACL is not restricted.'
+        # ZIP extraction can replace NTFS ACL inheritance. Re-harden this
+        # dedicated secrets directory/file before decrypting. DPAPI still
+        # enforces the original Windows CurrentUser identity.
+        Set-NoriChatGPTTunnelCredentialAcl -Path $Paths.CredentialFile
     }
     Add-Type -AssemblyName System.Security -ErrorAction Stop
     $Envelope = Get-Content -LiteralPath $Paths.CredentialFile -Raw | ConvertFrom-Json -ErrorAction Stop
@@ -357,8 +383,24 @@ function Test-NoriChatGPTTunnelIdInUse {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)][string]$TunnelId, [Parameter(Mandatory=$true)]$Paths)
 
+    # CIM can briefly return a process whose ExecutablePath is null or malformed
+    # while another tunnel-client is exiting. Do not pass such values to GetFullPath.
     foreach ($Process in @(Get-CimInstance Win32_Process -Filter "Name='tunnel-client.exe'" -ErrorAction SilentlyContinue)) {
-        if ([string]::Equals([IO.Path]::GetFullPath([string]$Process.ExecutablePath), [IO.Path]::GetFullPath($Paths.ClientFile), [StringComparison]::OrdinalIgnoreCase)) {
+        if (-not $Process) { continue }
+        $ExecutablePath = [string]$Process.ExecutablePath
+        $SameClient = $false
+        if (-not [string]::IsNullOrWhiteSpace($ExecutablePath)) {
+            try {
+                $SameClient = [string]::Equals(
+                    [IO.Path]::GetFullPath($ExecutablePath),
+                    [IO.Path]::GetFullPath($Paths.ClientFile),
+                    [StringComparison]::OrdinalIgnoreCase
+                )
+            }
+            catch [ArgumentException] { $SameClient = $false }
+            catch [NotSupportedException] { $SameClient = $false }
+        }
+        if ($SameClient) {
             $Owned = Get-NoriChatGPTTunnelProcess -Paths $Paths
             if ($Owned -and [int]$Owned.Process.ProcessId -eq [int]$Process.ProcessId) { continue }
         }
@@ -368,7 +410,7 @@ function Test-NoriChatGPTTunnelIdInUse {
             $Text = Get-Content -LiteralPath $ProfileMatch.Groups[1].Value -Raw
             $IdMatch = [regex]::Match($Text, '(?m)^\s*tunnel_id:\s*"([^"]+)"')
             if ($IdMatch.Success -and $IdMatch.Groups[1].Value -eq $TunnelId) {
-                return [pscustomobject]@{ in_use = $true; process_id = [int]$Process.ProcessId; executable = [string]$Process.ExecutablePath }
+                return [pscustomobject]@{ in_use = $true; process_id = [int]$Process.ProcessId; executable = $ExecutablePath }
             }
         }
     }
@@ -387,4 +429,4 @@ function Get-NoriChatGPTTunnelClientVersion {
     return [pscustomobject]@{ version = $Matches.version; sha256 = $Hash }
 }
 
-Export-ModuleMember -Function Get-NoriChatGPTTunnelPaths,Initialize-NoriChatGPTTunnelDirectories,Set-NoriChatGPTTunnelDirectoryAcl,Test-NoriChatGPTTunnelCredentialAcl,Write-NoriChatGPTTunnelCredential,Read-NoriChatGPTTunnelCredential,Get-NoriChatGPTTunnelSettings,Save-NoriChatGPTTunnelSettings,Get-NoriAvailableLoopbackPort,Get-NoriChatGPTMcpEndpoint,Write-NoriChatGPTTunnelProfile,Get-NoriChatGPTTunnelProcess,Test-NoriChatGPTTunnelIdInUse,Get-NoriChatGPTTunnelClientVersion
+Export-ModuleMember -Function Get-NoriChatGPTTunnelPaths,Initialize-NoriChatGPTTunnelDirectories,Set-NoriChatGPTTunnelDirectoryAcl,Test-NoriChatGPTTunnelCredentialAcl,Set-NoriChatGPTTunnelCredentialAcl,Write-NoriChatGPTTunnelCredential,Read-NoriChatGPTTunnelCredential,Get-NoriChatGPTTunnelSettings,Save-NoriChatGPTTunnelSettings,Get-NoriAvailableLoopbackPort,Get-NoriChatGPTMcpEndpoint,Write-NoriChatGPTTunnelProfile,Get-NoriChatGPTTunnelProcess,Test-NoriChatGPTTunnelIdInUse,Get-NoriChatGPTTunnelClientVersion

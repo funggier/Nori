@@ -86,7 +86,7 @@ Transport: MCP Streamable HTTP ผ่าน HTTP POST และ JSON-RPC 2.0
 - ChatGPT-MCP เป็น External Intelligence interface ไม่ได้เพิ่ม ChatGPT เป็น Nori Model Provider
 - Secure Tunnel ต้องใช้ Runtime API Key, Tunnel ID และ Organization ID ที่ถูกต้อง
 - ต้องเปิด MCP endpoint ใน Config และ Restart Nori ก่อน Start Tunnel
-- Tunnel lifecycle เป็น manual; Nori ไม่เริ่มหรือหยุด Tunnel อัตโนมัติเมื่อ Core start/stop
+- เมื่อมี Settings และ Credential ครบ Nori จะเริ่ม Tunnel อัตโนมัติหลัง Core และ MCP loopback listener พร้อม และจะหยุด Tunnel ที่เป็นของ Installation นี้เมื่อ Core shutdown
 - Runtime API key ถูกเก็บด้วย Windows DPAPI CurrentUser; การย้ายไป Windows account หรือเครื่องอื่นต้องตั้งค่าใหม่
 - MCP Resources, Prompts และ GET/SSE server-initiated stream ยังไม่อยู่ในขอบเขต implementation ปัจจุบัน
 

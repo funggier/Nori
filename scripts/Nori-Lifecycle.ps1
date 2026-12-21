@@ -133,6 +133,15 @@ function Test-NoriSameProcessInstance([object]$entry) {
   if(!$live){return $false}
   return ($live.CreationDate.ToUniversalTime().Ticks -eq $entry.process.CreationDate.ToUniversalTime().Ticks)
 }
+function Invoke-NoriTaskKillTree([int]$ProcessId) {
+  $taskkillPath=Join-Path $env:SystemRoot 'System32\taskkill.exe'
+  if(-not(Test-Path -LiteralPath $taskkillPath -PathType Leaf)){return -1}
+  try{
+    $taskkill=Start-Process -FilePath $taskkillPath -ArgumentList @('/PID',[string]$ProcessId,'/T','/F') -PassThru -Wait -WindowStyle Hidden -ErrorAction Stop
+    return [int]$taskkill.ExitCode
+  }catch{return -1}
+}
+
 function Stop-NoriProcessTree([object]$RootProcess) {
   if(!$RootProcess -or !($RootProcess.ProcessId -as [int])){throw 'A verified Nori root process is required.'}
   $rootPid=[int]$RootProcess.ProcessId
@@ -151,7 +160,7 @@ function Stop-NoriProcessTree([object]$RootProcess) {
   # The OS tree kill is a final race-safe sweep for children created while the
   # descendants were being stopped.
   if(Test-NoriSameProcessInstance $initial[0]){
-    & taskkill.exe /PID $rootPid /T /F 2>&1 | Out-Null
+    [void](Invoke-NoriTaskKillTree $rootPid)
   }
   for($attempt=0;$attempt -lt 60;$attempt++){
     $rootLive=Get-CimInstance Win32_Process -Filter "ProcessId=$rootPid" -ErrorAction SilentlyContinue
@@ -165,7 +174,7 @@ function Stop-NoriProcessTree([object]$RootProcess) {
           Stop-Process -Id ([int]$entry.process.ProcessId) -Force -ErrorAction SilentlyContinue
         }
       }
-      & taskkill.exe /PID $rootPid /T /F 2>&1 | Out-Null
+      [void](Invoke-NoriTaskKillTree $rootPid)
     } else {
       foreach($entry in @($tracked.Values | Sort-Object depth -Descending)){
         if(Test-NoriSameProcessInstance $entry){

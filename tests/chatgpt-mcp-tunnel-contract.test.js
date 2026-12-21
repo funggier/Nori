@@ -23,6 +23,8 @@ test('ChatGPT-MCP Tunnel is managed by Nori Settings as an automatic External In
   assert.ok(start.includes('Get-NoriChatGPTMcpEndpoint'));
   assert.ok(stop.includes('CreationDate'));
   assert.ok(tunnel.includes('ExecutablePath'));
+  assert.ok(tunnel.includes('IsNullOrWhiteSpace($ExecutablePath)'));
+  assert.ok(tunnel.includes('catch [ArgumentException]'));
   for (const script of ['Setup','Start','Stop','Status']) {
     assert.ok(!fs.existsSync(path.join(root,script+'-Nori-ChatGPT-MCP-Tunnel.cmd')));
   }

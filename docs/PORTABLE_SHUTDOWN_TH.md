@@ -1,22 +1,22 @@
 # การปิด Nori ก่อนย้ายหรือลบ Portable
 
-Nori Portable สามารถย้ายหรือลบโฟลเดอร์ได้หลังจากปิด Core และ Process ลูกที่ Nori เป็นเจ้าของเรียบร้อยแล้ว
+Nori Portable สามารถ ZIP, ย้าย หรือลบโฟลเดอร์ได้หลังจากปิด Nori Core, Process Tree, ChatGPT-MCP Tunnel และ Process startup ที่ Nori เป็นเจ้าของทั้งหมดเรียบร้อยแล้ว
 
 ## ขั้นตอน
 
 1. เปิดโฟลเดอร์ Nori Portable
 2. รัน `Stop-Nori.cmd`
-3. รอจนแสดง `STOPPED successfully`
-4. รอจน Stop ยืนยันว่า Port ของ Nori ถูกปล่อย และไม่มี Process ที่ Nori เป็นเจ้าของเหลืออยู่
-5. จากนั้นจึงย้ายหรือ ลบโฟลเดอร์ Portable ได้
+3. รอจน Stop แสดง `STOPPED successfully` และยืนยันว่าไม่มี Nori-owned Process หรือ Runtime marker ค้าง รวมถึง Tunnel ที่แยก Process ออกจาก Core
+4. ตรวจว่า Port ที่ Nori เป็นเจ้าของถูกปล่อยแล้ว
+5. จากนั้นจึง ZIP, ย้าย หรือ ลบโฟลเดอร์ Portable ได้
 
-Stop จะพยายามปิด Runtime อย่างเป็นลำดับก่อน ได้แก่ HTTP Server, Browser Contexts, Plugin Brokers และบริการย่อยที่ Nori จัดการ หากการปิดแบบปกติไม่สำเร็จ จะใช้ Process Tree Fallback โดยตรวจ PID และ Creation Time ก่อนหยุด Process เพื่อหลีกเลี่ยงการปิดโปรแกรมอื่น
+Stop จะปิด Runtime อย่างเป็นลำดับก่อน ได้แก่ HTTP Server, Browser Contexts, Plugin Brokers และบริการย่อยที่ Nori จัดการ จากนั้นหยุด ChatGPT-MCP Tunnel ที่ตรงกับ Executable และ Profile ของ Installation นี้ รวมถึง PowerShell startup launcher ที่อาจยังเริ่ม Tunnel อยู่ หาก Core ปิดไปก่อนแล้ว Stop จะยังตรวจและปิด Tunnel ที่เหลืออยู่ พร้อมล้างเฉพาะ Runtime markers ที่ยืนยันว่าเป็นของ Installation นี้ หากการปิดแบบปกติไม่สำเร็จ จะใช้ Process Tree Fallback โดยตรวจ PID และ Creation Time ก่อนหยุด Process เพื่อหลีกเลี่ยงการปิดโปรแกรมอื่น
 
 ## สิ่งที่ Stop จะไม่ปิด
 
 - Ollama ทั้ง Local และ Remote
 - Chrome/Browser Profile ที่ Nori ไม่ได้เป็นเจ้าของ
-- Blender, Unity, Godot และโปรแกรมภายนอกอื่น
+- โปรแกรมภายนอกที่ผู้ใช้เปิดเองและไม่ได้อยู่ใต้ Process Tree ที่ Nori เป็นเจ้าของ
 - MCP หรือ Service ที่ไม่ได้อยู่ใต้ Process Tree ของ Nori
 
 ## ข้อมูลผู้ใช้
@@ -30,4 +30,6 @@ Stop จะพยายามปิด Runtime อย่างเป็นลำ
 
 ก่อนลบ Lifecycle State, Stop จะตรวจ PID และ Creation Time ของ Process ที่บันทึกไว้ซ้ำ และตรวจ Listener ของ Port ที่บันทึกใน Lifecycle State อีกครั้ง หาก Port ถูก Process อื่นยึดหลัง Nori ปิดแล้ว Stop จะแจ้งเตือนแต่จะไม่ปิด Process นั้น
 
-Stop จะลบเฉพาะ Lifecycle State ของ Process ที่ปิดแล้ว ไม่ลบ `Data/`, Credentials, Knowledge หรือ Memory ของผู้ใช้
+Stop จะลบเฉพาะ Lifecycle State, Tunnel PID/State/Health markers และ MCP loopback marker ที่ยืนยันว่าเป็นของ Nori และปิดแล้ว ไม่ลบ `Data/`, Credentials, Knowledge หรือ Memory ของผู้ใช้
+
+เมื่อ ZIP แล้ว Extract บนเครื่องและ Windows account เดิม Nori จะตรวจและ re-harden ACL ของ DPAPI Credential ก่อนถอดรหัส แต่ DPAPI CurrentUser ยังผูกกับ Windows account/machine เดิม หากย้ายไปอีกเครื่องหรือ Windows account ต้องตั้งค่า Runtime API key ใหม่

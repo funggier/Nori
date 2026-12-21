@@ -21,10 +21,40 @@ function Invoke-NoriCmd([string]$scriptName) {
   $info.CreateNoWindow=$true
   $p=[System.Diagnostics.Process]::Start($info)
   try {
-    if(-not $p.WaitForExit(10000)) { try{$p.Kill()}catch{}; throw "$scriptName did not exit within 10 seconds" }
+    if(-not $p.WaitForExit(30000)) { try{$p.Kill()}catch{}; throw "$scriptName did not exit within 30 seconds" }
     if($p.ExitCode -ne 0){throw "$scriptName failed: exit $($p.ExitCode)"}
   } finally {$p.Dispose()}
 }
+function Assert-NoriStopped([int]$Port) {
+  $runtime=Join-Path $root 'Data\Runtime'
+  $markers=@(
+    'nori-process.json',
+    'nori-instance.lock',
+    'chatgpt-mcp-loopback.json',
+    'ChatGPT-MCP-Tunnel\tunnel-process.json',
+    'ChatGPT-MCP-Tunnel\tunnel-client.pid',
+    'ChatGPT-MCP-Tunnel\health-url.txt'
+  )
+  $left=@($markers | Where-Object {Test-Path -LiteralPath (Join-Path $runtime $_)})
+  if($left.Count){throw "Stop left runtime markers: $($left -join ', ')"}
+  $rootPrefix=[IO.Path]::GetFullPath($root).TrimEnd('\')+'\'
+  $owned=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $exe=[string]$_.ExecutablePath
+    $cmd=([string]$_.CommandLine).Replace('/','\')
+    $inside=$false
+    if(-not [string]::IsNullOrWhiteSpace($exe)){
+      try{$inside=[IO.Path]::GetFullPath($exe).StartsWith($rootPrefix,[StringComparison]::OrdinalIgnoreCase)}catch{}
+    }
+    $inside -or $cmd.IndexOf($rootPrefix,[StringComparison]::OrdinalIgnoreCase) -ge 0
+  })
+  if($owned.Count){throw "Stop left installation-owned process(es): $(@($owned|ForEach-Object{[int]$_.ProcessId}) -join ', ')"}
+  $ownedPids=@($owned|ForEach-Object{[int]$_.ProcessId})
+  $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object {
+    $_.LocalPort -in @($Port,8899,2234) -and $ownedPids -contains [int]$_.OwningProcess
+  })
+  if($listeners.Count){throw "Stop left Nori-owned listener(s): $(@($listeners|ForEach-Object{$_.LocalPort}) -join ', ')"}
+}
+
 try{
   Expand-Archive -LiteralPath $Archive -DestinationPath $workspace -Force
   $root=Join-Path $workspace 'Nori-Portable-Windows-x64'
@@ -113,9 +143,39 @@ try{
     Invoke-NoriCmd 'Stop-Nori.cmd'
     $started=$false
     Invoke-NoriCmd 'Status-Nori.cmd'
-    if(Test-Path -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json')){throw 'Stop did not remove Nori PID record'}
+    Assert-NoriStopped -Port $port
     if(-not (Test-Path -LiteralPath $sqlite)){throw 'Portable memory was lost after Stop'}
-    Write-Output "PORTABLE_LIFECYCLE_OK port=$port pid=$firstPid LocalComputer=installed SkillOnly=5 References=readable OngoingUnderstanding=SQLite-verified CreativeApps=location-saved WebAccess=SSRF-guarded"
+
+    # Simulate a crash-left Core state after the Core is already gone.
+    $runtime=Join-Path $root 'Data\Runtime'
+    $stalePid=2147483000
+    $staleCreated=[DateTime]::UtcNow.AddMinutes(-10).ToString('o')
+    @{processId=$stalePid;root=$root;createdUtc=$staleCreated;url=("http://127.0.0.1:$port")} |
+      ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runtime 'nori-process.json') -Encoding UTF8
+    @{pid=$stalePid;root=$root;createdAt=$staleCreated;url=("http://127.0.0.1:$port")} |
+      ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runtime 'nori-instance.lock') -Encoding UTF8
+    @{processId=$stalePid;createdUtc=$staleCreated} |
+      ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runtime 'chatgpt-mcp-loopback.json') -Encoding UTF8
+    Invoke-NoriCmd 'Stop-Nori.cmd'
+    Assert-NoriStopped -Port $port
+    # Move the extracted application to a path containing spaces
+    # then launch and stop it again from the new location.
+    $movedRoot=Join-Path $workspace 'Moved Nori - relocated portable'
+    Set-Location $workspace
+    Move-Item -LiteralPath $root -Destination $movedRoot
+    if(Test-Path -LiteralPath $root){throw 'Original extracted folder still exists after relocation'}
+    $root=$movedRoot
+    Set-Location $root
+    Invoke-NoriCmd 'Start-Nori.cmd'
+    $started=$true
+    $movedRecord=Get-Content -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json') -Raw|ConvertFrom-Json
+    $movedHealth=Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/health") -TimeoutSec 5
+    if(-not ($movedHealth.ok -and $movedHealth.processId -eq $movedRecord.processId)){throw 'Nori failed to launch from the moved path'}
+    Invoke-NoriCmd 'Stop-Nori.cmd'
+    $started=$false
+    Invoke-NoriCmd 'Status-Nori.cmd'
+    Assert-NoriStopped -Port $port
+    Write-Output ('PORTABLE_LIFECYCLE_OK port={0} firstPid={1} movedPid={2} movedPath=spaces LocalComputer=installed SkillOnly=5 References=readable OngoingUnderstanding=SQLite-verified CreativeApps=location-saved WebAccess=SSRF-guarded' -f $port,$firstPid,$movedRecord.processId)
   }finally{Pop-Location}
 }finally{
   if($started -and $root -and (Test-Path (Join-Path $root 'Stop-Nori.cmd'))){
