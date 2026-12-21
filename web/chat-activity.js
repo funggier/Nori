@@ -2,10 +2,11 @@ const activityLabels={
   response_milestone:'ส่งคำตอบระหว่างทำงาน',
   work_checkpoint:'บันทึกจุดทำงาน',
   round_continued:'ทำต่อใน Session เดิม',
-  process_stop:'หยุดโปรเซสของรอบนี้'
+  process_stop:'หยุดโปรเซสของรอบนี้',
+  external_intelligence:'กิจกรรมจาก External Intelligence'
 };
 const statusLabels={
-  completed:'เสร็จแล้ว',paused:'พักไว้',failed:'พบข้อผิดพลาด',cancelled:'หยุดแล้ว',
+  completed:'เสร็จแล้ว',recorded:'บันทึกแล้ว',paused:'พักไว้',failed:'พบข้อผิดพลาด',cancelled:'หยุดแล้ว',
   success:'สำเร็จ',unchanged:'ไม่มีการเปลี่ยนแปลง',proposed:'เตรียมใช้',
   termination_requested:'ส่งคำสั่งหยุดแล้ว',blocked:'ไม่ได้ส่งคำสั่ง',denied:'ไม่ได้รับอนุญาต',uncertain:'ยังยืนยันผลไม่ได้',tool_error:'เครื่องมือแจ้งข้อผิดพลาด'
 };
@@ -89,15 +90,16 @@ export function createChatActivity({api,notify}){
     row.tabIndex=-1;
     const heading=document.createElement('strong');
     const status=statusLabels[item.status]||item.status;
-    heading.textContent=item.toolName?item.toolName:item.event==='turn_status'?status:
-      activityLabels[item.event]||item.event;
+    const sourceLabel=item.source==='chatgpt-mcp'?'ChatGPT-MCP':item.source||'';
+    heading.textContent=(sourceLabel?sourceLabel+' · ':'')+(item.toolName?item.toolName:item.event==='turn_status'?status:
+      activityLabels[item.event]||item.event);
     const time=document.createElement('time');
     if(item.createdAt){
       time.dateTime=item.createdAt;
       time.textContent=new Date(item.createdAt).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit'});
     }
     row.append(heading,time);
-    const details=[item.toolName||item.event==='process_stop'?status:'',Number.isInteger(item.round)?'รอบ '+item.round:'',
+    const details=[item.toolName||item.event==='process_stop'?status:'',item.summary||'',Number.isInteger(item.round)?'รอบ '+item.round:'',
       Number.isInteger(item.exitCode)?'Exit code '+item.exitCode:''].filter(Boolean);
     if(details.length){
       const note=document.createElement('span');note.textContent=details.join(' · ');row.append(note);

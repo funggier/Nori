@@ -105,6 +105,12 @@ The Chrome for Testing repository LICENSE is not represented as a license
 for the excluded Google browser binary. Apache-2.0 on Nori Core does not
 license third-party browser binaries.
 
+## OpenAI Secure MCP Tunnel client in the Portable ZIP
+
+Nori Portable bundles the official Windows x64 `tunnel-client.exe` from [openai/tunnel-client](https://github.com/openai/tunnel-client), pinned to v0.0.23. The executable is downloaded from the official release during the portable build and verified against the published archive SHA-256 plus the pinned binary SHA-256 in `third_party/tunnel-client/`. The upstream project is licensed under **Apache-2.0**; see `third_party/tunnel-client/LICENSE`. The official Windows amd64 dependency license report and SPDX 2.3 inventory are preserved as `windows-amd64-DEPENDENCY-LICENSES.txt` and `windows-amd64.spdx.json`. The ZIP also retains the upstream release checksum manifest.
+
+Nori uses the official tunnel client as a transport bridge to its loopback Streamable HTTP MCP endpoint. Nori does not fork or reimplement the tunnel protocol. See [ChatGPT-MCP Secure Tunnel guide](docs/CHATGPT_MCP_TUNNEL_TH.md).
+
 ## SearXNG Windows runtime in the Portable ZIP
 
 The package includes a separately running SearXNG HTTP service (AGPL-3.0-or-later) and an embedded CPython distribution. See [runtime notices and source information](third_party/searxng/NOTICE.md). The Portable ZIP retains the complete upstream archive, the modified application code, the build recipe, and the license materials distributed with Python and the locked wheels.

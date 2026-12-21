@@ -5,6 +5,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createStore,workspacePolicyFields } from './core/storage.js';
 import {createModelProviders,providerForModel,providerLabel,foregroundModelSignal} from './core/model-providers.js';
+import {createChatGPTMcpProvider} from './core/chatgpt-mcp/provider.js';
+import {createChatGPTMcpTunnelSettings} from './core/chatgpt-mcp/tunnel-settings.js';
 import {validateReasoningEffort} from './core/reasoning-effort.js';
 import {createChatGPTAuth} from './core/chatgpt-auth.js';
 import { createPluginRegistry, groupToolPluginIds, isPluginEnabled, mentionedSkillGuidance, pluginMode, resolvePluginAccess } from './core/plugins.js';
@@ -162,7 +164,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
     !memory?.available()&&legacy.nextSteps.length?'Legacy next steps: '+legacy.nextSteps.join('; '):''
   ].filter(Boolean).join('\n\n');
 }
-export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
+export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, chatgptMcpTunnelSettings, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, enableChatGPTMcp = process.env.NORI_CHATGPT_MCP_ENABLED === '1', lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
   const store = createStore(dataDir);
   const toolExperience=createToolExperience({dataDir:store.baseDir});
   const attachments=createChatAttachments({store,runtimeDir:attachmentRuntimeDir,maxBytes:attachmentMaxBytes});
@@ -351,6 +353,65 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     return control.operation?null:enableUnderstandingLifecycle?{task:null,message:'ไม่มี Task ที่ทำงานอยู่ในวงจร Understanding ปัจจุบัน'}:resolveChatTask({store,durable,groupId:gid,session,control,activeTaskId:running?.taskId});
   }
 
+  async function prepareChatGPTMcpTool({groupId,sessionId,pluginId,toolName,arguments:args}){
+    if(!enableUnderstandingLifecycle)throw requestError('ChatGPT-MCP requires the Nori Understanding Core lifecycle',503);
+    const approval=await brokerFor(pluginId).prepare(groupId,toolName,args);
+    purgeDirectApprovals();
+    directApprovals.set(approval.ticketId,{
+      gid:groupId,sessionId,pluginId,source:'chatgpt-mcp',toolName:approval.toolName,args:approval.arguments,
+      risk:approval.risk,requiresConfirmation:approval.requiresConfirmation,
+      accessRevision:store.getPluginAccess(groupId).revision,expires:Date.parse(approval.expiresAt)
+    });
+    return approval;
+  }
+  async function executeChatGPTMcpTool({groupId,sessionId,pluginId,ticketId,confirmed,source='chatgpt-mcp'}){
+    if(!enableUnderstandingLifecycle)throw requestError('ChatGPT-MCP requires the Nori Understanding Core lifecycle',503);
+    if(autoRollover.isBusy(groupId))throw requestError('Automatic rollover is summarizing; no Plugin Tool execution during handoff',409);
+    const broker=brokerFor(pluginId);
+    purgeDirectApprovals();
+    const approval=directApprovals.get(ticketId);
+    if(!approval||approval.gid!==groupId||approval.pluginId!==pluginId||
+      approval.source!=='chatgpt-mcp'||approval.sessionId!==sessionId)
+      throw requestError('ChatGPT-MCP tool approval expired or not found in this Session',404);
+    if(approval.requiresConfirmation&&confirmed!==true)
+      throw requestError('Explicit tool confirmation required',403);
+    if(approval.accessRevision!==store.getPluginAccess(groupId).revision){
+      directApprovals.delete(ticketId);broker.discard?.(groupId,ticketId);
+      throw requestError('Plugin permission changed; prepare again',409);
+    }
+    if(activeGroupChat(groupId)||summaryBusy.has(groupId)||deletingGroups.has(groupId)||
+      safeRollover.isBusy(groupId)||autoRollover.isBusy(groupId))
+      throw requestError('SessionGroup is busy',409);
+    summaryBusy.add(groupId);directApprovals.delete(ticketId);
+    let life,journal,dispatched=false,settled=false;
+    const turnId='direct:'+ticketId,readOnly=isReadOnlyAction(approval.risk);
+    try{
+      life=await memory.lifecycle(groupId);
+      if(!readOnly){
+        const recovery=await memory.recovery(groupId);
+        if(recovery?.state==='review_required')
+          throw requestError('Review recovered or legacy uncertain effects before direct mutation',409);
+        journal=life.beforeDirectEffect(ticketId,{pluginId,toolName:approval.toolName,args:approval.args,risk:approval.risk});
+        life.effectState(turnId,journal.id,'dispatching');
+      }
+      dispatched=true;
+      const execution=await broker.execute(groupId,ticketId,confirmed);
+      if(journal){life.effectState(turnId,journal.id,execution.success?'succeeded':'uncertain',{externalActionId:execution.actionId});settled=true;}
+      if(readOnly&&execution.success)life.reconcileFromRead({pluginId,execution,args:approval.args});
+      return execution;
+    }catch(error){
+      if(journal&&!settled)try{life.effectState(turnId,journal.id,dispatched?'uncertain':'blocked')}catch{}
+      if(!dispatched)broker.discard?.(groupId,ticketId);
+      throw error;
+    }finally{summaryBusy.delete(groupId);}
+  }
+  const chatgptMcpTunnel=chatgptMcpTunnelSettings||createChatGPTMcpTunnelSettings({root:projectDir});
+  const chatgptMcp=createChatGPTMcpProvider({
+    store,memory,brokerFor,prepareTool:prepareChatGPTMcpTool,executeTool:executeChatGPTMcpTool,
+    appVersion:JSON.parse(fs.readFileSync(path.join(projectDir,'package.json'),'utf8')).version,
+    enabled:()=>enableChatGPTMcp&&enableUnderstandingLifecycle
+  });
+
   let shutdownRequested=false;
   let closeRuntimePromise=null;
   const server = http.createServer(async (req, res) => {
@@ -362,6 +423,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       checkServerAccess(req,res,server.address()?.address,lanPassword);
       const url = new URL(req.url, 'http://localhost');
       const route = url.pathname;
+      if(route==='/mcp/chatgpt'){
+        const response=await chatgptMcp.handleHttp({
+          method:req.method,headers:req.headers,
+          body:req.method==='POST'?await payload(req,250000):null
+        });
+        for(const [name,value] of Object.entries(response.headers||{}))res.setHeader(name,value);
+        if(response.status===202&&response.body===null){res.writeHead(202,{'Cache-Control':'no-store'});res.end();return;}
+        return json(res,response.status,response.body);
+      }
       if (route.startsWith('/api/')) {
         // A browser on this host can use localhost or the host's configured
         // private LAN address. Forwarded headers do not determine ownership.
@@ -621,6 +691,21 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           store.getGroup(match[1]);
           return json(res,200,{providers:await webTools.providers()});
         }
+        if(route.startsWith('/api/chatgpt-mcp/tunnel')){
+          if(!localClient)throw requestError('เปิด Settings บนเครื่องที่รัน Nori เพื่อจัดการ ChatGPT-MCP Tunnel',403);
+          if(route==='/api/chatgpt-mcp/tunnel/settings'&&req.method==='GET')
+            return json(res,200,{settings:await chatgptMcpTunnel.status()});
+          if(route==='/api/chatgpt-mcp/tunnel/settings'&&req.method==='PUT')
+            return json(res,200,{settings:await chatgptMcpTunnel.save(await payload(req,8192))});
+          if(route==='/api/chatgpt-mcp/tunnel/clear'&&req.method==='POST')
+            return json(res,200,{settings:await chatgptMcpTunnel.clear()});
+          if(route==='/api/chatgpt-mcp/tunnel/runtime'&&req.method==='POST'){
+            const body=await payload(req,1024);
+            if(body.action==='start')return json(res,200,{settings:await chatgptMcpTunnel.start()});
+            if(body.action==='stop')return json(res,200,{settings:await chatgptMcpTunnel.stop()});
+            throw requestError('Invalid ChatGPT-MCP Tunnel action');
+          }
+        }
         if(route.startsWith('/api/plugins/SearXNG/')){
           if(!plugins.discover().some(plugin=>plugin.id==='SearXNG'))throw requestError('Plugin not installed',404);
           if(route==='/api/plugins/SearXNG/settings'){
@@ -654,7 +739,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(!enableUnderstandingLifecycle)return json(res,200,{execution:await broker.execute(gid,body.ticketId,body.confirmed)});
           purgeDirectApprovals();
           const approval=directApprovals.get(body.ticketId);
-          if(!approval||approval.gid!==gid||approval.pluginId!==pluginId)throw requestError('Direct tool approval expired or not found',404);
+          if(!approval||approval.gid!==gid||approval.pluginId!==pluginId||approval.source==='chatgpt-mcp')throw requestError('Direct tool approval expired or not found',404);
           if(approval.requiresConfirmation&&body.confirmed!==true)throw requestError('Explicit tool confirmation required',403);
           if(approval.accessRevision!==store.getPluginAccess(gid).revision){directApprovals.delete(body.ticketId);broker.discard?.(gid,body.ticketId);throw requestError('Plugin permission changed; prepare again',409);}
           if(activeGroupChat(gid)||summaryBusy.has(gid)||deletingGroups.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid))throw requestError('SessionGroup is busy',409);

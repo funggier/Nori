@@ -108,10 +108,15 @@ foreach($name in @('WorkingMindset','ThinkingCNX','ThinkingAR','ThinkingEVO','Th
   Copy-Item -LiteralPath $source -Destination $target -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Config') | Out-Null
-foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Build-Portable.ps1','.gitignore','Config\Local.example.cmd','Config\LocalComputer.SSH.example.json','Config\README.md')){
+foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Build-Portable.ps1','.gitignore','Config\Local.example.cmd','Config\LocalComputer.SSH.example.json','Config\README.md','Setup-Nori-ChatGPT-MCP-Tunnel.cmd','Start-Nori-ChatGPT-MCP-Tunnel.cmd','Stop-Nori-ChatGPT-MCP-Tunnel.cmd','Status-Nori-ChatGPT-MCP-Tunnel.cmd')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
 }
+$stagedLocalConfig = Join-Path $stage 'Config\Local.cmd'
+if (Test-Path -LiteralPath $stagedLocalConfig) { Remove-Item -LiteralPath $stagedLocalConfig -Force }
+$stagedTunnelData = Join-Path $stage 'Data\Runtime\ChatGPT-MCP-Tunnel'
+if (Test-Path -LiteralPath $stagedTunnelData) { Remove-Item -LiteralPath $stagedTunnelData -Recurse -Force }
 Copy-Item -LiteralPath (Join-Path $root 'third_party\searxng') -Destination (Join-Path $stage 'third_party') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $root 'third_party\tunnel-client') -Destination (Join-Path $stage 'third_party') -Recurse -Force
 $attachmentSources=Join-Path $stage 'third_party\attachments'
 New-Item -ItemType Directory -Path $attachmentSources -Force | Out-Null
 foreach($file in @('package.json','package-lock.json','monaco-entry.mjs','bundle-assets.mjs','NOTICE.md')){
@@ -137,6 +142,30 @@ if($licenseHash -ne (Get-FileHash -LiteralPath (Join-Path $stage 'Runtime\LICENS
   throw 'Bundled Node.js license does not match the licensed release copy'
 }
 $requiredRelease=@(
+  'Runtime\Tunnel\tunnel-client.exe',
+  'src\core\chatgpt-mcp\tunnel-settings.js',
+  'third_party\tunnel-client\LICENSE',
+  'third_party\tunnel-client\SHA256SUMS-v0.0.23.txt',
+  'third_party\tunnel-client\BINARY-SHA256.txt',
+  'third_party\tunnel-client\VERSION',
+  'third_party\tunnel-client\windows-amd64-DEPENDENCY-LICENSES.txt',
+  'third_party\tunnel-client\windows-amd64.spdx.json',
+  'scripts\ChatGPT-MCP-Tunnel.psm1',
+  'scripts\Manage-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Setup-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Start-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Stop-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Status-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Build-TunnelClient-Runtime.ps1',
+  'tests\chatgpt-mcp-tunnel-http.test.js',
+  'tests\chatgpt-mcp-tunnel-settings.test.js',
+  'tests\chatgpt-mcp-tunnel.test.ps1',
+  'tests\chatgpt-mcp-tunnel-contract.test.js',
+  'docs\CHATGPT_MCP_TUNNEL_TH.md',
+  'Setup-Nori-ChatGPT-MCP-Tunnel.cmd',
+  'Start-Nori-ChatGPT-MCP-Tunnel.cmd',
+  'Stop-Nori-ChatGPT-MCP-Tunnel.cmd',
+  'Status-Nori-ChatGPT-MCP-Tunnel.cmd',
   'Plugins\EpiWeave\Reset-Data.cmd',
   'Plugins\SelfEvolution\plugin.json',
   'Plugins\SelfEvolution\skill.md',
@@ -233,6 +262,7 @@ $requiredRelease=@(
   'tests\portable-bundled-browser-smoke.mjs',
   'scripts\Assert-BundledChromium.ps1'
 )
+& (Join-Path $root 'scripts\Build-TunnelClient-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Tunnel') | Out-Host
 foreach($file in $requiredRelease){
   if(-not(Test-Path -LiteralPath (Join-Path $stage $file))){throw "Staged release component missing: $file"}
 }
@@ -252,10 +282,17 @@ $safeSuspensionTests=@(
   'agent-loop-changed-args.test.js',
   'agent-loop-no-progress.test.js',
   'agent-loop-progress-reset.test.js',
-  'browser-chrome-launch-handoff.test.js'
+  'browser-chrome-launch-handoff.test.js',
+  'chatgpt-mcp-tunnel-contract.test.js',
+  'chatgpt-mcp-tunnel-settings.test.js',
+  'chatgpt-mcp-tunnel-http.test.js'
 ) | ForEach-Object {Join-Path $stage ('tests\'+$_)}
 & $runtime --test --test-concurrency=1 @safeSuspensionTests
 if($LASTEXITCODE -ne 0){throw 'Staged Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage 'tests\chatgpt-mcp-tunnel.test.ps1') -PortableRoot $stage
+if($LASTEXITCODE -ne 0){throw 'Staged ChatGPT-MCP Tunnel credential/profile/runtime acceptance failed'}
+& $runtime --test (Join-Path $stage 'tests\chatgpt-mcp-tunnel-contract.test.js')
+if($LASTEXITCODE -ne 0){throw 'Staged ChatGPT-MCP Tunnel contract regression failed'}
 & $runtime --test (Join-Path $stage 'tests\browser-chrome-launch-handoff.test.js')
 if($LASTEXITCODE -ne 0){throw 'Staged LocalComputer bundled Chrome resolution regression failed'}
 $previousBrowserE2E=$env:NORI_RUN_BROWSER_E2E
@@ -284,6 +321,20 @@ try {
   $entries=@($archive.Entries | ForEach-Object {$_.FullName.Replace([char]92,'/')})
   foreach($name in @(
     'Runtime/node.exe',
+    'Runtime/Tunnel/tunnel-client.exe',
+    'third_party/tunnel-client/LICENSE',
+    'third_party/tunnel-client/SHA256SUMS-v0.0.23.txt',
+    'Runtime/Tunnel/VERSION',
+    'Runtime/Tunnel/BINARY-SHA256.txt',
+    'third_party/tunnel-client/windows-amd64-DEPENDENCY-LICENSES.txt',
+    'third_party/tunnel-client/windows-amd64.spdx.json',
+    'scripts/ChatGPT-MCP-Tunnel.psm1',
+    'scripts/Start-Nori-ChatGPT-MCP-Tunnel.ps1',
+    'docs/CHATGPT_MCP_TUNNEL_TH.md',
+    'Setup-Nori-ChatGPT-MCP-Tunnel.cmd',
+    'Start-Nori-ChatGPT-MCP-Tunnel.cmd',
+    'Stop-Nori-ChatGPT-MCP-Tunnel.cmd',
+    'Status-Nori-ChatGPT-MCP-Tunnel.cmd',
     'Runtime/Attachments/web/monaco/editor.js',
     'Runtime/Attachments/web/monaco/editor.css',
     'Runtime/Attachments/web/monaco/editor.worker.js',

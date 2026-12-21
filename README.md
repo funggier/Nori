@@ -10,15 +10,21 @@ Hosted model providers receive the prompt, relevant Workspace context and any to
 
 OpenCode lists Console models from its authenticated inference catalog. The Workspace catalog supplies entitled Go models and connected providers. Workspace connections use their OpenCode gateway and the Chat Completions or Responses protocol listed in the catalog. The connection test checks the key and model list without requesting generation. The Nori model picker skips app-only free models that the OpenCode API cannot run.
 
+## External Intelligence
+
+The experimental **ChatGPT-MCP External Intelligence bridge** exposes a separate Streamable HTTP MCP endpoint so ChatGPT can operate Nori Core directly without invoking a Nori model. It remains isolated from ChatGPT Model Providers and Plugins, and is disabled by default. Configure the OpenAI Secure MCP Tunnel in **Settings → ChatGPT-MCP Tunnel**: save or replace Tunnel ID, Runtime API Key and Organization ID, clear credentials, and start/stop the tunnel while viewing its live process status. The API key is protected with Windows DPAPI CurrentUser. See the [Thai MCP implementation guide](docs/CHATGPT_MCP_PROVIDER_TH.md) and [Secure MCP Tunnel settings guide](docs/CHATGPT_MCP_TUNNEL_TH.md).
+
 ## License
 
 **Nori Core and project-owned content: Apache License, Version 2.0** — [LICENSE](LICENSE), [NOTICE](NOTICE).
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — v0.44.2 (Windows x64)
+## Status — v0.45.0 (Windows x64)
 
 For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
+
+- **v0.45.0** Adds the experimental ChatGPT-MCP External Intelligence bridge and a Settings UI for Secure Tunnel credentials and Start/Stop lifecycle. ChatGPT can read Nori Core state and operate approved tools through Nori's own permissions, effect journal and activity audit without invoking a Nori model. Disabled by default. See [release notes](docs/RELEASE_NOTES_v0.45.0_TH.md), [Thai MCP guide](docs/CHATGPT_MCP_PROVIDER_TH.md), [Tunnel settings guide](docs/CHATGPT_MCP_TUNNEL_TH.md) and [direct Nori Tools guide](docs/CHATGPT_DIRECT_NORI_TOOLS_TH.md).
 
 - **v0.44.1** Adds a bundled Headless Shell-only Portable Browser runtime and verified Graceful Shutdown with Process Tree Fallback, listener-port ownership checks, and actual move/delete acceptance. [Thai release notes](docs/RELEASE_NOTES_v0.44.1_TH.md).
 - **v0.44.0** Adds lifecycle-aware Safe Suspension and safe Resume, prevents stale approval replay, gives parent cancellation precedence, and reconciles interruption during consolidation. Recovers Tool Discovery from the full live catalog, validates live schemas before dispatch, and hardens Browser navigation and profile shutdown. [Thai release notes](docs/RELEASE_NOTES_v0.44.0_TH.md).

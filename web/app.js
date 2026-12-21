@@ -1478,10 +1478,73 @@ async function openSettings(){
     for(const provider of settings.providers){
       choices.append(btn(provider.label,'secondary',()=>openProviderSettings(provider.id).catch(e=>toast(e.message))));
     }
+    choices.append(btn('ChatGPT-MCP Tunnel','secondary',()=>openChatGPTMcpTunnelSettings().catch(e=>toast(e.message))));
     content.append(choices);
   });
 }
 $('settingsBtn').onclick=()=>openSettings().catch(e=>toast(e.message));
+
+
+async function openChatGPTMcpTunnelSettings(){
+  const base='/api/chatgpt-mcp/tunnel';
+  const {settings:initial}=await api(base+'/settings');
+  let status=initial,busy=false;
+  const tunnelId=input('Tunnel ID',status.tunnel_id||'');
+  tunnelId.el.autocomplete='off';
+  const organizationId=input('Organization ID',status.organization_id||'');
+  organizationId.el.autocomplete='off';
+  const apiKey=input('Runtime API Key','');
+  apiKey.el.type='password';apiKey.el.autocomplete='new-password';
+  apiKey.el.placeholder=status.credential_present?'เว้นว่างเพื่อใช้ API key เดิม หรือกรอกค่าใหม่':'กรอก Runtime API key';
+  const panel=document.createElement('div');panel.className='hint';panel.setAttribute('role','status');
+  const actions=document.createElement('div');actions.className='workspaceActions';
+  const lifecycle=btn('', 'secondary',async()=>{
+    const action=status.running?'stop':'start';
+    await run(action==='start'?'กำลังเริ่ม ChatGPT-MCP Tunnel…':'กำลังหยุด ChatGPT-MCP Tunnel…',async()=>{
+      ({settings:status}=await api(base+'/runtime','POST',{action}));
+    });
+  });
+  const clear=btn('ล้างการตั้งค่า','danger',async()=>{
+    if(!confirm('ล้าง Tunnel ID, Organization ID และ API key ที่บันทึกไว้ในเครื่องนี้?'))return;
+    await run('กำลังล้างการตั้งค่า…',async()=>{
+      ({settings:status}=await api(base+'/clear','POST',{}));
+      tunnelId.el.value='';organizationId.el.value='';apiKey.el.value='';
+      apiKey.el.placeholder='กรอก Runtime API key';
+      toast('ล้างการตั้งค่า ChatGPT-MCP แล้ว');
+    });
+  });
+  function refresh(){
+    panel.textContent=status.running?'กำลังทำงาน · PID '+status.process_id+' · '+(status.client_version||'Tunnel client'):
+      status.configured?'พร้อมใช้งาน · หยุดอยู่'+(status.client_version?' · Tunnel client '+status.client_version:''):
+      'ยังไม่ได้ตั้งค่า ChatGPT-MCP Tunnel';
+    lifecycle.textContent=status.running?'Stop MCP':'Start MCP';
+    lifecycle.disabled=busy||(!status.configured&&!status.running);
+    clear.disabled=busy||status.running;
+    tunnelId.el.disabled=busy||status.running;
+    organizationId.el.disabled=busy||status.running;
+    apiKey.el.disabled=busy||status.running;
+    $('dialogSave').disabled=busy||status.running;
+  }
+  async function run(message,action){
+    busy=true;panel.textContent=message;refresh();
+    try{await action();}
+    catch(error){panel.textContent=error.message;}
+    finally{busy=false;refresh();}
+  }
+  openModal('Settings · ChatGPT-MCP Tunnel',content=>{
+    const note=document.createElement('div');note.className='hint';
+    note.textContent='เชื่อม ChatGPT เข้ากับ Nori Core ผ่าน Secure MCP Tunnel ของ OpenAI · API key ถูกเข้ารหัสด้วย Windows DPAPI และไม่ถูกแสดงกลับ';
+    actions.append(lifecycle,clear);
+    content.append(note,tunnelId.wrapper,apiKey.wrapper,organizationId.wrapper,actions,panel);
+    refresh();
+  },async()=>{
+    if(status.running)throw new Error('กรุณา Stop MCP ก่อนแก้ไขการตั้งค่า');
+    ({settings:status}=await api(base+'/settings','PUT',{
+      tunnelId:tunnelId.el.value.trim(),organizationId:organizationId.el.value.trim(),apiKey:apiKey.el.value
+    }));
+    toast('บันทึกการตั้งค่า ChatGPT-MCP แล้ว');
+  });
+}
 
 const chatGPTAccountRoute='/api/providers/chatgpt/account';
 async function openChatGPTSettings(){

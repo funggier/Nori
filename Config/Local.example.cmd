@@ -37,6 +37,10 @@ rem Store only in your PRIVATE Config\Local.cmd. Never ship it in a ZIP.
 rem set "NORI_LAN_PASSWORD=REPLACE_WITH_YOUR_OWN_STRONG_PASSWORD"
 rem Default port 8787; allowed integer 1..65535.
 rem set "NORI_PORT=8787"
+rem Enable the separate ChatGPT-MCP External Intelligence endpoint (off by default).
+rem The Secure MCP Tunnel has its own manual Setup/Start/Stop/Status scripts;
+rem see docs\CHATGPT_MCP_TUNNEL_TH.md. It does not replace ChatGPT Model Provider.
+rem set "NORI_CHATGPT_MCP_ENABLED=1"
 rem Default: app root\Data. This expands from the MOVED Config folder,
 rem not from the original drive. Moving data outside Nori breaks the portable
 rem storage guarantee and must be an explicit operator choice.
