@@ -31,7 +31,7 @@ DPAPI Credential ยังคงใช้ Windows DPAPI CurrentUser จึงส
 - Live installed Start/Stop: Nori Core และ Tunnel เริ่มได้; healthz/readyz เป็น HTTP 200 และ MCP loopback endpoint ผ่าน; Stop-Nori.cmd จบด้วย Exit Code 0 และตรวจไม่พบ Nori-owned Process, Listener หรือ Runtime marker ค้าง (หยุด Core process 5 ตัว)
 - Live Tunnel control-plane poll: การตรวจระยะสั้นไม่พบ successful poll แม้ metadata fetch และ local readiness ผ่าน จึงไม่ถือว่า control-plane polling ผ่านการรับรองใน Release นี้
 - Portable ZIP acceptance: Build จะ Extract ZIP จริง, Start, Stop, ย้ายโฟลเดอร์ไป Path ที่มีช่องว่าง แล้ว Start/Stop ซ้ำก่อนยืนยัน Build สำเร็จ
-- GitHub CI: รอผล exact-commit
+
 
 ## การปิดโปรแกรม
 
