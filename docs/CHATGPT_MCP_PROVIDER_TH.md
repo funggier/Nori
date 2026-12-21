@@ -8,6 +8,19 @@ ChatGPT ทำหน้าที่เป็น External Intelligence ที่�
 
 Nori Core ยังคงเป็นเจ้าของ Execution Environment ทั้งหมด ได้แก่ SessionGroup, Session, OngoingUnderstanding, Context, Knowledge, Permission, Tool Broker, Effect Journal และ Activity Audit การเรียกใช้ Tool จาก ChatGPT จึงผ่านกติกาและสถานะจริงของ Nori Core
 
+## Provider selection ในหน้า Chat
+
+หน้า Chat มีตัวเลือก `ChatGPT-MCP` สำหรับเปิด External Intelligence control channel ของ SessionGroup นั้น โดยแยกจาก Model Provider ที่ใช้สร้างคำตอบของ Nori:
+
+- เมื่อเลือก `ChatGPT-MCP` ChatGPT ที่เชื่อมผ่าน Tunnel จะอ่าน Context และเรียกจัดการ Tool ผ่าน Nori Core ได้ตาม Permission/Governance
+- ChatGPT-MCP เป็น External Intelligence Mode: ช่องส่งข้อความภายใน Nori ถูกปิด และ Backend ปฏิเสธการส่งข้อความโดยตรงเพื่อไม่ให้เรียก Nori model/agent turn
+- ระหว่างโหมดนี้ Provider selector เป็นตัวเลือกเดียวใน Composer ที่ปรับได้; Model, Think และ Reasoning Effort แสดงเป็นค่าว่างและ disabled; ช่องแชท, แนบไฟล์, Tools toggle และ Refresh models ถูกปิด โดย Tools toggle แสดงสถานะเปิดและไม่สามารถเปลี่ยนค่าได้
+- Tools พร้อมใช้งานเป็นค่าเริ่มต้นผ่าน MCP ตาม Permission/Governance ของ Nori Core ไม่ขึ้นกับ Tools toggle ของช่องแชทภายใน
+- เมื่อเปลี่ยนกลับไป Provider อื่น สิทธิ์ External Intelligence ของ SessionGroup จะถูกปิด และ Model, Think, Reasoning Effort รวมถึงช่องแชทภายในกลับมาใช้งานตามปกติ
+- การเลือก Provider ถูกบันทึกเป็น SessionGroup policy และตรวจซ้ำที่ MCP backend และ internal chat API ไม่ได้พึ่งการซ่อนปุ่มใน UI
+
+Nori can keep its Web UI bound to the private LAN address. When ChatGPT-MCP is enabled, Nori Core starts a second listener bound only to `127.0.0.1`; it accepts only `/mcp/chatgpt` and is the endpoint used by the Tunnel. The MCP endpoint is not exposed through the main LAN listener.
+
 ## เปิดใช้งาน
 
 ในเครื่องที่รัน Nori ให้เปิดค่าใน `Config/Local.cmd`:

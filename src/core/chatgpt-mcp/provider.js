@@ -149,6 +149,9 @@ export function createChatGPTMcpProvider({
     if (!id) throw error('A SessionGroup ID is required.');
     const value = store.getGroup(id);
     if (!value) throw error('SessionGroup not found.', 404);
+    const workspace=store.getWorkspace?.(id);
+    if(workspace?.externalIntelligenceProvider!=='chatgpt-mcp')
+      throw error('Select ChatGPT-MCP in the Nori Chat provider selector before using External Intelligence tools for this SessionGroup.',403);
     return value;
   }
 
@@ -199,7 +202,7 @@ export function createChatGPTMcpProvider({
         };
 
       case 'nori_list_session_groups': {
-        const all = store.listGroups();
+        const all = store.listGroups().filter(item => store.getWorkspace?.(item.id)?.externalIntelligenceProvider === 'chatgpt-mcp');
         const offset = Number.isInteger(args.offset) ? Math.max(0, args.offset) : 0;
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(100, args.limit)) : 50;
         return { total: all.length, offset, limit, hasMore: offset + limit < all.length,

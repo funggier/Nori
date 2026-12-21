@@ -56,7 +56,7 @@ test('ChatGPT links through browser callback, keeps old providers and runs strea
   const mock=fixture();
   const {app,api,dataDir,start}=await runApp(t,mock);
   const before=await (await api('/api/models')).json();
-  assert.deepEqual(before.providers.map(source=>source.id),['ollama','openrouter','opencode','chatgpt']);
+  assert.deepEqual(before.providers.map(source=>source.id),['ollama','openrouter','opencode','chatgpt','chatgpt-mcp']);
   assert.equal(before.providers.at(-1).available,false);
   assert.deepEqual(before.models.map(item=>item.id),['local-model']);
   assert.equal((await api(path,{action:'signin'},{Origin:'https://outside.invalid'})).status,403);

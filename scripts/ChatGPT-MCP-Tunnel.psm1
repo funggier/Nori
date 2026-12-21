@@ -251,14 +251,29 @@ function Get-NoriChatGPTMcpEndpoint {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)]$Paths)
 
-    $NoriStateFile = Join-Path (Join-Path $Paths.DataRoot 'Runtime') 'nori-process.json'
+    $RuntimeRoot = Join-Path $Paths.DataRoot 'Runtime'
+    $NoriStateFile = Join-Path $RuntimeRoot 'nori-process.json'
     if (-not (Test-Path -LiteralPath $NoriStateFile -PathType Leaf)) {
         throw 'NORI_NOT_RUNNING: Start Nori before starting its ChatGPT-MCP tunnel.'
     }
     $NoriState = Get-Content -LiteralPath $NoriStateFile -Raw | ConvertFrom-Json -ErrorAction Stop
-    $Base = [Uri][string]$NoriState.url
+    $McpStateFile = Join-Path $RuntimeRoot 'chatgpt-mcp-loopback.json'
+    if(Test-Path -LiteralPath $McpStateFile -PathType Leaf){
+        $McpState = Get-Content -LiteralPath $McpStateFile -Raw | ConvertFrom-Json -ErrorAction Stop
+        if([int]$McpState.processId -ne [int]$NoriState.processId){
+            throw 'CHATGPT_MCP_LOOPBACK_STALE: Loopback MCP listener belongs to a different Nori process.'
+        }
+        if($McpState.createdUtc -and $NoriState.createdUtc){
+            $delta=[Math]::Abs(([DateTime]::Parse([string]$McpState.createdUtc).ToUniversalTime()-[DateTime]::Parse([string]$NoriState.createdUtc).ToUniversalTime()).TotalSeconds)
+            if($delta -gt 10){throw 'CHATGPT_MCP_LOOPBACK_STALE: Loopback MCP listener process identity does not match Nori.'}
+        }
+        $Base = [Uri][string]$McpState.url
+    }else{
+        # Backward compatibility for installations whose main Nori listener is loopback.
+        $Base = [Uri][string]$NoriState.url
+    }
     if ($Base.Scheme -ne 'http' -or $Base.Host -notin @('localhost','127.0.0.1','::1') -or $Base.UserInfo -or $Base.Query -or $Base.Fragment) {
-        throw 'NORI_ENDPOINT_NOT_PRIVATE: ChatGPT-MCP tunnel requires Nori to listen on loopback HTTP only.'
+        throw 'NORI_ENDPOINT_NOT_PRIVATE: ChatGPT-MCP tunnel requires a dedicated loopback-only Nori listener.'
     }
     $Endpoint = $Base.GetLeftPart([UriPartial]::Authority).TrimEnd('/') + '/mcp/chatgpt'
     $Headers = @{ Accept = 'application/json, text/event-stream' }
@@ -272,7 +287,6 @@ function Get-NoriChatGPTMcpEndpoint {
     }
     return $Endpoint
 }
-
 function Write-NoriChatGPTTunnelProfile {
     [CmdletBinding()]
     param(

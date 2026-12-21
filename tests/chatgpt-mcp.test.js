@@ -15,7 +15,7 @@ const requestHeaders = {
   accept: 'application/json, text/event-stream'
 };
 
-function fixture({ enabled = true, permission = 'allow' } = {}) {
+function fixture({ enabled = true, permission = 'allow', externalIntelligenceProvider = 'chatgpt-mcp' } = {}) {
   const events = [];
   const saves = [];
   const prepared = [];
@@ -24,6 +24,7 @@ function fixture({ enabled = true, permission = 'allow' } = {}) {
   const session = { id: sessionId, title: 'ChatGPT bridge', status: 'idle' };
   const store = {
     getGroup: id => id === groupId ? group : null,
+    getWorkspace: () => ({ externalIntelligenceProvider }),
     listGroups: () => [group],
     listSessions: id => id === groupId ? [session] : [],
     getSession: (gid, sid) => gid === groupId && sid === sessionId ? session : null,
@@ -89,6 +90,16 @@ test('ChatGPT-MCP exposes Core tools without model-provider registration', async
   assert.ok(names.includes('nori_prepare_tool'));
   assert.ok(names.includes('nori_execute_tool'));
   assert.ok(names.includes('nori_save_understanding'));
+});
+
+test('ChatGPT-MCP tool access is denied unless ChatGPT-MCP is selected in the SessionGroup provider selector', async () => {
+  const { rpc, prepared } = fixture({ externalIntelligenceProvider: 'none' });
+  const response = await rpc('tools/call', {
+    name: 'nori_list_sessions', arguments: { groupId }
+  });
+  assert.equal(response.body.result.isError, true);
+  assert.match(response.body.result.content[0].text, /Select ChatGPT-MCP/);
+  assert.equal(prepared.length, 0);
 });
 
 test('context read excludes private model thinking and records source attribution', async () => {
@@ -202,7 +213,11 @@ test('HTTP endpoint mounts only when enabled and does not route through Nori mod
     enableAutomaticMemory: false, enableUnderstandingLifecycle: true, enableChatGPTMcp: true });
   try {
     const port = await listenFetchSafe(app.server, '127.0.0.1');
-    const response = await fetch('http://127.0.0.1:' + port + '/mcp/chatgpt', {
+    const base='http://127.0.0.1:'+port;
+    const catalog=await (await fetch(base+'/api/models')).json();
+    assert.ok(catalog.providers.some(provider=>provider.id==='chatgpt-mcp'&&provider.available));
+    assert.ok(!catalog.models.some(model=>model.provider==='chatgpt-mcp'), 'ChatGPT-MCP is a control channel, not a model adapter');
+    const response = await fetch(base + '/mcp/chatgpt', {
       method: 'POST', headers: requestHeaders,
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'nori_runtime_info', arguments: {} } })
     });
@@ -217,6 +232,29 @@ test('HTTP endpoint mounts only when enabled and does not route through Nori mod
   }
 });
 
+test('ChatGPT-MCP uses a dedicated loopback-only listener and publishes a PID-bound endpoint', async () => {
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-chatgpt-mcp-loopback-'));
+  const dataDir=path.join(folder,'Data');
+  const app=createApp({dataDir,enableAutomaticMemory:false,enableUnderstandingLifecycle:true,enableChatGPTMcp:true});
+  const endpointFile=path.join(dataDir,'Runtime','chatgpt-mcp-loopback.json');
+  try{
+    await listenFetchSafe(app.server,'127.0.0.1');
+    await new Promise(resolve=>app.mcpServer.listening?resolve():app.mcpServer.once('listening',resolve));
+    assert.equal(app.mcpServer.address().address,'127.0.0.1');
+    const state=JSON.parse(fs.readFileSync(endpointFile,'utf8'));
+    assert.equal(state.processId,process.pid);
+    assert.match(state.url,/^http:\/\/127\.0\.0\.1:\d+$/);
+    const initialize=await fetch(state.url+'/mcp/chatgpt',{method:'POST',headers:requestHeaders,
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'test',version:'1'}}})});
+    assert.equal(initialize.status,200);
+    const hidden=await fetch(state.url+'/api/health');
+    assert.equal(hidden.status,404,'the loopback listener exposes only the MCP endpoint');
+  }finally{
+    await new Promise(resolve=>app.server.close(resolve));
+    assert.equal(fs.existsSync(endpointFile),false,'endpoint state is removed during Core shutdown');
+    fs.rmSync(folder,{recursive:true,force:true});
+  }
+});
 test('MCP tool tickets stay bound to their Session and use Nori Core effect journal', async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'nori-chatgpt-mcp-effects-'));
   const executableDir = path.join(folder, 'Blender');
@@ -234,7 +272,9 @@ test('MCP tool tickets stay bound to their Session and use Nori Core effect jour
     const port = await listenFetchSafe(app.server, '127.0.0.1');
     const base = 'http://127.0.0.1:' + port;
     const group = app.store.createGroup('ChatGPT-MCP effect journal');
+    app.store.updateWorkspace(group.id,{expectedRevision:0,externalIntelligenceProvider:'chatgpt-mcp'});
     const session = app.store.createSession(group.id, 'External intelligence');
+    assert.equal(app.store.getSession(group.id,session.id).externalIntelligenceProvider,'chatgpt-mcp');
     const otherSession = app.store.createSession(group.id, 'Different session');
     app.store.setPluginAccess(group.id, 'CreativeApps', true, 0);
     app.store.setPluginPermission(group.id, 'CreativeApps', 'allow', 1, true);
@@ -280,6 +320,35 @@ test('MCP tool tickets stay bound to their Session and use Nori Core effect jour
   } finally {
     await new Promise(resolve => app.server.close(resolve));
     fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('Nori internal chat is blocked while ChatGPT-MCP is selected and the route is restored when it is cleared', async () => {
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-chatgpt-mcp-provider-mode-'));
+  const backend={base:'mock://provider',async catalog(){return {online:true,models:[]};},definitionsForUi(){return [];},close(){}};
+  const app=createApp({dataDir:path.join(folder,'Data'),modelBackend:backend,
+    enableAutomaticMemory:false,enableUnderstandingLifecycle:true,enableChatGPTMcp:true});
+  try{
+    const port=await listenFetchSafe(app.server,'127.0.0.1');
+    const base='http://127.0.0.1:'+port;
+    const group=app.store.createGroup('External control mode');
+    app.store.updateWorkspace(group.id,{expectedRevision:0,externalIntelligenceProvider:'chatgpt-mcp'});
+    const session=app.store.createSession(group.id,'Chat');
+    const route=base+'/api/groups/'+group.id+'/sessions/'+session.id+'/chat';
+    const blocked=await fetch(route,{method:'POST',headers:requestHeaders,body:JSON.stringify({content:'Must not reach the Nori model'})});
+    assert.equal(blocked.status,409);
+    assert.match((await blocked.json()).error,/internal chat is disabled.*ChatGPT-MCP/i);
+    assert.equal(app.store.messages(group.id,session.id).length,0,'blocked content must not be persisted');
+
+    app.store.updateWorkspace(group.id,{expectedRevision:1,externalIntelligenceProvider:'none'});
+    const restored=await fetch(route,{method:'POST',headers:requestHeaders,body:JSON.stringify({content:'Normal provider mode'})});
+    assert.equal(restored.status,400);
+    assert.match((await restored.json()).error,/Select a model first/i,
+      'normal mode must pass the external-mode guard and continue normal validation');
+  }finally{
+    if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
+    await app.memory.close();
+    fs.rmSync(folder,{recursive:true,force:true});
   }
 });
 

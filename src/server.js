@@ -414,16 +414,19 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
 
   let shutdownRequested=false;
   let closeRuntimePromise=null;
-  const server = http.createServer(async (req, res) => {
+  let server,mcpServer;
+  const mcpEndpointFile=path.join(store.baseDir,'Runtime','chatgpt-mcp-loopback.json');
+  const handleRequest=async (req,res,listener)=>{
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
     let releaseMutation;
     try {
-      checkServerAccess(req,res,server.address()?.address,lanPassword);
+      checkServerAccess(req,res,listener.address()?.address,lanPassword);
       const url = new URL(req.url, 'http://localhost');
       const route = url.pathname;
       if(route==='/mcp/chatgpt'){
+        if(!isLoopbackHost(listener.address()?.address))return json(res,404,{error:'Not found'});
         const response=await chatgptMcp.handleHttp({
           method:req.method,headers:req.headers,
           body:req.method==='POST'?await payload(req,250000):null
@@ -513,8 +516,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           }
         }
         if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: appVersion, processId: process.pid, instanceRoot: projectDir, api: true, ollama: models.base || 'backend-adapter' });
-        if(req.method==='GET'&&route==='/api/models')
-          return json(res,200,await models.catalog({refresh:url.searchParams.get('refresh')==='1',allowChatGPT}));
+        if(req.method==='GET'&&route==='/api/models'){
+          const catalog=await models.catalog({refresh:url.searchParams.get('refresh')==='1',allowChatGPT});
+          catalog.providers.push({id:'chatgpt-mcp',label:'ChatGPT-MCP',available:chatgptMcp.enabled(),online:chatgptMcp.enabled(),modelCount:0,
+            reason:chatgptMcp.enabled()?'External Intelligence control channel; Nori responses continue using the selected model':'Enable ChatGPT-MCP in Nori settings to use external tool control'});
+          return json(res,200,catalog);
+        }
         if(req.method==='GET'&&route==='/api/models/reasoning-efforts'){
           const model=url.searchParams.get('model');
           if(!model||model.length>200)throw requestError('Select a model first');
@@ -1306,6 +1313,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/chat$/i);
         if (match && req.method === 'POST') {
           const [,gid,sourceSid]=match,sourceKey=gid+':'+sourceSid;
+          const s=store.getSession(gid,sourceSid);
+          if(s.externalIntelligenceProvider==='chatgpt-mcp')
+            throw requestError('Nori internal chat is disabled while ChatGPT-MCP is selected. Use the external ChatGPT-MCP tools.',409);
           let sid=sourceSid,key=sourceKey;
           const body=await payload(req),requestId=body.requestId??crypto.randomUUID();
           const content = String(body.content ?? '').trim();
@@ -1317,7 +1327,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             const ticket=chatTickets.findRequest(gid,requestId,intent);
             if(ticket)return json(res,200,{ticket,replayed:true});
           }
-          const s=store.getSession(gid,sid);
+
           const legacyMode=!enableUnderstandingLifecycle;
           const legacyReference=!legacyMode&&(body.taskId||s.handoff?.taskId)?durable.get(gid,body.taskId||s.handoff.taskId).id:null;
           const rawControl=body.taskId===undefined?controlFor(content,ids,{live:!!active.get(sourceKey)}):null;
@@ -2215,8 +2225,30 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       if (req.method === 'HEAD') res.end(); else fs.createReadStream(file).pipe(res);
     } catch (e) { if (!res.headersSent) json(res, e.status || 500, { error: e.message }); else { evt(res, 'error', { error: e.message }); res.end(); } }
     finally { releaseMutation?.(); }
-  });
-  let recoveryWork=Promise.resolve();
+  };
+  server=http.createServer((req,res)=>handleRequest(req,res,server));
+  if(chatgptMcp.enabled()){
+    mcpServer=http.createServer((req,res)=>{
+      let route;
+      try{route=new URL(req.url,'http://localhost').pathname;}catch{return json(res,400,{error:'Invalid request URL'});}
+      if(route!=='/mcp/chatgpt')return json(res,404,{error:'Not found'});
+      return handleRequest(req,res,mcpServer);
+    });
+    mcpServer.on('error',error=>console.error('[Nori] ChatGPT-MCP loopback listener:',error.message));
+    mcpServer.listen(0,'127.0.0.1',()=>{
+      try{
+        const address=mcpServer.address();
+        const runtimeDir=path.dirname(mcpEndpointFile);
+        fs.mkdirSync(runtimeDir,{recursive:true});
+        const record={processId:process.pid,createdUtc:new Date(Date.now()-process.uptime()*1000).toISOString(),url:`http://127.0.0.1:${address.port}`};
+        const temporary=mcpEndpointFile+'.'+process.pid+'.tmp';
+        fs.writeFileSync(temporary,JSON.stringify(record),{encoding:'utf8',mode:0o600});
+        fs.rmSync(mcpEndpointFile,{force:true});
+        fs.renameSync(temporary,mcpEndpointFile);
+        console.log('[Nori] ChatGPT-MCP loopback: '+record.url+'/mcp/chatgpt');
+      }catch(error){console.error('[Nori] Could not publish ChatGPT-MCP loopback endpoint:',error.message);mcpServer.close();}
+    });
+  }  let recoveryWork=Promise.resolve();
   server.on('listening',()=>{
     attachments.cleanup();
     autoMemory.resume();
@@ -2235,6 +2267,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   async function closeRuntime(){
     if(closeRuntimePromise)return closeRuntimePromise;
     closeRuntimePromise=(async()=>{
+      if(mcpServer?.listening)await new Promise(resolve=>mcpServer.close(()=>resolve()));
+      try{const record=JSON.parse(fs.readFileSync(mcpEndpointFile,'utf8'));if(record.processId===process.pid)fs.rmSync(mcpEndpointFile,{force:true});}catch{}
 
 
       const settled=await Promise.allSettled([
@@ -2273,7 +2307,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     return nativeServerClose(afterRuntime);
   };
   server.on('close',()=>{void closeRuntime().catch(error=>console.error('[Nori] Runtime cleanup:',error.message));});
-  return { server, store, ollama:models, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity, upgradeControl };
+  return { server, mcpServer, store, ollama:models, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity, upgradeControl };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';

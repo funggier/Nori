@@ -4,13 +4,14 @@ import {createSkillPicker} from './skill-picker.js';
 import {createChatActivity} from './chat-activity.js';
 
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, pausePending:false, pauseRequested:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', modelBackendProvider:'ollama', externalIntelligenceProvider:'none', preferredThinkMode:'auto', preferredUseTools:true, online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, pausePending:false, pauseRequested:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const isExternalControlMode=()=>state.externalIntelligenceProvider==='chatgpt-mcp';
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), pause:$('pauseBtn'), select:$('modelSelect'), toast:$('toast')};
 const activity=createChatActivity({api,notify:toast});
 const activityThinking=$('activityThinking');
 const fileDraft=createAttachmentComposer({
   picker:$('attachmentPicker'),trigger:$('attachFiles'),composer:$('composer'),input:ui.input,list:$('composerAttachments'),
-  canChange:()=>state.viewReady&&!state.stopPending&&!state.steeringPending&&(!state.busy||!!state.chatStopUrl),
+  canChange:()=>state.viewReady&&!isExternalControlMode()&&!state.stopPending&&!state.steeringPending&&(!state.busy||!!state.chatStopUrl),
   onChange:enableControls,onError:toast
 });
 const skillPicker=createSkillPicker({input:ui.input,popup:$('skillPicker'),list:$('skillOptions'),status:$('skillPickerStatus'),
@@ -85,6 +86,12 @@ function showEffortOptions(note){
   effortBox.setAttribute('aria-description',effortBox.title);
 }
 async function refreshEfforts({resetOnSwitch=false}={}){
+  if(isExternalControlMode()){
+    ++effortRequest;supportedEfforts=[];effortLoading=false;
+    const blank=document.createElement('option');blank.value='';blank.textContent='';
+    effortBox.replaceChildren(blank);effortBox.value='';
+    enableControls();return;
+  }
   const request=++effortRequest,model=ui.select.value;
   supportedEfforts=[];
   effortLoading=!!model;
@@ -114,20 +121,24 @@ async function refreshEfforts({resetOnSwitch=false}={}){
   }
 }
 function enableControls() {
-  const ready = state.viewReady;
+  const ready = state.viewReady,externalMode=isExternalControlMode();
   const selected=state.models.find(model=>model.id===ui.select.value);
   const modelAvailable=!!selected;
-  ui.input.disabled=!ready;
+  ui.input.disabled=!ready||externalMode;
+  ui.input.placeholder=externalMode?'ChatGPT-MCP active — use the external ChatGPT tools':'Message Nori...';
   skillPicker.syncScope();
   $('modelProvider').disabled=!ready||state.busy||!state.providers.length;
-  const canBrowseModels=state.models.some(model=>model.provider===state.modelProvider);
-  ui.select.disabled=!ready||state.busy||!canBrowseModels;
-  $('thinkMode').disabled=!ready||state.busy||selected?.reasoningAvailable===false;
-  effortBox.disabled=!ready||state.busy||effortLoading||!supportedEfforts.length||$('thinkMode').value==='off';
+  const canBrowseModels=state.models.some(model=>model.provider===state.modelBackendProvider);
+  ui.select.disabled=!ready||externalMode||state.busy||!canBrowseModels;
+  $('thinkMode').disabled=!ready||externalMode||state.busy||selected?.reasoningAvailable===false;
+  effortBox.disabled=!ready||externalMode||state.busy||effortLoading||!supportedEfforts.length||$('thinkMode').value==='off';
   const tools=$('agentTools');
-  tools.disabled=!ready||state.busy||selected?.toolsAvailable===false;
-  tools.closest('label').title=selected?.toolsAvailable===false?'โมเดลนี้ไม่รองรับ Tools':
+  tools.checked=externalMode?true:state.preferredUseTools;
+  tools.disabled=!ready||externalMode||state.busy||selected?.toolsAvailable===false;
+  tools.closest('label').title=externalMode?'Tools are available through ChatGPT-MCP by default':selected?.toolsAvailable===false?'โมเดลนี้ไม่รองรับ Tools':
     'ให้ Nori ใช้เครื่องมือตามสิทธิ์ของ Workspace';
+  $('refreshModels').disabled=!ready||externalMode||state.busy;
+  $('attachFiles').disabled=!ready||externalMode||state.stopPending||state.steeringPending;
   fileDraft.setScope(state.groupId,state.sessionId);
   fileDraft.render();
   const hasInput=hasChatInput();
@@ -137,7 +148,7 @@ function enableControls() {
   ui.send.classList.toggle('is-stop',stopping);
   ui.send.setAttribute('aria-label',label);
   ui.send.title=label;
-  ui.send.disabled=state.stopPending||(stopping?!state.chatStopUrl:
+  ui.send.disabled=externalMode||state.stopPending||(stopping?!state.chatStopUrl:
     !ready||!hasInput||state.steeringPending||(state.busy?!state.chatStopUrl:!(state.sessionId||(state.groupId&&ui.input.value.trim())||(state.online&&modelAvailable))));
   ui.pause.hidden=!state.busy||!state.chatStopUrl;
   ui.pause.disabled=state.stopPending||state.steeringPending||state.pausePending||state.pauseRequested;
@@ -457,40 +468,42 @@ async function selectSession(gid,sid) {
   renderSidebar();updateHeader();await showSession();closeSidebar();
 }
 function setComposerModel(preferred='',provider='ollama'){
+  const externalMode=isExternalControlMode();
   const known=state.models.find(model=>model.id===preferred);
   state.preferredModel=preferred;
-  state.modelProvider=known?.provider||state.providers.find(item=>preferred.startsWith(item.id+'://'))?.id||provider;
+  state.modelBackendProvider=known?.provider||state.providers.find(item=>preferred.startsWith(item.id+'://'))?.id||provider||state.modelBackendProvider||'ollama';
+  state.modelProvider=state.externalIntelligenceProvider==='chatgpt-mcp'?'chatgpt-mcp':state.modelBackendProvider;
   $('modelProvider').value=state.modelProvider;
-  const available=state.models.filter(model=>model.provider===state.modelProvider);
+  const available=state.models.filter(model=>model.provider===state.modelBackendProvider);
   const placeholder=document.createElement('option');
-  placeholder.value='';placeholder.disabled=true;
+  placeholder.value='';placeholder.disabled=!externalMode;
   placeholder.textContent=available.length?'เลือกโมเดล':'ไม่มีโมเดลให้เลือก';
   ui.select.replaceChildren(placeholder);
-  for(const model of available){
-    const option=document.createElement('option');
-    option.value=model.id;option.textContent=model.name;
-    ui.select.append(option);
-  }
+  if(externalMode)placeholder.textContent='';
+  for(const model of (externalMode?[]:available)){const option=document.createElement('option');option.value=model.id;option.textContent=model.name;ui.select.append(option);}
   const hiddenPreferred=state.unavailableModelIds.has(preferred);
-  if(preferred&&!known&&!hiddenPreferred){
-    const option=document.createElement('option');
-    option.value=preferred;option.textContent=preferred.replace(/^[a-z]+:\/\//,'')+' · ใช้งานไม่ได้';
-    option.disabled=true;ui.select.append(option);
-  }
-  ui.select.value=hiddenPreferred?'':preferred||(state.modelProvider==='ollama'?available[0]?.id||'':'');
+  if(!externalMode&&preferred&&!known&&!hiddenPreferred){const option=document.createElement('option');option.value=preferred;option.textContent=preferred.replace(/^[a-z]+:\/\//,'')+' · ใช้งานไม่ได้';option.disabled=true;ui.select.append(option);}
+  ui.select.value=externalMode?'':hiddenPreferred?'':preferred||(state.modelBackendProvider==='ollama'?available[0]?.id||'':'');
+  if(externalMode){$('thinkMode').selectedIndex=-1;$('agentTools').checked=true;}
+  else $('thinkMode').value=state.preferredThinkMode||'auto';
   const connection=state.providers.find(item=>item.id===state.modelProvider),name=providerName(state.modelProvider);
   $('connectionDot').className='dot '+(connection?.online?'online':'offline');
-  const chatGPT=state.modelProvider==='chatgpt';
-  $('chatGPTManageUsage').classList.toggle('hidden',!(chatGPT&&connection?.available));
-  $('connectionText').textContent=connection?.online?
-    (chatGPT?'Using ChatGPT plan':name+' เชื่อมต่อแล้ว')+' · '+modelCountText(connection):
+  const chatGPT=state.modelBackendProvider==='chatgpt';
+  const backendConnection=state.providers.find(item=>item.id===state.modelBackendProvider);
+  $('chatGPTManageUsage').classList.toggle('hidden',externalMode||!(chatGPT&&backendConnection?.available));
+  $('connectionText').textContent=state.modelProvider==='chatgpt-mcp'?
+    (connection?.online?'ChatGPT-MCP external control channel · Tools available by default':name+' · '+(connection?.reason||'Not connected')):
+    connection?.online?(chatGPT?'Using ChatGPT plan':name+' เชื่อมต่อแล้ว')+' · '+modelCountText(connection):
     name+' · '+(connection?.error||connection?.reason||'ยังไม่เชื่อมต่อ');
   void refreshEfforts();
 }
 function applyComposerPolicy(policy={}){
   selectedEffort=policy.reasoningEffort||'default';
-  $('thinkMode').value=policy.thinkMode||'auto';
-  $('agentTools').checked=policy.useTools!==false;
+  state.preferredThinkMode=policy.thinkMode||'auto';
+  $('thinkMode').value=state.preferredThinkMode;
+  state.preferredUseTools=policy.useTools!==false;
+  $('agentTools').checked=state.preferredUseTools;
+  state.externalIntelligenceProvider=policy.externalIntelligenceProvider||'none';
   setComposerModel(policy.model);
 }
 let transcriptView=null,sessionLoad=0;
@@ -1495,35 +1508,45 @@ async function openChatGPTMcpTunnelSettings(){
   organizationId.el.autocomplete='off';
   const apiKey=input('Runtime API Key','');
   apiKey.el.type='password';apiKey.el.autocomplete='new-password';
-  apiKey.el.placeholder=status.credential_present?'เว้นว่างเพื่อใช้ API key เดิม หรือกรอกค่าใหม่':'กรอก Runtime API key';
+  apiKey.el.placeholder=status.credential_present?'Saved API key · leave blank to keep it':'Enter Runtime API key';
   const panel=document.createElement('div');panel.className='hint';panel.setAttribute('role','status');
   const actions=document.createElement('div');actions.className='workspaceActions';
   const lifecycle=btn('', 'secondary',async()=>{
     const action=status.running?'stop':'start';
-    await run(action==='start'?'กำลังเริ่ม ChatGPT-MCP Tunnel…':'กำลังหยุด ChatGPT-MCP Tunnel…',async()=>{
+    await run(action==='start'?'Connecting ChatGPT-MCP Tunnel…':'Stopping ChatGPT-MCP Tunnel…',async()=>{
       ({settings:status}=await api(base+'/runtime','POST',{action}));
     });
   });
-  const clear=btn('ล้างการตั้งค่า','danger',async()=>{
-    if(!confirm('ล้าง Tunnel ID, Organization ID และ API key ที่บันทึกไว้ในเครื่องนี้?'))return;
-    await run('กำลังล้างการตั้งค่า…',async()=>{
+  const save=btn('\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01','primary',async()=>{
+    await run('Saving ChatGPT-MCP settings…',async()=>{
+      ({settings:status}=await api(base+'/settings','PUT',{
+        tunnelId:tunnelId.el.value.trim(),organizationId:organizationId.el.value.trim(),apiKey:apiKey.el.value
+      }));
+      apiKey.el.value='';
+      apiKey.el.placeholder=status.credential_present?'Saved API key · leave blank to keep it':'Enter Runtime API key';
+      toast('ChatGPT-MCP settings saved');
+    });
+  });
+  const clear=btn('\u0e25\u0e49\u0e32\u0e07\u0e04\u0e48\u0e32','danger',async()=>{
+    if(!confirm('Clear Tunnel ID, Organization ID and Runtime API key?'))return;
+    await run('Clearing ChatGPT-MCP settings…',async()=>{
       ({settings:status}=await api(base+'/clear','POST',{}));
       tunnelId.el.value='';organizationId.el.value='';apiKey.el.value='';
-      apiKey.el.placeholder='กรอก Runtime API key';
-      toast('ล้างการตั้งค่า ChatGPT-MCP แล้ว');
+      apiKey.el.placeholder='Enter Runtime API key';
+      toast('ChatGPT-MCP settings cleared. You can enter new values now.');
     });
   });
   function refresh(){
-    panel.textContent=status.running?'กำลังทำงาน · PID '+status.process_id+' · '+(status.client_version||'Tunnel client'):
-      status.configured?'พร้อมใช้งาน · หยุดอยู่'+(status.client_version?' · Tunnel client '+status.client_version:''):
-      'ยังไม่ได้ตั้งค่า ChatGPT-MCP Tunnel';
-    lifecycle.textContent=status.running?'Stop MCP':'Start MCP';
+    panel.textContent=status.running?'Connected · PID '+status.process_id+' · '+(status.client_version||'Tunnel client'):
+      status.configured?'Settings saved · ready to connect'+(status.client_version?' · Tunnel client '+status.client_version:''):
+      'ChatGPT-MCP Tunnel is not configured';
+    lifecycle.textContent=status.running?'\u0e15\u0e31\u0e14\u0e01\u0e32\u0e23\u0e40\u0e0a\u0e37\u0e48\u0e2d\u0e21\u0e15\u0e48\u0e2d':'\u0e40\u0e0a\u0e37\u0e48\u0e2d\u0e21\u0e15\u0e48\u0e2d';
     lifecycle.disabled=busy||(!status.configured&&!status.running);
+    save.disabled=busy||status.running;
     clear.disabled=busy||status.running;
     tunnelId.el.disabled=busy||status.running;
     organizationId.el.disabled=busy||status.running;
     apiKey.el.disabled=busy||status.running;
-    $('dialogSave').disabled=busy||status.running;
   }
   async function run(message,action){
     busy=true;panel.textContent=message;refresh();
@@ -1531,21 +1554,14 @@ async function openChatGPTMcpTunnelSettings(){
     catch(error){panel.textContent=error.message;}
     finally{busy=false;refresh();}
   }
-  openModal('Settings · ChatGPT-MCP Tunnel',content=>{
+  openModal('\u0e15\u0e31\u0e49\u0e07\u0e04\u0e48\u0e32 · ChatGPT-MCP Tunnel',content=>{
     const note=document.createElement('div');note.className='hint';
-    note.textContent='เชื่อม ChatGPT เข้ากับ Nori Core ผ่าน Secure MCP Tunnel ของ OpenAI · API key ถูกเข้ารหัสด้วย Windows DPAPI และไม่ถูกแสดงกลับ';
-    actions.append(lifecycle,clear);
-    content.append(note,tunnelId.wrapper,apiKey.wrapper,organizationId.wrapper,actions,panel);
+    note.textContent='ChatGPT connects to Nori Core through the secure MCP Tunnel. The Runtime API key is encrypted with Windows DPAPI and is never displayed again.';
+    actions.replaceChildren(lifecycle,save,clear);
+    content.append(note,tunnelId.wrapper,organizationId.wrapper,apiKey.wrapper,actions,panel);
     refresh();
-  },async()=>{
-    if(status.running)throw new Error('กรุณา Stop MCP ก่อนแก้ไขการตั้งค่า');
-    ({settings:status}=await api(base+'/settings','PUT',{
-      tunnelId:tunnelId.el.value.trim(),organizationId:organizationId.el.value.trim(),apiKey:apiKey.el.value
-    }));
-    toast('บันทึกการตั้งค่า ChatGPT-MCP แล้ว');
   });
 }
-
 const chatGPTAccountRoute='/api/providers/chatgpt/account';
 async function openChatGPTSettings(){
   let account=await api(chatGPTAccountRoute);
@@ -2127,22 +2143,42 @@ async function refreshModels({refresh=false}={}){
     for(const provider of state.providers){
       const option=document.createElement('option');
       option.value=provider.id;option.textContent=provider.label;
+      option.disabled=provider.id==='chatgpt-mcp'&&!provider.available;
       menu.append(option);
     }
-    setComposerModel(state.preferredModel,state.modelProvider);
+    setComposerModel(state.preferredModel,state.modelBackendProvider||'ollama');
   }catch(e){
     if(request!==catalogRequest)return;
     state.online=false;state.models=[];
-    setComposerModel(state.preferredModel,state.modelProvider);
+    setComposerModel(state.preferredModel,state.modelBackendProvider||'ollama');
     $('connectionText').textContent=e.message;
   }
   enableControls();
 }
 $('refreshModels').onclick=()=>refreshModels({refresh:true});
-$('modelProvider').onchange=()=>{
-  setComposerModel('',$('modelProvider').value);
-  renderContextUsage(null);
+async function saveExternalIntelligenceProvider(value){
+  if(!state.groupId)return;
+  const gid=state.groupId;
+  const {workspace}=await api('/api/groups/'+gid+'/workspace');
+  await api('/api/groups/'+gid+'/workspace','PUT',{expectedRevision:workspace.revision,externalIntelligenceProvider:value});
+}
+$('modelProvider').onchange=async()=>{
+  const selected=$('modelProvider').value;
+  const previous={provider:state.modelProvider,external:state.externalIntelligenceProvider,model:state.preferredModel,backend:state.modelBackendProvider,think:state.preferredThinkMode,useTools:state.preferredUseTools};
+  if(selected==='chatgpt-mcp'){
+    state.preferredModel=ui.select.value||state.preferredModel;
+    state.preferredThinkMode=$('thinkMode').value||state.preferredThinkMode;
+    state.preferredUseTools=$('agentTools').checked;
+    state.externalIntelligenceProvider='chatgpt-mcp';
+    setComposerModel(state.preferredModel,state.modelBackendProvider);
+  }else{
+    state.externalIntelligenceProvider='none';
+    setComposerModel(selected===previous.backend?previous.model:'',selected);
+  }
   enableControls();
+  try{await saveExternalIntelligenceProvider(state.externalIntelligenceProvider);}
+  catch(error){state.externalIntelligenceProvider=previous.external;state.modelBackendProvider=previous.backend;state.preferredThinkMode=previous.think;state.preferredUseTools=previous.useTools;setComposerModel(previous.model,previous.backend);$('modelProvider').value=previous.provider;toast(error.message);enableControls();}
+  renderContextUsage(null);
 };
 async function saveComposerSetting(patch){
   if(!state.groupId||!state.sessionId)return false;
@@ -2167,12 +2203,14 @@ ui.select.onchange=async()=>{
   }catch(e){toast(e.message);await showSession();}
 };
 $('agentTools').onchange=async()=>{
+  state.preferredUseTools=$('agentTools').checked;
   if(!state.groupId||!state.sessionId)return;
   try{await api('/api/groups/'+state.groupId+'/sessions/'+state.sessionId,'PATCH',{useTools:$('agentTools').checked});}
   catch(e){toast(e.message);}
 };
 $('thinkMode').onchange=async()=>{
   const thinkMode=$('thinkMode').value;
+  state.preferredThinkMode=thinkMode;
   try{
     const saved=await saveComposerSetting({thinkMode});
     if(!saved&&thinkMode==='off'&&selectedEffort!=='default'){selectedEffort='default';toast(effortResetNotice);}
@@ -2186,6 +2224,7 @@ effortBox.onchange=async()=>{
 };
 ui.input.oninput=enableControls;
 ui.input.onkeydown=e=>{
+  if(isExternalControlMode()){if(e.key==='Enter'&&!e.shiftKey)e.preventDefault();return;}
   if(skillPicker.handleKey(e))return;
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendMessage();}
 };
@@ -2370,6 +2409,7 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
   scrollBottom();
 }
 async function sendMessage(){
+  if(isExternalControlMode())return;
   if(state.stopPending||!state.viewReady)return;
   if(state.busy)return sendChatInput();
   const draft=ui.input.value,content=draft.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
@@ -2392,6 +2432,10 @@ async function sendMessage(){
       ui.input.focus({preventScroll:true});
       return;
     }
+  }
+  if(state.externalIntelligenceProvider==='chatgpt-mcp'){
+    try{await saveExternalIntelligenceProvider('chatgpt-mcp');}
+    catch(error){state.busy=false;enableControls();toast(error.message);return;}
   }
   let attachments;
   try{attachments=await fileDraft.upload(gid,sid,picked);}

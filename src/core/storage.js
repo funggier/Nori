@@ -27,8 +27,8 @@ const trustedTools=trustedAgent?{LocalComputer:true,CreativeApps:true,WebAccess:
 const trustedPermissions=trustedAgent?{LocalComputer:'allow',CreativeApps:'allow',WebAccess:'allow'}:{};
 const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true,...trustedTools});
 const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow',...trustedPermissions});
-export const workspacePolicyFields=Object.freeze(['model','thinkMode','reasoningEffort','useTools','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules']);
-const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,thinkMode:'auto',
+export const workspacePolicyFields=Object.freeze(['model','thinkMode','reasoningEffort','useTools','externalIntelligenceProvider','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules']);
+const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,externalIntelligenceProvider:'none',thinkMode:'auto',
   reasoningEffort:defaultReasoningEffort,
   contextWindow:null,agentRoundLimit:null,agentToolCallLimit:null,agentRules:'',
   autoRollover:{enabled:true,revision:0,thresholdPercent:85,model:''},
@@ -100,6 +100,9 @@ export function createStore(baseDir) {
       }else if(key==='useTools'){
         if(typeof value!=='boolean')throw httpError('Group useTools must be boolean');
         patch.useTools=value;
+      }else if(key==='externalIntelligenceProvider'){
+        if(!['none','chatgpt-mcp'].includes(value))throw httpError('Invalid External Intelligence provider');
+        patch.externalIntelligenceProvider=value;
       }else if(key==='contextWindow'){
         if(value!==null&&(!Number.isInteger(value)||value<1024||value>262144))
           throw httpError('Group contextWindow must be null or 1024-262144');
@@ -253,7 +256,7 @@ export function createStore(baseDir) {
       return fs.readdirSync(dir, { withFileTypes: true }).filter(x => x.isDirectory())
         .map(x => readJson(path.join(dir, x.name, 'session.json'))).filter(Boolean)
         .map(s=>({...s,model:policy.model||s.model,provider:providerForModel(policy.model||s.model),
-          useTools:policy.useTools,thinkMode:policy.thinkMode,reasoningEffort:policy.reasoningEffort,
+          useTools:policy.useTools,externalIntelligenceProvider:policy.externalIntelligenceProvider||'none',thinkMode:policy.thinkMode,reasoningEffort:policy.reasoningEffort,
           contextWindow:policy.contextWindow,autoRollover:policy.autoRollover}))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
@@ -274,7 +277,7 @@ export function createStore(baseDir) {
     },
     getSession(gid, sid) {
       const s=readJson(path.join(sessionPath(gid,sid),'session.json')),p=policyFor(gid);
-      return {...s,model:p.model||s.model,provider:providerForModel(p.model||s.model),useTools:p.useTools,thinkMode:p.thinkMode,
+      return {...s,model:p.model||s.model,provider:providerForModel(p.model||s.model),useTools:p.useTools,externalIntelligenceProvider:p.externalIntelligenceProvider||'none',thinkMode:p.thinkMode,
         reasoningEffort:p.reasoningEffort,contextWindow:p.contextWindow,autoRollover:p.autoRollover};
     },
     // An explicit, user-approved handoff creates a clean Session. It does NOT
