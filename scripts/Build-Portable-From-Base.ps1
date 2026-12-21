@@ -46,6 +46,7 @@ foreach($wrapper in $legacyTunnelWrappers){
   if(Test-Path -LiteralPath $legacyTunnelWrapper){Remove-Item -LiteralPath $legacyTunnelWrapper -Force}
 }
 $legacyLauncher=Join-Path $stage 'Start-Nori-8898.cmd'
+
 if(Test-Path -LiteralPath $legacyLauncher){Remove-Item -LiteralPath $legacyLauncher -Force}
 # Copy the complete Nori-owned Full Chrome and Headless Shell payloads.
 $browserManifest=Join-Path (Join-Path (Join-Path (Join-Path $base 'Plugins') 'WebAccess') 'vendor\node_modules\playwright-core') 'browsers.json'
@@ -271,6 +272,12 @@ foreach($file in $requiredRelease){
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Attachments') -BuildNode $runtime
 & $runtime (Join-Path $stage 'tests\portable-bundled-browser-smoke.mjs') $stage
 if($LASTEXITCODE -ne 0){throw 'Staged bundled Chromium failed launch smoke test'}
+# Final packaging gate: legacy root Tunnel wrappers must not survive any overlay.
+foreach($wrapper in $legacyTunnelWrappers){
+  $legacyTunnelWrapper=Join-Path $stage $wrapper
+  if(Test-Path -LiteralPath $legacyTunnelWrapper){Remove-Item -LiteralPath $legacyTunnelWrapper -Force}
+  if(Test-Path -LiteralPath $legacyTunnelWrapper){throw "Portable package must not contain legacy root Tunnel wrapper: $wrapper"}
+}
 $safeSuspensionTests=@(
   'safe-suspension.test.js',
   'safe-suspension-http.test.js',
@@ -451,6 +458,9 @@ try {
     if(-not($entries -contains ('Nori-Portable-Windows-x64/'+$name))){throw "Archive missing: $name"}
   }
   if($entries -contains 'Nori-Portable-Windows-x64/Start-Nori-8898.cmd'){throw 'Archive contains retired Start-Nori-8898.cmd'}
+  foreach($wrapper in @('Setup-Nori-ChatGPT-MCP-Tunnel.cmd','Start-Nori-ChatGPT-MCP-Tunnel.cmd','Status-Nori-ChatGPT-MCP-Tunnel.cmd','Stop-Nori-ChatGPT-MCP-Tunnel.cmd')){
+    if($entries -contains ('Nori-Portable-Windows-x64/'+$wrapper)){throw "Archive contains retired root Tunnel wrapper: $wrapper"}
+  }
   $prefix='Nori-Portable-Windows-x64/Data/'
   $foundPrivate=@($entries|Where-Object {
     $_.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and
