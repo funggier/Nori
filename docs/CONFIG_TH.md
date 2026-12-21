@@ -1,6 +1,6 @@
 # คู่มือ Config และการย้าย Nori Portable (Windows)
 
-> ครอบคลุม Nori v0.32.0 ณ 8 ธันวาคม 2026
+> ครอบคลุม Nori v0.45.0 ณ 21 ธันวาคม 2026
 
 ## หลักการ
 
@@ -29,6 +29,7 @@
 | Core | `NORI_HOST` | ค่าเริ่มต้น `127.0.0.1`; loopback หรือ private IPv4 เฉพาะเครื่อง เช่น `192.168.1.165` | เปิดรับคำขอบน IP ที่กำหนด; LAN ต้องมีรหัสผ่าน |
 | Core | `NORI_LAN_PASSWORD` | ไม่ตั้ง = Nori สร้างให้ใน `Data/Runtime/lan-password.txt` เมื่อเปิด LAN | บังคับรหัสผ่านสำหรับ LAN (ขั้นต่ำ 16 UTF-8 bytes); ชื่อผู้ใช้ `nori` |
 | Core | `NORI_PORT` | `8787`; จำนวนเต็ม 1–65535 | บังคับ Port ตอนเริ่ม |
+| External Intelligence | `NORI_CHATGPT_MCP_ENABLED` | `0` ปิดเป็นค่าเริ่มต้น; `1` เปิด | เปิด endpoint MCP เฉพาะ `/mcp/chatgpt` ให้ ChatGPT ทำหน้าที่ External Intelligence ผ่าน Nori Core โดยไม่เรียก Nori Model; ต้องเปิด Understanding Core ด้วย; รีสตาร์ต Nori หลังเปลี่ยน; Secure MCP Tunnel เป็น lifecycle แยกและเริ่มแบบ manual ดู [คู่มือ Tunnel](CHATGPT_MCP_TUNNEL_TH.md) |
 | Core | `NORI_DATA_DIR` | `Data` ภายในโฟลเดอร์ Nori | Override ตำแหน่ง Data; อย่าเลือกนอก Nori ถ้าต้องการ Portable |
 | Model | `NORI_OLLAMA_URL` | `http://127.0.0.1:11434` | **Fallback**; URL ใน Settings > Ollama ชนะ |
 | Model | `NORI_OLLAMA_LOAD_TIMEOUT_MS` | `0` = ไม่จำกัด; 30000–2147483647 ms | เวลารอขณะ Ollama ยังไม่ส่งข้อมูล ก่อนหรือระหว่างสตรีม รวม Understanding Analysis, การวิเคราะห์ข้อความเสริม และการสังเคราะห์ระหว่าง Chat |
@@ -59,6 +60,9 @@ rem set "NORI_LOCAL_COMPUTER_FULL_ACCESS=1"
 
 rem === Core ===
 set "NORI_HOST=192.168.1.165"\nrem set "NORI_LAN_PASSWORD=REPLACE_WITH_YOUR_OWN_STRONG_PASSWORD"\nset "NORI_PORT=8787"
+rem ChatGPT-MCP is a separate External Intelligence endpoint; its tunnel has a manual lifecycle.
+rem See docs\CHATGPT_MCP_TUNNEL_TH.md for importing LConnect credentials and Start/Stop/Status.
+rem set "NORI_CHATGPT_MCP_ENABLED=1"
 set "NORI_DATA_DIR=%~dp0..\Data"
 
 rem === Models (Ollama / external API providers) ===

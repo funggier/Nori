@@ -474,8 +474,10 @@ export function createStore(baseDir) {
       const items=[];
       let count=0;
       for(const {item,start,end} of reverseMessages(file,{after:after??0,before,withOffsets:true})){
-        const {event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode}=item;
-        const row={id:start,cursor:end,event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode};
+        const {event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,source,intelligence,externalRequestId,summary}=item;
+        const row={id:start,cursor:end,event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,
+          ...(source?{source}:{}),...(intelligence?{intelligence}:{}),
+          ...(externalRequestId?{externalRequestId}:{}),...(summary?{summary}:{})};
         count++;
         if(after===null){
           if(count>limit)break;
@@ -500,6 +502,10 @@ export function createStore(baseDir) {
         ...(validId(entry.taskId)?{taskId:entry.taskId}:{}),...(entry.readOnly?{readOnly:true}:{}),
         ...(validId(entry.attemptId)?{attemptId:entry.attemptId}:{}),
         ...(validId(entry.messageId)?{messageId:entry.messageId}:{}),
+        ...(entry.source==='chatgpt-mcp'?{source:'chatgpt-mcp'}:{}),
+        ...(entry.intelligence==='ChatGPT'?{intelligence:'ChatGPT'}:{}),
+        ...(validId(entry.externalRequestId)?{externalRequestId:entry.externalRequestId}:{}),
+        ...(typeof entry.summary==='string'&&entry.summary.trim()?{summary:clean(entry.summary,1200)}:{}),
         ...(Number.isSafeInteger(entry.round)?{round:entry.round}:{}),
         ...(Number.isSafeInteger(entry.exitCode)?{exitCode:entry.exitCode}:{})};
       const file=path.join(dir,'agent-events.jsonl');

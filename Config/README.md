@@ -1,16 +1,24 @@
 # Nori Config
 
-ไฟล์ต้นแบบ: `Local.example.cmd` — คัดลอกเป็น `Local.cmd`, เลือกเปิด `set "NORI_...=..."` ที่ต้องการ แล้ว Restart Nori ด้วย `Start-Nori.cmd`.
+ไฟล์ตัวอย่าง: `Local.example.cmd` คัดลอกเป็น `Local.cmd` แล้วเปิดใช้เฉพาะบรรทัด `set "NORI_...=..."` ที่ต้องการ จากนั้น Restart Nori ด้วย `Start-Nori.cmd`
 
-**คู่มือภาษาไทยพร้อมคำสั่งตัวอย่างครบทุก Environment Override**: [docs/CONFIG_TH.md](../docs/CONFIG_TH.md)
+คู่มือ Environment Overrides: [docs/CONFIG_TH.md](../docs/CONFIG_TH.md)
 
-- Core ทั้งหมด: Host, Port, **LAN authentication / `NORI_LAN_PASSWORD`**, Data, Ollama External Provider, OpenRouter/OpenCode, Memory Timeout และ Debug
-- Plugins: WebAccess (Search, SearXNG legacy URL, Brave API, Chromium Engine, Executable Override, Headless, Download Limits)
-- ตัวแปรภายใน `NORI_LAUNCH_*` ถูกกำหนดโดย Launcher เท่านั้น ห้ามแก้เอง
-- เก็บ Data, Runtime, Chromium และ Plugins ภายในโฟลเดอร์ Nori. สำหรับ `NORI_DATA_DIR` ใช้ `%~dp0..\Data` เพื่อให้ย้ายโฟลเดอร์ได้; อย่าตั้งพาธตายตัว
-- ค่า `NORI_OLLAMA_URL`, `NORI_OPENROUTER_API_KEY`, `NORI_OPENCODE_API_KEY` เป็น **fallback**. หากบันทึกค่าเดียวกันใน Settings ของ Nori, Settings ชนะ. ค่า Env อื่นที่ระบุไว้มีผลตรงตามการทำงานของโค้ด
-- ใช้ `NORI_SEARXNG_PORT` เพื่อกำหนดพอร์ตของ SearXNG ในตัว และตั้งแหล่งค้นหาหรือ URL ของเซิร์ฟเวอร์ภายนอกผ่าน **Plugins → SearXNG** WebAccess ใช้การตั้งค่า SearXNG ชุดเดียวกันตามค่าเริ่มต้น; `NORI_SEARXNG_URL` เป็น override เฉพาะ WebAccess
+## กลุ่มการตั้งค่า
 
-**ความปลอดภัย:** `Config\Local.cmd` มี API Keys ได้ ไม่รวมใน Release, ไม่ควร Commit, ไม่ควรส่งให้ผู้อื่น. Nori เริ่มเป็น Loopback เท่านั้นโดยค่าเริ่มต้น; โหมด LAN ต้องเลือก Private IPv4 เฉพาะเจาะจงและยืนยันด้วยรหัสผ่าน (สร้างอัตโนมัติใน `Data/Runtime/lan-password.txt` เมื่อไม่ตั้งเอง). HTTP Basic ไม่เข้ารหัสข้อมูล/รหัสผ่าน; ใช้เฉพาะ LAN ที่ไว้ใจได้ ห้ามเปิดสู่ Internet.
-- `NORI_OLLAMA_LOAD_TIMEOUT_MS` คือเวลาที่ Nori รอเมื่อ Ollama ไม่มีข้อมูลตอบกลับ รวมถึงตอนโหลดโมเดลหรือประมวลผล prompt ก่อนเริ่มสตรีม ค่าเริ่มต้น 0 = ไม่จำกัด หากตั้งเป็นค่าบวกจะจำกัดที่ 30,000–2,147,483,647 ms ตามเวลาที่เครื่องใช้จริง
-- `NORI_AUTOMEMORY_TIMEOUT_MS` ค่าเริ่มต้น 0 = ไม่จำกัดเฉพาะงบเวลาของ Automatic Memory; ค่าบวกจำกัด 10,000–180,000 ms. การเริ่ม Chat ใหม่หรือปิด Memory จะยังยกเลิก Worker ได้ตามปกติ
+- **Core:** Host, Port, Data directory, LAN authentication, Ollama และ Runtime options
+- **Model Providers:** Ollama, OpenRouter และ OpenCode
+- **External Intelligence:** `NORI_CHATGPT_MCP_ENABLED` เปิด/ปิด ChatGPT-MCP endpoint แยกจาก Model Providers และ Plugin Registry ดู [คู่มือ ChatGPT-MCP](../docs/CHATGPT_MCP_PROVIDER_TH.md) และ [คู่มือ Secure MCP Tunnel](../docs/CHATGPT_MCP_TUNNEL_TH.md)
+- **Plugins:** WebAccess, SearXNG, Chromium และ Download limits
+
+## ChatGPT-MCP Tunnel
+
+เปิด `NORI_CHATGPT_MCP_ENABLED=1` ใน `Local.cmd` แล้ว Restart Nori จากนั้นจัดการ Tunnel ID, Runtime API Key, Organization ID และ Start/Stop ได้จากหน้าเว็บ **Settings → ChatGPT-MCP Tunnel** ไม่ต้องกรอก credential ในไฟล์ Config
+
+## ข้อควรระวัง
+
+- `Config/Local.cmd` อาจมี API keys และ secrets ห้าม Commit หรือรวมใน Release ZIP
+- ค่า `NORI_OLLAMA_URL`, `NORI_OPENROUTER_API_KEY` และ `NORI_OPENCODE_API_KEY` เป็น fallback; ค่าที่บันทึกใน Settings ของ Nori มี precedence สูงกว่า
+- Nori ใช้ Loopback เป็นค่าเริ่มต้น หากเปิด LAN ให้เลือก Private IPv4 ที่ไว้ใจได้และตั้งรหัสผ่านที่แข็งแรง
+- HTTP Basic ไม่เข้ารหัสข้อมูลหรือรหัสผ่าน ห้ามเปิด Nori API สู่ Public Internet
+- ข้อมูล Tunnel credential อยู่ใน `Data/Runtime/ChatGPT-MCP-Tunnel` เข้ารหัสด้วย Windows DPAPI CurrentUser และไม่รวมใน Portable Release

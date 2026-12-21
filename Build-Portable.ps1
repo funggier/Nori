@@ -49,18 +49,41 @@ if ((Test-Path -LiteralPath (Join-Path $webVendor 'package-lock.json')) -and -no
   try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Web Access dependencies installation failed'} }
   finally { Pop-Location }
 }
-$items = @('src','web','Plugins','Config','docs','scripts','tests','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Build-Portable.ps1','.gitignore')
+$items = @('src','web','Plugins','Config','docs','scripts','tests','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Setup-Nori-ChatGPT-MCP-Tunnel.cmd','Start-Nori-ChatGPT-MCP-Tunnel.cmd','Stop-Nori-ChatGPT-MCP-Tunnel.cmd','Status-Nori-ChatGPT-MCP-Tunnel.cmd','Build-Portable.ps1','.gitignore')
 foreach($item in $items) {
   $source = Join-Path $root $item
   if (-not (Test-Path -LiteralPath $source)) { throw "Required source not found: $item" }
   Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
 }
+$stagedLocalConfig = Join-Path $stage 'Config\Local.cmd'
+if (Test-Path -LiteralPath $stagedLocalConfig) { Remove-Item -LiteralPath $stagedLocalConfig -Force }
+$stagedTunnelData = Join-Path $stage 'Data\Runtime\ChatGPT-MCP-Tunnel'
+if (Test-Path -LiteralPath $stagedTunnelData) { Remove-Item -LiteralPath $stagedTunnelData -Recurse -Force }
 $requiredPortable=@(
+  'src\core\chatgpt-mcp\tunnel-settings.js',
   'src\core\safe-suspension.js',
   'src\core\agent.js',
   'src\core\plugin-tools.js',
   'src\core\tool-experience.js',
   'src\server.js',
+  'scripts\ChatGPT-MCP-Tunnel.psm1',
+  'scripts\Manage-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Setup-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Start-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Stop-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Status-Nori-ChatGPT-MCP-Tunnel.ps1',
+  'scripts\Build-TunnelClient-Runtime.ps1',
+  'tests\chatgpt-mcp-tunnel-http.test.js',
+  'tests\chatgpt-mcp-tunnel-settings.test.js',
+  'tests\chatgpt-mcp-tunnel.test.ps1',
+  'tests\chatgpt-mcp-tunnel-contract.test.js',
+  'docs\CHATGPT_MCP_TUNNEL_TH.md',
+  'third_party\tunnel-client\LICENSE',
+  'third_party\tunnel-client\SHA256SUMS-v0.0.23.txt',
+  'third_party\tunnel-client\BINARY-SHA256.txt',
+  'third_party\tunnel-client\VERSION',
+  'third_party\tunnel-client\windows-amd64-DEPENDENCY-LICENSES.txt',
+  'third_party\tunnel-client\windows-amd64.spdx.json',
   'Plugins\LocalComputer\vendor\modules\browser-chrome.mjs',
   'tests\safe-suspension.test.js',
   'tests\safe-suspension-http.test.js',
@@ -88,6 +111,9 @@ $licensedNodeVersion = (Get-Content -LiteralPath $nodeVersionFile -Raw).Trim()
 $actualNodeVersion = (& $NodeExe --version).Trim()
 if ($actualNodeVersion -ne $licensedNodeVersion) { throw "Bundled Node.js version $actualNodeVersion differs from licensed version $licensedNodeVersion. Update third_party/nodejs/LICENSE from the official matching Node.js tag and the VERSION file before building." }
 Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $runtimeDir 'LICENSE-Node.js.txt') -Force
+$tunnelRuntime = Join-Path $runtimeDir 'Tunnel'
+& (Join-Path $root 'scripts\Build-TunnelClient-Runtime.ps1') -Destination $tunnelRuntime | Out-Host
+if (-not (Test-Path -LiteralPath (Join-Path $tunnelRuntime 'tunnel-client.exe') -PathType Leaf)) { throw 'Pinned OpenAI tunnel-client runtime was not built.' }
 & (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $runtimeDir 'SearXNG')
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $runtimeDir 'Attachments') -BuildNode (Join-Path $runtimeDir 'node.exe')
 $browserDir = Join-Path $root 'Runtime\Browsers'
@@ -121,10 +147,14 @@ $safeSuspensionTests=@(
   'agent-loop-changed-args.test.js',
   'agent-loop-no-progress.test.js',
   'agent-loop-progress-reset.test.js',
-  'browser-chrome-launch-handoff.test.js'
+  'browser-chrome-launch-handoff.test.js',
+  'chatgpt-mcp-tunnel-settings.test.js',
+  'chatgpt-mcp-tunnel-http.test.js'
 ) | ForEach-Object {Join-Path $stage ('tests\'+$_)}
 & (Join-Path $runtimeDir 'node.exe') --test --test-concurrency=1 @safeSuspensionTests
 if($LASTEXITCODE -ne 0){throw 'Packaged Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage 'tests\chatgpt-mcp-tunnel.test.ps1') -PortableRoot $stage
+if($LASTEXITCODE -ne 0){throw 'Packaged ChatGPT-MCP Tunnel credential/profile/runtime acceptance test failed'}
 $previousBrowserE2E=$env:NORI_RUN_BROWSER_E2E
 $previousTestChromeBinary=$env:NORI_TEST_CHROME_BINARY
 try{
