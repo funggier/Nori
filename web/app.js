@@ -1505,6 +1505,7 @@ async function openChatGPTMcpTunnelSettings(){
   const tunnelId=input('Tunnel ID',status.tunnel_id||'');
   tunnelId.el.autocomplete='off';
   const organizationId=input('Organization ID',status.organization_id||'');
+  const mcpPort=input('MCP Server Port',String(status.mcp_port||8899));mcpPort.el.type='number';mcpPort.el.min='1024';mcpPort.el.max='65535';mcpPort.el.step='1';
   organizationId.el.autocomplete='off';
   const apiKey=input('Runtime API Key','');
   apiKey.el.type='password';apiKey.el.autocomplete='new-password';
@@ -1520,7 +1521,7 @@ async function openChatGPTMcpTunnelSettings(){
   const save=btn('\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01','primary',async()=>{
     await run('Saving ChatGPT-MCP settings…',async()=>{
       ({settings:status}=await api(base+'/settings','PUT',{
-        tunnelId:tunnelId.el.value.trim(),organizationId:organizationId.el.value.trim(),apiKey:apiKey.el.value
+        tunnelId:tunnelId.el.value.trim(),organizationId:organizationId.el.value.trim(),apiKey:apiKey.el.value,mcpPort:Number(mcpPort.el.value)
       }));
       apiKey.el.value='';
       apiKey.el.placeholder=status.credential_present?'Saved API key · leave blank to keep it':'Enter Runtime API key';
@@ -1545,7 +1546,7 @@ async function openChatGPTMcpTunnelSettings(){
     save.disabled=busy||status.running;
     clear.disabled=busy||status.running;
     tunnelId.el.disabled=busy||status.running;
-    organizationId.el.disabled=busy||status.running;
+    organizationId.el.disabled=busy||status.running; mcpPort.el.disabled=busy||status.running;
     apiKey.el.disabled=busy||status.running;
   }
   async function run(message,action){
@@ -1558,7 +1559,7 @@ async function openChatGPTMcpTunnelSettings(){
     const note=document.createElement('div');note.className='hint';
     note.textContent='ChatGPT connects to Nori Core through the secure MCP Tunnel. The Runtime API key is encrypted with Windows DPAPI and is never displayed again.';
     actions.replaceChildren(lifecycle,save,clear);
-    content.append(note,tunnelId.wrapper,organizationId.wrapper,apiKey.wrapper,actions,panel);
+    content.append(note,tunnelId.wrapper,organizationId.wrapper,mcpPort.wrapper,apiKey.wrapper,actions,panel);
     refresh();
   });
 }

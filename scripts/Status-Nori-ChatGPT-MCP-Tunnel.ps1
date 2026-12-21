@@ -38,5 +38,5 @@ try {
     Write-Host "[Nori] Local ChatGPT-MCP endpoint: PASS ($Endpoint)"
 }
 catch { Write-Warning "[Nori] Local ChatGPT-MCP endpoint: $($_.Exception.Message)" }
-Write-Host '[Nori] Startup policy: manual; Nori Core does not automatically start or stop this tunnel.'
+Write-Host '[Nori] Startup policy: automatic when configured; Nori Core owns and stops this tunnel during shutdown.'
 Write-Host '[Nori] Tunnel ID: configured (value hidden)'

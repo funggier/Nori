@@ -155,7 +155,7 @@ function Read-NoriChatGPTTunnelCredential {
     param([Parameter(Mandatory=$true)]$Paths)
 
     if (-not (Test-Path -LiteralPath $Paths.CredentialFile -PathType Leaf)) {
-        throw 'CREDENTIAL_NOT_CONFIGURED: Run Setup-Nori-ChatGPT-MCP-Tunnel.cmd first.'
+        throw 'CREDENTIAL_NOT_CONFIGURED: Configure ChatGPT-MCP in Nori Settings first.'
     }
     if (-not (Test-NoriChatGPTTunnelCredentialAcl -Path $Paths.CredentialFile)) {
         throw 'CREDENTIAL_ACL_FAILED: Credential file ACL is not restricted.'
@@ -213,6 +213,8 @@ function Get-NoriChatGPTTunnelSettings {
         [int]$Settings.health_port -lt 1024 -or [int]$Settings.health_port -gt 65535) {
         throw 'CONNECTION_SETTINGS_INVALID: Tunnel ID, Organization ID, or health port is invalid.'
     }
+    if (-not $Settings.PSObject.Properties['mcp_port']) { $Settings | Add-Member -NotePropertyName mcp_port -NotePropertyValue 8899 }
+    if ([int]$Settings.mcp_port -lt 1024 -or [int]$Settings.mcp_port -gt 65535) { throw 'CONNECTION_SETTINGS_INVALID: MCP port is invalid.' }
     return $Settings
 }
 
@@ -222,7 +224,8 @@ function Save-NoriChatGPTTunnelSettings {
         [Parameter(Mandatory=$true)]$Paths,
         [Parameter(Mandatory=$true)][string]$TunnelId,
         [Parameter(Mandatory=$true)][string]$OrganizationId,
-        [Parameter(Mandatory=$true)][ValidateRange(1024,65535)][int]$HealthPort
+        [Parameter(Mandatory=$true)][ValidateRange(1024,65535)][int]$HealthPort,
+        [ValidateRange(1024,65535)][int]$McpPort = 8899
     )
     if ($TunnelId -notmatch '^[A-Za-z0-9._-]{8,160}$') { throw 'CONNECTION_SETTINGS_INVALID: Tunnel ID format is invalid.' }
     if ($OrganizationId -notmatch '^[A-Za-z0-9._-]{3,160}$') { throw 'CONNECTION_SETTINGS_INVALID: Organization ID format is invalid.' }
@@ -232,10 +235,11 @@ function Save-NoriChatGPTTunnelSettings {
         tunnel_id = $TunnelId
         organization_id = $OrganizationId
         health_port = $HealthPort
+        mcp_port = $McpPort
         updated_at = [DateTimeOffset]::UtcNow.ToString('o')
     }
     [IO.File]::WriteAllText($Paths.SettingsFile, (($Settings | ConvertTo-Json -Depth 4) + [Environment]::NewLine), (New-Object Text.UTF8Encoding($false)))
-    return [pscustomobject]@{ saved = $true; health_port = $HealthPort }
+    return [pscustomobject]@{ saved = $true; health_port = $HealthPort; mcp_port = $McpPort }
 }
 
 function Get-NoriAvailableLoopbackPort {

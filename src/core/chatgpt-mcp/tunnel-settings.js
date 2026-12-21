@@ -44,7 +44,9 @@ export function createChatGPTMcpTunnelSettings({root,spawnImpl=spawn,powershell=
         if(value[key]!==undefined&&typeof value[key]!=='string')throw failure('Invalid ChatGPT-MCP '+key+'.');
       }
       if(value.tunnelId?.length>160||value.organizationId?.length>160||value.apiKey?.length>4096)throw failure('ChatGPT-MCP settings exceed the allowed length.');
-      return invoke('Save',{tunnelId:value.tunnelId||'',organizationId:value.organizationId||'',apiKey:value.apiKey||''});
+      const mcpPort=Number(value.mcpPort??value.mcp_port??8899);
+      if(!Number.isInteger(mcpPort)||mcpPort<1024||mcpPort>65535)throw failure('MCP Port must be an integer between 1024 and 65535.');
+      return invoke('Save',{tunnelId:value.tunnelId||'',organizationId:value.organizationId||'',apiKey:value.apiKey||'',mcpPort});
     },
     clear:()=>invoke('Clear'),
     start:()=>invoke('Start'),

@@ -5,14 +5,8 @@ Nori รองรับการเชื่อม ChatGPT Web เข้าก�
 ## เงื่อนไขก่อนใช้งาน
 
 1. ใช้ Nori บน Windows x64 และมีไฟล์ `Runtime\\Tunnel\\tunnel-client.exe` จาก Portable package
-2. เปิด ChatGPT-MCP endpoint ใน `Config/Local.cmd`:
-
-```cmd
-set "NORI_CHATGPT_MCP_ENABLED=1"
-```
-
-3. Restart Nori หลังเปลี่ยนค่า Config
-4. ให้ Nori ทำงานบน Loopback (127.0.0.1) เพื่อให้ Tunnel เชื่อมต่อไปยัง MCP endpoint ภายในเครื่อง
+2. ให้ Nori ทำงานบน Windows x64 และใช้ Loopback (127.0.0.1) สำหรับ MCP endpoint ภายในเครื่อง
+3. ตรวจว่ามี Tunnel client ใน Portable package
 
 ## ตั้งค่าผ่านหน้าเว็บ
 
@@ -22,10 +16,11 @@ set "NORI_CHATGPT_MCP_ENABLED=1"
    - **Tunnel ID** — ID ของ Tunnel ที่สร้างไว้กับ OpenAI
    - **Runtime API Key** — API key สำหรับ Secure MCP Tunnel
    - **Organization ID** — OpenAI Organization ID
+   - **MCP Server Port** — พอร์ต Loopback ที่ ChatGPT ใช้เชื่อมต่อ MCP (1024–65535, ค่าเริ่มต้น 8899)
 4. กด **บันทึก**
-5. กด **Start MCP** เพื่อเริ่ม Tunnel และรอให้ readiness กับ control-plane health check ผ่าน
+5. กด **Connect** หากต้องการเชื่อมต่อทันที แล้วรอให้ readiness และ control-plane health check ผ่าน; เมื่อบันทึกการตั้งค่าไว้แล้ว Nori จะเชื่อมต่อ Tunnel อัตโนมัติเมื่อเริ่ม Core ครั้งถัดไป
 
-หน้า Settings แสดงสถานะการทำงานและ PID เมื่อ Tunnel ทำงานอยู่ กด **Stop MCP** เพื่อหยุดเฉพาะ Tunnel client โดยไม่หยุด Nori Core
+หน้า Settings แสดงสถานะการทำงานและ PID เมื่อ Tunnel ทำงานอยู่ กด **Disconnect** เพื่อหยุดเฉพาะ Tunnel client โดยไม่หยุด Nori Core
 
 หากเปลี่ยน Tunnel ID หรือ Organization ID ให้ Stop MCP ก่อน แล้วแก้ไขและบันทึกใหม่ หากต้องการเปลี่ยน API key ให้กรอก key ใหม่; หากเว้นช่อง API key ว่างไว้ Nori จะเก็บ credential เดิมไว้
 
@@ -44,14 +39,14 @@ Credential ที่เข้ารหัสด้วย DPAPI CurrentUser ใ�
 
 ## การทำงานและการแก้ปัญหา
 
-- **Start MCP ไม่ได้:** ตรวจว่าเปิด `NORI_CHATGPT_MCP_ENABLED=1` และ Restart Nori แล้ว
+- **เชื่อมต่อ Tunnel ไม่ได้:** ตรวจ Tunnel ID, Organization ID, Runtime API Key, MCP Server Port และ Tunnel client ใน Portable package
 - **NORI_NOT_RUNNING:** เริ่ม Nori Core ก่อน
 - **CHATGPT_MCP_UNAVAILABLE:** ตรวจ MCP endpoint ในเครื่องและพอร์ตของ Nori
 - **TUNNEL_CLIENT_MISSING:** ใช้ Portable package ที่มี Tunnel client หรือสร้าง package ใหม่
 - **CREDENTIAL_DECRYPT_FAILED:** ตั้งค่า Runtime API key ใหม่ภายใต้ Windows account ที่ใช้งาน
 - **TUNNEL_ID_ALREADY_ACTIVE:** ตรวจว่ามี Tunnel client จาก installation อื่นใช้ Tunnel ID เดียวกันอยู่หรือไม่
 
-Tunnel lifecycle เป็นแบบ manual/optional: Nori จะไม่ Start/Stop Tunnel อัตโนมัติเมื่อเปิดหรือปิด Core และต้องไม่ใช้ Tunnel ID เดียวกันจาก Tunnel client หลายตัวพร้อมกัน
+Tunnel lifecycle ถูกจัดการผ่านหน้า Settings ของ Nori: เมื่อมีการตั้งค่าและ Credential ครบ Nori จะเริ่ม Tunnel อัตโนมัติหลัง MCP loopback listener พร้อม และจะหยุด Tunnel ที่ Nori เป็นเจ้าของเมื่อปิด Core ต้องไม่ใช้ Tunnel ID เดียวกันจาก Tunnel client หลายตัวพร้อมกัน
 
 ## Portable และ Third-party
 

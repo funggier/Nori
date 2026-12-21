@@ -167,6 +167,8 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
 }
 export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, chatgptMcpTunnelSettings, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, enableChatGPTMcp = process.env.NORI_CHATGPT_MCP_ENABLED === '1', lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
   const store = createStore(dataDir);
+  const chatgptMcpSettingsFile=path.join(store.baseDir,'Runtime','ChatGPT-MCP-Tunnel','connection.json');
+  const chatgptMcpActive=enableChatGPTMcp||(process.env.NORI_CHATGPT_MCP_ENABLED!=='0'&&fs.existsSync(chatgptMcpSettingsFile));
   const toolExperience=createToolExperience({dataDir:store.baseDir});
   const attachments=createChatAttachments({store,runtimeDir:attachmentRuntimeDir,maxBytes:attachmentMaxBytes});
   const canChangeChatGPT=()=>!active.size&&!summaryBusy.size&&!planningBusy.size&&!upgradeQuiesce.isDraining();
@@ -410,7 +412,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const chatgptMcp=createChatGPTMcpProvider({
     store,memory,brokerFor,prepareTool:prepareChatGPTMcpTool,executeTool:executeChatGPTMcpTool,
     appVersion:JSON.parse(fs.readFileSync(path.join(projectDir,'package.json'),'utf8')).version,
-    enabled:()=>enableChatGPTMcp&&enableUnderstandingLifecycle
+    enabled:()=>chatgptMcpActive&&enableUnderstandingLifecycle
   });
 
   let shutdownRequested=false;
@@ -703,8 +705,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(!localClient)throw requestError('เปิด Settings บนเครื่องที่รัน Nori เพื่อจัดการ ChatGPT-MCP Tunnel',403);
           if(route==='/api/chatgpt-mcp/tunnel/settings'&&req.method==='GET')
             return json(res,200,{settings:await chatgptMcpTunnel.status()});
-          if(route==='/api/chatgpt-mcp/tunnel/settings'&&req.method==='PUT')
-            return json(res,200,{settings:await chatgptMcpTunnel.save(await payload(req,8192))});
+          if(route==='/api/chatgpt-mcp/tunnel/settings'&&req.method==='PUT'){
+            const body=await payload(req,8192);
+            const settings=await chatgptMcpTunnel.save(body);
+            await bindChatGPTMcpListener(Number(body.mcpPort)||8899);
+            return json(res,200,{settings});
+          }
           if(route==='/api/chatgpt-mcp/tunnel/clear'&&req.method==='POST')
             return json(res,200,{settings:await chatgptMcpTunnel.clear()});
           if(route==='/api/chatgpt-mcp/tunnel/runtime'&&req.method==='POST'){
@@ -2228,28 +2234,42 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     finally { releaseMutation?.(); }
   };
   server=http.createServer((req,res)=>handleRequest(req,res,server));
-  if(chatgptMcp.enabled()){
-    mcpServer=http.createServer((req,res)=>{
+async function bindChatGPTMcpListener(port=0,{autoConnect=false}={}){
+    if(!chatgptMcp.enabled())return null;
+    if(mcpServer?.listening&&Number(mcpServer.address()?.port)===Number(port||mcpServer.address()?.port))return mcpServer.address();
+    let next;
+    next=http.createServer((req,res)=>{
       let route;
       try{route=new URL(req.url,'http://localhost').pathname;}catch{return json(res,400,{error:'Invalid request URL'});}
       if(route!=='/mcp/chatgpt')return json(res,404,{error:'Not found'});
-      return handleRequest(req,res,mcpServer);
+      return handleRequest(req,res,next);
     });
-    mcpServer.on('error',error=>console.error('[Nori] ChatGPT-MCP loopback listener:',error.message));
-    mcpServer.listen(0,'127.0.0.1',()=>{
-      try{
-        const address=mcpServer.address();
-        const runtimeDir=path.dirname(mcpEndpointFile);
-        fs.mkdirSync(runtimeDir,{recursive:true});
-        const record={processId:process.pid,createdUtc:new Date(Date.now()-process.uptime()*1000).toISOString(),url:`http://127.0.0.1:${address.port}`};
-        const temporary=mcpEndpointFile+'.'+process.pid+'.tmp';
-        fs.writeFileSync(temporary,JSON.stringify(record),{encoding:'utf8',mode:0o600});
-        fs.rmSync(mcpEndpointFile,{force:true});
-        fs.renameSync(temporary,mcpEndpointFile);
-        console.log('[Nori] ChatGPT-MCP loopback: '+record.url+'/mcp/chatgpt');
-      }catch(error){console.error('[Nori] Could not publish ChatGPT-MCP loopback endpoint:',error.message);mcpServer.close();}
-    });
-  }  let recoveryWork=Promise.resolve();
+    const previous=mcpServer;mcpServer=next;
+    try{await new Promise((resolve,reject)=>{
+      const failed=error=>{next.off('listening',ready);reject(error);};
+      const ready=()=>{next.off('error',failed);resolve();};
+      next.once('error',failed);next.once('listening',ready);next.listen(port,'127.0.0.1');
+    });}catch(error){mcpServer=previous;throw error;}
+    next.on('error',error=>console.error('[Nori] ChatGPT-MCP loopback listener:',error.message));
+    const address=next.address();
+    const runtimeDir=path.dirname(mcpEndpointFile);
+    const record={processId:process.pid,createdUtc:new Date(Date.now()-process.uptime()*1000).toISOString(),url:`http://127.0.0.1:${address.port}`};
+    const temporary=mcpEndpointFile+'.'+process.pid+'.tmp';
+    try{fs.mkdirSync(runtimeDir,{recursive:true});fs.writeFileSync(temporary,JSON.stringify(record),{encoding:'utf8',mode:0o600});fs.renameSync(temporary,mcpEndpointFile);}
+    catch(error){await new Promise(resolve=>next.close(()=>resolve()));throw error;}
+    if(previous?.listening)await new Promise(resolve=>previous.close(()=>resolve()));
+    console.log('[Nori] ChatGPT-MCP loopback: '+record.url+'/mcp/chatgpt');
+    const tunnelSettingsFile=path.join(store.baseDir,'Runtime','ChatGPT-MCP-Tunnel','connection.json');
+    if(autoConnect&&fs.existsSync(tunnelSettingsFile))chatgptMcpTunnel.status().then(status=>{if(status.configured&&!status.running)return chatgptMcpTunnel.start();return null;}).then(result=>{if(result?.running)console.log('[Nori] ChatGPT-MCP Tunnel connected automatically (PID '+result.process_id+').');}).catch(error=>console.error('[Nori] ChatGPT-MCP automatic connection failed:',error.message));
+    return address;
+  }
+  if(chatgptMcp.enabled()){
+    const tunnelSettingsFile=path.join(store.baseDir,'Runtime','ChatGPT-MCP-Tunnel','connection.json');
+    let configuredMcpPort=0;
+    try{const saved=JSON.parse(fs.readFileSync(tunnelSettingsFile,'utf8'));const candidate=Number(saved.mcp_port);if(Number.isInteger(candidate)&&candidate>=1024&&candidate<=65535)configuredMcpPort=candidate;}catch{}
+    bindChatGPTMcpListener(configuredMcpPort,{autoConnect:true}).catch(error=>console.error('[Nori] Could not start ChatGPT-MCP loopback listener:',error.message));
+  }
+  let recoveryWork=Promise.resolve();
   server.on('listening',()=>{
     attachments.cleanup();
     autoMemory.resume();
@@ -2268,7 +2288,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   async function closeRuntime(){
     if(closeRuntimePromise)return closeRuntimePromise;
     closeRuntimePromise=(async()=>{
-      if(mcpServer?.listening)await new Promise(resolve=>mcpServer.close(()=>resolve()));
+      try{await chatgptMcpTunnel.stop();}catch(error){console.error('[Nori] ChatGPT-MCP tunnel shutdown:',error.message);}
+       if(mcpServer?.listening)await new Promise(resolve=>mcpServer.close(()=>resolve()));
       try{const record=JSON.parse(fs.readFileSync(mcpEndpointFile,'utf8'));if(record.processId===process.pid)fs.rmSync(mcpEndpointFile,{force:true});}catch{}
 
 
@@ -2308,7 +2329,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     return nativeServerClose(afterRuntime);
   };
   server.on('close',()=>{void closeRuntime().catch(error=>console.error('[Nori] Runtime cleanup:',error.message));});
-  return { server, mcpServer, store, ollama:models, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity, upgradeControl };
+  return { server, get mcpServer(){return mcpServer;}, store, ollama:models, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity, upgradeControl };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';

@@ -18,6 +18,7 @@ function Get-Status {
     credential_present=$credential
     tunnel_id=if($settings){[string]$settings.tunnel_id}else{''}
     organization_id=if($settings){[string]$settings.organization_id}else{''}
+    mcp_port=if($settings){[int]$settings.mcp_port}else{8899}
     running=[bool]($null -ne $owned)
     process_id=if($owned){[int]$owned.Process.ProcessId}else{$null}
     client_version=if($client){[string]$client.version}else{''}
@@ -38,11 +39,13 @@ $result=switch($Action){
     $hasCredential=Test-Path -LiteralPath $Paths.CredentialFile -PathType Leaf
     if([string]::IsNullOrWhiteSpace($apiKey) -and -not $hasCredential){throw 'API_KEY_REQUIRED: Enter the Runtime API key.'}
     $port=Get-NoriAvailableLoopbackPort
+    $mcpPort=[int]$body.mcpPort
+    if($mcpPort -lt 1024 -or $mcpPort -gt 65535){throw 'MCP_PORT_INVALID: MCP Port must be between 1024 and 65535.'}
     if(-not [string]::IsNullOrWhiteSpace($apiKey)){
       $saved=Write-NoriChatGPTTunnelCredential -Paths $Paths -RuntimeApiKey $apiKey
       if(-not $saved.acl_hardened){throw 'CREDENTIAL_ACL_FAILED: Credential ACL verification failed.'}
     }
-    Save-NoriChatGPTTunnelSettings -Paths $Paths -TunnelId $tunnelId -OrganizationId $organizationId -HealthPort $port | Out-Null
+    Save-NoriChatGPTTunnelSettings -Paths $Paths -TunnelId $tunnelId -OrganizationId $organizationId -HealthPort $port -McpPort $mcpPort | Out-Null
     Remove-Variable apiKey,raw,body -ErrorAction SilentlyContinue
     $result=Get-Status
     $result.saved=$true

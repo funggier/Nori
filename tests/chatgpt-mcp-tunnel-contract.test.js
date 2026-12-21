@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root=fileURLToPath(new URL('..',import.meta.url));
 const read=relative=>fs.readFileSync(path.join(root,relative),'utf8');
 
-test('ChatGPT-MCP Tunnel remains a separate manual External Intelligence transport',()=>{
+test('ChatGPT-MCP Tunnel is managed by Nori Settings as an automatic External Intelligence transport',()=>{
   const provider=read('src/core/chatgpt-mcp/provider.js');
   const tunnel=read('scripts/ChatGPT-MCP-Tunnel.psm1');
   const start=read('scripts/Start-Nori-ChatGPT-MCP-Tunnel.ps1');
@@ -24,10 +24,13 @@ test('ChatGPT-MCP Tunnel remains a separate manual External Intelligence transpo
   assert.ok(stop.includes('CreationDate'));
   assert.ok(tunnel.includes('ExecutablePath'));
   for (const script of ['Setup','Start','Stop','Status']) {
-    assert.ok(read(script+'-Nori-ChatGPT-MCP-Tunnel.cmd').includes('Config\\Local.cmd'));
+    assert.ok(!fs.existsSync(path.join(root,script+'-Nori-ChatGPT-MCP-Tunnel.cmd')));
   }
+  assert.ok(read('src/server.js').includes('chatgptMcpTunnel.start()'));
+  assert.ok(read('web/app.js').includes('MCP Server Port'));
+  assert.ok(read('scripts/ChatGPT-MCP-Tunnel.psm1').includes('mcp_port = $McpPort'));
   assert.ok(read('scripts/Status-Nori-ChatGPT-MCP-Tunnel.ps1').includes('require-control-plane-poll'));
-  assert.ok(read('docs/CHATGPT_MCP_TUNNEL_TH.md').includes('manual/optional'));
+  assert.ok(read('docs/CHATGPT_MCP_TUNNEL_TH.md').includes('อัตโนมัติ'));
   assert.ok(read('docs/CHATGPT_MCP_TUNNEL_TH.md').includes('Tunnel ID เดียวกัน'));
 });
 

@@ -108,7 +108,7 @@ foreach($name in @('WorkingMindset','ThinkingCNX','ThinkingAR','ThinkingEVO','Th
   Copy-Item -LiteralPath $source -Destination $target -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Config') | Out-Null
-foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Build-Portable.ps1','.gitignore','Config\Local.example.cmd','Config\LocalComputer.SSH.example.json','Config\README.md','Setup-Nori-ChatGPT-MCP-Tunnel.cmd','Start-Nori-ChatGPT-MCP-Tunnel.cmd','Stop-Nori-ChatGPT-MCP-Tunnel.cmd','Status-Nori-ChatGPT-MCP-Tunnel.cmd')){
+foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Build-Portable.ps1','.gitignore','Config\Local.example.cmd','Config\LocalComputer.SSH.example.json','Config\README.md')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
 }
 $stagedLocalConfig = Join-Path $stage 'Config\Local.cmd'
@@ -162,10 +162,6 @@ $requiredRelease=@(
   'tests\chatgpt-mcp-tunnel.test.ps1',
   'tests\chatgpt-mcp-tunnel-contract.test.js',
   'docs\CHATGPT_MCP_TUNNEL_TH.md',
-  'Setup-Nori-ChatGPT-MCP-Tunnel.cmd',
-  'Start-Nori-ChatGPT-MCP-Tunnel.cmd',
-  'Stop-Nori-ChatGPT-MCP-Tunnel.cmd',
-  'Status-Nori-ChatGPT-MCP-Tunnel.cmd',
   'Plugins\EpiWeave\Reset-Data.cmd',
   'Plugins\SelfEvolution\plugin.json',
   'Plugins\SelfEvolution\skill.md',
@@ -331,10 +327,6 @@ try {
     'scripts/ChatGPT-MCP-Tunnel.psm1',
     'scripts/Start-Nori-ChatGPT-MCP-Tunnel.ps1',
     'docs/CHATGPT_MCP_TUNNEL_TH.md',
-    'Setup-Nori-ChatGPT-MCP-Tunnel.cmd',
-    'Start-Nori-ChatGPT-MCP-Tunnel.cmd',
-    'Stop-Nori-ChatGPT-MCP-Tunnel.cmd',
-    'Status-Nori-ChatGPT-MCP-Tunnel.cmd',
     'Runtime/Attachments/web/monaco/editor.js',
     'Runtime/Attachments/web/monaco/editor.css',
     'Runtime/Attachments/web/monaco/editor.worker.js',
