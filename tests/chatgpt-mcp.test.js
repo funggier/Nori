@@ -18,6 +18,7 @@ const requestHeaders = {
 function fixture({ enabled = true, permission = 'allow', externalIntelligenceProvider = 'chatgpt-mcp' } = {}) {
   const events = [];
   const saves = [];
+  const reviews = [];
   const prepared = [];
   const executed = [];
   const group = { id: groupId, name: 'P-Agent-Nori', goal: 'Develop Nori' };
@@ -44,6 +45,7 @@ function fixture({ enabled = true, permission = 'allow', externalIntelligencePro
     enabled: () => true,
     permission: () => permission,
     read: async () => ({ exists: true, revision: 7, understanding: { goal: 'Develop Nori' } }),
+    lifecycleView: async gid => ({ unresolved: [{ id: '44444444-4444-4444-8444-444444444444', status: 'uncertain' }], recent: [] }),
     readWork: async () => ({ exists: true, revision: 2, understanding: { current_state: 'checkpoint' } }),
     save: async (gid, payload) => {
       saves.push({ gid, payload });
@@ -63,6 +65,7 @@ function fixture({ enabled = true, permission = 'allow', externalIntelligencePro
       executed.push(args);
       return { actionId: '33333333-3333-4333-8333-333333333333', toolName: 'read_file', success: true, result: { text: 'file content' } };
     },
+    reviewEffect: async args => { reviews.push(args); return { id: args.effectId, status: args.status, resolution: args.note }; },
     appVersion: '0.44.2',
     enabled: () => enabled
   });
@@ -70,7 +73,7 @@ function fixture({ enabled = true, permission = 'allow', externalIntelligencePro
     method: 'POST', headers: requestHeaders,
     body: { jsonrpc: '2.0', id, method, params }
   });
-  return { provider, rpc, events, saves, prepared, executed };
+  return { provider, rpc, events, saves, reviews, prepared, executed };
 }
 
 test('ChatGPT-MCP initializes as a separate External Intelligence channel', async () => {
@@ -87,6 +90,8 @@ test('ChatGPT-MCP exposes Core tools without model-provider registration', async
   const response = await rpc('tools/list');
   const names = response.body.result.tools.map(item => item.name);
   assert.ok(names.includes('nori_read_understanding'));
+  assert.ok(names.includes('nori_read_lifecycle'));
+  assert.ok(names.includes('nori_review_effect'));
   assert.ok(names.includes('nori_prepare_tool'));
   assert.ok(names.includes('nori_execute_tool'));
   assert.ok(names.includes('nori_save_understanding'));
@@ -140,6 +145,38 @@ test('tool execution uses Nori Core prepare/execute callbacks and records ChatGP
   assert.equal(executed[0].source, 'chatgpt-mcp');
   assert.equal(events.at(-1).source, 'chatgpt-mcp');
   assert.equal(events.at(-1).actionId, execution.actionId);
+});
+
+test('Lifecycle inspection is read-only, group-scoped and exposes unresolved Effect IDs', async () => {
+  const { rpc } = fixture();
+  const response = await rpc('tools/call', { name: 'nori_read_lifecycle', arguments: { groupId } });
+  assert.equal(response.body.result.isError, undefined);
+  const value = JSON.parse(response.body.result.content[0].text);
+  assert.equal(value.group.id, groupId);
+  assert.equal(value.lifecycle.unresolved[0].id, '44444444-4444-4444-8444-444444444444');
+});
+
+test('Effect review validates exact ID/status/note and delegates the transition to Core', async () => {
+  const { rpc, reviews } = fixture();
+  const args = { groupId, effectId: '44444444-4444-4444-8444-444444444444', status: 'verified_succeeded', note: 'Readback confirms the exact operation completed.', confirmed: false };
+  const response = await rpc('tools/call', { name: 'nori_review_effect', arguments: args });
+  assert.equal(response.body.result.isError, undefined);
+  assert.equal(reviews.length, 1);
+  assert.deepEqual(reviews[0], { groupId, effectId: args.effectId, status: args.status, note: args.note, confirmed: false });
+  const invalid = await rpc('tools/call', { name: 'nori_review_effect', arguments: { ...args, effectId: 'not-an-effect' } });
+  assert.equal(invalid.body.result.isError, true);
+  assert.equal(reviews.length, 1);
+});
+
+test('Effect review requires explicit confirmation when Understanding permission is Ask', async () => {
+  const { rpc, reviews } = fixture({ permission: 'ask' });
+  const args = { groupId, effectId: '44444444-4444-4444-8444-444444444444', status: 'dismissed', note: 'User-authorized review of this exact effect.', confirmed: false };
+  const denied = await rpc('tools/call', { name: 'nori_review_effect', arguments: args });
+  assert.equal(denied.body.result.isError, true);
+  assert.equal(reviews.length, 0);
+  const accepted = await rpc('tools/call', { name: 'nori_review_effect', arguments: { ...args, confirmed: true } });
+  assert.equal(accepted.body.result.isError, undefined);
+  assert.equal(reviews.length, 1);
 });
 
 test('Understanding Ask permission requires explicit confirmation and revision-safe save', async () => {

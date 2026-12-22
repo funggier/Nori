@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import test from 'node:test';
+import {assertProviderCoreConformance} from './helpers/provider-core-conformance.mjs';
 import {createApp} from '../src/server.js';
 import {createOpenCode} from '../src/core/opencode.js';
 
@@ -219,4 +220,83 @@ test('OpenCode lists connected Workspace models and uses their Responses and Cha
   }]})).content,'Results processed');
   assert.equal(await client.chat({...options,model:'connected/openai/gpt-chat'}),'Chat answer');
   assert.deepEqual(calls.map(call=>call.path),[responsesPath,responsesPath,responsesPath,chatPath]);
+});
+
+test('OpenCode provider round uses the shared Core Understanding and Effect Journal lifecycle', {timeout:15000}, async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-opencode-core-'));
+  const writes=[],phases=[];let readbacks=0;
+  const analysis={interpretation:'Write the requested fixture file',goal:'Write one file through LocalComputer',context:'Use the requested path',uncertainty:'The provider response may be interrupted',approach:'Inspect tool capability then perform the requested write once',continuation:false};
+  let actionCalls=0;
+  const {calls,openCodeFetch}=fixture(call=>{
+    const count=actionCalls++;
+    const proposals=[
+      ['nori_find_plugins',{query:'LocalComputer'}],
+      ['nori_read_skill',{pluginId:'LocalComputer'}],
+      ['nori_find_tools',{pluginId:'LocalComputer',query:'write_file'}],
+      ['nori_use_tool',{pluginId:'LocalComputer',name:'write_file',arguments:{path:path.join(dir,'result.txt'),content:'provider-core-ok'}}],
+      ['nori_find_tools',{pluginId:'LocalComputer',query:'file_hash'}],
+      ['nori_use_tool',{pluginId:'LocalComputer',name:'file_hash',arguments:{path:path.join(dir,'result.txt')}}]
+    ];
+    if(count<proposals.length){
+      const [name,args]=proposals[count];
+      return Response.json({usage:nativeUsage,choices:[{finish_reason:'tool_calls',message:{content:null,tool_calls:[{
+        id:'core-call-'+count,type:'function',function:{name,arguments:JSON.stringify(args)}
+      }]}}]});
+    }
+    return Response.json({usage:nativeUsage,choices:[{finish_reason:'stop',message:{content:'The file was written and recorded by Core.'}}]});
+  });
+  const provider=createOpenCode({apiKey:key,fetchImpl:openCodeFetch});
+  const modelBackend={base:'https://opencode.ai',models:provider.models,chat:async options=>{
+    const system=options.messages[0]?.content??'';
+    if(system.includes('pre-action Understanding Analysis module')){phases.push('analysis');return JSON.stringify(analysis);}
+    if(system.includes('Maintain the CURRENT understanding')){phases.push('consolidation');return JSON.stringify({
+      summary:'The requested fixture file was written and the Core receipt was recorded',nextSteps:[],userQuotes:[]
+    });}
+    phases.push('action');return provider.chat(options);
+  }};
+  const toolAdapter={
+    async listLocalComputerTools(){return [{
+      name:'write_file',description:'Write a file',
+      inputSchema:{type:'object',properties:{path:{type:'string'},content:{type:'string'}},required:['path','content']},
+      metadata:{family:'filesystem',safety:'filesystem-write'}
+    },{
+      name:'file_hash',description:'Compute a stable SHA-256 digest for a file',
+      inputSchema:{type:'object',properties:{path:{type:'string'}},required:['path']},
+      metadata:{family:'filesystem',safety:'read-only'}
+    }];},
+    async invokeLocalComputer(name,args){
+      if(name==='write_file'){
+        writes.push(args);
+        fs.writeFileSync(args.path,args.content,'utf8');
+        return {isError:true,content:[{type:'text',text:'Write may have completed; the tool result was lost.'}]};
+      }
+      if(name==='file_hash'){readbacks++;return {isError:false,content:[{type:'text',text:JSON.stringify({algorithm:'sha256',path:args.path,digest:crypto.createHash('sha256').update(fs.readFileSync(args.path)).digest('hex'),stability:{stable_observed:true,path_identity_stable:true}})}]};}
+      throw Error('Unexpected tool '+name);
+    }
+  };
+  const app=createApp({dataDir:dir,modelBackend,toolAdapter,enableAutomaticMemory:false});
+  const group=app.store.createGroup('OpenCode Core conformance');
+  const session=app.store.createSession(group.id,'Core round','go/the-model');
+  app.store.setPluginAccess(group.id,'LocalComputer',true,0);
+  app.store.setPluginPermission(group.id,'LocalComputer','allow',1,true);
+  await listenFetchSafe(app.server);
+  const origin='http://127.0.0.1:'+app.server.address().port;
+  t.after(async()=>{
+    if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
+    for(const name of ['autoMemory','autoRollover','groupContinuity','memory','tools','creativeTools','webTools','epiweaveBroker'])await app[name]?.close?.();
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100});
+  });
+  const response=await fetch(origin+'/api/groups/'+group.id+'/sessions/'+session.id+'/chat',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({requestId:crypto.randomUUID(),content:'Create the requested fixture file',model:'go/the-model',useTools:true})
+  });
+  assert.equal(response.status,200);
+  const stream=await response.text();
+  const expectedWrite={path:path.join(dir,'result.txt'),content:'provider-core-ok'};
+  assert.deepEqual(writes,[expectedWrite]);
+  assert.equal(fs.readFileSync(path.join(dir,'result.txt'),'utf8'),'provider-core-ok');
+  const lifecycle=await (await fetch(origin+'/api/groups/'+group.id+'/understanding/lifecycle')).json();
+  assertProviderCoreConformance({stream,lifecycle:lifecycle.lifecycle,writes,expectedWrite,readbacks,phases,
+    finalMessage:app.store.messages(group.id,session.id,20).at(-1)});
+  assert.ok(calls.some(call=>call.path===goPath&&call.body.tools?.length));
 });

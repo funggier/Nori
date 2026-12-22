@@ -93,6 +93,76 @@ test('Analysis output is a structured explanation, invalid output rejected and c
  await assert.rejects(analyzeUnderstanding({model:'mock',context:{},chat:async()=>JSON.stringify({summary:'not valid'})}),/valid observable/);
 });
 
+test('Stale approvals cannot dispatch and in-flight effects cannot be manually resolved before recovery',async()=>{
+ const root=dir(),store=createStore(root),gid=store.createGroup('Approval boundary').id,sid=store.createSession(gid).id,memory=createUnderstandingManager({store});
+ try{
+  const life=await memory.lifecycle(gid);
+  life.begin({turnId:'stale-approval',sessionId:sid,baseRevision:0});
+  life.update('stale-approval',{phase:'acting',analysis});
+  const stale=life.beforeEffect('stale-approval',{...action,args:{path:'T:/stale-approval.txt',content:'must not dispatch'}});
+  assert.equal(life.effects().recent[0].status,'awaiting_approval');
+  life.update('stale-approval',{phase:'consolidating'});
+  assert.throws(()=>life.effectState('stale-approval',stale.id,'dispatching'),/approval is no longer valid/);
+  assert.equal(life.effects().recent[0].status,'blocked');
+  assert.deepEqual(life.effects().unresolved,[]);
+
+  life.update('stale-approval',{phase:'acting'});
+  const inFlight=life.beforeEffect('stale-approval',{...action,args:{path:'T:/in-flight.txt',content:'outcome unknown'}});
+  life.effectState('stale-approval',inFlight.id,'dispatching');
+  assert.throws(()=>life.resolve(inFlight.id,{status:'verified_failed',note:'Premature review'}),error=>error.status===404);
+  assert.equal(life.effects().unresolved[0].status,'dispatching');
+  life.settle('stale-approval');
+  assert.equal(life.effects().unresolved[0].status,'uncertain');
+  const reviewed=life.resolve(inFlight.id,{status:'verified_failed',note:'Independent readback confirms the target was not changed.'});
+  assert.equal(reviewed.status,'blocked');
+  assert.match(reviewed.resolution,/Independent readback confirms the target was not changed/);
+ }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
+
+test('Core Effect review conformance: every allowed status, exact Group scope, evidence and one-time resolution',async()=>{
+ const root=dir(),store=createStore(root),group=store.createGroup('Effect review').id,foreignGroup=store.createGroup('Foreign effect').id;
+ const sid=store.createSession(group).id,foreignSid=store.createSession(foreignGroup).id;
+ const memory=createUnderstandingManager({store});
+ try{
+  const life=await memory.lifecycle(group),foreignLife=await memory.lifecycle(foreignGroup);
+  life.begin({turnId:'review-matrix',sessionId:sid,baseRevision:0});
+  life.update('review-matrix',{phase:'acting',analysis:{...analysis,continuation:false}});
+  foreignLife.begin({turnId:'foreign-review',sessionId:foreignSid,baseRevision:0});
+  foreignLife.update('foreign-review',{phase:'acting',analysis:{...analysis,continuation:false}});
+  const foreign=foreignLife.beforeEffect('foreign-review',{...action,args:{path:'T:/foreign-review.txt',content:'foreign'}});
+  foreignLife.effectState('foreign-review',foreign.id,'dispatching');
+  foreignLife.effectState('foreign-review',foreign.id,'uncertain');
+  foreignLife.settle('foreign-review');foreignLife.update('foreign-review',{phase:'interrupted'});
+  assert.throws(()=>life.resolve(foreign.id,{status:'verified_succeeded',note:'Wrong Group attempt'}),error=>error.status===404);
+  assert.equal(foreignLife.effects().unresolved[0].id,foreign.id);
+  const cases=[
+   ['verified_succeeded','succeeded'],
+   ['verified_failed','blocked'],
+   ['not_executed','blocked'],
+   ['dismissed','dismissed']
+  ];
+  const effects=[];
+  for(let i=0;i<cases.length;i++){
+   const effect=life.beforeEffect('review-matrix',{...action,args:{path:'T:/review-'+i+'.txt',content:'review '+i}});
+   life.effectState('review-matrix',effect.id,'dispatching');
+   life.effectState('review-matrix',effect.id,'uncertain');
+   effects.push(effect);
+  }
+  life.settle('review-matrix');life.update('review-matrix',{phase:'interrupted'});
+  for(let i=0;i<cases.length;i++){
+   const [status,expected]=cases[i],effect=life.resolve(effects[i].id,{status,note:'Independent evidence for '+status});
+   assert.equal(effect.status,expected);
+   assert.match(effect.resolution,new RegExp('Operator review: '+status));
+   assert.throws(()=>life.resolve(effects[i].id,{status,note:'Duplicate review'}),error=>error.status===404);
+  }
+  assert.deepEqual(life.effects().unresolved,[]);
+  assert.equal(life.countUnresolved(),1,'Dismissed remains counted as unresolved governance debt');
+  assert.equal(foreignLife.effects().unresolved[0].id,foreign.id);
+  assert.throws(()=>life.resolve(effects[0].id,{status:'unknown',note:'Evidence'}),error=>error.status===400);
+  assert.throws(()=>life.resolve(effects[0].id,{status:'verified_succeeded',note:'  '}),error=>error.status===400);
+ }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
+
 test('Dismissed uncertain effect cannot be replayed by a fresh non-continuation turn',async()=>{
  const root=dir(),store=createStore(root),gid=store.createGroup('Review').id,sid=store.createSession(gid).id,memory=createUnderstandingManager({store});
  try{

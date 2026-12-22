@@ -11,6 +11,7 @@ const schema = (properties = {}, required = []) => ({
 const string = (description, maxLength = 500) => ({ type: 'string', description, maxLength });
 const groupIdProperty = string('Exact SessionGroup ID returned by nori_list_session_groups.', 80);
 const sessionIdProperty = string('Exact Session ID returned by nori_list_sessions.', 80);
+const effectIdProperty = string('Exact Effect ID returned by nori_read_lifecycle.', 80);
 
 const tools = [
   {
@@ -43,6 +44,24 @@ const tools = [
     description: 'Read the current OngoingUnderstanding snapshot for a SessionGroup before planning or changing work. Returns the revision needed for conflict-safe saves. Does not invoke a model.',
     inputSchema: schema({ groupId: groupIdProperty, sessionId: sessionIdProperty }, ['groupId']),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  },
+  {
+    name: 'nori_read_lifecycle',
+    description: 'Read the exact SessionGroup Understanding lifecycle, unresolved effects and recent effect receipts. This is read-only and does not expose raw tool arguments or secrets.',
+    inputSchema: schema({ groupId: groupIdProperty }, ['groupId']),
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  },
+  {
+    name: 'nori_review_effect',
+    description: 'Review one exact unresolved Effect ID through Nori Core lifecycle.resolve. Requires an allowed status and a concrete evidence note; if OngoingUnderstanding permission is Ask, confirmed must be true. Never use an Activity actionId as an Effect ID.',
+    inputSchema: schema({
+      groupId: groupIdProperty, effectId: effectIdProperty,
+      status: { type: 'string', enum: ['verified_succeeded', 'verified_failed', 'not_executed', 'dismissed'] },
+      note: string('Concrete evidence and reason for this exact effect review.', 1000),
+      confirmed: { type: 'boolean', description: 'Set true when explicitly authorized by the user; required when OngoingUnderstanding permission is Ask.' },
+      sessionId: sessionIdProperty
+    }, ['groupId', 'effectId', 'status', 'note', 'confirmed']),
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }
   },
   {
     name: 'nori_read_context',
@@ -121,7 +140,7 @@ const tools = [
 const instructions = [
   'You are ChatGPT operating Nori as an External Intelligence. ChatGPT supplies reasoning; Nori Core owns SessionGroups, Sessions, Understanding, context, permissions, tool execution, persistence and audit.',
   'Do not call a Nori model or Nori Chat. Do not treat this bridge as a Model Provider or Plugin. Read current Understanding and relevant Session context before acting.',
-  'Use exact IDs and live tool schemas. Tool execution must follow discover → prepare → inspect ticket → execute. Nori permission and single-use ticket checks are authoritative.',
+  'Use exact IDs and live tool schemas. Tool execution must follow discover → prepare → inspect ticket → execute. Nori permission and single-use ticket checks are authoritative. Read lifecycle with nori_read_lifecycle; review only an exact Effect ID through nori_review_effect and Nori Core.',
   'Record only observable goals, plans, status, tool calls/results, feedback and checkpoints. Never send or store hidden chain-of-thought, secrets or credentials.'
 ].join(' ');
 
@@ -134,10 +153,10 @@ function resultText(value) {
 }
 
 export function createChatGPTMcpProvider({
-  store, memory, brokerFor, prepareTool, executeTool, appVersion = '0.0.0', enabled = () => false
+  store, memory, brokerFor, prepareTool, executeTool, reviewEffect, appVersion = '0.0.0', enabled = () => false
 }) {
   if (!store || !memory || typeof brokerFor !== 'function' ||
-      typeof prepareTool !== 'function' || typeof executeTool !== 'function')
+      typeof prepareTool !== 'function' || typeof executeTool !== 'function' || typeof reviewEffect !== 'function')
     throw new TypeError('ChatGPT-MCP requires Nori Store, Understanding Manager and Core tool lifecycle callbacks.');
 
   function assertEnabled() {
@@ -198,7 +217,7 @@ export function createChatGPTMcpProvider({
           role: 'external-intelligence-control',
           executionAuthority: 'Nori Core',
           modelInvocation: false,
-          capabilities: ['session-groups', 'sessions', 'understanding', 'context', 'tool-discovery', 'prepare-execute', 'activity-checkpoints']
+          capabilities: ['session-groups', 'sessions', 'understanding', 'context', 'tool-discovery', 'prepare-execute', 'lifecycle-inspection', 'effect-review', 'activity-checkpoints']
         };
 
       case 'nori_list_session_groups': {
@@ -232,6 +251,30 @@ export function createChatGPTMcpProvider({
         const current = await memory.read(selected.id);
         if (args.sessionId) record(selected.id, args.sessionId, 'nori_read_understanding', 'succeeded');
         return current;
+      }
+
+      case 'nori_read_lifecycle': {
+        const selected = group(args.groupId);
+        const lifecycle = await memory.lifecycleView(selected.id);
+        return { group: { id: selected.id, name: selected.name }, lifecycle };
+      }
+
+      case 'nori_review_effect': {
+        const selected = group(args.groupId);
+        const effectId = text(args.effectId, 80);
+        const status = text(args.status, 40);
+        const note = text(args.note, 1000);
+        if (args.sessionId) session(selected.id, args.sessionId);
+        if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(effectId))
+          throw error('A valid exact Effect ID is required. Read nori_read_lifecycle first.');
+        if (!['verified_succeeded', 'verified_failed', 'not_executed', 'dismissed'].includes(status))
+          throw error('Unsupported effect review status.');
+        if (!note) throw error('A concrete evidence note is required.');
+        if (memory.permission(selected.id) !== 'allow' && args.confirmed !== true)
+          throw error('Nori OngoingUnderstanding permission is Ask; explicit confirmation is required.', 403);
+        const effect = await reviewEffect({ groupId: selected.id, effectId, status, note, confirmed: args.confirmed === true });
+        if (args.sessionId) record(selected.id, args.sessionId, 'nori_review_effect', 'succeeded', effect?.externalActionId || '', { summary: status + ': ' + note });
+        return { effect };
       }
 
       case 'nori_read_context': {

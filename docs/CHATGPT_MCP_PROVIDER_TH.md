@@ -62,6 +62,8 @@ Transport: MCP Streamable HTTP ผ่าน HTTP POST และ JSON-RPC 2.0
 - Runtime information
 - รายการ SessionGroups และ Sessions
 - อ่าน OngoingUnderstanding และ Session context
+- อ่าน Understanding Lifecycle และ Effect Journal แบบ read-only โดยใช้ SessionGroup ID ที่แน่นอน
+- Review Effect รายการเดียวผ่าน Nori Core lifecycle.resolve ด้วย Effect ID จริง, สถานะที่รองรับ และ evidence note
 - อ่าน Work Checkpoints
 - ค้นหา Tool catalog และ schema
 - Prepare Tool เพื่อสร้าง single-use ticket
@@ -77,6 +79,8 @@ Transport: MCP Streamable HTTP ผ่าน HTTP POST และ JSON-RPC 2.0
 - Tool ที่ต้องยืนยันจะต้องได้รับ explicit confirmation ก่อน execute
 - Ticket ใช้ครั้งเดียว ผูกกับ Session และ permission revision; หาก permission เปลี่ยนต้อง Prepare ใหม่
 - Mutation ใช้ Effect Journal ก่อน dispatch และไม่ replay ผลลัพธ์ที่ไม่แน่นอน
+- การ review ใช้ Effect ID จาก Lifecycle เท่านั้น ห้ามนำ Activity actionId มาแทน
+- การเปลี่ยนสถานะ Effect ใช้ Core lifecycle.resolve เท่านั้น ไม่สร้าง transition logic ใน ChatGPT-MCP adapter; เมื่อ Understanding permission เป็น Ask ต้องมี explicit confirmation
 - ChatGPT activity ถูกบันทึกใน Session Activity พร้อม source attribution `chatgpt-mcp`
 - Private model thinking ของ Nori ไม่ถูกส่งออกผ่าน Context API
 - การจัดการ Tunnel credentials ผ่านหน้าเว็บจำกัดเฉพาะ local client บนเครื่อง Nori

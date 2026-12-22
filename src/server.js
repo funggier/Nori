@@ -408,9 +408,19 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       throw error;
     }finally{summaryBusy.delete(groupId);}
   }
+  async function reviewUnderstandingEffect({groupId,effectId,status,note,confirmed}){
+    if(activeGroupChat(groupId)||summaryBusy.has(groupId)||deletingGroups.has(groupId)||safeRollover.isBusy(groupId)||autoRollover.isBusy(groupId))
+      throw requestError('SessionGroup is busy',409);
+    if(memory.permission(groupId)!=='allow'&&confirmed!==true)
+      throw requestError('Nori OngoingUnderstanding permission is Ask; explicit confirmation is required.',403);
+    summaryBusy.add(groupId);
+    try{return (await memory.lifecycle(groupId)).resolve(effectId,{status,note});}
+    finally{summaryBusy.delete(groupId);}
+  }
   const chatgptMcpTunnel=chatgptMcpTunnelSettings||createChatGPTMcpTunnelSettings({root:projectDir});
   const chatgptMcp=createChatGPTMcpProvider({
     store,memory,brokerFor,prepareTool:prepareChatGPTMcpTool,executeTool:executeChatGPTMcpTool,
+    reviewEffect:reviewUnderstandingEffect,
     appVersion:JSON.parse(fs.readFileSync(path.join(projectDir,'package.json'),'utf8')).version,
     enabled:()=>chatgptMcpActive&&enableUnderstandingLifecycle
   });
@@ -690,6 +700,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if (match && req.method === 'PUT') {
           if(!plugins.discover().some(p=>p.id===match[2])) throw requestError('Plugin not installed',404);
           const body=await payload(req);
+          if(summaryBusy.has(match[1])) throw requestError('SessionGroup is busy',409);
           return json(res,200,{access:pluginAccessForUi(store.setPluginPermission(match[1],match[2],body.permission,body.expectedRevision,body.acknowledgedRisk))});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/([A-Za-z0-9_-]+)\/mode$/i);
@@ -994,6 +1005,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(req.method==='GET'&&operation==='lifecycle')
             return json(res,200,{lifecycle:await memory.lifecycleView(gid),record:await memory.read(gid)});
           if(req.method!=='POST')throw requestError('Unsupported Understanding operation',405);
+          if(effectId){
+            const body=await payload(req);
+            const effect=await reviewUnderstandingEffect({...body,groupId:gid,effectId});
+            return json(res,200,{effect});
+          }
           if(activeGroupChat(gid)||summaryBusy.has(gid)||deletingGroups.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid))
             throw requestError('SessionGroup is busy',409);
           const body=await payload(req);
@@ -1006,7 +1022,6 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               return json(res,200,{result,record:await memory.read(gid)});
             }
             if(operation==='recovery-review')return json(res,200,{recovery:await memory.acknowledgeRecovery(gid,body.note)});
-            if(effectId)return json(res,200,{effect:(await memory.lifecycle(gid)).resolve(effectId,body)});
             throw requestError('Unsupported Understanding operation',405);
           }finally{summaryBusy.delete(gid)}
         }
@@ -2181,10 +2196,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             try{
               const outcome=task?.status==='needs_review'&&turnOutcome!=='interrupted'?'tool_outcome_uncertain':turnOutcome;
               const status=({success:'completed',round_limit:'paused',tool_limit:'paused',workflow_incomplete:'paused',
-                context_pressure:'paused',provider_tool_format:'paused',provider_empty_response:'paused',tool_outcome_uncertain:'failed',interrupted:'cancelled',
+                context_pressure:'paused',provider_tool_format:'paused',provider_empty_response:'paused',verification_incomplete:'paused',tool_outcome_uncertain:'failed',interrupted:'cancelled',
                 user_pause:'paused',user_finished:'cancelled',error:'failed'})[outcome];
               const reason=({success:null,round_limit:'round_limit',tool_limit:'tool_limit',workflow_incomplete:'workflow_incomplete',
-                context_pressure:'context_pressure',provider_tool_format:'provider_tool_format',provider_empty_response:'provider_empty_response',
+                context_pressure:'context_pressure',provider_tool_format:'provider_tool_format',provider_empty_response:'provider_empty_response',verification_incomplete:'verification_incomplete',
                 tool_outcome_uncertain:'tool_outcome_uncertain',
                 interrupted:'user_stop',user_pause:'user_pause',user_finished:'user_finished',error:'turn_error'})[outcome];
               finalized=chatTickets.finish(gid,ticket.id,ticket.attemptId,{status,reason,assistantId:assistant?.id??null,taskId,sessionId:sid,content:undefined});

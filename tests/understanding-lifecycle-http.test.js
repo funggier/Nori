@@ -84,6 +84,116 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
  async function view(gid=group.id){return (await (await fetch(base+'/api/groups/'+gid+'/understanding/lifecycle')).json()).lifecycle}
  return {app,group,other,sid,chat,view,phases,captured,base,root,get invoked(){return invoked}};
 }
+test('Effect review REST route pins group and effect identity to the URL, ignoring body overrides',async t=>{
+ const f=await fixture(t);
+ async function createUncertain(gid,sid,turnId,target){
+  const life=await f.app.memory.lifecycle(gid);
+  life.begin({turnId,sessionId:sid,baseRevision:0});
+  life.update(turnId,{phase:'acting',analysis});
+  const effect=life.beforeEffect(turnId,{pluginId:'LocalComputer',toolName:'write_file',risk:'file-write',args:{path:target,content:'test'}});
+  life.effectState(turnId,effect.id,'dispatching');
+  life.effectState(turnId,effect.id,'uncertain');
+  life.settle(turnId);
+  life.update(turnId,{phase:'interrupted'});
+  return effect;
+ }
+ const effect=await createUncertain(f.group.id,f.sid,'review-effect','T:/review.txt');
+ const otherSession=f.app.store.createSession(f.other.id,'Other','mock');
+ const otherEffect=await createUncertain(f.other.id,otherSession.id,'other-review-effect','T:/other-review.txt');
+ const response=await fetch(f.base+'/api/groups/'+f.group.id+'/understanding/effects/'+effect.id+'/review',{
+  method:'POST',headers:{'content-type':'application/json'},
+  body:JSON.stringify({groupId:f.other.id,effectId:otherEffect.id,status:'verified_failed',
+   note:'Exact target readback confirms the operation did not complete.',confirmed:false})
+ });
+ const result=await response.json();
+ assert.equal(response.status,200,JSON.stringify(result));
+ assert.equal(result.effect.id,effect.id);
+ assert.equal(result.effect.status,'blocked');
+ assert.equal((await f.view()).pendingCount,0);
+ assert.equal((await f.view(f.other.id)).unresolved[0].id,otherEffect.id);
+});
+
+test('REST Effect review excludes a SessionGroup while its chat lifecycle is active',async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ const f=await fixture(t,{onAnalysis:async()=>{entered.resolve();await release.promise;}});
+ const life=await f.app.memory.lifecycle(f.group.id);
+ life.begin({turnId:'busy-review-effect',sessionId:f.sid,baseRevision:0});
+ life.update('busy-review-effect',{phase:'acting',analysis});
+ const effect=life.beforeEffect('busy-review-effect',{pluginId:'LocalComputer',toolName:'write_file',risk:'file-write',args:{path:'T:/busy-review.txt',content:'test'}});
+ life.effectState('busy-review-effect',effect.id,'dispatching');
+ life.effectState('busy-review-effect',effect.id,'uncertain');
+ life.settle('busy-review-effect');life.update('busy-review-effect',{phase:'interrupted'});
+ const chat=f.chat('Hold the active chat while checking review exclusion',false);
+ await entered.promise;
+ try{
+  const response=await fetch(f.base+'/api/groups/'+f.group.id+'/understanding/effects/'+effect.id+'/review',{
+   method:'POST',headers:{'content-type':'application/json'},
+   body:JSON.stringify({status:'verified_failed',note:'Independent readback evidence.',confirmed:true})
+  });
+  assert.equal(response.status,409);
+  assert.equal((await f.view()).unresolved[0].id,effect.id);
+ }finally{release.resolve();}
+ await chat;
+});
+
+test('REST Effect review excludes concurrent OngoingUnderstanding permission changes',async t=>{
+ const f=await fixture(t);
+ const life=await f.app.memory.lifecycle(f.group.id);
+ life.begin({turnId:'permission-race-effect',sessionId:f.sid,baseRevision:0});
+ life.update('permission-race-effect',{phase:'acting',analysis});
+ const effect=life.beforeEffect('permission-race-effect',{pluginId:'LocalComputer',toolName:'write_file',risk:'file-write',args:{path:'T:/permission-race.txt',content:'test'}});
+ life.effectState('permission-race-effect',effect.id,'dispatching');
+ life.effectState('permission-race-effect',effect.id,'uncertain');
+ life.settle('permission-race-effect');life.update('permission-race-effect',{phase:'interrupted'});
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ const original=f.app.memory.lifecycle.bind(f.app.memory);
+ f.app.memory.lifecycle=async gid=>{if(gid===f.group.id){entered.resolve();await release.promise;}return original(gid);};
+ const review=fetch(f.base+'/api/groups/'+f.group.id+'/understanding/effects/'+effect.id+'/review',{
+  method:'POST',headers:{'content-type':'application/json'},
+  body:JSON.stringify({status:'verified_failed',note:'Independent readback evidence.',confirmed:true})
+ });
+ await entered.promise;
+ try{
+  const access=f.app.store.getPluginAccess(f.group.id);
+  const changed=await fetch(f.base+'/api/groups/'+f.group.id+'/plugins/OngoingUnderstanding/permission',{
+   method:'PUT',headers:{'content-type':'application/json'},
+   body:JSON.stringify({permission:'ask',expectedRevision:access.revision,acknowledgedRisk:true})
+  });
+  assert.equal(changed.status,409);
+ }finally{release.resolve();}
+ const response=await review;
+ const result=await response.json();
+ assert.equal(response.status,200,JSON.stringify(result));
+ assert.equal(result.effect.id,effect.id);
+ assert.equal(result.effect.status,'blocked');
+});
+
+test('REST Effect review enforces OngoingUnderstanding Ask confirmation before Core resolution',async t=>{
+ const f=await fixture(t);
+ const life=await f.app.memory.lifecycle(f.group.id);
+ life.begin({turnId:'ask-review-effect',sessionId:f.sid,baseRevision:0});
+ life.update('ask-review-effect',{phase:'acting',analysis});
+ const effect=life.beforeEffect('ask-review-effect',{pluginId:'LocalComputer',toolName:'write_file',risk:'file-write',args:{path:'T:/ask-review.txt',content:'test'}});
+ life.effectState('ask-review-effect',effect.id,'dispatching');
+ life.effectState('ask-review-effect',effect.id,'uncertain');
+ life.settle('ask-review-effect');
+ life.update('ask-review-effect',{phase:'interrupted'});
+ const access=f.app.store.getPluginAccess(f.group.id);
+ f.app.store.setPluginPermission(f.group.id,'OngoingUnderstanding','ask',access.revision);
+ const url=f.base+'/api/groups/'+f.group.id+'/understanding/effects/'+effect.id+'/review';
+ const post=confirmed=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},
+  body:JSON.stringify({status:'verified_failed',note:'Independent target readback confirms failure.',confirmed})});
+ const denied=await post(false);
+ assert.equal(denied.status,403);
+ assert.equal((await f.view()).unresolved[0].id,effect.id);
+ const accepted=await post(true);
+ const result=await accepted.json();
+ assert.equal(accepted.status,200,JSON.stringify(result));
+ assert.equal(result.effect.id,effect.id);
+ assert.equal(result.effect.status,'blocked');
+ assert.equal((await f.view()).pendingCount,0);
+});
+
 test('Default lifecycle: analyze -> action -> persisted understanding -> final response, no new Task',async t=>{
  const f=await fixture(t);
  let result=await f.chat('Hello',false);
