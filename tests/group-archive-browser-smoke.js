@@ -95,24 +95,21 @@ async function run(){
     await cdp.send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
     await cdp.send('Page.navigate',{url:origin});
     await waitFor(async()=>await evaluate(cdp,
-      "!!document.querySelector('#groupArchive') && !document.querySelector('#groupArchive').hidden"),
-      'Nori should load the selected Group in the browser');
+      "!!document.querySelector('#groups .groupTitle') && !document.querySelector('#groupArchive') && !document.querySelector('#groupOutputs')"),
+      'Nori should load the selected Group and keep Group file panels out of the composer');
 
     const initialGroup=await evaluate(cdp,"document.querySelector('#groups')?.innerText||''");
     assert.match(initialGroup,/Archive Browser Primary/,'primary Group should be selected');
-    await evaluate(cdp,"document.querySelector('#groupArchive > summary').click()");
+    await evaluate(cdp,"(()=>{if(!document.querySelector('#groups .groupFilesButton'))document.querySelector('#groups .sessionDisclosure').click();document.querySelector('#groups .groupFilesButton').click();})()");
     await waitFor(async()=>await evaluate(cdp,
-      "document.querySelector('#groupArchiveList')?.innerText.includes('ยังไม่มีไฟล์ที่เก็บไว้ใน Group Archive')"),
-      'empty archive state should render');
-    await evaluate(cdp,"document.querySelector('#groupArchive > summary').click()");
-    await evaluate(cdp,"document.querySelector('#groupOutputs > summary').click()");
+      "document.querySelector('#dialog').open && document.querySelector('#dialogTitle').textContent.includes('Group Files') && document.querySelector('#groupFilesArchiveList')?.innerText.includes('ยังไม่มีไฟล์ที่เก็บไว้ใน Group Archive')"),
+      'Group Files popup should show the empty archived attachments section');
     await waitFor(async()=>await evaluate(cdp,
-      "!!document.querySelector('#groupOutputsList .attachmentCard')"),
-      'live Session Output should render in the Group Output panel');
-    const liveOutput=await evaluate(cdp,"({name:document.querySelector('#groupOutputsList .attachmentCard strong')?.textContent,status:document.querySelector('#groupOutputsList .attachmentCard small')?.textContent})");
+      "!!document.querySelector('#groupFilesOutputsList .attachmentCard')"),
+      'live Session Output should render in the Group Files popup');
+    const liveOutput=await evaluate(cdp,"({name:document.querySelector('#groupFilesOutputsList .attachmentCard strong')?.textContent,status:document.querySelector('#groupFilesOutputsList .attachmentCard small')?.textContent})");
     assert.equal(liveOutput.name,outputName);
     assert.match(liveOutput.status,/Session ที่ยังอยู่/,'live Output should be identified as owned by an active Session');
-    await evaluate(cdp,"document.querySelector('#groupOutputs > summary').click()");
 
     const deletion=await fetch(sessionUrl,{
       method:'DELETE',
@@ -129,20 +126,20 @@ async function run(){
     assert.equal(outputs.outputs[0].archived,true);
     assert.equal(outputs.outputs[0].name,outputName);
 
-    await evaluate(cdp,"document.querySelector('#groupArchive > summary').click()");
+    await evaluate(cdp,"document.querySelector('#dialogClose').click();document.querySelector('#groups .groupFilesButton').click()");
     await waitFor(async()=>await evaluate(cdp,
-      "!!document.querySelector('#groupArchiveList .attachmentCard')"),
-      'retained attachment card should render in Group Archive');
-    const card=await evaluate(cdp,"({name:document.querySelector('#groupArchiveList .attachmentCard strong')?.textContent,href:document.querySelector('#groupArchiveList .attachmentDownload')?.href})");
+      "!!document.querySelector('#groupFilesArchiveList .attachmentCard')"),
+      'retained attachment card should render in the Group Files popup');
+    const card=await evaluate(cdp,"({name:document.querySelector('#groupFilesArchiveList .attachmentCard strong')?.textContent,href:document.querySelector('#groupFilesArchiveList .attachmentDownload')?.href})");
     assert.equal(card.name,filename,'archive card should show the original filename');
     assert.ok(card.href.endsWith('/download'),'archive card should expose a download link');
 
-    await evaluate(cdp,"document.querySelector('#groupArchiveList .attachmentDetail > summary').click()");
+    await evaluate(cdp,"document.querySelector('#groupFilesArchiveList .attachmentDetail > summary').click()");
     await waitFor(async()=>await evaluate(cdp,
-      "document.querySelector('#groupArchiveList .attachmentDocument')?.textContent||''")===expected,
+      "document.querySelector('#groupFilesArchiveList .attachmentDocument')?.textContent||''")===expected,
       'attachment preview should show the exact retained text');
 
-    await evaluate(cdp,"document.querySelector('#groupArchiveList .attachmentDownload').click()");
+    await evaluate(cdp,"document.querySelector('#groupFilesArchiveList .attachmentDownload').click()");
     let downloaded;
     for(let i=0;i<100;i++){
       const files=fs.readdirSync(downloads).filter(name=>!name.endsWith('.crdownload'));
@@ -151,16 +148,14 @@ async function run(){
     }
     assert.ok(downloaded,'clicking the archive download link should create a downloaded file');
     assert.equal(fs.readFileSync(downloaded,'utf8'),expected,'downloaded bytes should match the original attachment');
-    await evaluate(cdp,"document.querySelector('#groupArchive > summary').click()");
-    await evaluate(cdp,"document.querySelector('#groupOutputs > summary').click()");
     await waitFor(async()=>await evaluate(cdp,
-      "!!document.querySelector('#groupOutputsList .attachmentCard')"),
-      'archived generated Output should render in the Group Output panel');
-    const outputCard=await evaluate(cdp,"({name:document.querySelector('#groupOutputsList .attachmentCard strong')?.textContent,href:document.querySelector('#groupOutputsList .attachmentDownload')?.href})");
+      "!!document.querySelector('#groupFilesOutputsList .attachmentCard')"),
+      'archived generated Output should remain visible in the Group Files popup');
+    const outputCard=await evaluate(cdp,"({name:document.querySelector('#groupFilesOutputsList .attachmentCard strong')?.textContent,href:document.querySelector('#groupFilesOutputsList .attachmentDownload')?.href})");
     assert.equal(outputCard.name,outputName,'Group Output panel should show the generated filename');
-    const archivedOutputStatus=await evaluate(cdp,"document.querySelector('#groupOutputsList .attachmentCard small')?.textContent||''");
+    const archivedOutputStatus=await evaluate(cdp,"document.querySelector('#groupFilesOutputsList .attachmentCard small')?.textContent||''");
     assert.match(archivedOutputStatus,/Session ที่ลบแล้ว/,'retained Output should be identified as archived after Session deletion');
-    await evaluate(cdp,"document.querySelector('#groupOutputsList .attachmentDownload').click()");
+    await evaluate(cdp,"document.querySelector('#groupFilesOutputsList .attachmentDownload').click()");
     let outputDownload;
     for(let i=0;i<100;i++){
       const files=fs.readdirSync(downloads).filter(name=>!name.endsWith('.crdownload'));
@@ -170,18 +165,15 @@ async function run(){
     assert.ok(outputDownload,'clicking Group Output download should create a file');
     assert.equal(fs.readFileSync(outputDownload,'utf8'),outputExpected,'downloaded Group Output bytes should match the generated file');
 
-    await evaluate(cdp,"(()=>{const target=[...document.querySelectorAll('#groups button')].find(button=>button.innerText.includes('Archive Browser Secondary'));if(!target)throw new Error('secondary Group button was not found');target.click();})()");
+    await evaluate(cdp,"document.querySelector('#dialogClose').click()");
+    await evaluate(cdp,"(()=>{const section=[...document.querySelectorAll('.groupSection')].find(item=>item.innerText.includes('Archive Browser Secondary'));const disclosure=section?.querySelector('.sessionDisclosure');if(!disclosure)throw new Error('secondary Group disclosure was not found');disclosure.click();})()");
     await waitFor(async()=>await evaluate(cdp,
-      "!document.querySelector('#groupArchive').open && document.querySelector('#groupArchiveList').children.length===0 && !document.querySelector('#groupOutputs').open && document.querySelector('#groupOutputsList').children.length===0"),
-      'switching Groups should close and clear the previous archive and Output panels');
-    await evaluate(cdp,"document.querySelector('#groupArchive > summary').click()");
+      "!![...document.querySelectorAll('.groupSection')].find(item=>item.innerText.includes('Archive Browser Secondary'))?.querySelector('.groupFilesButton')"),
+      'secondary Group should expose its own Group Files entry');
+    await evaluate(cdp,"(()=>{const section=[...document.querySelectorAll('.groupSection')].find(item=>item.innerText.includes('Archive Browser Secondary'));section.querySelector('.groupFilesButton').click();})()");
     await waitFor(async()=>await evaluate(cdp,
-      "document.querySelector('#groupArchiveList')?.innerText.includes('ยังไม่มีไฟล์ที่เก็บไว้ใน Group Archive')"),
-      'the second Group should show its own empty archive');
-    await evaluate(cdp,"document.querySelector('#groupArchive > summary').click();document.querySelector('#groupOutputs > summary').click()");
-    await waitFor(async()=>await evaluate(cdp,
-      "document.querySelector('#groupOutputsList')?.innerText.includes('ยังไม่มีไฟล์ที่สร้างใน Group')"),
-      'the second Group should show its own empty Output list');
+      "document.querySelector('#dialog').open && document.querySelector('#groupFilesArchiveList')?.innerText.includes('ยังไม่มีไฟล์ที่เก็บไว้ใน Group Archive') && document.querySelector('#groupFilesOutputsList')?.innerText.includes('ยังไม่มีไฟล์ที่สร้างใน Group')"),
+      'the second Group should show its own empty Archive and Output lists');
 
     console.log(JSON.stringify({
       success:true,
@@ -194,7 +186,7 @@ async function run(){
         'live Session Output listing',
         'Group Output listing after Session deletion',
         'browser generated Output download click and byte verification',
-        'Group switch closes and clears prior panels',
+        'Group Files opens another Group's isolated Archive and Output lists',
         'second Group empty archive and Output isolation'
       ],
       downloadedBytes:fs.statSync(downloaded).size

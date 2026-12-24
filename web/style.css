@@ -68,10 +68,7 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .skillPickerStatus{padding:7px 9px}
 .composer.attachmentDropTarget{border-color:#accbb8;background:#313b37;outline:2px solid #aacdb683;outline-offset:2px}
 .composerAttachments{display:flex;flex-wrap:wrap;gap:6px;padding:5px 4px 8px;max-height:108px;overflow:auto}
-.groupArchive{padding:4px 5px 8px;color:#b5bdc6;font-size:12px}
-.groupArchive>summary{cursor:pointer;user-select:none;padding:4px 2px}
-.groupArchive[open]{max-height:260px;overflow:auto}
-.groupArchive .chatAttachments{padding:6px 0}
+.groupFilesContent{display:flex;flex-direction:column;gap:18px}.groupFileSection{min-width:0}.groupFileSection h3{margin:0 0 8px;font-size:13px;font-weight:650;color:#dce2e8}.groupFileList{padding:0;max-height:42vh;overflow:auto}.groupFilesButton{color:#aebdb5!important;padding-left:25px!important}.groupFilesButton:hover{background:#272b32!important;color:#e4eee8!important}
 .composerAttachment{display:flex;align-items:center;min-width:0;max-width:100%;gap:6px;padding:3px 4px 3px 9px;border:1px solid #4a5457;border-radius:8px;background:#262d2d}
 .composerAttachmentInfo{display:flex;flex-direction:column;min-width:0;font-size:11px}
 .composerAttachmentInfo strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:260px}

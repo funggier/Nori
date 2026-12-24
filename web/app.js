@@ -32,30 +32,42 @@ const fileDraft=createAttachmentComposer({
   canChange:()=>state.viewReady&&!isExternalControlMode()&&!state.stopPending&&!state.steeringPending&&(!state.busy||!!state.chatStopUrl),
   onChange:enableControls,onError:toast
 });
-let archiveGroupId=null;
-const groupArchive=$('groupArchive'),groupArchiveList=$('groupArchiveList');
-const groupOutputs=$('groupOutputs'),groupOutputsList=$('groupOutputsList');
-groupArchive.addEventListener('toggle',async()=>{
-  if(!groupArchive.open){disposeAttachmentViews(groupArchiveList);return;}
-  const gid=state.groupId;
-  if(!gid)return;
-  groupArchiveList.textContent='กำลังโหลดไฟล์เก็บถาวร…';
-  try{
-    const {attachments=[]}=await api('/api/groups/'+encodeURIComponent(gid)+'/attachments');
-    if(!groupArchive.open||state.groupId!==gid)return;
-    renderGroupArchive(groupArchiveList,attachments,gid);
-  }catch(error){if(groupArchive.open&&state.groupId===gid)groupArchiveList.textContent=error.message||'โหลดไฟล์เก็บถาวรไม่สำเร็จ';}
-});
-groupOutputs.addEventListener('toggle',async()=>{
-  if(!groupOutputs.open)return;
-  const gid=state.groupId;
-  if(!gid)return;
-  groupOutputsList.textContent='กำลังโหลดไฟล์ที่สร้าง…';
-  try{
-    const {outputs=[]}=await api('/api/groups/'+encodeURIComponent(gid)+'/outputs');
-    if(!groupOutputs.open||state.groupId!==gid)return;
-    renderGroupOutputs(groupOutputsList,outputs);
-  }catch(error){if(groupOutputs.open&&state.groupId===gid)groupOutputsList.textContent=error.message||'โหลดไฟล์ที่สร้างไม่สำเร็จ';}
+let groupFilesRequest=0;
+function openGroupFiles(gid){
+  const group=state.groups.find(item=>item.id===gid);
+  if(!group)return;
+  const request=++groupFilesRequest;
+  let archiveList,outputsList;
+  openModal('Group Files · '+group.name,content=>{
+    content.classList.add('groupFilesContent');
+    const archive=document.createElement('section');archive.className='groupFileSection';
+    const archiveTitle=document.createElement('h3');archiveTitle.textContent='Archived Attachments';
+    archiveList=document.createElement('div');archiveList.id='groupFilesArchiveList';archiveList.className='chatAttachments groupFileList';
+    archiveList.textContent='กำลังโหลดไฟล์แนบเก็บถาวร…';
+    archive.append(archiveTitle,archiveList);
+    const outputs=document.createElement('section');outputs.className='groupFileSection';
+    const outputsTitle=document.createElement('h3');outputsTitle.textContent='Generated Files';
+    outputsList=document.createElement('div');outputsList.id='groupFilesOutputsList';outputsList.className='chatAttachments groupFileList';
+    outputsList.textContent='กำลังโหลดไฟล์ที่สร้าง…';
+    outputs.append(outputsTitle,outputsList);
+    content.append(archive,outputs);
+  });
+  const dialog=$('dialog');
+  Promise.all([
+    api('/api/groups/'+encodeURIComponent(gid)+'/attachments'),
+    api('/api/groups/'+encodeURIComponent(gid)+'/outputs')
+  ]).then(([archive,outputs])=>{
+    if(request!==groupFilesRequest||!dialog.open)return;
+    renderGroupArchive(archiveList,archive.attachments||[],gid);
+    renderGroupOutputs(outputsList,outputs.outputs||[]);
+  }).catch(error=>{
+    if(request!==groupFilesRequest||!dialog.open)return;
+    archiveList.textContent=error.message||'โหลดไฟล์แนบเก็บถาวรไม่สำเร็จ';
+    outputsList.textContent=error.message||'โหลดไฟล์ที่สร้างไม่สำเร็จ';
+  });
+}
+$('dialog').addEventListener('close',()=>{
+  $('dialogContent').querySelectorAll('.groupFileList').forEach(disposeAttachmentViews);
 });
 const skillPicker=createSkillPicker({input:ui.input,popup:$('skillPicker'),list:$('skillOptions'),status:$('skillPickerStatus'),
   scope:()=>state.viewReady?(state.groupId??''):null,
@@ -182,11 +194,6 @@ function enableControls() {
     'ให้ Nori ใช้เครื่องมือตามสิทธิ์ของ Workspace';
   $('refreshModels').disabled=!ready||externalMode||state.busy;
   $('attachFiles').disabled=!ready||externalMode||state.stopPending||state.steeringPending;
-  groupArchive.hidden=!state.groupId;groupOutputs.hidden=!state.groupId;
-  if(archiveGroupId!==state.groupId){
-    archiveGroupId=state.groupId;groupArchive.open=false;groupOutputs.open=false;
-    disposeAttachmentViews(groupArchiveList);groupArchiveList.replaceChildren();groupOutputsList.replaceChildren();
-  }
   fileDraft.setScope(state.groupId,state.sessionId);
   fileDraft.render();
   const hasInput=hasChatInput();
@@ -376,6 +383,7 @@ function renderSidebar() {
         sessions.append(sessionRow);
       }
       sessions.append(btn('＋  New Session','sessionItem newSession',()=>newSession(group.id)));
+      sessions.append(btn('▣  Group Files','sessionItem groupFilesButton',()=>openGroupFiles(group.id),'ดูไฟล์ทั้งหมดของ SessionGroup'));
       section.append(sessions);
     }
     ui.groups.append(section);
