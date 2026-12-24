@@ -186,7 +186,7 @@ async function run(){
         'live Session Output listing',
         'Group Output listing after Session deletion',
         'browser generated Output download click and byte verification',
-        'Group Files opens another Group's isolated Archive and Output lists',
+        'Group Files opens another Group-owned isolated Archive and Output lists',
         'second Group empty archive and Output isolation'
       ],
       downloadedBytes:fs.statSync(downloaded).size
