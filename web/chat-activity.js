@@ -4,7 +4,12 @@ const activityLabels={
   round_continued:'ทำต่อใน Session เดิม',
   process_stop:'หยุดโปรเซสของรอบนี้',
   external_intelligence:'กิจกรรมจาก External Intelligence',
-  model_thinking:'ความคิดที่ Provider เปิดเผย'
+  model_thinking:'ความคิดที่ Provider เปิดเผย',
+  agent_step:'Agent step',provider_retry:'Provider retry',workflow_planned:'Workflow planned',
+  workflow_checkpoint:'Workflow checkpoint',checking_evidence:'Checking evidence',
+  task_evidence_confirmed:'Evidence confirmed',context_pressure:'Context pressure',
+  suspension_state:'Execution state',suspension_checkpoint:'Execution checkpoint',
+  work_checkpoint_error:'Checkpoint error'
 };
 const statusLabels={
   completed:'เสร็จแล้ว',recorded:'บันทึกแล้ว',paused:'พักไว้',failed:'พบข้อผิดพลาด',cancelled:'หยุดแล้ว',

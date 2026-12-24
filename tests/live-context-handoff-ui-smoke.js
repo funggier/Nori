@@ -148,12 +148,45 @@ try{
    throw Error('Evidence check must preserve the unresolved browser receipt without replay');
  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor({timeout:15000});
  if(await page.locator('#messageInput').inputValue())throw Error('Recorded request was restored as an unsent draft');
+ await page.locator('#messageInput').fill('Unsent draft survives refresh');
+ await page.locator('#attachmentPicker').setInputFiles({name:'durable-draft.txt',mimeType:'text/plain',buffer:Buffer.from('Attachment draft survives refresh')});
+ await page.locator('#composerAttachments .composerAttachmentStatus').filter({hasText:'อัปโหลดแล้ว'}).waitFor({timeout:10000});
+ app.store.appendAgentEvent(gid,target.id,{event:'agent_step',summary:'Persisted agent milestone'});
+ const unrelated=app.store.createSession(gid,'Unrelated newer Session','mock-model');
  await page.reload({waitUntil:'domcontentloaded'});
  await page.getByText('ทำต่อครับ',{exact:true}).waitFor({timeout:15000});
  await receipt.waitFor({timeout:15000});
+ if((await page.locator('#crumbSession').innerText())!==target.title)throw Error('The selected Session was not restored after refresh');
+ if(await page.locator('#messageInput').inputValue()!=='Unsent draft survives refresh')throw Error('The unsent composer draft was not restored after refresh');
+ await page.locator('#composerAttachments .composerAttachment').filter({hasText:'durable-draft.txt'}).waitFor({timeout:10000});
+ await page.locator('#activityEntries .activityEntry').filter({hasText:'Persisted agent milestone'}).waitFor({timeout:10000});
  await page.locator('.workProgress').filter({hasText:'Confirm previous browser action'}).waitFor({timeout:10000});
+ await page.locator('#composerAttachments .attachmentRemove').click();
+ const stagedAfterRemove=await fetch(url+'/api/groups/'+gid+'/sessions/'+target.id+'/attachments').then(response=>response.json());
+ if(stagedAfterRemove.attachments.length)throw Error('Removing a restored draft did not delete its staged Core attachment');
  if(await page.locator('#contextHandoffCount').innerText()!=='Context handoffs: 1')
    throw Error('Context handoff counter did not survive a full page reload');
+ // Drafts are scoped to the exact Group/Session and must not bleed across Sessions.
+ await page.locator('.sessionDisclosure').click();
+ await page.locator('.sessionItem').filter({hasText:unrelated.title}).click();
+ await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Unrelated newer Session');
+ if(await page.locator('#messageInput').inputValue())throw Error('A different Session inherited another Session draft');
+ await page.locator('#messageInput').fill('Draft belongs to unrelated Session');
+ await page.locator('.sessionItem').filter({hasText:target.title}).click();
+ await page.waitForFunction(title=>document.querySelector('#crumbSession')?.textContent===title,target.title);
+ if(await page.locator('#messageInput').inputValue()!=='Unsent draft survives refresh')throw Error('Switching Sessions lost the original Session draft');
+ await page.locator('.sessionItem').filter({hasText:unrelated.title}).click();
+ await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Unrelated newer Session');
+ if(await page.locator('#messageInput').inputValue()!=='Draft belongs to unrelated Session')throw Error('The second Session draft was not isolated');
+ await page.locator('.sessionItem').filter({hasText:target.title}).click();
+ await page.waitForFunction(title=>document.querySelector('#crumbSession')?.textContent===title,target.title);
+ // Deleting the selected Session must safely fall back to an extant Session.
+ const deleted=await fetch(url+'/api/groups/'+gid+'/sessions/'+target.id,{method:'DELETE',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({confirmTitle:target.title,permanent:true})});
+ if(!deleted.ok)throw Error('Could not exercise deleted-Session fallback: '+await deleted.text());
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Unrelated newer Session',null,{timeout:10000});
+ if(await page.locator('#messageInput').inputValue()!=='Draft belongs to unrelated Session')throw Error('Deleted-Session fallback did not restore the surviving Session draft');
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({viewport:innerWidth,docWidth:document.documentElement.scrollWidth,
    actionsClient:document.querySelector('#topbar .topActions').clientWidth,

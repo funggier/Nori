@@ -1,18 +1,61 @@
-import {createAttachmentComposer,disposeAttachmentViews,renderCodeBlocks,renderMessageAttachments} from './attachment-ui.js';
+import {createAttachmentComposer,disposeAttachmentViews,renderCodeBlocks,renderMessageAttachments,renderGroupArchive,renderGroupOutputs} from './attachment-ui.js';
 
 import {createSkillPicker} from './skill-picker.js';
 import {createChatActivity} from './chat-activity.js';
 
 const $ = id => document.getElementById(id);
 const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', modelBackendProvider:'ollama', externalIntelligenceProvider:'none', preferredThinkMode:'auto', preferredUseTools:true, online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, pausePending:false, pauseRequested:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const currentViewStorageKey='nori.currentView';
+let restoredCurrentView=null;
+try{const saved=JSON.parse(sessionStorage.getItem(currentViewStorageKey));
+  if(saved&&typeof saved.groupId==='string'&&(typeof saved.sessionId==='string'||saved.sessionId===null))restoredCurrentView=saved;
+}catch{}
+function persistCurrentView(){
+  try{sessionStorage.setItem(currentViewStorageKey,JSON.stringify({groupId:state.groupId,sessionId:state.sessionId}));}catch{}
+}
 const isExternalControlMode=()=>state.externalIntelligenceProvider==='chatgpt-mcp';
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), pause:$('pauseBtn'), select:$('modelSelect'), toast:$('toast')};
+const composerDraftKey=(gid,sid)=>'nori.composerDraft.'+(gid||'workspace')+'.'+(sid||'none');
+function persistComposerDraft(){
+  try{const key=composerDraftKey(state.groupId,state.sessionId);
+    if(ui.input.value)sessionStorage.setItem(key,ui.input.value);else sessionStorage.removeItem(key);
+  }catch{}
+}
+function restoreComposerDraft(gid,sid){
+  try{ui.input.value=sessionStorage.getItem(composerDraftKey(gid,sid))||'';}catch{ui.input.value='';}
+}
+ui.input.addEventListener('input',persistComposerDraft);
 const activity=createChatActivity({api,notify:toast});
 const activityThinking=$('activityThinking');
 const fileDraft=createAttachmentComposer({
   picker:$('attachmentPicker'),trigger:$('attachFiles'),composer:$('composer'),input:ui.input,list:$('composerAttachments'),
   canChange:()=>state.viewReady&&!isExternalControlMode()&&!state.stopPending&&!state.steeringPending&&(!state.busy||!!state.chatStopUrl),
   onChange:enableControls,onError:toast
+});
+let archiveGroupId=null;
+const groupArchive=$('groupArchive'),groupArchiveList=$('groupArchiveList');
+const groupOutputs=$('groupOutputs'),groupOutputsList=$('groupOutputsList');
+groupArchive.addEventListener('toggle',async()=>{
+  if(!groupArchive.open){disposeAttachmentViews(groupArchiveList);return;}
+  const gid=state.groupId;
+  if(!gid)return;
+  groupArchiveList.textContent='กำลังโหลดไฟล์เก็บถาวร…';
+  try{
+    const {attachments=[]}=await api('/api/groups/'+encodeURIComponent(gid)+'/attachments');
+    if(!groupArchive.open||state.groupId!==gid)return;
+    renderGroupArchive(groupArchiveList,attachments,gid);
+  }catch(error){if(groupArchive.open&&state.groupId===gid)groupArchiveList.textContent=error.message||'โหลดไฟล์เก็บถาวรไม่สำเร็จ';}
+});
+groupOutputs.addEventListener('toggle',async()=>{
+  if(!groupOutputs.open)return;
+  const gid=state.groupId;
+  if(!gid)return;
+  groupOutputsList.textContent='กำลังโหลดไฟล์ที่สร้าง…';
+  try{
+    const {outputs=[]}=await api('/api/groups/'+encodeURIComponent(gid)+'/outputs');
+    if(!groupOutputs.open||state.groupId!==gid)return;
+    renderGroupOutputs(groupOutputsList,outputs);
+  }catch(error){if(groupOutputs.open&&state.groupId===gid)groupOutputsList.textContent=error.message||'โหลดไฟล์ที่สร้างไม่สำเร็จ';}
 });
 const skillPicker=createSkillPicker({input:ui.input,popup:$('skillPicker'),list:$('skillOptions'),status:$('skillPickerStatus'),
   scope:()=>state.viewReady?(state.groupId??''):null,
@@ -139,6 +182,11 @@ function enableControls() {
     'ให้ Nori ใช้เครื่องมือตามสิทธิ์ของ Workspace';
   $('refreshModels').disabled=!ready||externalMode||state.busy;
   $('attachFiles').disabled=!ready||externalMode||state.stopPending||state.steeringPending;
+  groupArchive.hidden=!state.groupId;groupOutputs.hidden=!state.groupId;
+  if(archiveGroupId!==state.groupId){
+    archiveGroupId=state.groupId;groupArchive.open=false;groupOutputs.open=false;
+    disposeAttachmentViews(groupArchiveList);groupArchiveList.replaceChildren();groupOutputsList.replaceChildren();
+  }
   fileDraft.setScope(state.groupId,state.sessionId);
   fileDraft.render();
   const hasInput=hasChatInput();
@@ -286,8 +334,11 @@ async function loadEarlierMessages(){
 async function refreshGroups({selectFirst=true}={}) {
   const results = await api('/api/groups');
   state.groups = results.groups;
-  const previous = state.groupId;
-  if (selectFirst && !previous && state.groups.length) state.groupId=state.groups[0].id;
+  if(!state.groupId&&restoredCurrentView&&state.groups.some(group=>group.id===restoredCurrentView.groupId)){
+    state.groupId=restoredCurrentView.groupId;state.sessionId=restoredCurrentView.sessionId;
+  }
+  restoredCurrentView=null;
+  if (selectFirst && !state.groupId && state.groups.length) state.groupId=state.groups[0].id;
   if (state.groupId && !state.groups.some(g=>g.id===state.groupId)) {state.groupId=state.groups[0]?.id||null;state.sessionId=null;}
   const rows = await Promise.all(state.groups.map(g=>api('/api/groups/'+g.id+'/sessions').then(v=>[g.id,v.sessions])));
   state.sessionLists=new Map(rows);
@@ -295,6 +346,7 @@ async function refreshGroups({selectFirst=true}={}) {
     const sessions=state.sessionLists.get(state.groupId)||[];
     if(!sessions.some(session=>session.id===state.sessionId))state.sessionId=sessions[0]?.id||null;
   }
+  persistCurrentView();
   renderSidebar();
   updateHeader();
   enableControls();
@@ -546,6 +598,7 @@ function showTranscriptFor(groupId,sessionId){
 }
 async function showSession() {
   const g=state.groupId,s=state.sessionId;
+  persistCurrentView();restoreComposerDraft(g,s);
   const load=++sessionLoad;
   const current=()=>load===sessionLoad&&g===state.groupId&&s===state.sessionId;
   const view=showTranscriptFor(g,s);
@@ -557,13 +610,14 @@ async function showSession() {
       applyComposerPolicy(policy);
     }else{
       const base='/api/groups/'+g+'/sessions/'+s;
-      const [details,history,waiting,activityHistory]=await Promise.all([
-        api(base),api(base+'/messages?limit=80'),api(base+'/chat/pending'),api(base+'/activity?limit=100')
+      const [details,history,waiting,activityHistory,stagedAttachments]=await Promise.all([
+        api(base),api(base+'/messages?limit=80'),api(base+'/chat/pending'),api(base+'/activity?limit=100'),api(base+'/attachments')
       ]);
       const continuation=details.session.handoff?.provenance?.kind==='live_task_continuation'&&!history.paging?.hasMore?
         await api(base+'/continuation-source').catch(()=>null):null;
       if(!current())return;
       applyComposerPolicy(details.session);
+      fileDraft.restore(stagedAttachments.attachments||[]);
       const holdScroll=view.ready&&!followLatestChat;
       const previousTop=chatArea.scrollTop;
       const boundary=holdScroll?view.history.findIndex(message=>message.id===history.messages[0]?.id):-1;
@@ -2430,6 +2484,7 @@ async function sendChatInput(){
       }
     }
     if(ui.input.value===draft)ui.input.value='';
+    persistComposerDraft();
     fileDraft.consume(picked);
     state.steeringDraft=null;
   }catch(error){
@@ -2498,6 +2553,7 @@ async function sendMessage(){
   activityThinking.replaceChildren();
   state.activeBubble=bubble;
   if(ui.input.value===draft)ui.input.value='';
+  persistComposerDraft();
   const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat',requestId=newChatRequestId();
   const ticketUrl=chatRequestUrl(gid,requestId);
   const attachmentIds=attachments.map(item=>item.id);
@@ -2516,6 +2572,7 @@ async function sendMessage(){
         return;
       }
       if(!ui.input.value)ui.input.value=draft;
+      persistComposerDraft();
       if(response.status<500)forgetChat();
       throw new Error(error.error||'Chat failed');
     }
@@ -2639,6 +2696,7 @@ async function sendMessage(){
       if(final.status==='failed'||final.status==='interrupted')toast(e.message);
     }catch{
       if(!ui.input.value)ui.input.value=draft;
+      persistComposerDraft();
       toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';
     }
   }finally{

@@ -74,13 +74,55 @@ export function createAttachmentComposer({picker,trigger,composer,input,list,can
       filename.title=file.name;
       const status=node('span','composerAttachmentStatus',fileSize(file.size));
       info.append(filename,status);
-      const entry={file,pill,status,upload:null};
+      const entry={file,name:file.name,size:file.size,pill,status,upload:null};
       entry.remove=button('×','icon small attachmentRemove',()=>{
         if(!canChange())return;
         remove(entry,true);render();onChange();
       });
       entry.remove.setAttribute('aria-label','เอา '+file.name+' ออก');
       pill.append(info,entry.remove);list.append(pill);entries.push(entry);
+      void stage(entry);
+    }
+    render();onChange();
+  }
+  function stage(entry){
+    if(entry.upload)return Promise.resolve(entry.upload.attachment);
+    if(entry.staging)return entry.staging;
+    if(!entry.file||!scope.groupId||!scope.sessionId)return Promise.resolve(null);
+    const owner={groupId:scope.groupId,sessionId:scope.sessionId};
+    entry.status.textContent=labels.uploading;
+    entry.staging=(async()=>{
+      try{
+        const attachment=await uploadAttachment(owner.groupId,owner.sessionId,entry.file);
+        entry.upload={...owner,attachment};
+        if(!entries.includes(entry)||!sameScope(scope,owner))discard(entry);
+        else entry.status.textContent=labels.ready;
+        return entries.includes(entry)?attachment:null;
+      }catch(error){
+        if(entries.includes(entry)){entry.status.textContent=labels.failed;onError(entry.name+' · '+error.message);}
+        return null;
+      }finally{entry.staging=null;}
+    })();
+    return entry.staging;
+  }
+  function restore(items){
+    if(!scope.groupId||!scope.sessionId)return;
+    const known=new Set(entries.map(entry=>entry.upload?.attachment?.id).filter(Boolean));
+    for(const attachment of items||[]){
+      if(!attachment?.id||known.has(attachment.id)||attachment.groupId!==scope.groupId||attachment.sessionId!==scope.sessionId)continue;
+      const pill=node('div','composerAttachment');
+      const info=node('span','composerAttachmentInfo');
+      const filename=node('strong','',attachment.name||'ไฟล์');filename.title=attachment.name||'';
+      const status=node('span','composerAttachmentStatus',labels.ready+' · '+fileSize(attachment.size));
+      info.append(filename,status);
+      const entry={file:null,name:attachment.name||'ไฟล์',size:attachment.size,pill,status,
+        upload:{groupId:scope.groupId,sessionId:scope.sessionId,attachment}};
+      entry.remove=button('×','icon small attachmentRemove',()=>{
+        if(!canChange())return;
+        remove(entry,true);render();onChange();
+      });
+      entry.remove.setAttribute('aria-label','เอา '+entry.name+' ออก');
+      pill.append(info,entry.remove);list.append(pill);entries.push(entry);known.add(attachment.id);
     }
     render();onChange();
   }
@@ -129,25 +171,17 @@ export function createAttachmentComposer({picker,trigger,composer,input,list,can
     },
     get hasFiles(){return entries.length>0;},
     snapshot:()=>entries.slice(),
+    restore,
     render,
     async upload(groupId,sessionId,selected){
       const result=[];
       for(const entry of selected){
         if(entry.upload&&!sameScope(entry.upload,{groupId,sessionId}))discard(entry);
-        if(!entry.upload){
-          entry.status.textContent=labels.uploading;
-          try{
-            const attachment=await uploadAttachment(groupId,sessionId,entry.file);
-            entry.upload={groupId,sessionId,attachment};
-            if(!entries.includes(entry)){
-              discard(entry);
-              throw new Error('เลิกแนบไฟล์นี้แล้ว');
-            }
-          }catch(error){
-            entry.status.textContent=labels.failed;
-            throw new Error(entry.file.name+' · '+error.message,{cause:error});
-          }
+        if(!entry.upload&&entry.file){
+          await stage(entry);
+          if(!entry.upload)throw new Error(entry.name+' · '+labels.failed);
         }
+        if(!entry.upload)throw new Error(entry.name+' · Attachment is not staged');
         entry.status.textContent=labels.ready;
         result.push(entry.upload.attachment);
       }
@@ -414,6 +448,42 @@ function attachmentCard(groupId,sessionId,item){
   }
   return card;
 }
+export function renderGroupArchive(container,items,groupId){
+  disposeAttachmentViews(container);
+  container.replaceChildren();
+  if(!Array.isArray(items)||!items.length){
+    container.append(node('p','attachmentNotice','ยังไม่มีไฟล์ที่เก็บไว้ใน Group Archive'));
+    return;
+  }
+  for(const item of items){
+    const card=attachmentCard(groupId,item.sessionId,item);
+    if(card)container.append(card);
+  }
+}
+
+export function renderGroupOutputs(container,items){
+  container.replaceChildren();
+  if(!Array.isArray(items)||!items.length){
+    container.append(node('p','attachmentNotice','ยังไม่มีไฟล์ที่สร้างใน Group'));
+    return;
+  }
+  for(const item of items){
+    if(!item||typeof item.downloadUrl!=='string'||typeof item.name!=='string')continue;
+    const card=node('article','attachmentCard');
+    const head=node('div','attachmentCardHead');
+    const label=node('div','attachmentCardLabel');
+    const name=node('strong','',item.name);name.title=item.path||item.name;
+    const status=[fileSize(item.size),item.archived?'เก็บจาก Session ที่ลบแล้ว':'Session ที่ยังอยู่']
+      .filter(Boolean).join(' · ');
+    label.append(name,node('small','',status));
+    const download=node('a','attachmentDownload','ดาวน์โหลด');
+    download.href=item.downloadUrl;download.setAttribute('download','');
+    download.setAttribute('aria-label','ดาวน์โหลด '+item.name);
+    head.append(label,download);card.append(head);
+    container.append(card);
+  }
+}
+
 export function renderMessageAttachments(bubble,items,groupId,sessionId,{append=false}={}){
   const message=bubble.parentElement;
   if(!message||!Array.isArray(items))return;

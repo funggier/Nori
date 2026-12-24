@@ -47,6 +47,7 @@ import {createWorkspaceKnowledge} from './core/workspace-knowledge.js';
 import {createToolExperience} from './core/tool-experience.js';
 import {createProcessKnowledgeObserver} from './core/process-knowledge-observer.js';
 import {checkServerAccess,isLoopbackHost,validateBindHost} from './core/lan-access.js';
+import {sessionDisplayEvent} from './core/session-display-events.js';
 import {createUpgradeQuiesce} from './core/upgrade-quiesce.js';
 import {attachExperimentalUpgradeIpc} from './core/upgrade-ipc.js';
 import {acquireInstanceLock} from './core/instance-lock.js';
@@ -865,6 +866,21 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             return json(res,200,deleted);
           } finally { deletingGroups.delete(gid); }
         }
+        match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/attachments$/i);
+        if(match&&req.method==='GET'){
+          const gid=match[1];store.getGroup(gid);
+          const archived=attachments.listArchived(gid).map(item=>({...item,
+            downloadUrl:'/api/groups/'+gid+'/sessions/'+item.sessionId+'/attachments/'+item.id+'/download',
+            viewUrl:'/api/groups/'+gid+'/sessions/'+item.sessionId+'/attachments/'+item.id+'/view'}));
+          return json(res,200,{attachments:archived});
+        }
+        match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/outputs$/i);
+        if(match&&req.method==='GET'){
+          const gid=match[1];store.getGroup(gid);
+          const outputs=attachments.listOutputs(gid).map(item=>({...item,
+            downloadUrl:'/api/groups/'+gid+'/outputs/'+item.sessionId+'/download?path='+encodeURIComponent(item.path)}));
+          return json(res,200,{outputs});
+        }
         if (match && req.method === 'GET') return json(res, 200, { group: store.getGroup(match[1]) });
         if (match && req.method === 'PATCH') return json(res, 200, { group: store.updateGroup(match[1], await payload(req)) });
 
@@ -1099,9 +1115,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           } finally {summaryBusy.delete(gid);}
         }
 
+        match=route.match(/^\/api\/groups\/([0-9a-f-]+)\/outputs\/([0-9a-f-]+)\/download$/i);
+        if(match&&(req.method==='GET'||req.method==='HEAD')){
+          await attachments.readOutput(match[1],match[2],url.searchParams.get('path'),req,res);
+          return;
+        }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/attachments(?:\/([0-9a-f-]+)(?:\/(raw|download|preview|view))?)?$/i);
         if(match){
           const [,gid,sid,id,mode]=match;
+          if(req.method==='GET'&&!id)return json(res,200,{attachments:attachments.listStaged(gid,sid)});
           if(req.method==='POST'&&!id){
             let name;
             try{name=decodeURIComponent(req.headers['x-nori-filename']||'');}
@@ -1942,6 +1964,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     if(event==='tool_result'&&(data.success||data.actionId||data.status==='uncertain')&&ownsAttempt())
                       setExecutionMode(data.readOnly?'lookup':'action');
                   }
+                  const displayEvent=sessionDisplayEvent(event,data);
+                  if(displayEvent)noteActivity(displayEvent.event,displayEvent);
                   if(event==='tool_result'&&!taskRun){
                     const receipt=toolCheckpointResult(data);
                     if(receipt)turnTools.push(receipt);

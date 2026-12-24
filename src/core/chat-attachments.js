@@ -152,11 +152,28 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
   if(dir&&fs.existsSync(dir))requireDirectory(dir);
   return dir;
  }
+ // Archived artifacts remain Group-owned so a deleted Session can no longer own their lifetime.
+ function archiveDir(gid,kind,create=false){
+  const group=groupDir(gid,create);
+  if(!group)return null;
+  const archive=path.join(group,'Archive');
+  if(create&&!fs.existsSync(archive))fs.mkdirSync(archive);
+  if(fs.existsSync(archive))requireDirectory(archive);
+  const dir=path.join(archive,kind);
+  if(create&&!fs.existsSync(dir))fs.mkdirSync(dir);
+  if(fs.existsSync(dir))requireDirectory(dir);
+  return dir;
+ }
  function directory(gid,sid,id){
   if(typeof id!=='string'||!uuid.test(id))throw fail('Invalid attachment ID');
-  const dir=sessionDir(gid,sid);
-  if(!dir)throw fail('Attachment not found',404);
-  return path.join(dir,id);
+  let dir=null;
+  try{dir=sessionDir(gid,sid);}catch(error){if(error.status!==404)throw error;}
+  const active=dir&&path.join(dir,id);
+  if(active&&fs.existsSync(active))return active;
+  const archived=archiveDir(gid,'Attachments');
+  const retained=archived&&path.join(archived,id);
+  if(retained&&fs.existsSync(retained))return retained;
+  throw fail('Attachment not found',404);
  }
  function entry(gid,sid,id){
   const dir=directory(gid,sid,id);
@@ -203,27 +220,178 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
   });
  }
  function shareable(gid,sid,ids){return ids.map(id=>publicMeta(entry(gid,sid,id).metadata));}
+ function listArchived(gid){
+  const dir=archiveDir(gid,'Attachments');
+  if(!dir||!fs.existsSync(dir))return [];
+  return fs.readdirSync(dir,{withFileTypes:true})
+   .filter(item=>item.isDirectory()&&uuid.test(item.name))
+   .flatMap(item=>{
+    try{
+     const metadata=JSON.parse(fs.readFileSync(path.join(dir,item.name,'metadata.json'),'utf8'));
+     if(metadata.id!==item.name||metadata.groupId!==gid||!uuid.test(metadata.sessionId))return [];
+     return [publicMeta(entry(gid,metadata.sessionId,item.name).metadata)];
+    }catch(error){if(error.status===404||error.code==='ENOENT'||error instanceof SyntaxError)return [];throw error;}
+   });
+ }
+ function collectOutputFiles(gid,sid,base,archived){
+  if(!fs.existsSync(base))return [];
+  requireDirectory(base);
+  const rootReal=fs.realpathSync(base),found=[];
+  let visited=0;
+  function walk(directory,depth){
+   if(depth>12||found.length>=1000||visited>=10000)return;
+   const entries=fs.readdirSync(directory,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name));
+   for(const item of entries){
+    if(found.length>=1000||visited++>=10000)break;
+    const file=path.join(directory,item.name);
+    let stat;
+    try{stat=fs.lstatSync(file);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+    if(stat.isSymbolicLink())continue;
+    if(stat.isDirectory()){walk(file,depth+1);continue;}
+    if(!stat.isFile())continue;
+    const real=fs.realpathSync(file);
+    if(!real.startsWith(rootReal+path.sep))continue;
+    const relative=path.relative(base,file);
+    if(!relative||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))continue;
+    found.push({sessionId:sid,archived,path:relative.split(path.sep).join('/'),
+      name:path.basename(file),size:stat.size,modifiedAt:stat.mtime.toISOString()});
+   }
+  }
+  walk(base,0);
+  return found;
+ }
+ function listOutputs(gid){
+  const group=groupDir(gid);
+  if(!group)return [];
+  const result=[];
+  for(const session of store.listSessions(gid))
+   result.push(...collectOutputFiles(gid,session.id,path.join(group,session.id,'Output'),false));
+  const archive=archiveDir(gid,'Output');
+  if(fs.existsSync(archive)){
+   requireDirectory(archive);
+   for(const item of fs.readdirSync(archive,{withFileTypes:true}))
+    if(item.isDirectory()&&uuid.test(item.name))
+     result.push(...collectOutputFiles(gid,item.name,path.join(archive,item.name),true));
+  }
+  return result.sort((a,b)=>a.sessionId.localeCompare(b.sessionId)||a.path.localeCompare(b.path));
+ }
+ function outputFile(gid,sid,relative){
+  if(!uuid.test(sid))throw fail('Invalid Session ID');
+  if(typeof relative!=='string'||!relative||relative.length>2048||relative.includes('\0'))
+   throw fail('Invalid output file path');
+  const segments=relative.replace(/\\/g,'/').split('/');
+  if(!segments.length||segments.some(part=>!part||part==='.'||part==='..'||part.includes(':')))
+   throw fail('Invalid output file path');
+  const group=groupDir(gid);
+  if(!group)throw fail('Output file not found',404);
+  const active=path.join(group,sid,'Output'),archivedRoot=archiveDir(gid,'Output'),archived=path.join(archivedRoot||path.join(group,'Archive','Output'),sid);
+  let sessionExists=true;
+  try{store.getSession(gid,sid);}catch(error){if(error.status!==404)throw error;sessionExists=false;}
+  const base=sessionExists&&fs.existsSync(active)?active:fs.existsSync(archived)?archived:sessionExists?active:archived;
+  if(!fs.existsSync(base))throw fail('Output file not found',404);
+  requireDirectory(base);
+  const rootReal=fs.realpathSync(base),file=path.resolve(base,...segments);
+  if(!file.startsWith(base+path.sep))throw fail('Invalid output file path',403);
+  let current=base;
+  for(let i=0;i<segments.length;i++){
+   current=path.join(current,segments[i]);
+   let stat;
+   try{stat=fs.lstatSync(current);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')throw fail('Output file not found',404);throw error;}
+   if(stat.isSymbolicLink())throw fail('Output symlinks are not downloadable',403);
+   if(i<segments.length-1&&!stat.isDirectory())throw fail('Output path is not a directory',404);
+   if(i===segments.length-1&&!stat.isFile())throw fail('Output file not found',404);
+  }
+  const real=fs.realpathSync(file);
+  if(!real.startsWith(rootReal+path.sep))throw fail('Output file is outside its owner directory',403);
+  return {file,name:path.basename(file)};
+ }
+ async function readOutput(gid,sid,relative,req,res){
+  const {file,name}=outputFile(gid,sid,relative),stat=fs.statSync(file);
+  streamHeaders(res,'application/octet-stream',stat.size,disposition('attachment',name));
+  res.statusCode=200;
+  if(req.method==='HEAD'){res.end();return;}
+  await pipeline(fs.createReadStream(file),res);
+ }
+ function listStaged(gid,sid){
+  const dir=sessionDir(gid,sid);
+  if(!dir||!fs.existsSync(dir))return [];
+  return fs.readdirSync(dir,{withFileTypes:true})
+   .filter(item=>item.isDirectory()&&uuid.test(item.name))
+   .flatMap(item=>{
+    try{
+     const metadata=entry(gid,sid,item.name).metadata;
+     return store.attachmentReferenced(gid,item.name)?[]:[publicMeta(metadata)];
+    }catch(error){if(error.status===404)return [];throw error;}
+   });
+ }
  function removeStaged(gid,sid,id){
   const item=entry(gid,sid,id);
   if(locked(gid,sid)||store.attachmentReferenced(gid,id))
     throw fail('An in-use attachment belongs to its Session',409);
   fs.rmSync(item.dir,{recursive:true,force:false,maxRetries:2,retryDelay:50});
  }
+ function moveIfPresent(source,destination){
+  if(!fs.existsSync(source))return;
+  if(fs.existsSync(destination))throw fail('Attachment archive destination already exists',409);
+  fs.mkdirSync(path.dirname(destination),{recursive:true});
+  fs.renameSync(source,destination);
+ }
+ function restoreSessionPayload(gid,sid,payload,manifest){
+  const group=groupDir(gid);
+  if(!group)return;
+  for(const id of manifest.preserveIds||[]){
+   const archived=path.join(archiveDir(gid,'Attachments',true),id);
+   moveIfPresent(archived,path.join(payload,id));
+  }
+  if(manifest.preserveOutput){
+   const archived=path.join(archiveDir(gid,'Output',true),sid);
+   moveIfPresent(archived,path.join(payload,'Output'));
+  }
+  const target=path.resolve(root,manifest.relative);
+  if(!target.startsWith(root+path.sep))throw fail('Invalid attachment recovery path',403);
+  if(fs.existsSync(payload)){
+   if(fs.existsSync(target))throw fail('Session attachment recovery target already exists',409);
+   fs.mkdirSync(path.dirname(target),{recursive:true});
+   fs.renameSync(payload,target);
+  }
+ }
+ function finishSessionPayload(gid,sid,payload,manifest){
+  const group=groupDir(gid);
+  if(!group)return;
+  for(const id of manifest.preserveIds||[])
+   moveIfPresent(path.join(payload,id),path.join(archiveDir(gid,'Attachments',true),id));
+  if(manifest.preserveOutput)
+   moveIfPresent(path.join(payload,'Output'),path.join(archiveDir(gid,'Output',true),sid));
+ }
+ // Session deletion retains sent attachments and generated outputs; Group deletion removes the whole Group tree.
  function removeScope(gid,sid,remove){
   if(locked(gid,sid))throw fail('An attachment operation is still running',409);
   const dir=sid?sessionDir(gid,sid):groupDir(gid);
   if(!dir||!fs.existsSync(dir))return remove();
+  if(sid){archiveDir(gid,'Attachments');archiveDir(gid,'Output');}
   const trash=path.join(root,'.deleting-'+crypto.randomUUID());
   const payload=path.join(trash,'files');
+  const manifest={gid,sid,relative:path.relative(root,dir),
+   ...(sid?{preserveIds:fs.readdirSync(dir,{withFileTypes:true})
+     .filter(item=>item.isDirectory()&&uuid.test(item.name)&&store.attachmentReferenced(gid,item.name))
+     .map(item=>item.name),preserveOutput:fs.existsSync(path.join(dir,'Output'))}:{})};
   fs.mkdirSync(trash);
   try{
-   fs.writeFileSync(path.join(trash,'owner.json'),JSON.stringify({gid,sid,relative:path.relative(root,dir)}),{flag:'wx'});
+   fs.writeFileSync(path.join(trash,'owner.json'),JSON.stringify(manifest),{flag:'wx'});
    fs.renameSync(dir,payload);
-  }catch(error){safeRemove(trash);throw error;}
+   if(sid)finishSessionPayload(gid,sid,payload,manifest);
+  }catch(error){
+   let rolledBack=true;
+   try{if(sid)restoreSessionPayload(gid,sid,payload,manifest);else if(fs.existsSync(payload)){if(fs.existsSync(dir))throw fail('Group attachment recovery target already exists',409);fs.renameSync(payload,dir);}}
+   catch(rollbackError){rolledBack=false;console.error('[Nori] Attachment rollback deferred:',rollbackError.code||rollbackError.message);}
+   if(rolledBack)safeRemove(trash);
+   throw error;
+  }
   let result;
   try{result=remove();}
   catch(error){
-   fs.renameSync(payload,dir);
+   if(sid)restoreSessionPayload(gid,sid,payload,manifest);
+   else if(fs.existsSync(payload)){if(fs.existsSync(dir))throw fail('Group attachment recovery target already exists',409);fs.renameSync(payload,dir);}
    safeRemove(trash);
    throw error;
   }
@@ -241,19 +409,22 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
    const trash=path.join(root,dirent.name),payload=path.join(trash,'files');
    try{
     if(fs.existsSync(payload)){
-     const {gid,sid,relative}=JSON.parse(fs.readFileSync(path.join(trash,'owner.json'),'utf8'));
-     const segments=relative.split(path.sep);
+     const manifest=JSON.parse(fs.readFileSync(path.join(trash,'owner.json'),'utf8'));
+     const {gid,sid,relative}=manifest,segments=relative.split(path.sep);
      if(!uuid.test(gid)||!segments[0]||!segments[0].endsWith('--'+gid)||
         (sid?(!uuid.test(sid)||segments.length!==2||segments[1]!==sid):segments.length!==1))continue;
      let ownerExists=true;
      try{if(sid)store.getSession(gid,sid);else store.getGroup(gid);}
      catch(error){if(error.status!==404)throw error;ownerExists=false;}
      if(ownerExists){
-      const target=path.resolve(root,relative);
-      if(!target.startsWith(root+path.sep)||fs.existsSync(target))continue;
-      fs.mkdirSync(path.dirname(target),{recursive:true});
-      fs.renameSync(payload,target);
-     }
+      if(sid)restoreSessionPayload(gid,sid,payload,manifest);
+      else{
+       const target=path.resolve(root,relative);
+       if(!target.startsWith(root+path.sep)||fs.existsSync(target))continue;
+       fs.mkdirSync(path.dirname(target),{recursive:true});
+       fs.renameSync(payload,target);
+      }
+     }else if(sid&&fs.existsSync(payload))finishSessionPayload(gid,sid,payload,manifest);
     }
     safeRemove(trash);
    }catch(error){console.error('[Nori] Attachment cleanup deferred:',error.code||'unknown');}
@@ -383,5 +554,5 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
   }
   return output.map(({attachments,...message})=>message);
  }
- return {attachmentIds,put,shareable,removeStaged,locked,removeScope,cleanup,info,read,outputFolder,publish,createText,prepareMessages};
+ return {attachmentIds,put,shareable,listArchived,listOutputs,readOutput,listStaged,removeStaged,locked,removeScope,cleanup,info,read,outputFolder,publish,createText,prepareMessages};
 }
