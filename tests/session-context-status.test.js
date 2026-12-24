@@ -44,6 +44,15 @@ test('Session Context indicator reuses native Ollama usage and active rollover w
    'Existing advisory estimate is unchanged and not used for native indicator');
   const persisted=app.store.getSession(group.id,session.id);
   assert.deepEqual(result.nativeUsage,nativeContextUsage(persisted,24576));
+  app.store.recordLiveContext(group.id,session.id,{provider:'ollama',model:'mock',round:2,phase:'execution',
+   promptTokens:6400,completionTokens:120,contextTokens:6520,understandingTokens:900,estimated:false});
+  const runtimeResponse=await fetch(base+'/api/groups/'+group.id+'/sessions/'+session.id+'/runtime-state');
+  assert.equal(runtimeResponse.status,200);
+  const runtime=await runtimeResponse.json();
+  assert.equal(runtime.group.id,group.id);assert.equal(runtime.session.id,session.id);
+  assert.equal(runtime.session.provider,'ollama');assert.equal(runtime.context.liveUsage.promptTokens,6400);
+  assert.equal(runtime.context.nativeUsage.promptTokens,6300);
+  assert.equal(runtime.execution.active,false);assert.ok(Array.isArray(runtime.activity.events));
 
   app.store.updateSession(group.id,session.id,{model:'changed'});
   result=await get(base,group.id,session.id);

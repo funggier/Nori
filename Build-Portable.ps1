@@ -49,7 +49,7 @@ if ((Test-Path -LiteralPath (Join-Path $webVendor 'package-lock.json')) -and -no
   try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Web Access dependencies installation failed'} }
   finally { Pop-Location }
 }
-$items = @('src','web','Plugins','Config','docs','scripts','tests','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Build-Portable.ps1','.gitignore')
+$items = @('src','web','Plugins','Config','docs','scripts','tests','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Start-Nori-8898.cmd','Build-Portable.ps1','.gitignore')
 foreach($item in $items) {
   $source = Join-Path $root $item
   if (-not (Test-Path -LiteralPath $source)) { throw "Required source not found: $item" }
@@ -64,11 +64,20 @@ $requiredPortable=@(
   'src\core\instance-lock.js',
   'src\core\safe-suspension.js',
   'src\core\agent.js',
+  'src\core\tool-catalog.js',
+  'src\core\model-providers.js',
+  'src\core\ollama.js',
+  'src\core\durable-tasks.js',
+  'src\core\understanding\lifecycle.js',
+  'src\core\context-telemetry.js',
+  'src\core\auto-rollover.js',
   'src\core\plugin-tools.js',
   'src\core\tool-experience.js',
   'src\server.js',
   'scripts\ChatGPT-MCP-Tunnel.psm1',
   'scripts\Nori-Lifecycle.ps1',
+  'scripts\Start-Nori.ps1',
+  'scripts\Status-Nori.ps1',
   'scripts\Manage-Nori-ChatGPT-MCP-Tunnel.ps1',
   'scripts\Setup-Nori-ChatGPT-MCP-Tunnel.ps1',
   'scripts\Start-Nori-ChatGPT-MCP-Tunnel.ps1',
@@ -87,6 +96,17 @@ $requiredPortable=@(
   'tests\instance-lock.test.js',
   'tests\windows-instance-lifecycle-smoke.ps1',
   'docs\CHATGPT_MCP_TUNNEL_TH.md',
+  'docs\TOOL_CAPABILITY_AND_DISCOVERY_TH.md',
+  'Start-Nori-8898.cmd',
+  'tests\model-capability.test.js',
+  'tests\model-capability-http.test.js',
+  'tests\start-nori-8898.test.js',
+  'tests\live-execution-context-ui-smoke.mjs',
+  'tests\tool-catalog.test.js',
+  'tests\status-nori-auth.test.js',
+  'tests\understanding-lifecycle.test.js',
+  'tests\ollama-context.test.js',
+  'tests\chatgpt-mcp.test.js',
   'docs\PORTABLE_SHUTDOWN_TH.md',
   ('docs\RELEASE_NOTES_v'+$version+'_TH.md'),
   'third_party\tunnel-client\LICENSE',
@@ -108,7 +128,7 @@ $requiredPortable=@(
   'tests\analysis-intent-guard.test.js'
 )
 foreach($relative in $requiredPortable){
-  if(-not(Test-Path -LiteralPath (Join-Path $stage $relative) -PathType Leaf)){throw "Portable Safe Suspension component missing: $relative"}
+  if(-not(Test-Path -LiteralPath (Join-Path $stage $relative) -PathType Leaf)){throw "Portable required component missing: $relative"}
 }
 $runtimeDir = Join-Path $stage 'Runtime'
 New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
@@ -185,6 +205,15 @@ try{
   $env:NORI_RUN_BROWSER_E2E=$previousBrowserE2E
   $env:NORI_TEST_CHROME_BINARY=$previousTestChromeBinary
 }
+$previousPlaywrightBrowsersPath=$env:PLAYWRIGHT_BROWSERS_PATH
+try{
+  $env:PLAYWRIGHT_BROWSERS_PATH=Join-Path $runtimeDir 'Browsers'
+  Push-Location $stage
+  try{
+    & (Join-Path $runtimeDir 'node.exe') 'tests\live-execution-context-ui-smoke.mjs'
+    if($LASTEXITCODE -ne 0){throw 'Packaged Context and Model Tool Calling UI smoke test failed'}
+  }finally{Pop-Location}
+}finally{$env:PLAYWRIGHT_BROWSERS_PATH=$previousPlaywrightBrowsersPath}
 $privateData=@(Get-ChildItem -LiteralPath (Join-Path $stage 'Data') -File -Recurse -Force -ErrorAction SilentlyContinue)
 if($privateData.Count){throw 'Packaged Data contains files after acceptance test; refusing to distribute'}
 if (-not $NoZip) {

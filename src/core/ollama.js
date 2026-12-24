@@ -17,6 +17,28 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
   const base = url.replace(/\/$/, '');
   const endpoint = suffix => base + suffix;
   const thinkingByModel=new Map();
+  const modelInfoByName=new Map();
+  async function modelInfo(model,{signal,refresh=false}={}){
+    signal?.throwIfAborted();
+    if(typeof model!=='string'||!model)return null;
+    const cached=modelInfoByName.get(model);
+    if(!refresh&&cached?.expires>Date.now())return cached.value;
+    try{
+      const response=await request('/api/show',{model},6000,signal);
+      const details=await response.json();
+      const advertised=Array.isArray(details?.capabilities)?details.capabilities:null;
+      const value={id:model,name:model,
+        toolsAvailable:advertised?advertised.includes('tools'):null,
+        visionAvailable:advertised?advertised.includes('vision'):null,
+        capabilities:advertised?advertised.filter(item=>['completion','tools','vision','thinking','embedding'].includes(item)):null,
+        reasoningEfforts:supportedReasoningEfforts(details?.thinking?.values)};
+      modelInfoByName.set(model,{value,expires:Date.now()+60000});
+      return value;
+    }catch(error){
+      signal?.throwIfAborted();
+      return {id:model,name:model,toolsAvailable:null,visionAvailable:null,capabilities:null,reasoningEfforts:[]};
+    }
+  }
   async function request(path, body, timeout = 45000, signal) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
@@ -46,22 +68,17 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
   }
   return {
     base,
+    modelInfo,
     reasoningEfforts,
     async models({refresh=false}={}) {
-      if(refresh)thinkingByModel.clear();
+      if(refresh){thinkingByModel.clear();modelInfoByName.clear();}
       const res = await request('/api/tags', null, 6000);
       const out = await res.json();
       return (out.models || []).map(m => ({ id: m.name, name: m.name, size: m.size ?? null, details: m.details || {} }));
     },
     async visionAvailable(model,signal){
-      try{
-        const response=await request('/api/show',{model},6000,signal);
-        const result=await response.json();
-        return Array.isArray(result.capabilities)&&result.capabilities.includes('vision');
-      }catch(error){
-        signal?.throwIfAborted();
-        return false;
-      }
+      const info=await modelInfo(model,{signal});
+      return info?.visionAvailable??null;
     },
     // Runtime-resolved window of the *currently loaded* model. Unlike a model
     // card's advertised max context, /api/ps reports the actual allocation.

@@ -15,7 +15,7 @@ const requestHeaders = {
   accept: 'application/json, text/event-stream'
 };
 
-function fixture({ enabled = true, permission = 'allow', externalIntelligenceProvider = 'chatgpt-mcp' } = {}) {
+function fixture({ enabled = true, permission = 'allow', externalIntelligenceProvider = 'chatgpt-mcp', brokerForOverride = null } = {}) {
   const events = [];
   const saves = [];
   const reviews = [];
@@ -56,7 +56,7 @@ function fixture({ enabled = true, permission = 'allow', externalIntelligencePro
     tools: async () => [{ name: 'read_file', description: 'Read a file', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } }]
   };
   const provider = createChatGPTMcpProvider({
-    store, memory, brokerFor: () => broker,
+    store, memory, brokerFor: brokerForOverride||(()=>broker),
     prepareTool: async args => {
       prepared.push(args);
       return { ticketId: 'ticket-1', toolName: args.toolName, requiresConfirmation: false };
@@ -395,4 +395,32 @@ test('invalid SessionGroup scope is returned as a tool error', async () => {
     name: 'nori_list_sessions', arguments: { groupId: '33333333-3333-4333-8333-333333333333' }
   });
   assert.equal(response.body.result.isError, true);
+});
+
+test('ChatGPT-MCP can discover every live broker from one canonical catalog', async () => {
+  const { rpc } = fixture();
+  const listed = await rpc('tools/list');
+  const discovery = listed.body.result.tools.find(item => item.name === 'nori_discover_tools');
+  assert.ok(discovery.inputSchema.properties.pluginId.enum.includes('all'));
+  const response = await rpc('tools/call', {
+    name: 'nori_discover_tools', arguments: { groupId, pluginId: 'all', offset: 0, limit: 50 }
+  });
+  assert.equal(response.body.result.isError, undefined);
+  const value = JSON.parse(response.body.result.content[0].text);
+  assert.equal(value.pluginId, 'all');
+  assert.equal(value.total, 5);
+  assert.deepEqual(value.catalogs.map(item => item.pluginId), ['LocalComputer','CreativeApps','WebAccess','EpiWeave','SearXNG']);
+  assert.deepEqual([...new Set(value.tools.map(item => item.pluginId))].sort(), ['CreativeApps','EpiWeave','LocalComputer','SearXNG','WebAccess']);
+});
+test('ChatGPT-MCP all-provider discovery returns broker-specific remediation without hiding healthy providers',async()=>{
+  const {rpc}=fixture({brokerForOverride:id=>id==='WebAccess'?null:{tools:async()=>[{name:id.toLowerCase()+'_tool',description:'fixture',inputSchema:{type:'object',properties:{}}}]}});
+  const response=await rpc('tools/call',{name:'nori_discover_tools',arguments:{groupId,pluginId:'all',offset:0,limit:50}});
+  assert.equal(response.body.result.isError,undefined);
+  const value=JSON.parse(response.body.result.content[0].text);
+  const unavailable=value.catalogs.find(item=>item.pluginId==='WebAccess');
+  assert.equal(unavailable.available,false);
+  assert.match(unavailable.error,/not installed/);
+  assert.match(unavailable.remediation,/restore or reinstall/);
+  assert.equal(value.catalogs.filter(item=>item.available).length,4);
+  assert.equal(value.tools.length,4);
 });

@@ -15,12 +15,15 @@ test('ChatGPT-MCP Tunnel is managed by Nori Settings as an automatic External In
   assert.ok(provider.includes('nori-chatgpt-mcp'));
   assert.ok(tunnel.includes('server_urls:'));
   assert.ok(tunnel.includes('oauth_discovery: disabled'));
+  assert.ok(tunnel.includes('poll_channels: [main]'));
+  assert.ok(tunnel.includes('static-credential main MCP channel'));
   assert.ok(!tunnel.includes('commands:'));
   assert.ok(tunnel.includes('CurrentUser'));
   assert.ok(tunnel.includes('CONTROL_PLANE_API_KEY'));
   assert.ok(tunnel.includes('127.0.0.1'));
   assert.ok(start.includes('Test-NoriChatGPTTunnelIdInUse'));
   assert.ok(start.includes('Get-NoriChatGPTMcpEndpoint'));
+  assert.ok(start.includes('$Attempt -lt 60'));
   assert.ok(stop.includes('CreationDate'));
   assert.ok(tunnel.includes('ExecutablePath'));
   assert.ok(tunnel.includes('IsNullOrWhiteSpace($ExecutablePath)'));

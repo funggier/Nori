@@ -42,6 +42,7 @@ try {
     $Profile = Get-Content -LiteralPath $Paths.ProfileFile -Raw
     if ($Profile -notmatch '(?m)^\s*server_urls:') { throw 'FAIL: profile does not use Streamable HTTP server_urls.' }
     if ($Profile -notmatch '(?m)^\s*oauth_discovery:\s*disabled\s*$') { throw 'FAIL: static-credential Nori MCP profile must disable OAuth discovery.' }
+    if ($Profile -notmatch '(?m)^\s*poll_channels:\s*\[main\]\s*$') { throw 'FAIL: Nori tunnel must poll only main and bypass unused Harpoon catalog gating.' }
     if ($Profile -notmatch [regex]::Escape($Endpoint)) { throw 'FAIL: profile MCP target mismatch.' }
     if ($Profile -match '(?m)^\s*commands:') { throw 'FAIL: profile unexpectedly uses stdio commands.' }
     if ($Profile.Contains($TestApiKey)) { throw 'FAIL: profile contains an API key.' }

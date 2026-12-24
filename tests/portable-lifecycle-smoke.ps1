@@ -18,8 +18,10 @@ function Invoke-NoriCmd([string]$scriptName) {
   $info.Arguments='/d /c "'+(Join-Path $root $scriptName)+'"'
   $info.WorkingDirectory=$root
   $info.UseShellExecute=$false
+  $info.RedirectStandardInput=$true
   $info.CreateNoWindow=$true
   $p=[System.Diagnostics.Process]::Start($info)
+  $p.StandardInput.Close()
   try {
     if(-not $p.WaitForExit(30000)) { try{$p.Kill()}catch{}; throw "$scriptName did not exit within 30 seconds" }
     if($p.ExitCode -ne 0){throw "$scriptName failed: exit $($p.ExitCode)"}
@@ -58,7 +60,7 @@ function Assert-NoriStopped([int]$Port) {
 try{
   Expand-Archive -LiteralPath $Archive -DestinationPath $workspace -Force
   $root=Join-Path $workspace 'Nori-Portable-Windows-x64'
-  foreach($f in @('Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','scripts\Launch-Nori-Detached.cmd','Runtime\node.exe','Plugins\LocalComputer\vendor\LICENSE','Plugins\LocalComputer\vendor\node_modules\@modelcontextprotocol\sdk\package.json','src\core\understanding\store.mjs','src\core\understanding\LICENSE','Plugins\OngoingUnderstanding\skill.md','Plugins\CreativeApps\plugin.json','Plugins\CreativeApps\skill.md','Plugins\CreativeApps\vendor\LICENSE','Plugins\CreativeApps\vendor\dist\server-stdio.js','Plugins\CreativeApps\vendor\nori-client.mjs','Plugins\CreativeApps\vendor\config\nori-default.json','Plugins\CreativeApps\vendor\node_modules\@modelcontextprotocol\client\package.json','Plugins\WebAccess\plugin.json','Plugins\WebAccess\skill.md','src\core\web-egress.js','Plugins\WebAccess\vendor\node_modules\playwright-core\package.json','Plugins\WebAccess\vendor\node_modules\@mozilla\readability\package.json','docs\WEB_ACCESS_TH.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md')){
+  foreach($f in @('Start-Nori.cmd','Start-Nori-8898.cmd','Stop-Nori.cmd','Status-Nori.cmd','scripts\Launch-Nori-Detached.cmd','Runtime\node.exe','Plugins\LocalComputer\vendor\LICENSE','Plugins\LocalComputer\vendor\node_modules\@modelcontextprotocol\sdk\package.json','src\core\understanding\store.mjs','src\core\understanding\LICENSE','Plugins\OngoingUnderstanding\skill.md','Plugins\CreativeApps\plugin.json','Plugins\CreativeApps\skill.md','Plugins\CreativeApps\vendor\LICENSE','Plugins\CreativeApps\vendor\dist\server-stdio.js','Plugins\CreativeApps\vendor\nori-client.mjs','Plugins\CreativeApps\vendor\config\nori-default.json','Plugins\CreativeApps\vendor\node_modules\@modelcontextprotocol\client\package.json','Plugins\WebAccess\plugin.json','Plugins\WebAccess\skill.md','src\core\web-egress.js','Plugins\WebAccess\vendor\node_modules\playwright-core\package.json','Plugins\WebAccess\vendor\node_modules\@mozilla\readability\package.json','docs\WEB_ACCESS_TH.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md')){
     if(!(Test-Path -LiteralPath (Join-Path $root $f))){throw "Portable ZIP missing $f"}
   }
   foreach($secret in @('Config\Local.cmd','Data\Global\memory.json','Plugins\LocalComputer\vendor\local-secrets')){
@@ -175,7 +177,26 @@ try{
     $started=$false
     Invoke-NoriCmd 'Status-Nori.cmd'
     Assert-NoriStopped -Port $port
-    Write-Output ('PORTABLE_LIFECYCLE_OK port={0} firstPid={1} movedPid={2} movedPath=spaces LocalComputer=installed SkillOnly=5 References=readable OngoingUnderstanding=SQLite-verified CreativeApps=location-saved WebAccess=SSRF-guarded' -f $port,$firstPid,$movedRecord.processId)
+    # Exercise the alternate LAN launcher from the relocated package. The private
+    # config intentionally overrides its published example host/password for a
+    # safe loopback-only package test.
+    @"
+set "NORI_HOST=127.0.0.1"
+set "NORI_PORT=$port"
+set "NORI_LAN_PASSWORD="
+"@ | Set-Content -LiteralPath (Join-Path $root 'Config\Local.cmd') -Encoding ASCII
+    Invoke-NoriCmd 'Start-Nori-8898.cmd'
+    $started=$true
+    $launcherRecord=Get-Content -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json') -Raw|ConvertFrom-Json
+    $launcherHealth=Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/health") -TimeoutSec 5
+    if(-not ($launcherHealth.ok -and $launcherHealth.processId -eq $launcherRecord.processId)){throw 'Start-Nori-8898.cmd failed to start the relocated package with private-config overrides'}
+    if(-not (Test-Path -LiteralPath (Join-Path $root 'Data\Runtime\chatgpt-mcp-loopback.json'))){throw 'Start-Nori-8898.cmd did not enable the ChatGPT-MCP loopback endpoint'}
+    Invoke-NoriCmd 'Status-Nori.cmd'
+    Invoke-NoriCmd 'Stop-Nori.cmd'
+    $started=$false
+    Assert-NoriStopped -Port $port
+    Remove-Item -LiteralPath (Join-Path $root 'Config\Local.cmd') -Force
+    Write-Output ('PORTABLE_LIFECYCLE_OK port={0} firstPid={1} movedPid={2} customLauncherPid={3} movedPath=spaces LocalComputer=installed SkillOnly=5 References=readable OngoingUnderstanding=SQLite-verified CreativeApps=location-saved WebAccess=SSRF-guarded LANLauncher=passed' -f $port,$firstPid,$movedRecord.processId,$launcherRecord.processId)
   }finally{Pop-Location}
 }finally{
   if($started -and $root -and (Test-Path (Join-Path $root 'Stop-Nori.cmd'))){

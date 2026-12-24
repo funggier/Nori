@@ -15,7 +15,7 @@ if($status.running){
           $secret=[IO.File]::ReadAllText($secretFile).TrimEnd([char[]]@([char]13,[char]10))
         }
       }
-      if(!$secret){throw 'LAN password is missing. Check Config/Local.cmd or Data/Runtime/lan-password.txt.'}
+      if(!$secret){$secret=Get-NoriLanPassword -Port $uri.Port;if(!$secret){throw 'LAN password is missing. Check Config/Local.cmd, Data/Runtime/lan-password.txt, or one unambiguous Start-Nori-*.cmd launcher.'}}
       $basic='nori:'+$secret
       $headers['Authorization']='Basic '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($basic))
     }

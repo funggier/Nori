@@ -40,7 +40,7 @@ function remoteTargetHash(repo,remote,ref){
 }
 const exactCommit=value=>typeof value==='string'&&/^([a-f0-9]{40}|[a-f0-9]{64})$/i.test(value);
 export function readbackRecord(pluginId,toolName,args){
- if(pluginId!=='LocalComputer')return;
+ if(pluginId==='LocalComputer'){
  if(toolName==='write_file'&&typeof args?.content==='string'){
   const target=absoluteTarget(args.path);
   if(target)return {kind:'file_sha256',target:hash(target),expected:hash(args.content)};
@@ -52,6 +52,27 @@ export function readbackRecord(pluginId,toolName,args){
  if(toolName==='git_push_ref'&&exactCommit(args?.source)){
   const target=remoteTargetHash(args.repo_path,args.remote,args.destination);
   if(target)return {kind:'remote_ref',target,expected:args.source.toLowerCase()};
+ }
+ }
+ // For mutations without a deterministic readback, retain a hashed resource scope.
+ // These provider/claim identities are taken only from fields whose live schemas
+ // define them as the target identity; opaque nested downstream arguments stay unknown.
+ let identifiedScope=null;
+ if(pluginId==='CreativeApps'&&['creative_set_program_location','vgate_provider_configure','vgate_provider_forget','vgate_provider_set_enabled'].includes(toolName)&&
+   ['roblox','blender','unity','godot','monogame','clipstudio'].includes(args?.provider))
+  identifiedScope='creative-provider:'+args.provider;
+ else if(pluginId==='EpiWeave'&&toolName==='epiweave_record'&&typeof args?.dedupeKey==='string'&&args.dedupeKey.trim())
+  identifiedScope='epiweave-claim:'+args.dedupeKey.trim();
+ else if(pluginId==='EpiWeave'&&toolName==='epiweave_ingest'&&Array.isArray(args?.claims)&&args.claims.length===1&&
+   typeof args.claims[0]?.dedupeKey==='string'&&args.claims[0].dedupeKey.trim())
+  identifiedScope='epiweave-claim:'+args.claims[0].dedupeKey.trim();
+ else if(pluginId==='EpiWeave'&&toolName==='epiweave_transfer_workspace_hypothesis'&&typeof args?.candidateId==='string'&&args.candidateId.trim())
+  identifiedScope='workspace-hypothesis:'+args.candidateId.trim();
+ const rawScope=identifiedScope??[args?.path,args?.repo_path,args?.project_path,args?.workspace_path,args?.directory,args?.file_path,args?.projectPath,args?.workspacePath,args?.location,args?.url,args?.local_path,args?.remote_path]
+  .find(value=>typeof value==='string'&&value.trim());
+ if(rawScope){
+    const scope=absoluteTarget(rawScope)||String(rawScope).trim().split(String.fromCharCode(92)).join('/').replace(/[/]+$/,'').toLowerCase();
+   if(scope)return {kind:'resource_scope',target:hash(pluginId==='LocalComputer'?scope:pluginId+'::'+scope),expected:hash(JSON.stringify([toolName,canonicalArgs(args??{})]))};
  }
 }
 export function extractReadback({pluginId,execution,args}){

@@ -148,7 +148,7 @@ if($status.record.shutdownToken){
     $base=[string]$status.record.url
     $uri=[Uri]$base
     if($uri.Host -notin @('localhost','127.0.0.1','::1','[::1]')){
-      $secret=$env:NORI_LAN_PASSWORD
+      $secret=Get-NoriLanPassword -Port $uri.Port
       $secretFile=Join-Path $NoriRuntime 'lan-password.txt'
       if(!$secret -and (Test-Path -LiteralPath $secretFile -PathType Leaf)){
         $secret=[IO.File]::ReadAllText($secretFile).TrimEnd([char[]]@([char]13,[char]10))

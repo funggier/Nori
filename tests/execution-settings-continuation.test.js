@@ -149,10 +149,14 @@ for(const reported of [32768,null])test('Ollama wire settings survive two same-S
  assert.ifError(backendError);
  const newCalls=calls.slice(beforePlain);
  assert.deepEqual(newCalls.map(x=>x.phase),['analysis','plain','consolidation']);
- for(const call of newCalls){
-  assert.equal(Object.hasOwn(call.options,'num_ctx'),false,'Blank setting uses provider default, not the previous explicit allocation');
-  assert.equal(call.think,false);assert.equal(call.tools.length,0);
- }
+ assert.deepEqual(newCalls.map(x=>x.phase),['analysis','plain','consolidation']);
+ for(const call of newCalls.slice(0,2))
+  assert.equal(Object.hasOwn(call.options,'num_ctx'),false,'Blank setting keeps provider-default behavior for pre-action Analysis and Main Chat');
+ if(reported!==null)
+  assert.equal(newCalls[2].options.num_ctx,reported,'Auxiliary consolidation preserves the active Runtime allocation reported by Main Chat');
+ else
+  assert.equal(Object.hasOwn(newCalls[2].options,'num_ctx'),false,'Unknown Runtime allocation leaves provider default unchanged');
+ for(const call of newCalls){assert.equal(call.think,false);assert.equal(call.tools.length,0);}
  assert.equal(newCalls[1].options.num_predict,128);
  assert.equal(deadlines.mock.calls.filter(c=>c.arguments[0]===120000).length,0,'Foreground Ollama must not receive the hidden deadline');
 });

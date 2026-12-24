@@ -40,6 +40,7 @@ Nori รองรับการเชื่อม ChatGPT Web เข้าก�
 เมื่อ ZIP แล้ว Extract ในเครื่องเดิม ACL ของ NTFS อาจไม่ติดไปกับ Archive; Nori จะตรวจและ re-harden ACL ของโฟลเดอร์ Credential ก่อนถอดรหัสอัตโนมัติ โดยยังจำกัดสิทธิ์เฉพาะ Windows user ปัจจุบันและ SYSTEM การถอดรหัส DPAPI ยังผูกกับ Windows CurrentUser เดิม ดังนั้นหากย้ายไปอีกเครื่องหรือ Windows account ต้องตั้งค่า Runtime API key ใหม่
 
 ## การทำงานและการแก้ปัญหา
+Nori ใช้ MCP แบบ Static Credential ผ่านช่องทาง `main` เท่านั้น จึงกำหนด `control_plane.poll_channels: [main]` เพื่อไม่ให้การ Poll รอ Startup OAuth/Harpoon catalog ที่ Nori ไม่ได้ใช้งาน ส่วนการตรวจสุขภาพช่วงเริ่มต้นรอได้สูงสุด 60 วินาที เพราะ Poll ครั้งแรกอาจใช้เวลา 30 วินาทีและมี deadline guardrail เพิ่มอีก 5 วินาที ต้องตรวจให้ Control Plane Poll สำเร็จจริงก่อนรายงานว่า Tunnel พร้อมใช้งาน จากนั้นจึง Refresh tools ใน ChatGPT Connector
 
 - **เชื่อมต่อ Tunnel ไม่ได้:** ตรวจ Tunnel ID, Organization ID, Runtime API Key, MCP Server Port และ Tunnel client ใน Portable package
 - **NORI_NOT_RUNNING:** เริ่ม Nori Core ก่อน

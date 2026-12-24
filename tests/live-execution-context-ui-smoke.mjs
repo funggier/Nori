@@ -33,6 +33,7 @@ try{
  await page.locator('#agentTools').uncheck();
  await page.locator('#messageInput').fill('Check the live context indicator');
  await page.locator('#sendBtn').click();
+ await page.waitForFunction(()=>[...document.querySelectorAll('#activityNotices .agentEvent')].some(node=>node.textContent.includes('Model Tool Calling')&&node.textContent.includes('ยังไม่ทราบ')&&node.textContent.includes('ปิดสำหรับรอบนี้')),null,{timeout:15000});
  await page.waitForFunction(()=>document.querySelector('#contextUsageText')?.textContent.includes('≈')&&document.querySelector('#understandingUsageText')?.textContent.includes('≈'),null,{timeout:15000});
  assert.ok(started||await page.locator('#contextUsageText').isVisible());
  while(!started)await new Promise(r=>setTimeout(r,25));

@@ -37,6 +37,7 @@ test('DELETE Session permanently deletes only that Session, and DELETE Group del
    const other=store.createSession(another.id,'Beta Session');
    store.addMessage(group.id,first.id,'user','Keep Alpha messages');
    store.addMessage(group.id,second.id,'user','Delete only this conversation');
+   store.appendAgentEvent(group.id,second.id,{event:'model_thinking',provider:'ollama',model:'mock',status:'partial',summary:'Provider-exposed Thinking'});
    store.addMessage(another.id,other.id,'user','Keep Beta messages');
    store.updateGlobal({expectedRevision:0,preferences:'Prefer portable apps',notes:'Keep this data'});
    await memory.note(group.id,{kind:'decision',text:'Alpha requires versioned memory',expectedRevision:0});
@@ -45,6 +46,7 @@ test('DELETE Session permanently deletes only that Session, and DELETE Group del
    const betaSql=path.join(store.baseDir,'SessionGroups',another.id,'OngoingUnderstanding','understanding.sqlite');
    const deletedDir=path.join(store.baseDir,'SessionGroups',group.id,'Sessions',second.id);
    assert(fs.existsSync(alphaSql)&&fs.existsSync(betaSql));
+   assert(fs.existsSync(path.join(deletedDir,'agent-events.jsonl')),'Thinking/Activity Journal must be stored inside its Session directory');
    assert.equal((await request('/api/groups/'+group.id+'/sessions/'+second.id,'DELETE',
      {confirmTitle:'Wrong title',permanent:true})).status,400);
    assert(fs.existsSync(deletedDir));

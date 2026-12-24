@@ -3,7 +3,8 @@ rem ========================================================================
 rem Nori Portable - complete user-configurable environment overrides
 rem ========================================================================
 rem Copy to Config\Local.cmd, then remove "rem " on the lines you need.
-rem Start-Nori.cmd loads this file before starting Nori. Restart after edits.
+rem Start-Nori.cmd loads this file before starting Nori. The optional Start-Nori-8898.cmd
+rem loads it AFTER its example defaults, so these values override the launcher. Restart after edits.
 rem Keep %~dp0 (this Config folder) for relocation-safe paths.
 rem UI-managed model providers: saved Settings values take precedence over
 rem the related API key / Ollama URL environment fallback (see the manual).

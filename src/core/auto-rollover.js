@@ -5,7 +5,7 @@ import {providerForModel} from './model-providers.js';
 
 const MAX_SOURCE=24;
 const result=(code,eligible=false,extra={})=>({eligible,reason:code,...extra});
-// Shared native Ollama token counts and runtime/configured window resolution.
+// Shared native provider token counts and runtime/catalog/configured window resolution.
 // The UI reads these same stored counts that automatic rollover evaluates.
 export function nativeContextUsage(session,activeWindowTokens=null){
  const usage=session?.lastUsage,provider=providerForModel(session?.model);
@@ -14,7 +14,7 @@ export function nativeContextUsage(session,activeWindowTokens=null){
  const cloud=provider!=='ollama';
  const active=Number.isInteger(activeWindowTokens)&&activeWindowTokens>=1024?activeWindowTokens:null;
 
- const configured=!cloud&&Number.isInteger(session.contextWindow)&&session.contextWindow>=1024?session.contextWindow:null;
+ const configured=Number.isInteger(session.contextWindow)&&session.contextWindow>=1024?session.contextWindow:null;
  const windowTokens=active??configured;
  return {promptTokens:usage.promptTokens,completionTokens:usage.completionTokens,
   model:usage.model,at:usage.at,windowTokens:windowTokens??null,
@@ -40,7 +40,7 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,save
    return result('no_completed_turn');
   if(assistantId&&latest.id!==assistantId)return result('source_changed');
   if(!Number.isInteger(session.lastUsage?.promptTokens)||session.lastUsage.promptTokens<0||
-    session.lastUsage.source!=='ollama_native'||session.lastUsage.model!==session.model||session.lastUsage.messageId!==latest.id)
+    session.lastUsage.source!==providerForModel(session.model)+'_native'||session.lastUsage.model!==session.model||session.lastUsage.messageId!==latest.id)
     return result('no_matching_native_usage');
   const usage=nativeContextUsage(session,activeWindowTokens);
 
@@ -76,20 +76,23 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,save
     return false;
    const latest=store.messages(gid,sid,1).at(-1);
    if(latest?.id!==assistantId||latest.role!=='assistant'||latest.status!=='complete')return false;
-   if(session.lastUsage?.source!=='ollama_native'||session.lastUsage.model!==session.model||
+   if(session.lastUsage?.source!==providerForModel(session.model)+'_native'||session.lastUsage.model!==session.model||
     session.lastUsage.messageId!==assistantId)return false;
    const prior=store.getAutoRolloverStatus(gid,sid);
    if(prior.sourceAssistantId===assistantId)return false;
    preliminary={model:session.model,revision:store.autoRolloverSettings(gid,sid).revision};
    store.writeAutoRolloverStatus(gid,sid,{state:'checking',sourceAssistantId:assistantId,
-     settingsRevision:preliminary.revision,reason:'resolve_active_ollama_context'});
+     settingsRevision:preliminary.revision,reason:'resolve_active_provider_context'});
   }catch{return false}
   busyGroups.add(gid);
   let settled={state:'failed'};
   const job=new Promise(resolve=>setImmediate(resolve)).then(async()=>{
    let active=null;
-   if(typeof modelBackend.activeContextWindow==='function')
+   const provider=providerForModel(preliminary.model);
+   if(provider==='ollama'&&typeof modelBackend.activeContextWindow==='function')
     active=await modelBackend.activeContextWindow(preliminary.model);
+   else if(provider!=='ollama'&&typeof modelBackend.modelInfo==='function')
+    active=(await modelBackend.modelInfo(preliminary.model))?.contextLength??null;
    let check=eligibility(gid,sid,assistantId,active);
    if(!check.eligible||check.settingsRevision!==preliminary.revision){
     store.writeAutoRolloverStatus(gid,sid,{state:'idle',sourceAssistantId:assistantId,

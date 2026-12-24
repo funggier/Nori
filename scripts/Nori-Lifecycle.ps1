@@ -97,6 +97,31 @@ function Read-NoriStatus {
   }
   return [pscustomobject]@{ record=$record; instance=$instance; running=[bool]$instance; unverified=$unverified }
 }
+function Get-NoriLanPassword([int]$Port) {
+  $secret=$env:NORI_LAN_PASSWORD
+  if(!$secret){
+    $secretFile=Join-Path $NoriRuntime 'lan-password.txt'
+    if(Test-Path -LiteralPath $secretFile -PathType Leaf){
+      $secret=[IO.File]::ReadAllText($secretFile).TrimEnd([char[]]@([char]13,[char]10))
+    }
+  }
+  if($secret){return $secret}
+  $launcherCandidates=@()
+  $launchers=Get-ChildItem -LiteralPath $NoriRoot -Filter 'Start-Nori-*.cmd' -File -ErrorAction SilentlyContinue
+  foreach($launcher in $launchers){
+    try{$launcherText=[IO.File]::ReadAllText($launcher.FullName)}catch{continue}
+    $portMatch=[regex]::Match($launcherText,'(?im)^\s*set\s+"NORI_PORT=([^"]*)"\s*$')
+    $passwordMatch=[regex]::Match($launcherText,'(?im)^\s*set\s+"NORI_LAN_PASSWORD=([^"]*)"\s*$')
+    if(!$passwordMatch.Success){continue}
+    $candidate=[Environment]::ExpandEnvironmentVariables($passwordMatch.Groups[1].Value.Trim())
+    if(!$candidate -or $candidate -match '%[^%]+%' -or $candidate -match '!([^!]+)!'){continue}
+    if($Port -gt 0 -and $portMatch.Success -and $portMatch.Groups[1].Value.Trim() -eq [string]$Port){return $candidate}
+    if($candidate -notin $launcherCandidates){$launcherCandidates+=,$candidate}
+  }
+  if($launcherCandidates.Count -eq 1){return $launcherCandidates[0]}
+  return $null
+}
+
 function Get-NoriProcessTree([int]$RootProcessId) {
   $all=@(Get-CimInstance Win32_Process -ErrorAction Stop)
   $root=$all | Where-Object { [int]$_.ProcessId -eq $RootProcessId } | Select-Object -First 1

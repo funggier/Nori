@@ -136,7 +136,7 @@ test('OpenCode settings hide credentials and Go keeps one session ID across tool
   });
   assert.match(complete,/Tool verified/);
   assert.match(complete,/"provider":"opencode"/);
-  const runtimeCalls=calls.filter(call=>call.path===goPath);
+  const runtimeCalls=calls.filter(call=>call.path===goPath&&call.body.messages[0]?.content?.startsWith('You are Nori,'));
   assert.equal(runtimeCalls.length,2);
   assert.deepEqual(runtimeCalls.map(call=>call.headers['x-opencode-session']),
     Array(2).fill('ses_'+s.id.replaceAll('-','')));

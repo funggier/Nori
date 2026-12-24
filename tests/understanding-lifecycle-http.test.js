@@ -10,12 +10,14 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
  const backend={base:'mock://understanding',activeContextWindow:async()=>typeof activeWindow==='function'?activeWindow():activeWindow,models:async()=>[{id:'mock',name:'Mock'}],chat:async options=>{
   const system=options.messages[0]?.content??'';
+  const phase=system.includes('pre-action Understanding Analysis module')?'analysis':system.includes('Maintain the CURRENT understanding')?'consolidation':'action';
+  onChatOptions?.(options,phase);
   if(system.includes('pre-action Understanding Analysis module')){
    phases.push('analysis');turn++;
    const context=JSON.parse(options.messages[1].content);captured.push(context);
@@ -194,6 +196,41 @@ test('REST Effect review enforces OngoingUnderstanding Ask confirmation before C
  assert.equal((await f.view()).pendingCount,0);
 });
 
+test('Ollama active Runtime Context Window is pinned across Analysis, Action and Consolidation when operator setting is null',async t=>{
+ const calls=[];
+ const f=await fixture(t,{activeWindow:()=>32768,onChatOptions:(options,phase)=>calls.push({phase,numCtx:options.numCtx})});
+ await f.chat('Hello',false);
+ assert.deepEqual(calls.map(x=>x.phase),['analysis','action','consolidation']);
+ assert.deepEqual(calls.map(x=>x.numCtx),[undefined,null,32768],
+  'Main Chat keeps provider-default behavior; same-turn consolidation pins the observed active allocation');
+ assert.equal(f.app.store.getSession(f.group.id,f.sid).contextWindow,null,
+  'Runtime allocation must not be written back as operator configuration');
+});
+
+test('Ollama active Runtime Context Window is pinned after the first model call loads an initially absent model',async t=>{
+ let active=null;
+ const calls=[];
+ const f=await fixture(t,{activeWindow:()=>active,onChatOptions:(options,phase)=>{
+  calls.push({phase,numCtx:options.numCtx});
+  if(phase==='analysis')active=16384;
+ }});
+ await f.chat('Hello',false);
+ assert.deepEqual(calls.map(x=>x.phase),['analysis','action','consolidation']);
+ assert.equal(calls[0].numCtx,undefined,'The first call may use Ollama default before an active allocation exists');
+ assert.deepEqual(calls.map(x=>x.numCtx),[undefined,null,16384],
+  'Once the Main Chat reports the loaded allocation, same-turn consolidation must keep it');
+ assert.equal(f.app.store.getSession(f.group.id,f.sid).contextWindow,null);
+});
+
+test('Operator-configured Ollama Context Window takes precedence over active Runtime allocation',async t=>{
+ const calls=[];
+ const f=await fixture(t,{activeWindow:()=>32768,onChatOptions:(options,phase)=>calls.push({phase,numCtx:options.numCtx})});
+ f.app.store.updateSession(f.group.id,f.sid,{contextWindow:8192});
+ await f.chat('Hello',false);
+ assert.deepEqual(calls.map(x=>x.numCtx),[8192,8192,8192]);
+ assert.equal(f.app.store.getSession(f.group.id,f.sid).contextWindow,8192);
+});
+
 test('Default lifecycle: analyze -> action -> persisted understanding -> final response, no new Task',async t=>{
  const f=await fixture(t);
  let result=await f.chat('Hello',false);
@@ -240,6 +277,52 @@ for(const phase of ['analysis','consolidation'])test('Stop cancels foreground Ol
   assert.equal(f.invoked,0);assert.equal((await f.app.memory.read(f.group.id)).revision,0);
   assert.equal((await f.view()).current.phase,'interrupted');
  }finally{await post(ticket+'/stop',{}).catch(()=>{});}
+});
+
+test('Closing the Chat SSE client does not cancel Core execution; the Assistant result and live Context persist',async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ const f=await fixture(t,{onAction:async options=>{
+  options.onUsage?.({promptTokens:640,completionTokens:18});
+  options.onThinking?.('Provider-exposed reasoning chunk from the mock model. '+'x'.repeat(600));
+  entered.resolve();await release.promise;
+  options.onToken?.('Background result persisted.');
+  return 'Background result persisted.';
+ }});
+ const requestId=crypto.randomUUID(),controller=new AbortController();
+ const responsePromise=fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+f.sid+'/chat',{
+  method:'POST',headers:{'content-type':'application/json'},signal:controller.signal,
+  body:JSON.stringify({requestId,content:'Complete this after the browser disconnects',model:'mock',useTools:false})});
+ const response=await responsePromise;assert.equal(response.status,200);
+ await entered.promise;
+ const liveThinking=f.app.store.activityPage(f.group.id,f.sid,{limit:20}).events.find(event=>event.event==='model_thinking');
+ assert(liveThinking,'Provider-exposed Thinking must be durable while the model is still running');
+ assert.equal(liveThinking.status,'partial');assert.equal(liveThinking.provider,'ollama');
+ controller.abort();
+ release.resolve();
+ let messages=[];
+ for(let attempt=0;attempt<60;attempt++){
+  messages=f.app.store.messages(f.group.id,f.sid,20);
+  if(messages.some(message=>message.role==='assistant'&&message.status==='complete'))break;
+  await new Promise(resolve=>setTimeout(resolve,20));
+ }
+ const assistant=messages.find(message=>message.role==='assistant'&&message.status==='complete');
+ assert(assistant,'Core must finish and persist the Assistant result after the client disconnects');
+ assert.equal(assistant.content,'Background result persisted.');
+ const session=f.app.store.getSession(f.group.id,f.sid);
+ assert.equal(session.status,'idle');
+ assert.equal(session.lastUsage.promptTokens,640);
+ assert.equal(session.lastContext.model,'mock');
+ assert.equal(session.lastContext.recordedAt!==undefined,true);
+ const runtime=await (await fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+f.sid+'/runtime-state')).json();
+ assert.equal(runtime.execution.active,false);
+ assert.equal(runtime.context.liveUsage.model,'mock');
+ assert.equal(runtime.activity.events.some(event=>event.event==='model_thinking'),false,
+  'Runtime State must not inject Thinking back into model context');
+ const journal=await (await fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+f.sid+'/activity?limit=100')).json();
+ const thinking=journal.events.filter(event=>event.event==='model_thinking');
+ assert(thinking.length>=2,'Provider-exposed Thinking chunks and completion status must be persisted');
+ assert.equal(thinking.at(-1).provider,'ollama');assert.equal(thinking.at(-1).model,'mock');
+ assert.match(thinking[0].summary,/Provider-exposed reasoning chunk/);assert.equal(thinking.at(-1).status,'final');
 });
 
 test('Invalid analysis fails before any tool dispatch, final state and previous Core retained',async t=>{
@@ -1097,4 +1180,31 @@ test('Repeated empty continuation pauses the ticket and retains its preliminary 
  assert.match(output,/provider_empty_response/);
  assert.doesNotMatch(output,/event: done/);
  assert.deepEqual(f.app.store.messages(f.group.id,f.sid).map(m=>m.status),[undefined,'milestone','paused']);
+});
+
+test('Unknown-resource uncertain outcomes block exact replay but do not lock unrelated work',async t=>{
+ const f=await fixture(t);
+ const life=await f.app.memory.lifecycle(f.group.id);
+ const action={pluginId:'CreativeApps',toolName:'creative_execute',risk:'external',args:{opaque:'same'}};
+ const first=life.beforeDirectEffect('unknown-first',action);
+ life.effectState('direct:unknown-first',first.id,'dispatching');
+ life.effectState('direct:unknown-first',first.id,'uncertain');
+ assert.equal(life.countUnresolved(),1);
+ assert.throws(()=>life.beforeDirectEffect('unknown-replay',action),/already recorded|uncertain/);
+ const independent=life.beforeDirectEffect('independent',{pluginId:'CreativeApps',toolName:'creative_execute',risk:'external',args:{opaque:'different'}});
+ life.effectState('direct:independent',independent.id,'blocked');
+ life.resolve(first.id,{status:'dismissed',note:'Outcome remains unknown; clear only the execution lock.'});
+ assert.equal(life.countUnresolved(),1,'Dismissal remains governance history, not an execution lock');
+ assert.equal(life.effects().unresolved.length,0,'Dismissed effects are excluded from active unresolved execution receipts');
+ assert.equal(life.effects().dismissed[0].status,'dismissed');
+});
+test('Uncertain resource scopes conflict only within the same known resource across broker tools',async t=>{
+ const f=await fixture(t);
+ const life=await f.app.memory.lifecycle(f.group.id);
+ const first=life.beforeDirectEffect('creative-first',{pluginId:'CreativeApps',toolName:'creative_build',risk:'external',args:{projectPath:'T:\\Projects\\A'}});
+ life.effectState('direct:creative-first',first.id,'dispatching');
+ life.effectState('direct:creative-first',first.id,'uncertain');
+ assert.throws(()=>life.beforeDirectEffect('creative-conflict',{pluginId:'CreativeApps',toolName:'creative_open_project',risk:'external',args:{location:'T:\\Projects\\A'}}),/uncertain|conflict/i);
+ const independent=life.beforeDirectEffect('creative-independent',{pluginId:'CreativeApps',toolName:'creative_build',risk:'external',args:{projectPath:'T:\\Projects\\B'}});
+ life.effectState('direct:creative-independent',independent.id,'blocked');
 });

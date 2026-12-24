@@ -178,3 +178,53 @@ test('Dismissed uncertain effect cannot be replayed by a fresh non-continuation 
   assert.throws(()=>life.beforeEffect('new',action),/already recorded/);
  }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });
+
+test('Uncertain resource scopes block only the matching Creative Apps provider and EpiWeave claim',async()=>{
+ const root=dir(),store=createStore(root),gid=store.createGroup('Resource scopes').id,sid=store.createSession(gid).id,memory=createUnderstandingManager({store});
+ try{
+  const life=await memory.lifecycle(gid);
+  life.begin({turnId:'old-provider',sessionId:sid,baseRevision:0});
+  life.update('old-provider',{phase:'acting',analysis:{...analysis,continuation:false}});
+  const providerEffect=life.beforeEffect('old-provider',{pluginId:'CreativeApps',toolName:'vgate_provider_configure',
+    risk:'application-configuration',args:{provider:'blender',allowedRoot:'T:\\\\Blender\\\\ProjectA'}});
+  life.effectState('old-provider',providerEffect.id,'dispatching');
+  life.settle('old-provider');life.update('old-provider',{phase:'interrupted'});
+  life.begin({turnId:'new-provider',sessionId:sid,baseRevision:0});
+  life.update('new-provider',{phase:'acting',analysis:{...analysis,continuation:false}});
+  assert.throws(()=>life.beforeEffect('new-provider',{pluginId:'CreativeApps',toolName:'creative_set_program_location',
+    risk:'application-configuration',args:{provider:'blender',location:'D:\\\\Blender\\\\ProjectB'}}),/resource remains uncertain/);
+  assert.ok(life.beforeEffect('new-provider',{pluginId:'CreativeApps',toolName:'vgate_provider_set_enabled',
+    risk:'application-configuration',args:{provider:'unity',enabled:true}}));
+  life.update('new-provider',{phase:'completed',finalRevision:0});
+
+  life.begin({turnId:'old-claim',sessionId:sid,baseRevision:0});
+  life.update('old-claim',{phase:'acting',analysis:{...analysis,continuation:false}});
+  const claimEffect=life.beforeEffect('old-claim',{pluginId:'EpiWeave',toolName:'epiweave_record',
+    risk:'global-knowledge-write',args:{dedupeKey:'group:source-claim-1',subject:'Nori',predicate:'status',object:'A'}});
+  life.effectState('old-claim',claimEffect.id,'dispatching');
+  life.settle('old-claim');life.update('old-claim',{phase:'interrupted'});
+  life.begin({turnId:'new-claim',sessionId:sid,baseRevision:0});
+  life.update('new-claim',{phase:'acting',analysis:{...analysis,continuation:false}});
+  assert.throws(()=>life.beforeEffect('new-claim',{pluginId:'EpiWeave',toolName:'epiweave_record',
+    risk:'global-knowledge-write',args:{dedupeKey:'group:source-claim-1',subject:'Nori',predicate:'status',object:'B'}}),/resource remains uncertain/);
+  assert.ok(life.beforeEffect('new-claim',{pluginId:'EpiWeave',toolName:'epiweave_record',
+    risk:'global-knowledge-write',args:{dedupeKey:'group:source-claim-2',subject:'Nori',predicate:'status',object:'A'}}));
+ }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
+test('A generic uncertain directory scope conflicts with a different file effect on the same target',async()=>{
+ const root=dir(),store=createStore(root),gid=store.createGroup('Cross-kind resource scope').id,sid=store.createSession(gid).id,memory=createUnderstandingManager({store});
+ try{
+  const life=await memory.lifecycle(gid);
+  life.begin({turnId:'old-directory',sessionId:sid,baseRevision:0});
+  life.update('old-directory',{phase:'acting',analysis:{...analysis,continuation:false}});
+  const effect=life.beforeEffect('old-directory',{pluginId:'LocalComputer',toolName:'create_directory',risk:'file-write',args:{path:'T:\\\\NoriResourceScope\\\\Shared'}});
+  life.effectState('old-directory',effect.id,'dispatching');life.settle('old-directory');
+  life.update('old-directory',{phase:'interrupted'});
+  life.begin({turnId:'new-file',sessionId:sid,baseRevision:0});
+  life.update('new-file',{phase:'acting',analysis:{...analysis,continuation:false}});
+  assert.throws(()=>life.beforeEffect('new-file',{pluginId:'LocalComputer',toolName:'write_file',risk:'file-write',
+    args:{path:'T:\\\\NoriResourceScope\\\\Shared',content:'different payload'}}),/resource remains uncertain/);
+  assert.ok(life.beforeEffect('new-file',{pluginId:'LocalComputer',toolName:'write_file',risk:'file-write',
+    args:{path:'T:\\\\NoriResourceScope\\\\Other.txt',content:'independent resource'}}));
+ }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});

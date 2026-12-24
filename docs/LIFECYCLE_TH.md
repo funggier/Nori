@@ -2,6 +2,7 @@
 
 คำสั่งอยู่ที่โฟลเดอร์เดียวกับ Nori:
 - **Start-Nori.cmd** — เปิด Core API เป็น Process แยก และจดบันทึก Process identity
+- **Start-Nori-8898.cmd** — Launcher ตัวอย่างสำหรับ LAN พอร์ต 8898 พร้อม ChatGPT-MCP; ต้องแก้ Host/password ให้ตรงกับเครื่องก่อนใช้ และสามารถ override ผ่าน `Config/Local.cmd`.
 - **Status-Nori.cmd** — ดูว่ากำลังทำงานหรือไม่, PID, URL และตรวจ Health API
 - **Stop-Nori.cmd** — หยุด Process Tree ทั้งหมดที่สืบทอดจาก Core ของโฟลเดอร์นี้ โดยตรวจ PID และ Creation Time ของแต่ละ Process ก่อนปิด
 - **Build-Portable.ps1** — สร้าง ZIP พร้อม Runtime ของ Nori และชุด Start/Stop/Status

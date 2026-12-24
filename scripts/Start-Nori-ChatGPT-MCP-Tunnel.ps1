@@ -85,7 +85,8 @@ try {
     }
     $HealthExit = 2
     $HealthOutput = @()
-    for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
+    # The first control-plane long poll can take 30s plus its 5s deadline guardrail; leave startup margin before declaring failure.
+    for ($Attempt = 0; $Attempt -lt 60; $Attempt++) {
         $HealthOutput = & $Paths.ClientFile health --json --url-file $Paths.HealthUrlFile --pid-file $Paths.PidFile --require-control-plane-poll 2>&1
         $HealthExit = $LASTEXITCODE
         ($HealthOutput | Out-String) | Set-Content -LiteralPath $Paths.HealthLog -Encoding UTF8

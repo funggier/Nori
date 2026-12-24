@@ -1,6 +1,6 @@
 # Nori 0.3.0 — Agent Tool Discovery & Execution (Thai)
 
-**สถานะ: เริ่มตั้งแต่ Nori 0.3.0; เพิ่ม Creative Apps Tool Calling ใน 0.6.0** — Nori เลือกเครื่องมือผ่าน Ollama Native Tool Calling และเชื่อมกับ Local Computer Plugin ได้ แต่ยัง **ไม่ใช่ Autonomous Agent เต็มรูปแบบ** ไม่มี Long-running Task Scheduler และยังไม่เชื่อม External OngoingUnderstanding แบบอัตโนมัติ
+**หมายเหตุ:** เอกสารส่วนนี้เป็นบันทึกประวัติของ Tool Calling รุ่นเริ่มต้นและมีรายละเอียดบางส่วนที่ล้าสมัย. พฤติกรรมปัจจุบันของ Model capability, Provider-neutral Tool discovery, ChatGPT-MCP และ Resource-scoped Effect safety ให้ยึด [คู่มือปัจจุบัน](TOOL_CAPABILITY_AND_DISCOVERY_TH.md) และ [ChatGPT-MCP Provider](CHATGPT_MCP_PROVIDER_TH.md) เป็นหลัก.
 
 ## วิธีใช้งาน
 

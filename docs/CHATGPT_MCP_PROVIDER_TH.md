@@ -70,7 +70,7 @@ Transport: MCP Streamable HTTP ผ่าน HTTP POST และ JSON-RPC 2.0
 - Execute Tool ผ่าน ticket ที่ผูกกับ SessionGroup, Session, Plugin และ permission revision
 - บันทึก Understanding และ Progress ผ่าน Nori Core
 
-ชื่อ Tool และ argument schema ที่แท้จริงได้จาก `tools/list` ของ endpoint ใน runtime แต่ละครั้ง
+ชื่อ Tool และ argument schema ที่แท้จริงได้จาก `tools/list` ของ endpoint ใน runtime แต่ละครั้ง. `nori_discover_tools(pluginId='all')` ใช้ Canonical Tool Catalog เดียวกับ Nori Agent และคืนสถานะ `available`, `total`, `error` และ `remediation` แยกตาม Broker. การค้นพบ Tool ไม่ได้ให้สิทธิ์ Execute และการไม่พร้อมของ Broker หนึ่งตัวไม่ซ่อน Broker อื่น. ดู [คู่มือ Model Capability และ Tool Discovery](TOOL_CAPABILITY_AND_DISCOVERY_TH.md).
 
 ## Permission และความปลอดภัยของการทำงาน
 

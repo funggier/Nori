@@ -3,12 +3,14 @@ const activityLabels={
   work_checkpoint:'บันทึกจุดทำงาน',
   round_continued:'ทำต่อใน Session เดิม',
   process_stop:'หยุดโปรเซสของรอบนี้',
-  external_intelligence:'กิจกรรมจาก External Intelligence'
+  external_intelligence:'กิจกรรมจาก External Intelligence',
+  model_thinking:'ความคิดที่ Provider เปิดเผย'
 };
 const statusLabels={
   completed:'เสร็จแล้ว',recorded:'บันทึกแล้ว',paused:'พักไว้',failed:'พบข้อผิดพลาด',cancelled:'หยุดแล้ว',
   success:'สำเร็จ',unchanged:'ไม่มีการเปลี่ยนแปลง',proposed:'เตรียมใช้',
-  termination_requested:'ส่งคำสั่งหยุดแล้ว',blocked:'ไม่ได้ส่งคำสั่ง',denied:'ไม่ได้รับอนุญาต',uncertain:'ยังยืนยันผลไม่ได้',tool_error:'เครื่องมือแจ้งข้อผิดพลาด'
+  termination_requested:'ส่งคำสั่งหยุดแล้ว',blocked:'ไม่ได้ส่งคำสั่ง',denied:'ไม่ได้รับอนุญาต',uncertain:'ยังยืนยันผลไม่ได้',tool_error:'เครื่องมือแจ้งข้อผิดพลาด',
+  partial:'กำลังดำเนินการ',final:'บันทึกครบแล้ว',interrupted:'หยุดก่อนจบ'
 };
 const pageSize=60;
 const maxVisible=180;
@@ -84,13 +86,14 @@ export function createChatActivity({api,notify}){
   }
   scroller.addEventListener('scroll',controls,{passive:true});
   function add(item,anchor=null){
-    if(entries.has(item.id))return;
+    if(item.event==='model_thinking'||entries.has(item.id))return;
     const row=document.createElement('article');
     row.className='activityEntry';
     row.tabIndex=-1;
     const heading=document.createElement('strong');
     const status=statusLabels[item.status]||item.status;
-    const sourceLabel=item.source==='chatgpt-mcp'?'ChatGPT-MCP':item.source||'';
+    const sourceLabel=item.source==='chatgpt-mcp'?'ChatGPT-MCP':item.provider?
+      item.provider+(item.model?' · '+item.model:''):item.source||'';
     heading.textContent=(sourceLabel?sourceLabel+' · ':'')+(item.toolName?item.toolName:item.event==='turn_status'?status:
       activityLabels[item.event]||item.event);
     const time=document.createElement('time');

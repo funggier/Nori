@@ -194,7 +194,8 @@ export function createUnderstandingLifecycle(store){
   const rows=db.prepare("SELECT id,readback FROM understanding_effects WHERE state='uncertain'").all();
   return rows.some(row=>{
    if(row.id===excludeId)return false;
-   if(!readback||!row.readback)return true;
+   // Missing readback identity cannot prove a resource conflict. Keep the unknown receipt visible and block exact replay by fingerprint, not unrelated work.
+    if(!readback||!row.readback)return false;
    let prior;
    try{prior=JSON.parse(row.readback)}catch{return true;}
    return !readback.target||!prior.target||readback.target===prior.target;
@@ -213,10 +214,10 @@ export function createUnderstandingLifecycle(store){
     throw fail('The same effect already has a pending approval');
    if(db.prepare("SELECT id FROM understanding_effects WHERE turn_id=? AND fingerprint=? AND state='denied' LIMIT 1").get(turnId,fingerprint))
     throw fail('This interaction already declined the same effect. Do not repeat it without a new user request.');
-   const matches=db.prepare("SELECT * FROM understanding_effects WHERE fingerprint=? AND state IN ('succeeded','dismissed','superseded_unverified') ORDER BY created_at DESC").all(fingerprint);
+   const matches=db.prepare("SELECT * FROM understanding_effects WHERE fingerprint=? AND state IN ('succeeded','uncertain','dismissed','superseded_unverified') ORDER BY created_at DESC").all(fingerprint);
    const rawDigest=hash(JSON.stringify(action.args??{})),canonicalDigest=hash(JSON.stringify(canonicalArgs(action.args??{})));
    const legacyMatches=db.prepare("SELECT e.* FROM understanding_effects e JOIN legacy_effect_keys k ON k.effect_id=e.id WHERE e.plugin=? AND e.tool=? AND e.state IN ('succeeded','dismissed') AND (k.canonical_digest=? OR k.args_digest=? OR k.args_digest=?) ORDER BY e.created_at DESC").all(action.pluginId,action.toolName,canonicalDigest,rawDigest,canonicalDigest);
-   const prior=[...matches,...legacyMatches].find(x=>['dismissed','superseded_unverified'].includes(x.state)||x.turn_id===turnId||(!direct&&current.analysis.continuation));
+   const prior=[...matches,...legacyMatches].find(x=>['uncertain','dismissed','superseded_unverified'].includes(x.state)||x.turn_id===turnId||(!direct&&current.analysis.continuation));
    if(prior&&!(prior.state==='succeeded'&&action.pluginId==='LocalComputer'&&action.toolName==='start_process'&&prior.turn_id!==turnId&&prior.managed_session&&action.closedProcessSessions?.has(prior.managed_session)))
     throw fail('The same effect is already recorded in this interaction or continued work. Inspect the existing receipt instead of repeating it.');
    const id=crypto.randomUUID(),stamp=now();
@@ -269,7 +270,7 @@ export function createUnderstandingLifecycle(store){
   return store.transact(()=>{
    const current=slot(1),row=db.prepare("SELECT * FROM understanding_effects WHERE id=? AND state='uncertain'").get(id);
    if(current?.turnId!==turnId||current.phase!=='acting'||!current.analysis?.continuation||!row||row.turn_id===turnId||
-      row.plugin!=='LocalComputer'||!['write_file','create_directory'].includes(row.tool)||row.readback!==null||
+      row.plugin!=='LocalComputer'||!['write_file','create_directory'].includes(row.tool)||row.readback!==null&&JSON.parse(row.readback).kind!=='resource_scope'||
       !validId(receiptId)||typeof note!=='string'||!note.trim())throw fail('Only an earlier uncheckable file effect may be superseded during inspected continuation');
    db.prepare("UPDATE understanding_effects SET state='superseded_unverified',updated_at=?,resolution=? WHERE id=?")
     .run(now(),'Historical outcome remains UNKNOWN; Nori inspected current project via '+receiptId+' and will not replay the old request. '+clean(note,300),id);

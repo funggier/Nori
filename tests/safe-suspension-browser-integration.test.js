@@ -91,6 +91,7 @@ test('Browser E2E: scripted model reaches LocalComputer Ask approval, Pause pers
           });
         }
         phases.push('action');
+        options.onThinking?.('Provider-exposed Thinking: verifying the current action boundary before requesting approval. '+'x'.repeat(600));
         const completed=options.messages.filter(message=>message.role==='tool').length;
         const next=scriptedCalls[completed];
         assert.ok(next,'Unexpected scripted model action after '+completed+' tool results');
@@ -236,6 +237,27 @@ test('Browser E2E: scripted model reaches LocalComputer Ask approval, Pause pers
     },'the real pending LocalComputer Ask approval');
     assert.equal(approval.pending.toolName,'write_file');
     assert.equal(approval.pending.plugin,'Local Computer');
+    const thinkingTimeline=await waitFor(async()=>{
+      try{
+        const snapshot=await invokeLocalComputer(browserBroker,group.id,'browser_snapshot',{
+          browser_session_id:browserSessionId,target:'details.modelThinking',max_chars:12000,mode:'dom'
+        });
+        return snapshotText(snapshot).includes('Model Thinking')?snapshot:null;
+      }catch{return null;}
+    },'Provider-exposed Thinking in the Conversation Timeline');
+    assert.match(snapshotText(thinkingTimeline),/Provider-exposed Thinking/);
+    await invokeLocalComputer(browserBroker,group.id,'browser_navigate',{
+      browser_session_id:browserSessionId,url:browserUrl,wait:'complete',timeout_ms:10000
+    });
+    const restoredThinking=await waitFor(async()=>{
+      try{
+        const snapshot=await invokeLocalComputer(browserBroker,group.id,'browser_snapshot',{
+          browser_session_id:browserSessionId,target:'details.modelThinking',max_chars:12000,mode:'dom'
+        });
+        return snapshotText(snapshot).includes('Model Thinking')?snapshot:null;
+      }catch{return null;}
+    },'durable Thinking restored after browser refresh');
+    assert.match(snapshotText(restoredThinking),/Provider-exposed Thinking/);
     assert.ok(approval.requestId,'The active chat request ID must be observable');
 
     const approvalUi=await waitFor(async()=>{

@@ -7,6 +7,7 @@ import path from 'node:path';
 import {request as httpRequest} from 'node:http';
 import {createApp} from '../src/server.js';
 import {createStore} from '../src/core/storage.js';
+import {createAutoRollover,nativeContextUsage} from '../src/core/auto-rollover.js';
 
 const tmp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'nori-auto-rollover-'));
 const cleanup=dir=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:7,retryDelay:90});
@@ -71,6 +72,45 @@ async function waitFor(req,url,states=['completed','failed','skipped']){
  }
  throw new Error('Auto Rollover did not reach '+states.join(','));
 }
+
+test('Provider-neutral native Context usage uses matching provider metadata and catalog/configured windows',()=>{
+ for(const provider of ['openrouter','opencode','chatgpt']){
+  const model=provider+'://provider/model';
+  const session={model,contextWindow:4096,lastUsage:{model,promptTokens:3500,completionTokens:100,source:provider+'_native',at:'2026-12-23T00:00:00.000Z'}};
+  const catalog=nativeContextUsage(session,8192);
+  assert.equal(catalog.provider,provider);assert.equal(catalog.windowTokens,8192);
+  assert.equal(catalog.windowSource,provider+'_model_catalog');assert.equal(catalog.percent,42.7);
+  const configured=nativeContextUsage(session,null);
+  assert.equal(configured.windowTokens,4096);assert.equal(configured.windowSource,'operator_requested');
+  assert.equal(nativeContextUsage({...session,lastUsage:{...session.lastUsage,source:'ollama_native'}},8192),null);
+ }
+});
+
+test('Hosted Provider model-catalog Context Window can drive guarded automatic rollover',async()=>{
+ for(const provider of ['openrouter','opencode','chatgpt']){
+  const model=provider+'://provider/model',assistant={id:'assistant-id',role:'assistant',status:'complete',content:'Finished response'};
+  const session={id:'session-id',model,status:'idle',contextWindow:null,lastUsage:{model,promptTokens:925,completionTokens:12,
+   source:provider+'_native',messageId:assistant.id}};
+  const settings={enabled:true,thresholdPercent:85,revision:4,model:''};let status={state:'idle'},catalogCalls=0,committed=false;
+  const store={getSession:()=>session,autoRolloverSettings:()=>settings,sessionHasAgentActivity:()=>false,
+   messages:(_gid,_sid,limit)=>[ {id:'user-1',role:'user',content:'Prior request'},
+    {id:'user-2',role:'user',content:'Continue the work'},assistant].slice(-limit),
+   getCheckpoint:()=>({status:'complete',messageId:assistant.id}),
+   contextWindow:()=>({messages:[{role:'user',content:'Prior request'},{role:'user',content:'Continue the work'}]}),
+   getAutoRolloverStatus:()=>status,writeAutoRolloverStatus:(_gid,_sid,value)=>{status={...status,...value};}};
+  const rollover=createAutoRollover({store,durable:{list:()=>[]},
+   safeRollover:{prepare:async()=>({token:'preview-token'}),commitAutomatically:()=>{
+    committed=true;return {session:{id:'successor-id',handoff:{summary:'Saved summary',provenance:{sourceMessageIds:['user-1','user-2']}}}};
+   }},
+   modelBackend:{modelInfo:async selected=>{catalogCalls++;assert.equal(selected,model);return {contextLength:1024};}},
+   saveCheckpoint:async()=>({revision:7,hash:'checkpoint-hash'})});
+  assert.equal(rollover.afterChat({gid:'group-id',sid:session.id,assistantId:assistant.id}),true);
+  await rollover.close();
+  assert.equal(catalogCalls,1);assert.equal(committed,true);
+  assert.equal(status.state,'completed');assert.equal(status.windowSource,provider+'_model_catalog');
+  assert.equal(status.actualPromptTokens,925);assert.equal(status.windowTokens,1024);
+ }
+});
 
 test('Automatic Safe Rollover defaults ON, allows persistent opt-out and re-enable without extra approval',async t=>{
  const {app,req,g,s,pre}=await fixture(t);

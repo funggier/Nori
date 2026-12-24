@@ -17,6 +17,8 @@ const hosted=ids.filter(id=>definitions[id].key);
 export const providerForModel=model=>ids.find(id=>definitions[id].prefix&&
   typeof model==='string'&&model.startsWith(definitions[id].prefix))||'ollama';
 export const providerLabel=id=>definitions[id]?.label||id;
+export const toolCallingCapability=info=>info?.toolsAvailable===true?'supported':info?.toolsAvailable===false?'unsupported':'unknown';
+export const shouldDisableToolCalling=info=>info?.toolsAvailable===false;
 // Ollama's transport already applies the operator-configured idle timeout.
 // A fixed outer wall-clock deadline can expire during healthy slow generation
 // or while queued before the model even receives the request. Keep cancellation.
@@ -161,8 +163,8 @@ export function createModelProviders({
     visible,update,definitionsForUi,inspect,catalog,
     async models(){return (await catalog()).models;},
     async modelInfo(model,options){
-      const {id,adapter,name}=adapterFor(model);
-      return id==='ollama'?null:await adapter.modelInfo(name,options);
+      const {adapter,name}=adapterFor(model);
+      return await adapter.modelInfo?.(name,options)??null;
     },
     async reasoningEfforts(model,options){
       const {id,adapter,name}=adapterFor(model);
@@ -171,8 +173,8 @@ export function createModelProviders({
     },
     visionAvailable(model,signal){
       const {id,adapter,name}=adapterFor(model);
-      return id==='ollama'?adapter.visionAvailable?.(name,signal)??false:
-        id==='chatgpt'?adapter.modelInfo(name,{signal}).then(info=>info.visionAvailable):false;
+      return id==='ollama'?adapter.visionAvailable?.(name,signal)??null:
+        id==='chatgpt'?adapter.modelInfo(name,{signal}).then(info=>info?.visionAvailable??null):false;
     },
     activeContextWindow(model){
       return providerForModel(model)==='ollama'?adapters.ollama.activeContextWindow?.(model):null;

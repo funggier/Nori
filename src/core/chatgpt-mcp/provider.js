@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
+import {TOOL_PLUGIN_IDS,readCanonicalToolCatalog} from '../tool-catalog.js';
 
 const supportedProtocolVersions = new Set(['2025-03-26', '2025-06-18', '2025-11-25']);
-const pluginIds = new Set(['LocalComputer', 'CreativeApps', 'WebAccess', 'EpiWeave', 'SearXNG']);
+const pluginIds = new Set(TOOL_PLUGIN_IDS);
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const text = (value, max = 500) => typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -83,7 +84,7 @@ const tools = [
     description: 'Discover the live tool catalog and exact JSON schemas from a Nori Core broker. Discovery does not grant permission or execute a tool.',
     inputSchema: schema({
       groupId: groupIdProperty,
-      pluginId: { type: 'string', enum: [...pluginIds], description: 'Exact Nori broker ID.' },
+      pluginId: { type: 'string', enum: [...pluginIds, 'all'], description: 'Exact Nori broker ID, or all to inspect the complete provider-neutral catalog.' },
       query: string('Optional search phrase or exact tool name.', 200),
       offset: { type: 'integer', minimum: 0, description: 'Result offset for paged discovery; default 0.' },
       limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum tool schemas to return; default 25.' },
@@ -306,9 +307,23 @@ export function createChatGPTMcpProvider({
 
       case 'nori_discover_tools': {
         group(args.groupId);
-        const list = await broker(args.pluginId).tools(args.groupId, text(args.query, 200));
         const offset = Number.isInteger(args.offset) ? Math.max(0, args.offset) : 0;
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(50, args.limit)) : 25;
+        if (args.pluginId === 'all') {
+          const brokers = Object.fromEntries([...pluginIds].map(id => [id, broker(id)]));
+          const catalogs = await readCanonicalToolCatalog(brokers, args.groupId);
+          const all = catalogs.flatMap(catalog => catalog.tools.map(tool => ({ ...tool, pluginId: catalog.pluginId })));
+          const query = text(args.query, 200).toLowerCase().split(/\s+/).filter(Boolean);
+          const matched = query.length ? all.filter(tool => query.every(term =>
+            (tool.name + ' ' + tool.description + ' ' + (tool.metadata?.family || '')).toLowerCase().includes(term))) : all;
+          const candidates = matched.length ? matched : all;
+          if (args.sessionId) record(args.groupId, args.sessionId, 'nori_discover_tools', 'succeeded');
+          return { pluginId: 'all', total: candidates.length, offset, limit,
+            hasMore: offset + limit < candidates.length, queryFallback: query.length > 0 && matched.length === 0,
+            catalogs: catalogs.map(({ pluginId, available, total, error, remediation }) => ({ pluginId, available, total, ...(error ? { error } : {}), ...(remediation ? { remediation } : {}) })),
+            tools: candidates.slice(offset, offset + limit) };
+        }
+        const list = await broker(args.pluginId).tools(args.groupId, text(args.query, 200));
         if (args.sessionId) record(args.groupId, args.sessionId, 'nori_discover_tools', 'succeeded');
         return { pluginId: args.pluginId, total: list.length, offset, limit,
           hasMore: offset + limit < list.length, tools: list.slice(offset, offset + limit) };

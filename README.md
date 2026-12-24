@@ -6,7 +6,7 @@
 
 Use **Settings** in the sidebar to configure the Ollama address or enter an OpenRouter or OpenCode Console API key. Select the provider beside the model list in Chat, then choose a model. Use **Test connection** in Settings to verify a saved connection. For ChatGPT, open **Settings → ChatGPT → Continue with ChatGPT** in a browser on the Nori host. Approve use of your ChatGPT plan, then choose **ChatGPT** and a model in Chat.
 
-Hosted model providers receive the prompt, relevant Workspace context and any tool results passed to the selected model. Usage may incur charges. Ordinary hosted chat does not trigger a second model call for background summaries. You can select a separate model under Global Memory for automatic memory. In Understanding Core, automatic execution continuation uses available native usage and a known effective context budget (including an explicit Ollama request or provider runtime/model-catalog window), or a model-requested checkpoint, without creating a new Session. Legacy rollover is retained for compatibility. The API key is kept in the local Data directory and is not returned to the browser after saving. A fallback key may be configured in [Local.example.cmd](Config/Local.example.cmd).
+Current Model capability and provider-neutral Tool discovery semantics are documented in [Tool Capability & Discovery (Thai)](docs/TOOL_CAPABILITY_AND_DISCOVERY_TH.md). Hosted model providers receive the prompt, relevant Workspace context and any tool results passed to the selected model. Usage may incur charges. Ordinary hosted chat does not trigger a second model call for background summaries. You can select a separate model under Global Memory for automatic memory. In Understanding Core, automatic execution continuation uses available native usage and a known effective context budget (including an explicit Ollama request or provider runtime/model-catalog window), or a model-requested checkpoint, without creating a new Session. Legacy rollover is retained for compatibility. The API key is kept in the local Data directory and is not returned to the browser after saving. A fallback key may be configured in [Local.example.cmd](Config/Local.example.cmd).
 
 OpenCode lists Console models from its authenticated inference catalog. The Workspace catalog supplies entitled Go models and connected providers. Workspace connections use their OpenCode gateway and the Chat Completions or Responses protocol listed in the catalog. The connection test checks the key and model list without requesting generation. The Nori model picker skips app-only free models that the OpenCode API cannot run.
 
@@ -20,10 +20,12 @@ The experimental **ChatGPT-MCP External Intelligence bridge** exposes a separate
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is currently private; the licensing applies to the code upon distribution, independently of repository visibility.
 
-## Status — v0.45.7 (Windows x64)
+## Status — v0.45.9 (Windows x64)
 
-For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
+Start locally with `Start-Nori.cmd`. For a trusted LAN setup on port 8898, `Start-Nori-8898.cmd` is included as an editable example launcher; change its sample IP/password before use and see [Config and LAN Guide (Thai)](docs/CONFIG_TH.md). For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
 
+- **v0.45.9** Makes Nori Core the durable owner of background runtime state and progress, adds provider-neutral Tool discovery and tri-state model capability, scopes uncertain effects to verified resources, hardens ChatGPT-MCP Tunnel ownership, and includes the editable LAN port-8898 launcher. [Thai release notes](docs/RELEASE_NOTES_v0.45.9_TH.md) · [Tool Capability & Discovery](docs/TOOL_CAPABILITY_AND_DISCOVERY_TH.md).
+- **v0.45.8** Adds Core-owned Understanding Lifecycle inspection and Effect review through ChatGPT-MCP, with shared Provider/Core conformance. [Thai release notes](docs/RELEASE_NOTES_v0.45.8_TH.md).
 - **v0.45.7** Makes Stop-Nori.cmd close the complete installation lifecycle: Nori Core and its process tree, detached ChatGPT-MCP Tunnel roots and descendants, and any still-running Tunnel startup launcher. It also reconciles stale Core/Tunnel runtime markers without terminating unrelated processes. DPAPI credential ACLs are re-hardened after ZIP extraction under the same Windows account. Portable acceptance extracts, starts, stops, moves the folder to a path with spaces, and starts/stops again. [Thai release notes](docs/RELEASE_NOTES_v0.45.7_TH.md).
 - **v0.45.6** Makes ChatGPT-MCP Tunnel auto-connect reliable after Core startup and Settings save, with bounded readiness retries and serialized starts. [Thai release notes](docs/RELEASE_NOTES_v0.45.6_TH.md).
 
@@ -246,6 +248,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\portable-relocation-
 - [Durable Tasks — Task Ledger / Checkpoint / Recovery](docs/DURABLE_TASKS_TH.md)
 - [Unified Plugin Design](docs/PLUGIN_SYSTEM_ARCHITECTURE_TH.md)
 - [Browser/API Design](docs/WEB_UI_API_ARCHITECTURE_TH.md)
+- [Background Agent / Runtime State / Persistent Thinking](docs/BACKGROUND_AGENT_RUNTIME_STATE_TH.md)
 - [SessionGroup Architecture](docs/SESSION_GROUP_ARCHITECTURE_TH.md)
 - [Roadmap](docs/ROADMAP_TH.md)
 - [Decision Log](docs/DECISIONS_TH.md)

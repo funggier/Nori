@@ -165,6 +165,24 @@ function appendThinking(text,live=false){
   body.append(document.createTextNode(text));
   activity.controls();activity.snap();
 }
+function appendTimelineThinking(text,{attemptId=state.chatAttemptId,provider='',model='',status='partial',replace=false,before=null}={}){
+  if(typeof text!=='string'||!text)return;
+  const key=String(attemptId||'active');
+  let panel=[...ui.messages.querySelectorAll('details.modelThinking')].find(item=>item.dataset.attemptId===key);
+  if(!panel){
+    panel=document.createElement('details');panel.className='modelThinking';panel.dataset.attemptId=key;panel.open=status==='partial';
+    const title=document.createElement('summary');
+    const identity=[provider,model].filter(Boolean).join(' · ');
+    title.textContent='Model Thinking'+(identity?' · '+identity:'');
+    const body=document.createElement('div');body.className='modelThinkingText';
+    panel.append(title,body);ui.messages.insertBefore(panel,before||null);
+  }
+  const body=panel.querySelector('.modelThinkingText');
+  if(replace)body.textContent=text;else body.append(document.createTextNode(text));
+  panel.dataset.status=status;
+  if(status==='final'||status==='interrupted')panel.open=false;
+  scrollBottom();
+}
 function renderWorkProgress(container,progress,before=null){
   if(!progress)return;
   let panel=container.querySelector(':scope > .workProgress');
@@ -211,6 +229,8 @@ function createMessage(role,content='',model='',status='',before=null,attachment
 }
 function renderStoredMessage(message,before=null){
   if(!message?.id||ui.messages.querySelector('[data-message-id="'+CSS.escape(message.id)+'"]'))return;
+  if(message.role==='assistant'&&typeof message.thinking==='string'&&message.thinking)
+    appendTimelineThinking(message.thinking,{attemptId:message.chatAttemptId||message.id,provider:message.provider,model:message.model,status:'final',replace:true,before});
   const bubble=createMessage(message.role,message.content,message.model,message.status,before,message.attachments);
   const root=bubble.parentElement;
   root.dataset.messageId=message.id;
@@ -534,8 +554,8 @@ async function showSession() {
       applyComposerPolicy(policy);
     }else{
       const base='/api/groups/'+g+'/sessions/'+s;
-      const [details,history,waiting]=await Promise.all([
-        api(base),api(base+'/messages?limit=80'),api(base+'/chat/pending')
+      const [details,history,waiting,activityHistory]=await Promise.all([
+        api(base),api(base+'/messages?limit=80'),api(base+'/chat/pending'),api(base+'/activity?limit=100')
       ]);
       const continuation=details.session.handoff?.provenance?.kind==='live_task_continuation'&&!history.paging?.hasMore?
         await api(base+'/continuation-source').catch(()=>null):null;
@@ -552,10 +572,25 @@ async function showSession() {
       clearTranscript();
       if(continuation?.message)createMessage('user',continuation.message.content,'','',null,continuation.message.attachments);
       for(const m of view.history)renderStoredMessage(m);
-      activity.ingestThinking(history);
+
+      const completedThinking=new Set(view.history.filter(message=>message.role==='assistant'&&message.thinking&&message.chatAttemptId)
+        .map(message=>message.chatAttemptId));
+      const partialThinking=new Map();
+      for(const event of activityHistory.events||[]){
+        if(event.event!=='model_thinking'||!event.attemptId||completedThinking.has(event.attemptId))continue;
+        const item=partialThinking.get(event.attemptId)||{text:'',provider:event.provider,model:event.model,status:event.status,createdAt:event.createdAt};
+        item.text+=event.summary||'';item.status=event.status||item.status;partialThinking.set(event.attemptId,item);
+      }
+      for(const [attemptId,item] of partialThinking){
+        if(!item.text)continue;
+        const next=view.history.find(message=>message.createdAt>item.createdAt);
+        const before=next?ui.messages.querySelector('[data-message-id="'+CSS.escape(next.id)+'"]'):null;
+        appendTimelineThinking(item.text,{attemptId,provider:item.provider,model:item.model,status:item.status||'partial',replace:true,before});
+      }
       if(!waiting.activeChat)activityThinking.replaceChildren();
       renderWorkProgress($('activityNotices'),details.activeWork);
       void activity.sync().catch(error=>{if(current())toast(error.message);});
+
       state.messagePage={...paging,loading:false};
       showOlderButton();
       if(view.history.length||waiting.pending||continuation?.message)ui.empty.style.display='none';
@@ -2296,10 +2331,11 @@ function newChatRequestId(){
   const hex=Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
   return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
 }
-async function waitForChatTicket(url,ticket){
+async function waitForChatTicket(url,ticket,initialResult=null){
+  let result=initialResult;
   while(!ticket||['running','stopping'].includes(ticket.status)){
     if(ticket)await new Promise(resolve=>setTimeout(resolve,1100));
-    const result=await api(url);ticket=result.ticket;
+    result=await api(url);ticket=result.ticket;
     if(result.liveUsage&&state.sessionId===ticket.sessionId&&url===chatRequestUrl(state.groupId,ticket.requestId)){contextRequestId++;renderContextUsage(result.liveUsage);}
     state.chatAttemptId=ticket.attemptId;
     state.chatStopUrl=ticket.status==='running'?url+'/stop':null;
@@ -2308,6 +2344,7 @@ async function waitForChatTicket(url,ticket){
       await Promise.allSettled([refreshConversationTail(ticket),activity.sync(),syncApproval(ticket)]);
     }
   }
+  if(result?.workCheckpoint)showAgentEvent('Execution Checkpoint saved');
   forgetChat();
   return ticket;
 }
@@ -2320,12 +2357,12 @@ async function restoreChat(selected){
   const url=chatRequestUrl(saved.gid,saved.requestId);
   state.busy=true;enableControls();
   try{
-    const {ticket}=await api(url);
+    const initialResult=await api(url),ticket=initialResult.ticket;
     state.groupId=saved.gid;state.sessionId=ticket.sessionId;
     state.chatAttemptId=ticket.attemptId;
     state.chatStopUrl=ticket.status==='running'?url+'/stop':null;
     renderSidebar();updateHeader();await showSession();
-    const final=await waitForChatTicket(url,ticket);
+    const final=await waitForChatTicket(url,ticket,initialResult);
     state.sessionId=final.sessionId;
     await refreshGroups({selectFirst:false});await showSession();
     if(final.status==='interrupted')toast('รอบเดิมหยุดลง กรุณาตรวจสถานะงานก่อนทำต่อ');
@@ -2405,7 +2442,8 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
     if(assistant.id)bubble.parentElement.dataset.messageId=assistant.id;
   }
   if(state.groupId===gid&&state.sessionId===sid){
-    activity.recordThinking(assistant);
+    if(typeof assistant.thinking==='string'&&assistant.thinking)
+      appendTimelineThinking(assistant.thinking,{attemptId:assistant.chatAttemptId||state.chatAttemptId,provider:assistant.provider,model:assistant.model,status:'final',replace:true});
     activityThinking.replaceChildren();activity.controls();
   }
   renderWorkProgress($('activityNotices'),assistant.workProgress);
@@ -2496,6 +2534,11 @@ async function sendMessage(){
       if(type==='start'){
         state.chatAttemptId=item.attemptId;
         if(item.userMessageId)sent.parentElement.dataset.messageId=item.userMessageId;
+        const capability=item.toolCallingCapability||'unknown';
+        const capabilityText=capability==='supported'?'รองรับ':capability==='unsupported'?'ไม่รองรับ':'ยังไม่ทราบ';
+        const toolMode=item.useTools===false?'การใช้ Tool ถูกปิดสำหรับรอบนี้':'อนุญาตให้รอบนี้ใช้ Tool ตามสิทธิ์ของ SessionGroup';
+        const reason=item.toolCallingReason?' · '+item.toolCallingReason:'';
+        showAgentEvent('Model Tool Calling: '+capabilityText+' · '+toolMode+' · สถานะ Broker, การเปิด Plugin และ Permission ตรวจแยกจากความสามารถของโมเดล'+reason);
         renderContextUsage(null);enableControls();
       }
       if(type==='activity'&&state.groupId===gid&&state.sessionId===sid)activity.ingest([item]);
@@ -2543,7 +2586,7 @@ async function sendMessage(){
         if(bubble.parentElement)bubble.parentElement.hidden=false;
         bubble.textContent+=item.text||'';scrollBottom();
       }
-      if(type==='thinking'&&item.text)appendThinking(item.text,true);
+      if(type==='thinking'&&item.text)appendTimelineThinking(item.text,{attemptId:state.chatAttemptId,provider:item.provider,model:item.model,status:'partial'});
       if(type==='agent_step'){showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
       if(type==='tool_result'){
         const blocker=item.blocker;

@@ -334,6 +334,8 @@ function Write-NoriChatGPTTunnelProfile {
 config_version: 1
 
 control_plane:
+  # Nori uses the static-credential main MCP channel; do not gate polling on unused Harpoon OAuth discovery.
+  poll_channels: [main]
   base_url: "https://api.openai.com"
   tunnel_id: "$($Settings.tunnel_id)"
   api_key: "env:CONTROL_PLANE_API_KEY"

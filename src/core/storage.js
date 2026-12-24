@@ -306,7 +306,11 @@ export function createStore(baseDir) {
     },
     recordLiveContext(gid,sid,usage){
       const file=path.join(sessionPath(gid,sid),'session.json'),s=readJson(file);
-      s.lastContext=usage;writeJson(file,s);
+      if(!usage||typeof usage!=='object'||Array.isArray(usage)||typeof usage.model!=='string'||!usage.model.trim())
+        throw httpError('Invalid live Context snapshot');
+      s.lastContext={...usage,recordedAt:now()};
+      writeJson(file,s);
+      return s.lastContext;
     },
     recordContextUsage(gid,sid,usage) {
       if(!usage||!Number.isInteger(usage.promptTokens)||usage.promptTokens<0||
@@ -477,10 +481,10 @@ export function createStore(baseDir) {
       const items=[];
       let count=0;
       for(const {item,start,end} of reverseMessages(file,{after:after??0,before,withOffsets:true})){
-        const {event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,source,intelligence,externalRequestId,summary}=item;
+        const {event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,source,intelligence,externalRequestId,summary,provider,model}=item;
         const row={id:start,cursor:end,event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,
           ...(source?{source}:{}),...(intelligence?{intelligence}:{}),
-          ...(externalRequestId?{externalRequestId}:{}),...(summary?{summary}:{})};
+          ...(externalRequestId?{externalRequestId}:{}),...(summary?{summary}:{}),...(provider?{provider}:{}),...(model?{model}:{})};
         count++;
         if(after===null){
           if(count>limit)break;
@@ -506,6 +510,8 @@ export function createStore(baseDir) {
         ...(validId(entry.attemptId)?{attemptId:entry.attemptId}:{}),
         ...(validId(entry.messageId)?{messageId:entry.messageId}:{}),
         ...(entry.source==='chatgpt-mcp'?{source:'chatgpt-mcp'}:{}),
+        ...(['ollama','openrouter','opencode','chatgpt'].includes(entry.provider)?{provider:entry.provider}:{}),
+        ...(typeof entry.model==='string'&&entry.model.trim()?{model:clean(entry.model,200)}:{}),
         ...(entry.intelligence==='ChatGPT'?{intelligence:'ChatGPT'}:{}),
         ...(validId(entry.externalRequestId)?{externalRequestId:entry.externalRequestId}:{}),
         ...(typeof entry.summary==='string'&&entry.summary.trim()?{summary:clean(entry.summary,1200)}:{}),

@@ -43,3 +43,26 @@ export function createContextPublisher({update,emit,active=()=>true,interval=150
   close(){closed=true;clear();}
  };
 }
+
+// Persist durable Context snapshots at a bounded rate while keeping the live
+// publisher free to emit frequent UI updates. Always flush the final snapshot.
+export function createContextPersister({persist,interval=2000,tokenDelta=128,clock=Date.now}={}){
+ let lastAt=-Infinity,last=null;
+ const same=(a,b)=>!!a&&!!b&&Object.keys(a).length===Object.keys(b).length&&
+  Object.keys(a).every(key=>Object.is(a[key],b[key]));
+ function write(snapshot,force=false){
+  if(!snapshot||typeof snapshot!=='object'||Array.isArray(snapshot))return false;
+  if(same(snapshot,last))return false;
+  const now=clock();
+  const delta=Math.max(Math.abs(Number(snapshot.contextTokens??0)-Number(last?.contextTokens??0)),
+   Math.abs(Number(snapshot.understandingTokens??0)-Number(last?.understandingTokens??0)));
+  const material=!last||snapshot.estimated!==last.estimated||snapshot.windowTokens!==last.windowTokens||
+   snapshot.windowSource!==last.windowSource||snapshot.round!==last.round||snapshot.phase!==last.phase||
+   snapshot.provider!==last.provider||snapshot.model!==last.model;
+  if(!force&&last&&now-lastAt<interval&&delta<tokenDelta&&!material)return false;
+  if(persist(snapshot)===false)return false;
+  lastAt=now;last={...snapshot};
+  return true;
+ }
+ return {publish:snapshot=>write(snapshot,false),flush:snapshot=>write(snapshot,true)};
+}

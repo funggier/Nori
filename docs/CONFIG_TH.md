@@ -1,6 +1,6 @@
 # คู่มือ Config และการย้าย Nori Portable (Windows)
 
-> ครอบคลุม Nori v0.45.0 ณ 21 ธันวาคม 2026
+> ครอบคลุม Nori v0.45.9 ณ 24 ธันวาคม 2026
 
 ## หลักการ
 
@@ -113,6 +113,18 @@ rem set "NORI_LAN_PASSWORD=REPLACE_WITH_YOUR_OWN_STRONG_PASSWORD"
 - หากคัดลอก `Data` ข้าม Windows User แล้วอ่านไฟล์รหัสผ่านไม่ได้เนื่องจาก ACL ของ Windows ให้เจ้าของโฟลเดอร์ลบเฉพาะ `Data\Runtime\lan-password.txt` เมื่อปิด Nori และเริ่มใหม่เพื่อสร้างรหัสผ่านใหม่ (ข้อมูล Session/Memory ไม่ถูกลบ).
 - `Status-Nori.cmd` ใช้รหัสผ่านจาก Config หรือไฟล์ที่สร้างเพื่อตรวจ Health; `Stop-Nori.cmd` ยังตรวจ Process Identity ก่อนสั่งปิดเหมือนเดิม.
 - อย่าใส่รหัสผ่านจริงลงใน `Local.example.cmd` หรือ GitHub และอย่าตั้ง `NORI_LAN_PASSWORD` สั้นกว่า 16 ไบต์.
+
+## Launcher สำหรับ LAN พอร์ต 8898
+
+Portable package มีไฟล์ `Start-Nori-8898.cmd` เป็นทางเลือกสำหรับเครื่องที่ต้องการเปิด Nori ผ่าน LAN ที่พอร์ต 8898 และเปิด ChatGPT-MCP โดยใช้ Lifecycle script ชุดเดียวกับ `Start-Nori.cmd`.
+
+- ค่าเริ่มต้นในไฟล์เป็นตัวอย่าง: Host `192.168.1.162`, Port `8898` และ LAN password ตัวอย่างที่อยู่ในไฟล์. **ต้องแก้ Host ให้เป็น Private IPv4 ของเครื่องที่รัน Nori และเปลี่ยน password เป็นค่าลับเฉพาะเครื่องก่อนเปิดใช้งานบนเครือข่ายจริง**.
+- รหัสผ่านตัวอย่างนี้เป็นค่าที่ทราบได้จากไฟล์ Release จึงไม่ใช่รหัสผ่านสำหรับป้องกันเครื่องจากผู้ที่ดาวน์โหลด Release. ห้ามใช้ค่าเดิมบนเครือข่ายที่มีผู้ใช้คนอื่น.
+- สามารถกำหนดค่าทับค่าเริ่มต้นได้ใน `Config\\Local.cmd`; Launcher จะโหลดไฟล์นี้หลังจากตั้งค่าเริ่มต้นแล้ว. หรือแก้ค่าที่บรรทัด `NORI_HOST`, `NORI_PORT`, `NORI_LAN_PASSWORD` ใน Launcher โดยตรง.
+- `Status-Nori.cmd` และ `Stop-Nori.cmd` ใช้ตัวอ่าน Credential กลาง: อ่านจาก Config/Environment, runtime secret file หรือ Launcher ที่ตรงกับพอร์ต (หรือ Launcher เดียวที่ไม่กำกวมเมื่อ Config override Port) โดยไม่รัน Launcher และไม่แสดงรหัสผ่าน.
+- LAN ใช้ HTTP Basic ซึ่งไม่เข้ารหัสข้อมูล. ใช้เฉพาะ Private LAN ที่เชื่อถือได้เท่านั้น ห้าม Port Forward หรือเปิดผ่าน Internet/Public Wi-Fi.
+
+หากย้ายไปเครื่องอื่นหรือเครือข่ายอื่น ให้แก้ Host และ password ก่อนเริ่มครั้งแรก. ค่าตัวอย่างนี้ไม่ใช่การตรวจจับ IP อัตโนมัติและไม่รับประกันว่า IP ดังกล่าวจะตรงกับทุกเครือข่าย.
 
 ## UI Settings และ Plugin Settings
 
