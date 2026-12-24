@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createApp} from '../src/server.js';
@@ -165,8 +166,32 @@ test('Group Output listing and downloads reject file, directory, and Archive-par
   'directory symlink traversal is rejected');
  assert.equal((await fetch(download('../outside/secret.txt'))).status,400,
   'parent traversal is rejected before filesystem access');
- assert.equal(await (await fetch(download(path.relative(base,path.join(ticket,'safe.txt')).split(path.sep).join('/')))).text(),'safe output',
+ const safeRelative=path.relative(base,path.join(ticket,'safe.txt')).split(path.sep).join('/');
+ assert.equal(await (await fetch(download(safeRelative))).text(),'safe output',
   'a regular file remains downloadable after malicious entries are present');
+ // Deterministically replace the validated path immediately before open().
+ // The response must not contain bytes from the replacement file.
+ const safeFile=path.join(ticket,'safe.txt'),backupFile=path.join(ticket,'safe.original');
+ const originalOpen=fsp.open;
+ let swapped=false;
+ fsp.open=async function(target,...args){
+  if(!swapped&&path.resolve(String(target))===path.resolve(safeFile)){
+   swapped=true;fs.renameSync(safeFile,backupFile);fs.writeFileSync(safeFile,'replacement secret');
+  }
+  return originalOpen.call(this,target,...args);
+ };
+ try{
+  const raced=await fetch(download(safeRelative));
+  assert.ok(swapped,'the test replaced the path between validation and open');
+  assert.equal(raced.status,403,'a replacement file is rejected after the opened handle identity check');
+  assert.doesNotMatch(await raced.text(),/replacement secret/,'replacement file bytes are never streamed');
+ }finally{
+  fsp.open=originalOpen;
+  if(fs.existsSync(safeFile))fs.unlinkSync(safeFile);
+  if(fs.existsSync(backupFile))fs.renameSync(backupFile,safeFile);
+ }
+ assert.equal(await (await fetch(download(safeRelative))).text(),'safe output',
+  'the original file remains downloadable after the race test restores it');
  const groupRoot=path.resolve(base,'..','..'),archivedSessionId=uuid();
  fs.mkdirSync(path.join(outside,'Output',archivedSessionId),{recursive:true});
  fs.writeFileSync(path.join(outside,'Output',archivedSessionId,'secret.txt'),'outside archive secret');

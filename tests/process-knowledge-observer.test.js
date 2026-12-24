@@ -2,6 +2,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {createWorkspaceKnowledge} from '../src/core/workspace-knowledge.js';
@@ -17,8 +18,8 @@ const waitUntil=async(predicate,ms=2500)=>{
  assert.ok(predicate(),'Expected async observer to reach terminal state');
 };
 function fixture(t,{permission='allow',risk='read-only',resultCodes=[null,0]}={}){
- const baseDir=path.resolve('f-'+uuid());
- fs.mkdirSync(baseDir,{recursive:true});
+ const baseDir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-process-observer-'));
+
  const gid=uuid(),sid=uuid(),taskId=uuid(),session='proc-123456-7890';
  let currentPermission=permission,currentRisk=risk,enabled=true;
  const store={baseDir,getGroup:()=>({id:gid}),getPluginAccess:()=>({enabled:{EpiWeave:enabled,LocalComputer:enabled},permissions:{LocalComputer:currentPermission}})};
@@ -119,8 +120,8 @@ test('A completed process with nonzero exit code is failed, never passed',async 
 });
 
 test('Normal authorized Chat run_tests produces one automatic completion receipt without a second user instruction',async t=>{
- const baseDir=path.resolve('i-'+uuid());
- fs.mkdirSync(baseDir,{recursive:true});
+ const baseDir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-process-observer-integration-'));
+
  const project=path.join(baseDir,'p-integration');
  let modelRound=0,startCalls=0,readCalls=0;
  const rounds=[

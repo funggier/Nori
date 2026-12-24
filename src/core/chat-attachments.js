@@ -8,6 +8,7 @@ import {createAttachmentContent} from './attachment-content.js';
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
+const sameFileIdentity=(left,right)=>left.dev===right.dev&&left.ino!==0n&&left.ino===right.ino;
 const types={
  png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',
  tiff:'image/tiff',tif:'image/tiff',heic:'image/heic',heif:'image/heif',avif:'image/avif',svg:'image/svg+xml',
@@ -292,25 +293,58 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
   requireDirectory(base);
   const rootReal=fs.realpathSync(base),file=path.resolve(base,...segments);
   if(!file.startsWith(base+path.sep))throw fail('Invalid output file path',403);
-  let current=base;
+  let current=base,expectedStat=null;
   for(let i=0;i<segments.length;i++){
    current=path.join(current,segments[i]);
    let stat;
    try{stat=fs.lstatSync(current);}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')throw fail('Output file not found',404);throw error;}
    if(stat.isSymbolicLink())throw fail('Output symlinks are not downloadable',403);
    if(i<segments.length-1&&!stat.isDirectory())throw fail('Output path is not a directory',404);
-   if(i===segments.length-1&&!stat.isFile())throw fail('Output file not found',404);
+   if(i===segments.length-1){
+    if(!stat.isFile())throw fail('Output file not found',404);
+    expectedStat=fs.lstatSync(current,{bigint:true});
+   }
   }
   const real=fs.realpathSync(file);
   if(!real.startsWith(rootReal+path.sep))throw fail('Output file is outside its owner directory',403);
-  return {file,name:path.basename(file)};
+  const confirmed=fs.lstatSync(file,{bigint:true});
+  if(!sameFileIdentity(expectedStat,confirmed))throw fail('Output file changed during validation',403);
+  return {file,name:path.basename(file),expectedStat,rootReal};
  }
  async function readOutput(gid,sid,relative,req,res){
-  const {file,name}=outputFile(gid,sid,relative),stat=fs.statSync(file);
-  streamHeaders(res,'application/octet-stream',stat.size,disposition('attachment',name));
-  res.statusCode=200;
-  if(req.method==='HEAD'){res.end();return;}
-  await pipeline(fs.createReadStream(file),res);
+  const {file,name,expectedStat,rootReal}=outputFile(gid,sid,relative);
+  let handle;
+  try{
+   try{handle=await fsp.open(file,'r');}
+   catch(error){
+    if(error.code==='ENOENT'||error.code==='ENOTDIR')throw fail('Output file not found',404);
+    if(error.code==='ELOOP')throw fail('Output symlinks are not downloadable',403);
+    throw error;
+   }
+   // Validate the opened handle, not only the pathname. This closes the
+   // lstat/realpath-to-open race where a local process swaps the file or a
+   // parent directory after validation but before createReadStream opens it.
+   const opened=await handle.stat({bigint:true});
+   if(!opened.isFile()||!sameFileIdentity(expectedStat,opened))
+    throw fail('Output file changed during open',403);
+   let current;
+   try{current=fs.lstatSync(file,{bigint:true});}
+   catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')throw fail('Output file changed during open',403);throw error;}
+   if(!current.isFile()||!sameFileIdentity(expectedStat,current))
+    throw fail('Output file changed during open',403);
+   let real;
+   try{real=fs.realpathSync(file);}
+   catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')throw fail('Output file changed during open',403);throw error;}
+   if(!real.startsWith(rootReal+path.sep))throw fail('Output file is outside its owner directory',403);
+   const confirmed=fs.lstatSync(file,{bigint:true});
+   if(!sameFileIdentity(expectedStat,confirmed))throw fail('Output file changed during open',403);
+   const stat=await handle.stat();
+   if(!Number.isSafeInteger(stat.size))throw fail('Output file is too large to stream safely',413);
+   streamHeaders(res,'application/octet-stream',stat.size,disposition('attachment',name));
+   res.statusCode=200;
+   if(req.method==='HEAD'){res.end();return;}
+   await pipeline(handle.createReadStream({autoClose:false}),res);
+  }finally{await handle?.close().catch(()=>{});}
  }
  function listStaged(gid,sid){
   const dir=sessionDir(gid,sid);

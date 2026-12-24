@@ -146,3 +146,12 @@ Inspection scope: all static element IDs in `web/index.html`, browser storage re
 - Recovery and finalization route archive destinations through the same validated helper rather than constructing raw paths.
 - Focused attachment tests: 5 passed, 0 failed, 0 skipped. Full `npm test`: 548 total, 546 passed, 0 failed, 2 skipped. Group Archive browser smoke: 10/10 passed. Syntax and diff checks passed.
 
+### Revision 315 — Output download open-handle race hardening
+
+- Group Output download no longer validates a pathname and then reopens it through `createReadStream(path)`. It captures the validated file identity (`dev` + `ino` using BigInt stats), opens a `FileHandle`, verifies the opened handle has the same identity, and rechecks the path/realpath before sending headers.
+- The response is streamed from that already-validated handle; the handle is closed in `finally`, including HEAD requests, client disconnects and stream errors. If the path is replaced between validation and open, the request fails closed with HTTP 403 and does not stream replacement bytes.
+- Added a deterministic regression that swaps the validated file immediately before `fsp.open`; the replacement is rejected, and the original file remains downloadable after restoration.
+- `process-knowledge-observer.test.js` now creates both fixture roots under the OS temporary directory instead of the repository root. This prevents interrupted tests from leaving `f-<uuid>` / `i-<uuid>` SQLite directories as untracked repository content.
+- A leftover `f-bafcab9c-c38c-469c-8724-a6cec68ffb80` directory was identified as the process-observer synthetic fixture (one synthetic process observation, no learning records, and no live process reference) and removed after verifying its identity.
+- Focused attachment tests: 5 passed, 0 failed, 0 skipped. Process observer tests: 8 passed, 0 failed, 0 skipped. Group Archive browser smoke: all 10 checks passed. Full `npm test`: 548 total, 546 passed, 0 failed, 2 skipped. JavaScript syntax and `git diff --check` passed.
+
