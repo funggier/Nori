@@ -27,6 +27,14 @@ A Task has exactly one current owning Session. An explicit or automatic Context 
 
 Task discovery, prompt context, task-control commands, Work Progress rendering and automatic Context rollover are Session-scoped. A task in a different Session must not be silently selected or shown as the current Session's work.
 
+### Attachment and Output ownership
+
+- Unsubmitted Composer attachments are staged records owned by their Session. They must survive a browser refresh without being auto-submitted, and are deleted when that Session is permanently deleted.
+- Attachments already referenced by saved Chat messages are durable Group-owned records. When their Session is deleted, Core archives them under `Data/Attachments/<group>--<groupId>/Archive/Attachments/<attachmentId>` so the original message can still preview or download the file.
+- Generated Output is preserved under `Archive/Output/<sessionId>` when a Session is deleted and remains downloadable from the Group Output view.
+- Permanent SessionGroup deletion removes every Group-owned Session and file, including staged Composer files, saved-message attachments, archived attachments and generated Output.
+- Archive paths validate the Group Archive ancestors and reject symlink/junction redirection. Output downloads stream from the exact opened and identity-checked file handle rather than reopening a path after validation.
+
 ### Context handoff count
 
 `contextHandoffCount` is persisted per Session. A successor inherits the cumulative count from its source and increments it for the new handoff. A same-Session Context compaction also increments the count. Each increment uses a stable idempotency key so a retried event does not increment twice.
