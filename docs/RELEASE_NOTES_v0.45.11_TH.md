@@ -35,7 +35,11 @@ Release นี้ทำให้ไฟล์และสถานะการท
 - Windows process-tree shutdown smoke: **PASS**; process tree ที่เป็นของ Nori ถูกปิดครบและ unrelated Node process ยังคงทำงาน.
 - Windows instance lifecycle missing-state smoke: **PASS** ใน isolated temporary installation; กู้ state จาก process identity, ตรวจ duplicate count, Stop ได้ และไม่กระทบ installation อื่น.
 - Node syntax checks และ Git whitespace/diff checks: **PASS**.
-- Portable package extraction/start/stop/relocation acceptance: ผลจะบันทึกหลังสร้างและตรวจ ZIP ของ Release นี้.
+- Portable build: `Build-Portable.ps1` completed with exit code 0 using the licensed Node.js **24.18.0** runtime; bundled Full Chrome and Headless Shell launched offline; SearXNG imports and Attachments Runtime build passed.
+- Packaged regression set: **65 passed, 0 failed, 0 skipped**. ChatGPT-MCP Tunnel/DPAPI acceptance, Windows process-tree shutdown, missing-state/duplicate-instance lifecycle, Browser Safe Suspension E2E and Execution Context UI smoke all passed.
+- Portable ZIP lifecycle: **PASS** — extracted, started, health-checked, stopped, moved to a path containing spaces, restarted and stopped again. The custom launcher, LocalComputer, SkillOnly references, OngoingUnderstanding SQLite, CreativeApps path persistence, WebAccess SSRF guard and LAN launcher checks passed.
+- Full test suite executed from the staged Portable folder: **549 tests, 547 passed, 0 failed, 2 skipped**.
+- Group Archive browser smoke executed from the staged Portable folder: **10/10 checks passed**.
 
 ## ขอบเขตและข้อจำกัด
 
