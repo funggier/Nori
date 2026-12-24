@@ -155,3 +155,13 @@ Inspection scope: all static element IDs in `web/index.html`, browser storage re
 - A leftover `f-bafcab9c-c38c-469c-8724-a6cec68ffb80` directory was identified as the process-observer synthetic fixture (one synthetic process observation, no learning records, and no live process reference) and removed after verifying its identity.
 - Focused attachment tests: 5 passed, 0 failed, 0 skipped. Process observer tests: 8 passed, 0 failed, 0 skipped. Group Archive browser smoke: all 10 checks passed. Full `npm test`: 548 total, 546 passed, 0 failed, 2 skipped. JavaScript syntax and `git diff --check` passed.
 
+### Revision 316 — Windows post-open rename race qualification
+
+- A direct Windows host probe confirmed that Node's read-only FileHandle remains attached to the original file after another process renames its pathname and creates a replacement at the old path. The open handle read the original bytes while a fresh path read returned replacement bytes.
+- Added an endpoint-level regression that replaces the Group Output pathname from the opened handle's createReadStream hook. This places the rename after readOutput has completed its final path/realpath/identity checks and immediately before streaming.
+- The regression confirms the response remains HTTP 200 and contains the original opened-handle bytes, never the replacement path's bytes. This verifies that the response is bound to the validated handle even when Windows permits post-open rename.
+- Focused node --test tests/chat-attachments.test.js: 6 passed, 0 failed, 0 skipped.
+- Full npm test: 549 tests, 547 passed, 0 failed, 2 skipped; duration about 25.45 seconds.
+- Scope boundary: this closes pathname replacement after handle validation. It does not claim protection against a hostile same-user process modifying the contents of the already-open file through another writable handle while streaming. Node's ordinary fs.open(path, 'r') does not provide a portable exclusive share-mode/immutable snapshot guarantee. Treat hostile same-user concurrent content mutation as outside the current threat model unless a future requirement justifies a separate immutable-snapshot design.
+- No release tag, push, or Runtime deployment was changed.
+

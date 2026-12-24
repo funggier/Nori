@@ -209,6 +209,44 @@ test('Group Output listing and downloads reject file, directory, and Archive-par
  assert.ok(fs.existsSync(path.join(groupRoot,f.s.id)),'failed archive preflight leaves the live Session intact');
 });
 
+test('Group Output download remains bound to its opened Windows file handle after path replacement',async t=>{
+ const f=await fixture(t,async()=> 'Unused');
+ await upload(f.url,'seed.txt','seed');
+ const groupRoot=path.join(f.dir,'Attachments',fs.readdirSync(path.join(f.dir,'Attachments')).find(name=>name.endsWith('--'+f.g.id)));
+ const outputRoot=path.join(groupRoot,f.s.id,'Output'),ticket=path.join(outputRoot,uuid());
+ fs.mkdirSync(ticket,{recursive:true});
+ const file=path.join(ticket,'stable.txt'),backup=path.join(ticket,'opened-original.txt');
+ fs.writeFileSync(file,'original handle bytes');
+ const originalOpen=fsp.open;
+ let swapped=false;
+ fsp.open=async function(target,...args){
+  const handle=await originalOpen.call(this,target,...args);
+  if(path.resolve(String(target))!==path.resolve(file))return handle;
+  const createReadStream=handle.createReadStream.bind(handle);
+  handle.createReadStream=(...streamArgs)=>{
+   // Windows permits rename while this read handle remains open. Replace the
+   // pathname only after readOutput has completed all path/handle checks.
+   fs.renameSync(file,backup);
+   fs.writeFileSync(file,'replacement secret bytes');
+   swapped=true;
+   return createReadStream(...streamArgs);
+  };
+  return handle;
+ };
+ try{
+  const relative=path.relative(outputRoot,file).split(path.sep).join('/');
+  const response=await fetch(f.gurl+'/outputs/'+f.s.id+'/download?path='+encodeURIComponent(relative));
+  assert.ok(swapped,'the pathname was replaced after validation and after opening the file handle');
+  assert.equal(response.status,200);
+  assert.equal(await response.text(),'original handle bytes',
+   'the response streams from the validated open handle, not the replacement pathname');
+ }finally{
+  fsp.open=originalOpen;
+  if(fs.existsSync(file))fs.unlinkSync(file);
+  if(fs.existsSync(backup))fs.renameSync(backup,file);
+ }
+});
+
 test('Interrupted Session deletion recovers or finalizes Group-owned archives after restart',async t=>{
  const f=await fixture(t,async()=> 'Saved');
  const root=path.join(f.dir,'Attachments');
