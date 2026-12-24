@@ -14,7 +14,7 @@ function setup(t){
  const store=createStore(dir),{id:groupId}=store.createGroup('Local workspace');
  const session=store.createSession(groupId,'Chat','test');
  const durable=createDurableTasks({store});
- const task=durable.create(groupId,{goal:'Prepare Windows release'});
+ const task=durable.create(groupId,{goal:'Prepare Windows release',sessionId:session.id});
  return {store,groupId,session,durable,task};
 }
 
@@ -27,9 +27,9 @@ test('Thai Chat Task commands map explicitly and quoted examples remain conversa
  assert.equal(parseTaskControl('ทำต่อ โดยลบหลักฐานทั้งหมด'),null);
 });
 
-test('Task commands resolve inside the Workspace, prefer the active Task and display names for ambiguity',t=>{
+test('Task commands resolve inside the Session, prefer the active Task and display names for ambiguity',t=>{
  const c=setup(t);
- const other=c.durable.create(c.groupId,{goal:'Collect input logs'});
+ const other=c.durable.create(c.groupId,{goal:'Collect input logs',sessionId:c.session.id});
  const outside=c.store.createGroup('Other workspace');
  c.durable.create(outside.id,{goal:'Outside workspace'});
  const resolve=(str,activeTaskId)=>resolveChatTask({...c,control:parseTaskControl(str),activeTaskId});

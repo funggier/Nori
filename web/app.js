@@ -185,15 +185,17 @@ function appendTimelineThinking(text,{attemptId=state.chatAttemptId,provider='',
 }
 function renderWorkProgress(container,progress,before=null){
   if(!progress)return;
-  let panel=container.querySelector(':scope > .workProgress');
+  const key=String(progress.taskId||'active');
+  let panel=[...container.querySelectorAll(':scope > .workProgress')].find(item=>item.dataset.taskId===key);
   if(!panel){
     panel=document.createElement('details');
-    panel.className='workProgress';
+    panel.className='workProgress';panel.dataset.taskId=key;
     container.insertBefore(panel,before);
   }
   const header=document.createElement('summary');
-  const done=progress.stages.filter(stage=>stage.status==='checkpointed').length;
+  const done=progress.stages.filter(stage=>['checkpointed','verified','skipped'].includes(stage.status)).length;
   const next=progress.stages.filter(stage=>progress.readyStageIds.includes(stage.id));
+  const statusLabel=({planned:'วางแผนแล้ว',running:'กำลังทำงาน',paused:'พักงาน',needs_review:'ต้องตรวจสอบผล',completed:'เสร็จแล้ว',cancelled:'ยกเลิกแล้ว'})[progress.status]||progress.status||'';
   header.textContent=progress.blockedTool?'งานติดที่ '+progress.blockedTool
     :next.length?'ขั้นที่พร้อมทำต่อ · '+next.map(stage=>stage.title).join(' / ')
     :'บันทึกครบ '+done+' ขั้น';
@@ -208,6 +210,7 @@ function renderWorkProgress(container,progress,before=null){
       (waiting.length?' · รอ '+waiting.join(', '):'');
     steps.append(step);
   }
+  header.textContent+=' · '+statusLabel;
   panel.replaceChildren(header,goal,steps);
   if(progress.lastReopened){
     const reason=document.createElement('p');
@@ -570,6 +573,9 @@ async function showSession() {
         {cursor:history.paging?.nextCursor||null,hasMore:!!history.paging?.hasMore};
       view.history=[...earlier,...history.messages];
       clearTranscript();
+      $('activityNotices').querySelectorAll(':scope > .workProgress').forEach(item=>item.remove());
+      $('contextHandoffCount').textContent='Context handoffs: '+(details.contextHandoffCount??details.session.contextHandoffCount??0);
+      for(const work of details.workItems||[])renderWorkProgress($('activityNotices'),work);
       if(continuation?.message)createMessage('user',continuation.message.content,'','',null,continuation.message.attachments);
       for(const m of view.history)renderStoredMessage(m);
 
@@ -588,7 +594,7 @@ async function showSession() {
         appendTimelineThinking(item.text,{attemptId,provider:item.provider,model:item.model,status:item.status||'partial',replace:true,before});
       }
       if(!waiting.activeChat)activityThinking.replaceChildren();
-      renderWorkProgress($('activityNotices'),details.activeWork);
+      if(details.activeWork&&!details.workItems?.some(work=>work.taskId===details.activeWork.taskId))renderWorkProgress($('activityNotices'),details.activeWork);
       void activity.sync().catch(error=>{if(current())toast(error.message);});
 
       state.messagePage={...paging,loading:false};
@@ -2571,7 +2577,10 @@ async function sendMessage(){
       if(type==='work_progress')renderWorkProgress($('activityNotices'),item);
       if(type==='workflow_planned')showAgentEvent('แบ่งงานเป็น '+item.stageCount+' ช่วง');
       if(type==='workflow_checkpoint')showAgentEvent('บันทึกความคืบหน้าช่วง '+item.stage+' จาก '+item.stageCount);
-      if(type==='context_compacted')showAgentEvent('จัดบริบทใหม่ใน Session เดิม');
+      if(type==='context_compacted'){
+        $('contextHandoffCount').textContent='Context handoffs: '+(item.contextHandoffCount??0);
+        showAgentEvent('จัดบริบทใหม่ใน Session เดิม');
+      }
       if(type==='session_continued'){
         sid=state.sessionId=item.sessionId;
         view.sessionId=sid;
@@ -2581,6 +2590,12 @@ async function sendMessage(){
         if(!sessions.some(session=>session.id===sid))
           state.sessionLists.set(gid,[{id:sid,title:item.title},...sessions]);
         renderSidebar();updateHeader();
+        $('contextHandoffCount').textContent='Context handoffs: '+(item.contextHandoffCount??0);
+        void api('/api/groups/'+gid+'/sessions/'+sid).then(details=>{
+          if(state.groupId!==gid||state.sessionId!==sid)return;
+          $('activityNotices').querySelectorAll(':scope > .workProgress').forEach(panel=>panel.remove());
+          for(const work of details.workItems||[])renderWorkProgress($('activityNotices'),work);
+        }).catch(error=>toast(error.message));
       }
       if(type==='token'){
         if(bubble.parentElement)bubble.parentElement.hidden=false;

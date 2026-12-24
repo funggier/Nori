@@ -54,7 +54,8 @@ function statusMessage(task){
 }
 
 export function resolveChatTask({store,durable,groupId,session,control,activeTaskId,admittedMessageId}){
- const all=durable.list(groupId);
+ const all=durable.list(groupId).filter(task=>
+  (task.sessionId||task.runningSessionId||task.originSessionId)===session.id);
  const open=all.filter(task=>unfinished.has(task.status)&&!operatorStopped(task));
  const candidates=control.action==='resume'?open:all;
  let matches=[];
@@ -77,9 +78,9 @@ export function resolveChatTask({store,durable,groupId,session,control,activeTas
  }
  if(matches.length>1){
   const names=matches.slice(0,8).map(task=>'• '+title(task)+' · '+(progressLabels[task.status]||task.status));
-  return {task:null,message:'Workspace นี้มีหลายงาน ระบุชื่อในแชท เช่น “ทำต่อ งาน '+title(matches[0])+'”\n'+names.join('\n')};
+  return {task:null,message:'Session นี้มีหลายงาน ระบุชื่อในแชท เช่น “ทำต่อ งาน '+title(matches[0])+'”\n'+names.join('\n')};
  }
- return {task:null,message:control.target?'ไม่พบงาน “'+control.target.slice(0,180)+'” ใน Workspace นี้':
+ return {task:null,message:control.target?'ไม่พบงาน “'+control.target.slice(0,180)+'” ใน Session นี้':
   'ยังไม่พบงาน'+(control.action==='resume'?'ที่ทำต่อได้':'')+'ใน Workspace นี้'};
 }
 

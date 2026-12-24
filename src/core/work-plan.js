@@ -40,12 +40,13 @@ export function reopenWorkStages(workflow,stageId){
 export function chatWorkProgress(task){
  if(!task)return null;
  const workflow=task.workflow;
- const unresolved=task.actions.find(action=>action.status==='uncertain');
- if(!workflow&&!unresolved)return null;
- return {goal:task.goal,status:task.status,stages:(workflow?.stages??[]).map(stage=>({
-  id:stage.id,title:stage.title,status:stage.status,dependsOn:stageDependencies(stage),
-  ...(stage.summary?{summary:stage.summary}:{})
- })),readyStageIds:unresolved?[]:readyWorkStages(workflow).map(stage=>stage.id),
+ const unresolved=task.actions.find(action=>['uncertain','dispatching'].includes(action.status));
+ const stages=workflow?.stages??(task.steps||[]).map(step=>({id:step.id,title:step.title,status:step.status,dependsOn:[]}));
+ return {taskId:task.id,revision:task.revision,goal:task.goal,status:task.status,
+  stages:stages.map(stage=>({id:stage.id,title:stage.title,status:stage.status,
+   dependsOn:stageDependencies(stage),...(stage.summary?{summary:stage.summary}:{})})),
+  readyStageIds:unresolved?[]:workflow?readyWorkStages(workflow).map(stage=>stage.id):
+   stages.filter(stage=>['pending','in_progress'].includes(stage.status)).map(stage=>stage.id),
   ...(workflow?.lastReopened?{lastReopened:workflow.lastReopened}:{}),
   ...(unresolved?{blockedTool:unresolved.toolName}:{})};
 }

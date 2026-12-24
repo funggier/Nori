@@ -31,6 +31,7 @@ test('a post-rollover Task Run cannot rewrite the same successful file with diff
     sourceSessionId:s1.id,successorSessionId:s2.id,
     at:new Date(Date.now()+1000).toISOString()}};
   current.runningSessionId=s2.id;
+  current.sessionId=s2.id;
   fs.writeFileSync(taskFile,JSON.stringify(current,null,2));
   assert.throws(()=>tasks.beforeAction(group.id,task.id,runId,{
    pluginId:'LocalComputer',toolName:'write_file',

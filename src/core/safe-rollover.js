@@ -124,7 +124,11 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
    sourceWindow(store,gid,sid).fingerprint!==draft.sourceFingerprint||
    (store.getGroup(gid).goal||'')!==draft.groupGoal)
    throw failure('Source Session changed; generate a fresh rollover draft',409);
-  if(draft.taskId)assessTask(gid,draft.taskId,draft.taskRevision);
+  if(draft.taskId){
+   const task=assessTask(gid,draft.taskId,draft.taskRevision);
+   if((task.sessionId||task.runningSessionId||task.originSessionId)!==sid)
+    throw failure('Selected Task belongs to another Session',409);
+  }
   if(summary===undefined)summary=draft.summary;
   if(typeof summary!=='string'||summary.trim().length<20||summary.length>4000)
    throw failure('Provide a useful edited handoff summary (20-4000 characters)');
@@ -136,6 +140,9 @@ export function createSafeRollover({store,modelBackend,durable,isBusy=()=>false}
    provenance:{kind:'model_generated_operator_confirmed',model:draft.model,
     sourceSessionId:sid,sourceMessageIds:draft.sourceMessageIds,
     sourceFingerprint:draft.sourceFingerprint,confirmedAt:new Date().toISOString()}});
+  try{
+   if(draft.taskId)durable.moveToSession(gid,draft.taskId,{sourceSessionId:sid,successorSessionId:successor.id,expectedRevision:draft.taskRevision});
+  }catch(error){try{store.rollbackHandoff(gid,sid,successor.id);}catch{}throw error;}
   return {session:successor,taskId:draft.taskId,
    notice:'Empty successor Session created. No Chat, Tool calls, approvals or Task actions were replayed.'};
  }

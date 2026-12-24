@@ -32,7 +32,7 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,save
   if(!settings.enabled)return result('disabled_by_user');
   if(session.status!=='idle'||isBusy(gid))return result('group_busy');
   if(session.handoff?.taskId)return result('linked_task');
-  if(durable.list(gid).length>0)return result('group_has_durable_tasks');
+  if(durable.listForSession(gid,sid).length>0)return result('session_has_durable_tasks');
   if(store.sessionHasAgentActivity(gid,sid))return result('prior_tool_activity');
   const latest=store.messages(gid,sid,1).at(-1),check=store.getCheckpoint(gid,sid);
   if(!latest||latest.role!=='assistant'||latest.status!=='complete'||
@@ -72,7 +72,7 @@ export function createAutoRollover({store,durable,safeRollover,modelBackend,save
   try{
    const session=store.getSession(gid,sid);
    if(!store.autoRolloverSettings(gid,sid).enabled||session.status!=='idle'||
-    isBusy(gid)||durable.list(gid).length>0||store.sessionHasAgentActivity(gid,sid))
+    isBusy(gid)||durable.listForSession(gid,sid).length>0||store.sessionHasAgentActivity(gid,sid))
     return false;
    const latest=store.messages(gid,sid,1).at(-1);
    if(latest?.id!==assistantId||latest.role!=='assistant'||latest.status!=='complete')return false;

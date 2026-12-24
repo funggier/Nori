@@ -248,7 +248,7 @@ export function createDurableTasks({store}){
      const id=crypto.randomUUID(),created=iso();
      const record={schema:1,id,groupId:gid,goal:goal.trim(),summary:truncate(summary,12000),
        steps:safeSteps(steps),status:'planned',revision:0,actions:[],
-       createdAt:created,updatedAt:created,originSessionId:sessionId,
+       createdAt:created,updatedAt:created,originSessionId:sessionId,sessionId,
        runningSessionId:null,runId:null,pauseReason:null,checkpoint:null,lastAnswer:null,
        ...(source?{source}: {})};
      atomicWrite(path.join(g,id,'task.json'),record);
@@ -261,9 +261,41 @@ export function createDurableTasks({store}){
        .flatMap(x=>{try{const p=path.join(dir,x.name,'task.json');return fs.existsSync(p)?[read(p)]:[]}catch{return[]}})
        .map(x=>({id:x.id,goal:x.goal,status:x.status,revision:x.revision,
          updatedAt:x.updatedAt,actionCount:x.actions.length,unresolved:x.actions.filter(a=>a.status==='uncertain').length,
-         originSessionId:x.originSessionId,runningSessionId:x.runningSessionId,
+         originSessionId:x.originSessionId,sessionId:x.sessionId,runningSessionId:x.runningSessionId,
          ...(x.chatControl?.action==='stop'?{stoppedByOperator:true}:{})}))
        .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+   },
+   listForSession(gid,sid){
+     store.getSession(gid,sid);
+     return this.list(gid).filter(item=>{
+       const task=load(gid,item.id);
+       return (task.sessionId||task.runningSessionId||task.originSessionId)===sid;
+     });
+   },
+   deleteForSession(gid,sid){
+     store.getSession(gid,sid);
+     const removed=[];
+     for(const {filePath,task} of taskFiles(gid)){
+       if((task.sessionId||task.runningSessionId||task.originSessionId)!==sid)continue;
+       if(task.status==='running')
+         throw fail('Session still owns a running Task; finish or stop it before deletion',409);
+       fs.rmSync(path.dirname(filePath),{recursive:true,force:false,maxRetries:2,retryDelay:100});
+       removed.push(task.id);
+     }
+     return {deletedTaskIds:removed,count:removed.length};
+   },
+   moveToSession(gid,tid,{sourceSessionId,successorSessionId,expectedRevision}={}){
+     const task=load(gid,tid);expect(task,expectedRevision);
+     const owner=task.sessionId||task.runningSessionId||task.originSessionId;
+     if(owner!==sourceSessionId||!['planned','paused'].includes(task.status)||unsettled(task))
+       throw fail('Task is not eligible for an explicit Session handoff',409);
+     const successor=store.getSession(gid,successorSessionId);
+     if(successor.handoff?.taskId!==tid||successor.handoff?.sourceSessionId!==sourceSessionId)
+       throw fail('Successor Session does not reference this Task handoff',409);
+     task.sessionId=successorSessionId;
+     task.checkpoint={...(task.checkpoint||{}),status:task.status,reason:'Explicit operator-confirmed Session handoff',
+       continuation:{sourceSessionId,successorSessionId,at:iso()}};
+     return save(gid,task);
    },
    get(gid,tid){return shallow(load(gid,tid))},
    control(gid,tid,{expectedRevision,action,runId}={}){
@@ -398,6 +430,9 @@ export function createDurableTasks({store}){
      store.getSession(gid,sid);
      const task=load(gid,tid);
      if(expectedRevision!==undefined)expect(task,expectedRevision);
+     const owner=task.sessionId||task.runningSessionId||task.originSessionId;
+     if(owner&&owner!==sid)throw fail('Task belongs to a different Session; use an explicit Context handoff to continue it',409);
+     if(!owner)task.sessionId=sid;
      if(task.status==='running')throw fail('Task already has a running Chat turn',409);
      if(task.chatControl?.action==='stop')throw fail('Task was stopped by the user',409);
      if(task.status==='needs_review'&&recoverLegacyLocationRejection(task,rootDir(gid),read)){
@@ -423,6 +458,7 @@ export function createDurableTasks({store}){
        successor.handoff.provenance?.runId!==runId)
        throw fail('Successor Session does not own this Task continuation',409);
      task.runningSessionId=successorSessionId;
+     task.sessionId=successorSessionId;
      const continuation={sourceSessionId,successorSessionId,understandingCheckpoint,at:iso()};
      task.checkpoint={...task.checkpoint,updatedAt:iso(),continuation};
      return save(gid,task);

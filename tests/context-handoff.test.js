@@ -44,6 +44,13 @@ test('Handoff creates a clean Session and preserves other Sessions, global memor
     assert.equal(store.messages(g.id,s.id).length,2);
     assert.equal(next.handoff.sourceSessionId,s.id);
     assert.equal(next.handoff.summary,'Human reviewed current findings');
+    assert.equal(store.getSession(g.id,s.id).contextHandoffCount,1);
+    assert.equal(store.getSession(g.id,next.id).contextHandoffCount,1);
+    const compacted=store.recordContextHandoff(g.id,next.id,'round:42:compact');
+    const duplicate=store.recordContextHandoff(g.id,next.id,'round:42:compact');
+    assert.equal(compacted.count,2);assert.equal(duplicate.count,2);assert.equal(duplicate.duplicate,true);
+    assert.equal(store.getSession(g.id,next.id).contextHandoffCount,2);
+    assert.equal(createStore(path.join(dir,'Data')).getSession(g.id,next.id).contextHandoffCount,2,'Context Handoff count survives reopening Storage');
     assert.equal(next.contextWindow,8192);
     assert.equal(next.useTools,false);
     assert.equal(next.thinkMode,'off');
@@ -62,7 +69,7 @@ test('Handoff HTTP requires consent, current revisions, same Group Task and safe
   try{
     const g=app.store.createGroup('Main'),b=app.store.createGroup('Another');
     const s=app.store.createSession(g.id,'Earlier','mock');
-    const task=app.durable.create(g.id,{goal:'Finish local app',steps:['Build']});
+    const task=app.durable.create(g.id,{goal:'Finish local app',sessionId:s.id,steps:['Build']});
     const other=app.durable.create(b.id,{goal:'Other group task'});
     const url='/api/groups/'+g.id+'/sessions/'+s.id+'/handoff';
     const data={confirmed:true,expectedSourceUpdatedAt:s.updatedAt,
@@ -88,11 +95,24 @@ test('Handoff HTTP requires consent, current revisions, same Group Task and safe
     assert.equal(replay.status,409);
     assert.equal(result.session.handoff.taskId,task.id);
     assert.equal(result.session.handoff.taskRevision,ready.revision);
+    assert.equal(app.durable.listForSession(g.id,s.id).length,0);
+    assert.equal(app.durable.listForSession(g.id,result.session.id).length,1);
+    assert.equal(result.session.contextHandoffCount,1);
+    const refreshed=await req(base,'GET','/api/groups/'+g.id+'/sessions/'+result.session.id);
+    const refreshedData=await refreshed.json();
+    assert.equal(refreshedData.workItems[0].goal,'Finish local app');
+    assert.equal(refreshedData.contextHandoffCount,1);
     assert.equal(app.store.messages(g.id,result.session.id).length,0);
     assert.equal(app.durable.list(g.id).length,1);
     assert.equal(app.store.listSessions(g.id).length,2);
     // A successfully saved handoff may be read after process reconstruction.
     assert.equal(createStore(app.store.baseDir).getSession(g.id,result.session.id).handoff.taskId,task.id);
+    const deleteSource=await req(base,'DELETE','/api/groups/'+g.id+'/sessions/'+s.id,{permanent:true,confirmTitle:s.title});
+    assert.equal(deleteSource.status,200);
+    assert.equal(app.durable.listForSession(g.id,result.session.id).length,1);
+    const deleteSuccessor=await req(base,'DELETE','/api/groups/'+g.id+'/sessions/'+result.session.id,{permanent:true,confirmTitle:result.session.title});
+    assert.equal(deleteSuccessor.status,200);
+    assert.equal(app.durable.list(g.id).length,0);
   }finally{await close(app,dir)}
 });
 
@@ -112,7 +132,7 @@ test('Context API and Ollama telemetry persist real counts and num_ctx; handoff 
     const source=app.store.createSession(g.id,'Original','mock');
     app.store.updateSession(g.id,source.id,{contextWindow:8192,useTools:false});
     const fresh=app.store.getSession(g.id,source.id);
-    const task=app.durable.create(g.id,{goal:'Continue after handoff',steps:['Wait for user proof']});
+    const task=app.durable.create(g.id,{goal:'Continue after handoff',sessionId:source.id,steps:['Wait for user proof']});
     const res=await req(base,'POST','/api/groups/'+g.id+'/sessions/'+source.id+'/handoff',
       {confirmed:true,expectedSourceUpdatedAt:fresh.updatedAt,summary:'Continue with existing approved Task only',
         taskId:task.id,expectedTaskRevision:task.revision});

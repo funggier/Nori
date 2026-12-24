@@ -68,7 +68,7 @@ test('Core checkpoints Task receipts during work and on completion without savin
   app.store.setPluginPermission(group.id,'LocalComputer','allow',1,true);
  }
  const root='/api/groups/'+first.id;
- const made=await req(root+'/tasks','POST',{goal:'PRIVATE_TASK_GOAL',steps:['Check output']});
+ const made=await req(root+'/tasks','POST',{goal:'PRIVATE_TASK_GOAL',sessionId:session.id,steps:['Check output']});
  assert.equal(made.status,201);
  activeGroup=first.id;
  const taskId=made.data.task.id;

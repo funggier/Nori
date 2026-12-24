@@ -106,8 +106,9 @@ test('New Chat uses Group behavioral rules, durable continuity and Tasks after a
  await app.groupContinuity.close();
  const saved=app.store.getGroupContinuity(g.id);
  assert.match(saved.summary,/Continue Nori/);
- const task=app.durable.create(g.id,{goal:'Safely implement an Agent',steps:['Test Group continuity']});
+ const task=app.durable.create(g.id,{goal:'Safely implement an Agent',sessionId:old.id,steps:['Test Session continuity']});
  assert.equal(app.durable.get(g.id,task.id).status,'planned');
+ app.durable.deleteForSession(g.id,old.id);
  app.store.deleteSession(g.id,old.id);
  assert.equal(app.store.listSessions(g.id).length,0);
  const fresh=app.store.createSession(g.id,'Fresh after complete Session purge');
@@ -119,8 +120,8 @@ test('New Chat uses Group behavioral rules, durable continuity and Tasks after a
  assert.match(prompt,/Only Group is permanent/);
  assert.match(prompt,/Never assert a Git release/);
  assert.match(prompt,/The Group is our actual workspace/);
- assert.match(prompt,/Existing durable SessionGroup Tasks/);
- assert.match(prompt,new RegExp(task.id));
+ assert.doesNotMatch(prompt,/Existing durable SessionGroup Tasks/);
+ assert.doesNotMatch(prompt,new RegExp(task.id));
  assert.match(prompt,/Continue Nori/);
- assert.equal(app.durable.get(g.id,task.id).status,'planned');
+ assert.throws(()=>app.durable.get(g.id,task.id),error=>error.status===404);
 });

@@ -44,7 +44,7 @@ test('AI draft is read-only, source-cited and requires operator confirmation; su
   store.updateSession(group.id,s.id,{contextWindow:8192,thinkMode:'off',useTools:false});
   const first=store.addMessage(group.id,s.id,'user','Please continue building Nori safely');
   store.addMessage(group.id,s.id,'assistant','Work proposed but not verified',{status:'complete',model:'mock'});
-  const task=durable.create(group.id,{goal:'Build a safe agent',steps:['Inspect source','Test','Release']});
+  const task=durable.create(group.id,{goal:'Build a safe agent',sessionId:s.id,steps:['Inspect source','Test','Release']});
   const before=store.listSessions(group.id).length;
   const rollover=createSafeRollover({store,durable,modelBackend:makeModel()});
   const draft=await rollover.prepare(group.id,s.id,{model:'mock',taskId:task.id});

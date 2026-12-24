@@ -98,7 +98,7 @@ test('Hosted Provider model-catalog Context Window can drive guarded automatic r
    getCheckpoint:()=>({status:'complete',messageId:assistant.id}),
    contextWindow:()=>({messages:[{role:'user',content:'Prior request'},{role:'user',content:'Continue the work'}]}),
    getAutoRolloverStatus:()=>status,writeAutoRolloverStatus:(_gid,_sid,value)=>{status={...status,...value};}};
-  const rollover=createAutoRollover({store,durable:{list:()=>[]},
+  const rollover=createAutoRollover({store,durable:{list:()=>[],listForSession:()=>[]},
    safeRollover:{prepare:async()=>({token:'preview-token'}),commitAutomatically:()=>{
     committed=true;return {session:{id:'successor-id',handoff:{summary:'Saved summary',provenance:{sourceMessageIds:['user-1','user-2']}}}};
    }},
@@ -177,8 +177,8 @@ test('Below-threshold, missing real Ollama usage and interrupted Chat never caus
 test('Durable Task, old Agent Tool event or Agent trace blocks auto without blocking ordinary Chat/Settings',async t=>{
  const {app,req,g,s,pre}=await fixture(t);
  app.store.updateSession(g.id,s.id,{contextWindow:1024,useTools:false});
- app.durable.create(g.id,{goal:'Human-governed task',steps:['Review effects']});
- assert.equal(app.autoRollover.eligibility(g.id,s.id).reason,'group_has_durable_tasks');
+ app.durable.create(g.id,{goal:'Human-governed task',sessionId:s.id,steps:['Review effects']});
+ assert.equal(app.autoRollover.eligibility(g.id,s.id).reason,'session_has_durable_tasks');
  const enabled=await req(pre+'/auto-rollover','PUT',{enabled:true,expectedRevision:0});
  assert.equal(enabled.status,200);
  const source=app.store.createSession(g.id,'Other Session','mock');
@@ -187,7 +187,7 @@ test('Durable Task, old Agent Tool event or Agent trace blocks auto without bloc
  const url='/api/groups/'+g.id+'/sessions/'+source.id+'/auto-rollover';
  assert.equal((await req(url)).data.settings.enabled,true);
  assert.equal(app.store.sessionHasAgentActivity(g.id,source.id),true);
- assert.equal(app.autoRollover.eligibility(g.id,source.id).reason,'group_has_durable_tasks');
+ assert.equal(app.autoRollover.eligibility(g.id,source.id).reason,'prior_tool_activity');
 });
 test('Disabling after model starts invalidates in-flight preview, no new Session and no background retry',async t=>{
  let release;

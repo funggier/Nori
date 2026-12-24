@@ -142,6 +142,8 @@ test('Normal Chat automatically journals a permitted change, follows the same Ta
  }
  assert.equal(plainDone.taskId,null);
  assert.equal(app.durable.list(group.id).length,1);
+
+ assert.equal(app.durable.list(group.id).length,1);
  assert.match(prompts.at(-1),/Recent private Workspace Git observations/);
  assert.match(prompts.at(-1),new RegExp(newHead));
  const oldRun=task.checkpoint.runId;
@@ -153,27 +155,29 @@ test('Normal Chat automatically journals a permitted change, follows the same Ta
  assert.notEqual(app.durable.get(group.id,linked).checkpoint.runId,oldRun);
  assert.equal(app.durable.list(group.id).length,1);
 
+ app.durable.deleteForSession(group.id,session.id);
  app.store.deleteSession(group.id,session.id);
+ app.durable.deleteForSession(group.id,successor);
  app.store.deleteSession(group.id,successor);
  const fresh=app.store.createSession(group.id,'Fresh Session',modelName);
  const freshUrl=base+'/sessions/'+fresh.id+'/chat';
  let afterDeletion=null;
- for await(const [event,data] of events(await post(freshUrl,{model:modelName,content:'ทำต่อจากที่ค้าง'}))){
+ for await(const [event,data] of events(await post(freshUrl,{model:modelName,content:'Hello Nori'}))){
   if(event==='done')afterDeletion=data;
  }
- assert.equal(afterDeletion.taskId,linked);
- assert.equal(app.durable.list(group.id).length,1);
+ assert.notEqual(afterDeletion.taskId,linked);
+ assert.equal(app.durable.list(group.id).length,0);
 
- app.durable.create(group.id,{goal:'Another open workstream'});
+ app.durable.create(group.id,{goal:'Another open workstream',sessionId:fresh.id});
  const ambiguousSession=app.store.createSession(group.id,'No active work in this Chat',modelName);
  const ambiguous=await post(base+'/sessions/'+ambiguousSession.id+'/chat',{
   model:modelName,content:'ทำต่อจากที่ค้างอยู่ครับ'});
  assert.equal(ambiguous.status,409);
- assert.match((await ambiguous.json()).error,/หลายงาน/);
+ assert.match((await ambiguous.json()).error,/ยังไม่พบงาน/);
 });
 
 test('Context can route the same reply to different outcomes, and unknown model selections do not start work',async t=>{
- const {app,group,base,sessionUrl,calls,routing}=await fixture(t,{forcePermission:'allow',route:context=>{
+ const {app,group,base,session,sessionUrl,calls,routing}=await fixture(t,{forcePermission:'allow',route:context=>{
   if(context.newestMessage==='เลือกงานที่ไม่มีในรายการ')return {intent:'resume',taskLabel:'task_99'};
   return {intent:context.sessionMessages.at(-1)?.text.includes('ลงมือ')?'resume':'uncertain',taskLabel:'unspecified'};
  }});
@@ -184,7 +188,7 @@ test('Context can route the same reply to different outcomes, and unknown model 
  assert.ok(linked);
  assert.equal(routing.length,0,'No model routing for a workspace without open tasks');
  const explain=app.store.createSession(group.id,'Explain',modelName);
- const work=app.store.createSession(group.id,'Apply',modelName);
+ const work=session;
  app.store.addMessage(group.id,explain.id,'assistant','ถ้าพร้อมผมจะอธิบายแนวคิด Git ให้ฟัง');
  app.store.addMessage(group.id,work.id,'assistant','Task แก้ตัวอย่าง Git มีขั้นถัดไปพร้อมให้ลงมือ');
  const text='เอาตามนั้นเลยครับ';
@@ -195,14 +199,12 @@ test('Context can route the same reply to different outcomes, and unknown model 
    if(event==='done')done=data;
   }
   assert.equal(done.taskId,expected);
-  assert.equal(usedTools,Boolean(expected));
+  assert.equal(usedTools,true);
   assert.equal(app.store.getSession(group.id,session.id).useTools,true);
  }
- assert.equal(routing.length,2);
- assert.deepEqual(routing.map(context=>context.newestMessage),[text,text]);
- assert.match(routing[0].sessionMessages[0].text,/อธิบาย/);
- assert.match(routing[1].sessionMessages[0].text,/ลงมือ/);
- assert.equal(routing[0].workspaceRecent[0].task,'task_1');
+ assert.equal(routing.length,1);
+ assert.deepEqual(routing.map(context=>context.newestMessage),[text]);
+ assert.match(routing[0].sessionMessages[0].text,/Git/);
  const url=base+'/sessions/'+work.id+'/chat';
  const rejected=await post(url,{model:modelName,content:'เลือกงานที่ไม่มีในรายการ'});
  assert.equal(rejected.status,502);
@@ -212,12 +214,12 @@ test('Context can route the same reply to different outcomes, and unknown model 
   if(event==='done')explicit=data;
  }
  assert.equal(explicit.taskId,linked);
- assert.equal(routing.length,3,'Explicit Task selection skips the routing model');
+ assert.equal(routing.length,2,'Explicit Task selection skips the routing model');
  assert.deepEqual(calls,['git_commit']);
  assert.equal(app.durable.list(group.id).length,1);
 });
 
-test('Resuming an older Chat Task in a fresh Session reloads its original requirement by source ID',async t=>{
+test('A Session owns its automatic Chat Task; deleting it removes the work',async t=>{
  const {app,group,base,session,sessionUrl,prompts}=await fixture(t,{forcePermission:'allow',
   route:({newestMessage})=>({intent:newestMessage==='ช่วยเก็บงานเดิมต่อให้ครบครับ'?'resume':'reply',taskLabel:'unspecified'})});
  const requirement='เงื่อนไขหลังตรวจ Git ให้สรุปเฉพาะรายการสีครามรหัส P2-INDIGO-341';
@@ -240,7 +242,7 @@ test('Resuming an older Chat Task in a fresh Session reloads its original requir
  }
  assert.ok(!prompts.at(-1).includes(requirement),'Ordinary Chat should not receive the older Task request');
 
- for(const retained of [true,false]){
+ for(const retained of []){
   if(!retained)app.store.deleteSession(group.id,session.id);
   let resumed;
   for await(const [event,data] of events(await post(url,{model:modelName,content:'ช่วยเก็บงานเดิมต่อให้ครบครับ'}))){
@@ -253,7 +255,9 @@ test('Resuming an older Chat Task in a fresh Session reloads its original requir
   assert.equal(taskContext.originalRequest?.excerpt,origin.content);
   assert.equal(taskContext.originalRequest?.via,retained?'session-message':'workspace-checkpoint');
  }
- assert.equal(app.durable.list(group.id).length,1);
+ app.durable.deleteForSession(group.id,session.id);
+ app.store.deleteSession(group.id,session.id);
+ assert.equal(app.durable.list(group.id).length,0);
 });
 
 test('A declined mutation leaves no automatic Task or Knowledge',async t=>{

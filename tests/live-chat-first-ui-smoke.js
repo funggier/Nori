@@ -119,7 +119,7 @@ try{
  await page.locator('#groupUnderstanding').click();
  await page.locator('#editSummary').waitFor();
  const taskResponse=await page.request.post(url+'/api/groups/'+group.id+'/tasks',{
-  data:{goal:'Workspace test task',steps:['Inspect the result']}});
+  data:{goal:'Workspace test task',sessionId:app.store.listSessions(group.id)[0].id,steps:['Inspect the result']}});
  assert.equal(taskResponse.status(),201);
  await page.getByRole('button',{name:'ดูบันทึกงานอัตโนมัติ'}).click();
  await page.getByText(/planned.*open step/).waitFor();

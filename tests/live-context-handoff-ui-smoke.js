@@ -151,6 +151,9 @@ try{
  await page.reload({waitUntil:'domcontentloaded'});
  await page.getByText('ทำต่อครับ',{exact:true}).waitFor({timeout:15000});
  await receipt.waitFor({timeout:15000});
+ await page.locator('.workProgress').filter({hasText:'Confirm previous browser action'}).waitFor({timeout:10000});
+ if(await page.locator('#contextHandoffCount').innerText()!=='Context handoffs: 1')
+   throw Error('Context handoff counter did not survive a full page reload');
  await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({viewport:innerWidth,docWidth:document.documentElement.scrollWidth,
    actionsClient:document.querySelector('#topbar .topActions').clientWidth,
@@ -160,7 +163,8 @@ try{
  console.log('CONTEXT_HANDOFF_UI_REAL '+JSON.stringify({success:true,contextWindow:final.contextWindow,
    sessionCount:sessions.length,taskControlsRemoved:true,priorMessagesCopied:0,
    actionsReplayed:0,ollamaReportedPromptTokens:final.lastUsage.promptTokens,
-   stoppedFromSendButton:true,draftPreserved:true,sameSessionFollowUp:true,restoredTicketWithoutReplay:true,evidenceOutcomeSurvivesReload:true}));
+   stoppedFromSendButton:true,draftPreserved:true,sameSessionFollowUp:true,restoredTicketWithoutReplay:true,evidenceOutcomeSurvivesReload:true,
+   workProgressSurvivesReload:true,contextHandoffCount:1}));
 }finally{
  reloadAnswer.resolve('Answer restored from the same Ticket');
  if(context)await context.close().catch(()=>{});

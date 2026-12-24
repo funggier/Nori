@@ -22,7 +22,7 @@ const setup=()=>{
  return{dir,store,tasks,a,b,s1,s2,cleanup:()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:4})};
 };
 const fakeTool=(name,args)=>({function:{name,arguments:args}});
-test('Durable Tasks: SessionGroup isolation, revisions, manual steps and cross-Session continuation',()=>{
+test('Durable Tasks: SessionGroup isolation, revisions, manual steps and Session ownership',()=>{
  const c=setup();
  try{
   const t=c.tasks.create(c.a.id,{goal:'Build a useful portable program',sessionId:c.s1.id,
@@ -42,9 +42,10 @@ test('Durable Tasks: SessionGroup isolation, revisions, manual steps and cross-S
       {title:'Analyze requirements',status:'verified'},'Write source','Test behavior']});
   assert.equal(edit.steps[0].status,'verified');
   assert.throws(()=>c.tasks.update(c.a.id,t.id,{expectedRevision:paused.revision,summary:'stale'}),e=>e.status===409);
-  const second=c.tasks.startTurn(c.a.id,t.id,c.s2.id);
-  assert.equal(second.task.runningSessionId,c.s2.id);
-  assert.throws(()=>c.tasks.startTurn(c.a.id,t.id,c.s1.id),e=>e.status===409);
+  assert.throws(()=>c.tasks.startTurn(c.a.id,t.id,c.s2.id),e=>e.status===409);
+  const second=c.tasks.startTurn(c.a.id,t.id,c.s1.id);
+  assert.equal(second.task.runningSessionId,c.s1.id);
+  assert.throws(()=>c.tasks.startTurn(c.a.id,t.id,c.s2.id),e=>e.status===409);
   c.tasks.finishTurn(c.a.id,t.id,second.runId,{result:'success',answer:'Second verified stage'});
   assert.equal(c.tasks.get(c.a.id,t.id).originSessionId,c.s1.id);
  }finally{c.cleanup()}
@@ -113,8 +114,8 @@ test('Crash after external tool dispatch is uncertain and blocks new turns until
    const reviewed=recovered.reconcile(c.a.id,t.id,{expectedRevision:item.revision,actionId:a.id,
      outcome:'verified_succeeded',note:'Verified external object exists and compared stable external ID'});
    assert.equal(reviewed.status,'paused');assert.equal(reviewed.actions[0].status,'succeeded');
-   const next=recovered.startTurn(c.a.id,t.id,c.s2.id);
-   assert.equal(next.task.runningSessionId,c.s2.id);
+   const next=recovered.startTurn(c.a.id,t.id,c.s1.id);
+   assert.equal(next.task.runningSessionId,c.s1.id);
    recovered.finishTurn(c.a.id,t.id,next.runId,{result:'success'});
  }finally{c.cleanup()}
 });
@@ -151,7 +152,7 @@ test('Dismissal clears only the selected review and retains the unknown outcome 
 
    const restarted=createDurableTasks({store:createStore(c.store.baseDir)});
    assert.equal(restarted.get(c.a.id,task.id).actions[0].status,'dismissed');
-   const next=restarted.startTurn(c.a.id,task.id,c.s2.id);
+   const next=restarted.startTurn(c.a.id,task.id,c.s1.id);
    assert.throws(()=>restarted.beforeAction(c.a.id,task.id,next.runId,call),/user dismissed review/);
    assert.equal(restarted.get(c.a.id,task.id).actions.length,2);
    restarted.finishTurn(c.a.id,task.id,next.runId,{result:'success'});
@@ -230,10 +231,14 @@ test('Durable Task Core REST API persists through restart and rejects cross-grou
    const g=app.store.createGroup('Task Group'),other=app.store.createGroup('Different Group');
    const s=app.store.createSession(g.id,'First','test');
    const tasksUrl='/api/groups/'+g.id+'/tasks';
+   const unbound=await req('POST',tasksUrl,{goal:'Unbound work is not allowed'});
+   assert.equal(unbound.code,400);
    const created=await req('POST',tasksUrl,{goal:'Build a modular application',sessionId:s.id,steps:['Design','Test']});
    assert.equal(created.code,201);
    const tid=created.body.task.id;
-   const listed=await req('GET',tasksUrl);
+   const unscopedList=await req('GET',tasksUrl);
+   assert.equal(unscopedList.code,400);
+   const listed=await req('GET',tasksUrl+'?sessionId='+s.id);
    assert.equal(listed.body.tasks.length,1);
    const foreign=await req('GET','/api/groups/'+other.id+'/tasks/'+tid);
    assert.equal(foreign.code,404);
@@ -263,7 +268,7 @@ test('Duplicate side-effect executions are blocked across turns, but repeated re
    c.tasks.actionState(c.a.id,t.id,run1.runId,action.id,'dispatching');
    c.tasks.actionState(c.a.id,t.id,run1.runId,action.id,'succeeded');
    c.tasks.finishTurn(c.a.id,t.id,run1.runId,{result:'success'});
-   const run2=c.tasks.startTurn(c.a.id,t.id,c.s2.id);
+   const run2=c.tasks.startTurn(c.a.id,t.id,c.s1.id);
    assert.throws(()=>c.tasks.beforeAction(c.a.id,t.id,run2.runId,data),e=>e.status===409);
    const read={pluginId:'WebAccess',toolName:'web_read',args:{url:'https://example.com'},risk:'read-only'};
    const first=c.tasks.beforeAction(c.a.id,t.id,run2.runId,read);
@@ -273,7 +278,7 @@ test('Duplicate side-effect executions are blocked across turns, but repeated re
    c.tasks.finishTurn(c.a.id,t.id,run2.runId,{result:'success'});
  }finally{c.cleanup()}
 });
-test('Task-bound live HTTP Chat persists context and can continue in another Session without background execution',async()=>{
+test('Task-bound live HTTP Chat persists context and rejects a different Session',async()=>{
  const dir=temp(),seen=[];
  const backend={
    base:'fake://',
@@ -295,7 +300,7 @@ test('Task-bound live HTTP Chat persists context and can continue in another Ses
    const group=app.store.createGroup('Continuity');
    const one=app.store.createSession(group.id,'Session A','fake-model');
    const two=app.store.createSession(group.id,'Session B','fake-model');
-   const task=app.durable.create(group.id,{goal:'Develop a real program',steps:['Read requirements','Test module']});
+   const task=app.durable.create(group.id,{goal:'Develop a real program',sessionId:one.id,steps:['Read requirements','Test module']});
    assert.equal(app.durable.get(group.id,task.id).status,'planned');
    assert.equal(seen.length,0,'Creating Task must not start an agent');
    const url=s=>'/api/groups/'+group.id+'/sessions/'+s+'/chat';
@@ -305,15 +310,17 @@ test('Task-bound live HTTP Chat persists context and can continue in another Ses
    let paused=app.durable.get(group.id,task.id);
    assert.equal(paused.status,'paused');
    const amended=app.durable.update(group.id,task.id,{expectedRevision:paused.revision,summary:'First phase verified'});
-   const second=await req('POST',url(two.id),{taskId:task.id,content:'Continue with the next phase',model:'fake-model',useTools:false});
+   const wrongSession=await req('POST',url(two.id),{taskId:task.id,content:'Continue with the next phase',model:'fake-model',useTools:false});
+   assert.equal(wrongSession.code,409);
+   const second=await req('POST',url(one.id),{taskId:task.id,content:'Continue with the next phase',model:'fake-model',useTools:false});
    assert.equal(second.code,200);
    assert.match(seen[1],/First phase verified/);
    assert.match(seen[1],/Verified turn 1/);
    paused=app.durable.get(group.id,task.id);
    assert.equal(paused.status,'paused');
    assert.match(paused.lastAnswer,/Verified turn 2/);
-   assert.equal(app.store.messages(group.id,one.id).filter(x=>x.role==='assistant').length,1);
-   assert.equal(app.store.messages(group.id,two.id).filter(x=>x.role==='assistant').length,1);
+   assert.equal(app.store.messages(group.id,one.id).filter(x=>x.role==='assistant').length,2);
+   assert.equal(app.store.messages(group.id,two.id).filter(x=>x.role==='assistant').length,0);
    assert.equal(seen.length,2,'Only two explicitly submitted turns can run');
    const complete=await req('PATCH','/api/groups/'+group.id+'/tasks/'+task.id,{expectedRevision:paused.revision,status:'completed'});
    assert.equal(complete.code,200);
@@ -325,13 +332,15 @@ test('Task-bound live HTTP Chat persists context and can continue in another Ses
    fs.rmSync(dir,{recursive:true,force:true,maxRetries:4});
  }
 });
-test('Deleting a Session preserves Group Task continuity, deleting Group removes only its Tasks',()=>{
+test('Deleting a Session deletes its owned Tasks; deleting Group removes only its Tasks',()=>{
  const c=setup();
  try{
    const a=c.tasks.create(c.a.id,{goal:'Work that must outlive a Session',sessionId:c.s1.id});
    const b=c.tasks.create(c.b.id,{goal:'Unrelated Group Task'});
+   const removed=c.tasks.deleteForSession(c.a.id,c.s1.id);
+   assert.equal(removed.count,1);
    c.store.deleteSession(c.a.id,c.s1.id);
-   assert.equal(c.tasks.get(c.a.id,a.id).goal,'Work that must outlive a Session');
+   assert.throws(()=>c.tasks.get(c.a.id,a.id),e=>e.status===404);
    const pathA=path.join(c.store.baseDir,'SessionGroups',c.a.id,'Tasks');
    const pathB=path.join(c.store.baseDir,'SessionGroups',c.b.id,'Tasks');
    c.store.deleteGroup(c.a.id);

@@ -16,6 +16,7 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .contextUsage:hover{background:#2a2f36;color:#e3ebe8}
 #contextUsageText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .contextUsageTrack{height:3px;width:100%;border-radius:4px;background:#383e45;overflow:hidden}
+.contextHandoffCount{font-size:10px;color:#aeb9c5;white-space:nowrap}
 #understandingUsageText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #understandingUsageFill{display:block;width:0;height:100%;border-radius:4px;background:#a78bfa;transition:width .18s ease}
 #contextUsageFill{display:block;width:0;height:100%;border-radius:4px;background:#8fbba6;transition:width .18s ease}

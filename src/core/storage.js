@@ -268,7 +268,8 @@ export function createStore(baseDir) {
       const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider:providerForModel(selected), model:selected, thinkMode: policy.thinkMode, useTools: policy.useTools,
         reasoningEffort:policy.reasoningEffort,contextWindow:policy.contextWindow,lastUsage:null,autoRollover:policy.autoRollover,
         createdAt:now(),updatedAt:after?new Date(Math.max(Date.now(),Date.parse(after)+1)).toISOString():now(),
-        status,...(handoff?{handoff}:{}) };
+        status,contextHandoffCount:Number.isSafeInteger(handoff?.contextHandoffCount)?handoff.contextHandoffCount:0,
+        contextHandoffKeys:Array.isArray(handoff?.contextHandoffKeys)?handoff.contextHandoffKeys:[],...(handoff?{handoff}:{}) };
       fs.writeFileSync(path.join(dir, 'messages.jsonl'), '');
       writeJson(path.join(dir, 'checkpoint.json'), { status, updatedAt: now() });
       // Publish the metadata, including a handoff if present, as a single-file commit.
@@ -291,8 +292,13 @@ export function createStore(baseDir) {
         (taskId&&!liveTask)||(!taskId&&liveTask)||
         (liveContinuation&&source.status!=='running')))
         throw httpError('Automatic rollover is not authorized for this Session',409);
+      const handoffKey='session:'+crypto.randomUUID();
+      const keys=Array.isArray(source.contextHandoffKeys)?source.contextHandoffKeys:[];
+      source.contextHandoffKeys=[...keys,handoffKey].slice(-1000);
+      source.contextHandoffCount=(Number.isSafeInteger(source.contextHandoffCount)?source.contextHandoffCount:0)+1;
       const handoff={sourceSessionId:sourceId,sourceTitle:source.title,
         summary:summary.trim(),taskId,taskRevision,createdAt:now(),confirmedBy:automatic?'automatic_safety_policy':'operator',
+        contextHandoffCount:source.contextHandoffCount,contextHandoffKeys:source.contextHandoffKeys,
         ...(provenance?{provenance}:{})};
       // Invalidate the source revision so two rapid confirmed requests cannot
       // produce two successor Sessions using the same stale confirmation.
@@ -302,7 +308,36 @@ export function createStore(baseDir) {
       // one-time source handoff marker prevents duplicate processing.
       source.updatedAt=new Date(Math.max(Date.now(),Date.parse(source.updatedAt)+1)).toISOString();
       writeJson(sourceFile,source);
-      return this.createSession(gid,title||('ต่อจาก '+source.title),source.model,{handoff,after:source.updatedAt,status:liveContinuation?'running':'idle'});
+      try{return this.createSession(gid,title||('ต่อจาก '+source.title),source.model,{handoff,after:source.updatedAt,status:liveContinuation?'running':'idle'});}
+      catch(error){
+        source.contextHandoffCount=Math.max(0,source.contextHandoffCount-1);
+        source.contextHandoffKeys=keys;
+        source.updatedAt=now();writeJson(sourceFile,source);throw error;
+      }
+    },
+    rollbackHandoff(gid,sourceId,successorId){
+      const successor=this.getSession(gid,successorId);
+      if(successor.handoff?.sourceSessionId!==sourceId)throw httpError('Session handoff does not match its source',409);
+      const sourceFile=path.join(sessionPath(gid,sourceId),'session.json');
+      if(fs.existsSync(sourceFile)){
+        const source=readJson(sourceFile),key=successor.handoff.contextHandoffKeys?.at(-1);
+        if(key&&Array.isArray(source.contextHandoffKeys)&&source.contextHandoffKeys.includes(key)){
+          source.contextHandoffKeys=source.contextHandoffKeys.filter(item=>item!==key);
+          source.contextHandoffCount=Math.max(0,(source.contextHandoffCount||0)-1);
+          source.updatedAt=now();writeJson(sourceFile,source);touchGroup(gid);
+        }
+      }
+      return this.deleteSession(gid,successorId);
+    },
+    recordContextHandoff(gid,sid,key){
+      if(typeof key!=='string'||!key.trim()||key.length>240)throw httpError('Invalid Context handoff key');
+      const file=path.join(sessionPath(gid,sid),'session.json'),session=readJson(file);
+      const keys=Array.isArray(session.contextHandoffKeys)?session.contextHandoffKeys:[];
+      if(keys.includes(key))return {count:Number.isSafeInteger(session.contextHandoffCount)?session.contextHandoffCount:keys.length,duplicate:true};
+      session.contextHandoffKeys=[...keys,key].slice(-1000);
+      session.contextHandoffCount=(Number.isSafeInteger(session.contextHandoffCount)?session.contextHandoffCount:0)+1;
+      session.updatedAt=now();writeJson(file,session);touchGroup(gid);
+      return {count:session.contextHandoffCount,duplicate:false};
     },
     recordLiveContext(gid,sid,usage){
       const file=path.join(sessionPath(gid,sid),'session.json'),s=readJson(file);

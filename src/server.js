@@ -99,11 +99,11 @@ const workflowGuidance=[
   'Only report a completed outcome when the evidence supports it.'
 ].join(' ');
 
-async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, plugins, coreContext=null, coreDriven=false, onUnderstanding=()=>{}) {
+async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, plugins, coreContext=null, coreDriven=false, onUnderstanding=()=>{}, sessionId=null) {
   const group = store.getGroup(groupId), global = store.getGlobal();
   const groupProfile=store.getGroupMemory(groupId);
   const workspace=store.getWorkspace(groupId),continuity=store.getGroupContinuity(groupId);
-  const knownTasks=durable&&!coreDriven?durable.list(groupId):[];
+  const knownTasks=durable&&!coreDriven&&sessionId?durable.listForSession(groupId,sessionId):[];
   const legacy=store.getUnderstanding(groupId);
   const active=memory?.available()&&memory.enabled(groupId);
   const coreRecord=active?(coreContext?.record??(coreDriven?await memory.read(groupId):null)):null;
@@ -140,7 +140,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
     skillModes?'Current saved SessionGroup Skill-only Plugins: '+skillModes+'. Use these saved settings for Skill status and discovery.': '',
     group.goal ? 'SessionGroup goal: ' + group.goal : '',
     workspace.agentRules?'Operator-defined SessionGroup behavioral rules (must not override safety, Tool approval or Task governance): '+workspace.agentRules:'',
-    knownTasks.length?'Existing durable SessionGroup Tasks (read-only overview; use an existing Task only when Nori links it to this turn; never replay settled Tools): '+
+    knownTasks.length?'Existing Session Work Items (read-only overview; use an existing Task only when Nori links it to this turn; never replay settled Tools): '+
       JSON.stringify(knownTasks.slice(0,12).map(t=>({
         taskId:t.id,goal:t.goal,status:t.status,unresolved:t.unresolved,
         revision:t.revision}))).slice(0,4500):'',
@@ -871,11 +871,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         // Legacy Task files are retained as read-only migration sources in Core mode.
         if(enableUnderstandingLifecycle&&req.method!=='GET'&&/^\/api\/groups\/[0-9a-f-]+\/tasks(?:\/|$)/i.test(route))
           throw requestError('Legacy Tasks are read-only in Understanding mode; review receipts in Understanding Core',409);
-        // Durable Tasks are Group-scoped; explicit Chat turns, never background replay.
+        // Work Items are Session-owned; explicit Chat turns, never background replay.
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/tasks$/i);
-        if(match&&req.method==='GET')return json(res,200,{tasks:durable.list(match[1])});
+        if(match&&req.method==='GET'){
+          const sid=url.searchParams.get('sessionId');
+          if(!sid)throw requestError('A Session ID is required to list Session Work Items',400);
+          return json(res,200,{tasks:durable.listForSession(match[1],sid)});
+        }
         if(match&&req.method==='POST'){
-          const b=await payload(req),gid=match[1],task=durable.create(gid,b);
+          const b=await payload(req),gid=match[1];
+          if(typeof b.sessionId!=='string'||!b.sessionId.trim())throw requestError('A Session ID is required; Work Items belong to a Session',400);
+          store.getSession(gid,b.sessionId);
+          const task=durable.create(gid,b);
           await saveWork(gid,{task});
           return json(res,201,{task});
         }
@@ -1119,13 +1126,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             throw requestError('Confirm the exact Session title and permanent deletion',400);
           if(active.has(gid+':'+sid)||summaryBusy.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid))
             throw requestError('Session is currently generating or being summarized; stop or finish it before deleting',409);
-          return json(res,200,attachments.removeScope(gid,sid,()=>store.deleteSession(gid,sid)));
+          return json(res,200,attachments.removeScope(gid,sid,()=>{
+            const work=durable.deleteForSession(gid,sid);
+            return {...store.deleteSession(gid,sid),deletedWorkItems:work.count};
+          }));
         }
         if (match && req.method === 'GET') {
           const [gid,sid]=match.slice(1),session=store.getSession(gid,sid);
+          const workItems=durable.listForSession(gid,sid).map(item=>chatWorkProgress(durable.get(gid,item.id)));
           const running=['running','pending_approval'].includes(session.status)&&
-            durable.list(gid).find(task=>task.runningSessionId===sid);
-          return json(res,200,{session,...(running?{activeWork:chatWorkProgress(durable.get(gid,running.id))}:{})});
+            workItems.find(task=>task.status==='running');
+          return json(res,200,{session,contextHandoffCount:session.contextHandoffCount||0,workItems,
+            ...(running?{activeWork:running}:{})});
         }
         if (match && req.method === 'PATCH') {
           const [,gid,sid]=match,key=gid+':'+sid;
@@ -1146,9 +1158,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if(match && req.method==='GET'){
           const [ ,gid,sid]=match,session=store.getSession(gid,sid);
           const rawHistory=store.messages(gid,sid,40).filter(m=>['user','assistant'].includes(m.role)&&m.status!=='error');
-          const compacted=await coreChatContext({memory,groupId:gid,history:rawHistory,allowRetrieval:session.useTools!==false&&(enableUnderstandingLifecycle||!durable.list(gid).some(t=>['planned','running','paused','needs_review'].includes(t.status)))});
+          const compacted=await coreChatContext({memory,groupId:gid,history:rawHistory,allowRetrieval:session.useTools!==false&&(enableUnderstandingLifecycle||!durable.listForSession(gid,sid).some(t=>['planned','running','paused','needs_review'].includes(t.status)))});
           const history=compacted.messages;
-          const system=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle);
+          const system=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle,()=>{},sid);
           const handoff=session.handoff?.summary?
             '\n'+(session.handoff.provenance?.kind==='model_generated_operator_confirmed'?
               'AI-generated, operator-confirmed, unverified Session handoff context: ':
@@ -1224,12 +1236,17 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(taskId){
             const task=durable.get(gid,taskId);
             if(task.revision!==body.expectedTaskRevision)throw requestError('Durable Task revision changed; refresh before handoff',409);
+            if((task.sessionId||task.runningSessionId||task.originSessionId)!==sid)
+              throw requestError('Selected Task belongs to another Session',409);
             if(!['planned','paused'].includes(task.status)||task.actions.some(a=>a.status==='uncertain'))
               throw requestError('Task must be paused and reconciled before handoff',409);
             taskRevision=task.revision;
           }
           const session=store.createHandoffSession(gid,sid,{title:body.title,summary:body.summary,
             taskId,taskRevision});
+          try{
+            if(taskId)durable.moveToSession(gid,taskId,{sourceSessionId:sid,successorSessionId:session.id,expectedRevision:taskRevision});
+          }catch(error){try{store.rollbackHandoff(gid,sid,session.id);}catch{}throw error;}
           return json(res,201,{session,taskId,notice:'Fresh Session created. History, approvals and Tool results were not copied or re-executed.'});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/messages$/i);
@@ -1766,7 +1783,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(reasoningEffortReset)evt(res,'reasoning_effort_reset',{});
             runningChat.notifyInput=message=>evt(res,'chat_input',{message});
             publishWork();
-            let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle,value=>{understandingText=value;});
+            let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle,value=>{understandingText=value;},sid);
             const initialContext=createContextTelemetry({messages:[{role:'system',content:prompt},...history],understanding:[understandingText],...telemetryWindow,provider:selectedProvider,model:selectedModel,round:executionRound}).snapshot();
             latestContext=runningChat.contextUsage={...initialContext,...telemetryWindow,phase:'preparing'};evt(res,'context_usage_live',latestContext);
             if(enableUnderstandingLifecycle){
@@ -1862,7 +1879,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 !pendingApprovals.has(sourceKey)&&!deletingGroups.has(gid),
               onCompact:body.requestId?checkpoint=>{
                 updateTicket({checkpoint:{reason:'context_pressure',sessionId:sid,understandingCheckpoint:checkpoint}});
-                evt(res,'context_compacted',{ticketId:ticket.id,sessionId:sid});
+                const handoff=store.recordContextHandoff(gid,sid,'task-round:'+taskRun.runId+':compact');
+                evt(res,'context_compacted',{ticketId:ticket.id,sessionId:sid,contextHandoffCount:handoff.count});
               }:null,
               beforeMove:()=>updateTicket({handoff:{sourceSessionId:sid,status:'preparing'}}),
               onMove:({successor,checkpoint})=>{
@@ -1874,7 +1892,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 store.setCheckpoint(gid,sourceSid,{status:'continued',successorSessionId:sid,
                   runId:taskRun.runId,understandingCheckpoint:checkpoint});
                 updateTicket({sessionId:sid,handoff:{sourceSessionId:sourceSid,successorSessionId:sid,status:'committed'}});
-                evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId,ticketId:ticket.id,attemptId:ticket.attemptId});
+                evt(res,'session_continued',{sessionId:sid,title:successor.title,taskId,ticketId:ticket.id,attemptId:ticket.attemptId,contextHandoffCount:successor.contextHandoffCount||0});
               }}):null;
             const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),provider:selectedProvider,configuredWindowTokens:requestedContextWindow,
               publishedMessages:()=>recentResponses,resourceUsage:()=>workResources.snapshot(),
@@ -2314,7 +2332,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               let automaticStarted=false;
               try{if(!analysisBegun&&savedWork&&!upgradeQuiesce.isDraining())automaticStarted=autoRollover.afterChat({gid,sid,assistantId:assistant.id,taskId});}
               catch(e){console.error('[Nori] Automatic Rollover:',e.message)}
-              if(!analysisBegun&&!coreRefined&&!automaticStarted&&selectedProvider==='ollama'&&!taskId&&!durable.list(gid).length)
+              if(!analysisBegun&&!coreRefined&&!automaticStarted&&selectedProvider==='ollama'&&!taskId&&!durable.listForSession(gid,sid).length)
                 try{groupContinuity.schedule(gid,selectedModel)}catch(e){console.error('[Nori] Group Continuity:',e.message)}
             }
             if(!res.writableEnded)res.end();
