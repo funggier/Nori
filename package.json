@@ -1,6 +1,6 @@
 {
     "name":  "nori",
-    "version": "0.45.12",
+    "version": "0.45.13",
     "private":  true,
     "license":  "Apache-2.0",
     "description":  "Nori local-first, session-group AI agent workspace",
