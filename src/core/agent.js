@@ -204,7 +204,10 @@ export async function runAgentTurn({
     const availableTools=readyToPublish&&readyToRenew?toolDefinitions:toolDefinitions.filter(tool=>
       (readyToRenew||tool.function.name!=='nori_continue_execution')&&
       (readyToPublish||tool.function.name!=='nori_publish_response'));
-    const generateOnce=(modelSignal,messages)=>modelBackend.chat({
+    let generationAttempt=0;
+    const generateOnce=async(modelSignal,messages)=>{
+      const startedAt=performance.now(),attempt=++generationAttempt;
+      try{return await modelBackend.chat({
       model,messages,sessionId,stream:false,streamToolRounds:true,think,reasoningEffort,numPredict,numCtx,
       onUsage:reported=>{usage=reported;onUsage(reported);},
       onThinking:text=>{
@@ -214,6 +217,9 @@ export async function runAgentTurn({
       },
       tools:answerBeforeWork?[]:availableTools,returnMessage:true,signal:modelSignal
     });
+      }
+      finally{onEvent('model_generation_timing',{round:round+1,attempt,durationMs:Math.max(0,Math.round(performance.now()-startedAt))});}
+    };
     const generate=async modelSignal=>{
       answerBeforeWork=!!(publishResponse&&!hasPublished&&prepareAnswerFirst&&await prepareAnswerFirst(modelSignal));
       raiseIfAborted(modelSignal);

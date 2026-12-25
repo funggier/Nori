@@ -66,6 +66,12 @@ test('The exact-mutation fence permits changed arguments for an independent reso
  assert.equal(response.status,200);
  const output=await response.text();
  const results=[...output.matchAll(/event: tool_result\s+data: (.+)/g)].map(match=>JSON.parse(match[1]));
+ const roundTimings=[...output.matchAll(/event: model_round_timing\s+data: (.+)/g)].map(match=>JSON.parse(match[1]));
+ assert.ok(roundTimings.length>0,'Each Agent model generation should publish a measured round duration');
+ assert.ok(roundTimings.every(item=>Number.isSafeInteger(item.round)&&item.round>0&&Number.isSafeInteger(item.durationMs)&&item.durationMs>=0));
+ const assistant=app.store.messages(group.id,session.id).findLast(message=>message.role==='assistant');
+ assert.ok(Number.isSafeInteger(assistant?.durationMs)&&assistant.durationMs>=0,'Assistant message should persist total turn duration');
+ assert.ok(Array.isArray(assistant.modelRoundTimings)&&assistant.modelRoundTimings.length>0);
  assert.deepEqual(writes,[first,second]);
  assert.equal(results.filter(item=>item.status==='tool_error').length,1);
  assert.equal(results.filter(item=>item.status==='success').length,1);

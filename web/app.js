@@ -273,6 +273,36 @@ function renderWorkProgress(container,progress,before=null){
     panel.append(reason);
   }
 }
+function formatDuration(ms){
+  if(!Number.isFinite(ms)||ms<0)return '';
+  const total=Math.max(0,Math.round(ms/100)/10),minutes=Math.floor(total/60),seconds=total-minutes*60;
+  if(minutes)return minutes+' นาที '+(seconds<10?'0':'')+seconds.toFixed(1)+' วินาที';
+  return total.toFixed(1)+' วินาที';
+}
+function renderMessageTiming(root,message){
+  if(!root||!message)return;
+  const meta=root.querySelector('.msgMeta');
+  if(meta&&Number.isFinite(message.durationMs)){
+    const base=meta.textContent.split(' · ใช้เวลา ')[0].split(' · กำลังคิด ')[0];
+    meta.textContent=base+' · ใช้เวลา '+formatDuration(message.durationMs);
+  }
+  const timings=Array.isArray(message.modelRoundTimings)?message.modelRoundTimings:[];
+  let list=root.querySelector('.modelRoundTimings');
+  if(!timings.length){list?.remove();return;}
+  if(!list){list=document.createElement('div');list.className='modelRoundTimings';root.append(list);}
+  list.replaceChildren();
+  for(const item of timings){
+    if(!Number.isSafeInteger(item.round)||!Number.isFinite(item.durationMs))continue;
+    const line=document.createElement('div');line.className='modelRoundTiming';
+    line.textContent='Model รอบที่ '+item.round+' · '+formatDuration(item.durationMs)+(item.generations>1?' · เรียกโมเดล '+item.generations+' ครั้ง':'');
+    list.append(line);
+  }
+}
+function renderLiveTurnDuration(root,startedAt){
+  const meta=root?.querySelector('.msgMeta');if(!meta)return;
+  const base=meta.textContent.split(' · ใช้เวลา ')[0].split(' · กำลังคิด ')[0];
+  meta.textContent=base+' · กำลังคิด '+formatDuration(performance.now()-startedAt);
+}
 function createMessage(role,content='',model='',status='',before=null,attachments=[]){
   const root = document.createElement('div'); root.className='message '+role+(status==='interrupted'?' interrupted':'');
   const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=content;
@@ -292,6 +322,7 @@ function renderStoredMessage(message,before=null){
   const bubble=createMessage(message.role,message.content,message.model,message.status,before,message.attachments);
   const root=bubble.parentElement;
   root.dataset.messageId=message.id;
+  if(message.role==='assistant')renderMessageTiming(root,message);
   if(Number.isSafeInteger(message.activityId)){
     const link=btn('ดูกิจกรรม','secondary compact activityLink',()=>activity.reveal(message.activityId).catch(error=>toast(error.message)));
     root.append(link);
@@ -2520,6 +2551,7 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
   if(bubble.parentElement){
     bubble.parentElement.hidden=false;
     if(assistant.id)bubble.parentElement.dataset.messageId=assistant.id;
+     renderMessageTiming(bubble.parentElement,assistant);
   }
   if(state.groupId===gid&&state.sessionId===sid){
     if(typeof assistant.thinking==='string'&&assistant.thinking)
@@ -2530,6 +2562,8 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
   scrollBottom();
 }
 async function sendMessage(){
+  let liveTurnTimer=null;
+  const liveTurnStartedAt=performance.now();
   if(isExternalControlMode())return;
   if(state.stopPending||!state.viewReady)return;
   if(state.busy)return sendChatInput();
@@ -2568,6 +2602,8 @@ async function sendMessage(){
   ui.empty.style.display='none';
   const sent=createMessage('user',content,'','',null,attachments);
   const bubble=createMessage('assistant','',''+model);
+  liveTurnTimer=setInterval(()=>renderLiveTurnDuration(bubble.parentElement,liveTurnStartedAt),250);
+  renderLiveTurnDuration(bubble.parentElement,liveTurnStartedAt);
   bubble.parentElement.hidden=true;
   activityThinking.replaceChildren();
   state.activeBubble=bubble;
@@ -2625,6 +2661,14 @@ async function sendMessage(){
       }
       if(type==='activity'&&state.groupId===gid&&state.sessionId===sid)activity.ingest([item]);
       if(type==='response_milestone')insertLiveMessage(item.message);
+      if(type==='model_round_timing'&&bubble.parentElement){
+        const root=bubble.parentElement;
+        let timings=[];try{timings=JSON.parse(root.dataset.modelRoundTimings||'[]');}catch{}
+        const index=timings.findIndex(entry=>entry.round===item.round);
+        if(index>=0)timings[index]=item;else timings.push(item);
+        root.dataset.modelRoundTimings=JSON.stringify(timings);
+        renderMessageTiming(root,{modelRoundTimings:timings});
+      }
       if(type==='context_usage_live'&&state.groupId===gid&&state.sessionId===sid){contextRequestId++;renderContextUsage(item);}
       if(type==='understanding_analysis'&&state.groupId===gid){
         understandingFetch++;understandingState={...(understandingState||{}),...item};renderUnderstandingSidebar();
@@ -2693,6 +2737,7 @@ async function sendMessage(){
       if(type==='work_checkpoint_error')toast('บันทึกงานลง OngoingUnderstanding ไม่สำเร็จ');
       if(type==='error'){lastError=item.error||'เกิดข้อผิดพลาดจากผู้ให้บริการโมเดล';}
       if(type==='done'||type==='paused'||type==='failed'){
+        if(liveTurnTimer){clearInterval(liveTurnTimer);liveTurnTimer=null;}
         renderAssistantAnswer(bubble,item.assistant,gid,sid);
         finished=true;forgetChat();
       }
@@ -2719,6 +2764,7 @@ async function sendMessage(){
       toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';
     }
   }finally{
+    if(liveTurnTimer)clearInterval(liveTurnTimer);
     state.chatStopUrl=null;state.chatAttemptId=null;state.activeBubble=null;state.steeringDraft=null;state.pausePending=false;state.pauseRequested=false;enableControls();
     try{await refreshGroups({selectFirst:false});await showSession();}catch(e){toast(e.message);}
     state.busy=false;enableControls();ui.input.focus({preventScroll:true});void refreshUnderstandingSidebar();

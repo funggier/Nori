@@ -1465,7 +1465,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(typeof useTools!=='boolean')throw requestError('useTools must be boolean');
           const admission=chatTickets.accept(gid,sid,requestId,intent);
           if(!admission.created)return json(res,200,{ticket:admission.ticket,replayed:true});
-          const ticket=admission.ticket,abort=new AbortController();
+          const ticket=admission.ticket,abort=new AbortController(),turnStartedAt=performance.now();
           const updateTicket=patch=>chatTickets.update(gid,ticket.id,ticket.attemptId,patch);
           let executionMode='direct';
           const setExecutionMode=mode=>{
@@ -1530,6 +1530,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               (error.status&&error.status<500?error.message:'Nori เริ่มรอบนี้ไม่สำเร็จ กรุณาลองอีกครั้ง');
             const assistant=userMessage?store.addMessage(gid,sid,'assistant',notice,{
               model:selectedModel,provider:selectedProvider,status:stopped?(status==='paused'?'paused':'interrupted'):'error',
+              durationMs:Math.max(0,Math.round(performance.now()-turnStartedAt)),
               ...(taskId?{taskId}:{}),...(review?{pauseReason:reason}:{}),
               chatTicketId:ticket.id,chatAttemptId:ticket.attemptId}):null;
             const finalized=chatTickets.finish(gid,ticket.id,ticket.attemptId,{
@@ -1541,6 +1542,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           let bindingFailed=false;
           let understandingText='',roundUnderstanding='',executionRound=1,latestContext=null,baseContext=null,telemetryWindow=executionContextWindow({provider:selectedProvider,configured:requestedContextWindow});
           let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null;
+          const modelRoundTimings=[];
+          const recordModelGenerationTiming=data=>{
+            if(!Number.isSafeInteger(data?.round)||data.round<1||!Number.isSafeInteger(data?.durationMs)||data.durationMs<0)return;
+            let timing=modelRoundTimings.find(item=>item.round===data.round);
+            if(!timing){timing={round:data.round,durationMs:0,generations:0};modelRoundTimings.push(timing);}
+            timing.durationMs+=data.durationMs;timing.generations++;
+            evt(res,'model_round_timing',{...timing});
+          };
           let life=null,analysisRecord=null,recoveryHold=false,analysisBegun=false,analysisPersisted=false,analysisChat=null,analyzedInputs=0;
           const coreTurnId=ticket.attemptId,useCoreEffects=enableUnderstandingLifecycle&&!legacyMode;
           const workResources=createWorkResources();
@@ -1738,7 +1747,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(publishedHashes.has(fingerprint))return null;
             const files=outputAttachments.slice(publishedAttachmentCount);
             const message=store.addMessage(gid,sid,'assistant',answer,{provider:selectedProvider,model:selectedModel,
-              status:'milestone',chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,...activityLink(),
+              status:'milestone',durationMs:Math.max(0,Math.round(performance.now()-turnStartedAt)),
+              modelRoundTimings:modelRoundTimings.map(item=>({...item})),chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,...activityLink(),
               ...(files.length?{attachments:files}:{})});
             publishedAttachmentCount=outputAttachments.length;
             publishedHashes.add(fingerprint);
@@ -1953,6 +1963,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 let inspectedCurrentFiles=false;
                 const onEvent=(event,data)=>{
                   if(event==='thinking'){recordThinking(data.text,data.round);return;}
+                  if(event==='model_generation_timing'){recordModelGenerationTiming(data);return;}
                   if(event==='draft_reset'){resetDraft();return;}
                   if(event==='token'){
                     if(checkingEvidence)return;
@@ -2137,10 +2148,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 }
               }else{
                 const messages=[{role:'system',content:prompt},...history];
+                let directGenerationRound=0;
                 for(;;){
                   steering.appendTo(messages);
                   let finishReason=null;
-                  const draft=await steering.watch(abort.signal,steeringSignal=>suspension.watchGeneration(abort.signal,generationSignal=>{
+                  const generationRound=++directGenerationRound,generationStartedAt=performance.now();
+                  let draft;
+                  try{draft=await steering.watch(abort.signal,steeringSignal=>suspension.watchGeneration(abort.signal,generationSignal=>{
                     const combinedSignal=AbortSignal.any([generationSignal,steeringSignal]);
                     return chatModel.chat({model:selectedModel,sessionId:sid,messages,
                       signal:combinedSignal,think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:requestedContextWindow,
@@ -2149,6 +2163,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                       onFinish:reason=>{if(!combinedSignal.aborted)finishReason=reason;},
                       onToken:delta=>{if(!combinedSignal.aborted){entire+=delta;if(!analysisBegun)evt(res,'token',{text:delta});}}});
                   }));
+                  }finally{recordModelGenerationTiming({round:generationRound,durationMs:Math.max(0,Math.round(performance.now()-generationStartedAt))});}
                   if(!draft.changed){
                     if(draft.value?.suspended||suspension.requested){pauseReason='suspended';break;}
                     text=draft.value;
@@ -2177,7 +2192,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(workProgress?.status==='running')
               workProgress.status=pauseReason||workProgress.readyStageIds.length?'paused':'completed';
             assistant=saveAssistant(taskAnswer,{provider:selectedProvider,model:selectedModel,
-              status:checkingEvidence?'error':pauseReason?'paused':'complete',agentTrace,chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,...activityLink(),
+              status:checkingEvidence?'error':pauseReason?'paused':'complete',durationMs:Math.max(0,Math.round(performance.now()-turnStartedAt)),
+              modelRoundTimings:modelRoundTimings.map(item=>({...item})),agentTrace,chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,...activityLink(),
               ...(workProgress?{workProgress}:{}),...(thinking?{thinking}:{}),
               ...(outputAttachments.length>publishedAttachmentCount?{attachments:outputAttachments.slice(publishedAttachmentCount)}:{}),
               ...(taskId?{taskId}:{}),...(pauseReason?{pauseReason}:{})});
@@ -2220,6 +2236,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(workProgress?.status==='running')workProgress.status='paused';
             assistant=saveAssistant((interrupted||suspended)?stopNotice(turnOutcome):(!checkingEvidence&&entire)|| (checkingEvidence?uncertainToolNotice:'['+providerLabel(selectedProvider)+' error: '+e.message+']'),
               {provider:selectedProvider,model:selectedModel,status:(interrupted||suspended)?(turnOutcome==='user_pause'?'paused':'interrupted'):'error',
+               durationMs:Math.max(0,Math.round(performance.now()-turnStartedAt)),modelRoundTimings:modelRoundTimings.map(item=>({...item})),
                ...(turnOutcome==='user_pause'?{pauseReason:turnOutcome}:{}),
                ...(workProgress?{workProgress}:{}),...(taskId?{taskId}:{}),...(thinking?{thinking}:{}),
                ...(outputAttachments.length>publishedAttachmentCount?{attachments:outputAttachments.slice(publishedAttachmentCount)}:{}),
@@ -2292,6 +2309,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               }catch(error){evt(res,'understanding_warning',{message:'Understanding checkpoint failed: '+error.message});}
               finally{clearInterval(pulse)}
               if(assistant){
+                assistant.durationMs=Math.max(0,Math.round(performance.now()-turnStartedAt));
+                assistant.modelRoundTimings=modelRoundTimings.map(item=>({...item}));
                 const {content:answer,role,...extras}=assistant;
                 const thinkingStatus=assistant.status==='complete'?'final':'interrupted',persistedBeforeFinal=thinkingPersistedLength;
                 flushThinking(thinkingStatus,true);
