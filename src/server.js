@@ -1981,7 +1981,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:requestedContextWindow,
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,
                   onUsage:usage=>{latestUsage=usage;},onEvent,steering,
-                  allowEmptyContinuation:useCoreEffects,publishResponse:useCoreEffects?publishResponse:null,
+                  allowEmptyContinuation:useCoreEffects,
+                  publishResponse:useCoreEffects&&!['conversation','cancel'].includes(analysisRecord?.workIntent)?publishResponse:null,
                   needsLiveEvidence:()=>useCoreEffects&&!recoveryHold&&(analysisRecord?.evidenceRequired===true||analysisRecord?.continuation&&priorFileWork),
                   answerFirstPrompt:prompt,prepareAnswerFirst:useCoreEffects?async signal=>{
                     await reviseForSteering(signal);

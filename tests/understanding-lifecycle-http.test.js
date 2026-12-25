@@ -10,7 +10,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -24,7 +24,7 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
    if(onAnalysis)await onAnalysis(options,context);
    if(badAnalysis)return 'bad JSON';
    if(truncatedAnalysis)options.onFinish?.('length');
-   return JSON.stringify({...analysis,interpretation:'Understand: '+context.newestMessage,continuation:context.newestMessage==='ทำต่อ',answerFirst});
+   return JSON.stringify({...analysis,interpretation:'Understand: '+context.newestMessage,continuation:context.newestMessage==='ทำต่อ',answerFirst,workIntent:workIntent??(context.newestMessage==='ทำต่อ'?'continue':'new'),evidenceRequired});
   }
   if(system.includes('Maintain the CURRENT understanding')){
    phases.push('consolidation');
@@ -1162,6 +1162,23 @@ test('Explicit answer timing recognizes direct Thai and English requests without
   'Do not answer first, then check it.', 'Give me a preliminary answer first, but do not then check the file.',
   'ขอคำตอบก่อนครับ', 'ตรวจไฟล์ก่อนแล้วค่อยตอบ', 'ถ้าผมบอกให้ตอบก่อนแล้วอ่านไฟล์จะเกิดอะไรขึ้น'
  ])assert.equal(requestsAnswerBeforeAction(text),false,text);
+});
+
+test('Conversation intent does not expose the milestone tool or spend a second action-model round',async t=>{
+ let actionCalls=0;
+ const answer='สวัสดีครับ ยินดีที่ได้คุยกันครับ';
+ const f=await fixture(t,{workIntent:'conversation',evidenceRequired:false,onAgentAction:async options=>{
+  actionCalls++;
+  assert.ok(!options.tools.some(item=>item.function.name==='nori_publish_response'));
+  return {content:answer,tool_calls:[]};
+ }});
+ const output=await f.chat('สวัสดีครับ',true);
+ assert.equal(actionCalls,1,'A casual conversation should need one action-model generation, not a milestone/final pair');
+ assert.doesNotMatch(output,/event: response_milestone/);
+ const assistants=f.app.store.messages(f.group.id,f.sid).filter(message=>message.role==='assistant');
+ assert.equal(assistants.length,1);
+ assert.equal(assistants[0].content,answer);
+ assert.equal(assistants[0].status,'complete');
 });
 
 test('An identical final answer promotes the published milestone into one completed message',async t=>{
