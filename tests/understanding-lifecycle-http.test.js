@@ -1164,6 +1164,26 @@ test('Explicit answer timing recognizes direct Thai and English requests without
  ])assert.equal(requestsAnswerBeforeAction(text),false,text);
 });
 
+test('An identical final answer promotes the published milestone into one completed message',async t=>{
+ const answer='The short answer is confirmed.';
+ const f=await fixture(t,{expectMilestone:true,onAction:async()=>answer,
+  onAgentAction:async()=>({content:answer,tool_calls:[]})});
+ const output=await f.chat('First answer briefly, then check the fixture.');
+ assert.match(output,/event: response_milestone/);
+ assert.match(output,/event: done/);
+ const history=f.app.store.messages(f.group.id,f.sid);
+ const assistants=history.filter(message=>message.role==='assistant');
+ assert.equal(assistants.length,1);
+ assert.equal(assistants[0].content,answer);
+ assert.equal(assistants[0].status,'complete');
+ assert.equal(assistants[0].chatTicketId!==undefined,true);
+ assert.equal(assistants[0].chatAttemptId!==undefined,true);
+  const doneBlock=output.split("\n\n").find(block=>block.startsWith('event: done'));
+  const payloadLine=doneBlock.split("\n").find(line=>line.startsWith('data:'));
+  const payload=JSON.parse(payloadLine.slice(5).trim());
+ assert.equal(payload.assistant.id,assistants[0].id,'The final event must retain the milestone message identity');
+});
+
 test('Repeated empty continuation pauses the ticket and retains its preliminary answer',async t=>{
  let calls=0;
  const f=await fixture(t,{expectMilestone:true,onAgentAction:async options=>{

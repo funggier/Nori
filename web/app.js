@@ -2504,6 +2504,17 @@ async function sendChatInput(){
 }
 function renderAssistantAnswer(bubble,assistant,gid,sid){
   if(!assistant)return;
+  const existing=assistant.id?ui.messages.querySelector('[data-message-id="'+CSS.escape(assistant.id)+'"]'):null;
+  if(existing&&existing!==bubble.parentElement){
+    bubble.parentElement?.remove();
+    bubble=existing.querySelector('.bubble')||bubble;
+    bubble.replaceChildren();
+    existing.querySelectorAll('.activityLink').forEach((link,index)=>{
+      if(index===0&&Number.isSafeInteger(assistant.activityId))
+        link.replaceWith(btn(link.textContent,link.className,()=>activity.reveal(assistant.activityId).catch(error=>toast(error.message))));
+      else link.remove();
+    });
+  }
   if(typeof assistant.content==='string')renderCodeBlocks(bubble,assistant.content);
   renderMessageAttachments(bubble,assistant.attachments,gid,sid);
   if(bubble.parentElement){

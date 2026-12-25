@@ -530,6 +530,33 @@ export function createStore(baseDir) {
         Array.from({length:Math.min(count,limit)},(_,i)=>items[(count-i-1)%limit]);
       return {events,hasMore:count>limit};
     },
+    completeAssistantMessage(gid,sid,content,extras={}){
+      const dir=sessionPath(gid,sid),file=path.join(dir,'messages.jsonl'),text=String(content);
+      const ticketId=extras.chatTicketId,attemptId=extras.chatAttemptId;
+      if(validId(ticketId)&&validId(attemptId)&&fs.existsSync(file)){
+        const lines=fs.readFileSync(file,'utf8').split(/\r?\n/);
+        for(let index=lines.length-1;index>=0;index--){
+          if(!lines[index])continue;
+          let previous;
+          try{previous=JSON.parse(lines[index]);}catch{continue;}
+          if(previous.role!=='assistant'||previous.status!=='milestone'||
+            previous.chatTicketId!==ticketId||previous.chatAttemptId!==attemptId||previous.content!==text)continue;
+          const attachments=[...(Array.isArray(previous.attachments)?previous.attachments:[]),
+            ...(Array.isArray(extras.attachments)?extras.attachments:[])];
+          const uniqueAttachments=[...new Map(attachments.map(item=>[
+            item?.id||JSON.stringify(item),item])).values()];
+          const completed={...previous,...extras,id:previous.id,role:'assistant',content:text,
+            createdAt:previous.createdAt,...(uniqueAttachments.length?{attachments:uniqueAttachments}:{})};
+          lines[index]=JSON.stringify(completed);
+          const temporary=file+'.'+crypto.randomUUID()+'.tmp';
+          try{fs.writeFileSync(temporary,lines.join('\n'),'utf8');fs.renameSync(temporary,file);}
+          finally{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
+          touchGroup(gid);
+          return completed;
+        }
+      }
+      return this.addMessage(gid,sid,'assistant',text,extras);
+    },
     addMessage(gid, sid, role, content, extras = {}) {
       const dir = sessionPath(gid, sid);
       const m = { id: crypto.randomUUID(), role, content: String(content), createdAt: now(), ...extras };

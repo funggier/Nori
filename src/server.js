@@ -1552,7 +1552,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             selectedProvider==='ollama'&&options.model===selectedModel&&
             Number.isInteger(pinnedContextWindow)&&pinnedContextWindow>=1024
               ?{...options,numCtx:pinnedContextWindow}:options);
-          const saveAssistant=(value,extras)=>analysisBegun?{id:crypto.randomUUID(),role:'assistant',content:String(value),createdAt:new Date().toISOString(),...extras}:store.addMessage(gid,sid,'assistant',value,extras);
+          const saveAssistant=(value,extras)=>analysisBegun?{id:crypto.randomUUID(),role:'assistant',content:String(value),createdAt:new Date().toISOString(),...extras}:store.completeAssistantMessage(gid,sid,value,extras);
           const outputAttachments=[],outputReceipts=new Map(),publishedHashes=new Set(),recentResponses=[];
           let publishedAttachmentCount=0;
           let vision;
@@ -2298,7 +2298,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   try{recordActivity('model_thinking',{status:thinkingStatus,provider:selectedProvider,model:selectedModel,
                     ...(Number.isSafeInteger(thinkingRound)?{round:thinkingRound}:{})});}
                   catch(error){console.warn('[Nori] Could not persist Provider Thinking completion:',error.code||'unknown');}
-                assistant=store.addMessage(gid,sid,'assistant',answer,extras);
+                assistant=store.completeAssistantMessage(gid,sid,answer,extras);
                 if(latestUsage&&assistant.status==='complete'){
                   store.recordContextUsage(gid,sid,{...latestUsage,model:selectedModel,messageId:assistant.id});evt(res,'context_usage',latestUsage);
                 }

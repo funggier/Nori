@@ -31,6 +31,35 @@ test('separate SessionGroups, sessions, messages and persistent restart', () => 
   }finally{remove(folder);}
 });
 
+test('identical Assistant final promotes its exact response milestone without duplicating history',()=>{
+  const folder=temp();
+  try{
+    const store=createStore(folder),group=store.createGroup('Milestones'),session=store.createSession(group.id,'Chat','mock');
+    const ticketId='11111111-1111-4111-8111-111111111111',attemptId='22222222-2222-4222-8222-222222222222';
+    store.addMessage(group.id,session.id,'user','hello',{chatTicketId:ticketId,chatAttemptId:attemptId});
+    const milestone=store.addMessage(group.id,session.id,'assistant','Same answer',{status:'milestone',chatTicketId:ticketId,chatAttemptId:attemptId,
+      attachments:[{id:'attachment-one',name:'one.txt'}]});
+    const completed=store.completeAssistantMessage(group.id,session.id,'Same answer',{status:'complete',chatTicketId:ticketId,chatAttemptId:attemptId,
+      thinking:'Final reasoning',activityId:42,attachments:[{id:'attachment-two',name:'two.txt'}]});
+    const history=store.messages(group.id,session.id);
+    assert.equal(history.length,2);
+    assert.equal(completed.id,milestone.id);
+    assert.equal(history[1].id,milestone.id);
+    assert.equal(history[1].status,'complete');
+    assert.equal(history[1].thinking,'Final reasoning');
+    assert.equal(history[1].activityId,42);
+    assert.deepEqual(history[1].attachments.map(item=>item.id),['attachment-one','attachment-two']);
+    const differentContent=store.completeAssistantMessage(group.id,session.id,'A genuinely new final answer',{status:'complete',chatTicketId:ticketId,chatAttemptId:attemptId});
+    assert.notEqual(differentContent.id,milestone.id);
+    assert.equal(store.messages(group.id,session.id).length,3);
+    const differentAttempt=store.addMessage(group.id,session.id,'assistant','Another milestone',{status:'milestone',chatTicketId:ticketId,
+      chatAttemptId:'33333333-3333-4333-8333-333333333333'});
+    const isolated=store.completeAssistantMessage(group.id,session.id,'Another milestone',{status:'complete',chatTicketId:ticketId,
+      chatAttemptId:'44444444-4444-4444-8444-444444444444'});
+    assert.notEqual(isolated.id,differentAttempt.id,'A different attempt must never consume another attempt milestone');
+  }finally{remove(folder);}
+});
+
 test('global memory and group understandings keep revisions separate',()=>{
   const folder=temp();try{
     const s=createStore(folder);const a=s.createGroup('A'),b=s.createGroup('B');
