@@ -20,7 +20,11 @@ function complete(response,{onUsage,onThinking,onFinish,returnMessage,tools},{la
   const usage=response.usage;
   if(Number.isInteger(usage?.input_tokens)&&usage.input_tokens>=0&&
     Number.isInteger(usage?.output_tokens)&&usage.output_tokens>=0)
-    onUsage?.({promptTokens:usage.input_tokens,completionTokens:usage.output_tokens});
+    onUsage?.({promptTokens:usage.input_tokens,completionTokens:usage.output_tokens,
+      ...(Number.isInteger(usage.input_tokens_details?.cached_tokens)&&usage.input_tokens_details.cached_tokens>=0
+        ?{cachedPromptTokens:usage.input_tokens_details.cached_tokens}:{}),
+      ...(Number.isInteger(usage.output_tokens_details?.reasoning_tokens)&&usage.output_tokens_details.reasoning_tokens>=0
+        ?{reasoningTokens:usage.output_tokens_details.reasoning_tokens}:{})});
   onFinish?.(lengthLimited?'length':'stop');
   const calls=lengthLimited?[]:response.output.filter(item=>item.type==='function_call');
   if(calls.some(call=>!tools?.length||typeof call.call_id!=='string'||!call.call_id||
@@ -90,7 +94,7 @@ export function chatResponses(request,route,options,headers,protocol={}){
     body.tools=chatGPTPlan?[{type:'namespace',name:'nori',description:'Nori tools for this SessionGroup',tools:functions}]:functions;
     body.include=['reasoning.encrypted_content'];
   }
-  return request(route,{body,headers,signal,timeoutMs:240000},body.stream?
+  return request(route,{body,headers,signal,timeoutMs:240000,onRequest:options.onRequest},body.stream?
     response=>readResponsesStream(response,options,protocol):
     async response=>complete(await response.json(),options,protocol));
 }

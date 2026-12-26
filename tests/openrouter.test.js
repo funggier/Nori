@@ -68,6 +68,17 @@ test('OpenRouter normalizes SSE framing, usage and embedded provider errors',asy
   await assert.rejects(backend.chat(input),e=>e.status===429&&!e.message.includes(key));
 });
 
+test('OpenRouter exposes only provider-reported cached input and reasoning token metrics',async()=>{
+  const {openRouterFetch}=mockProvider(()=>jsonBody({usage:{prompt_tokens:100,completion_tokens:20,
+    prompt_tokens_details:{cached_tokens:40},completion_tokens_details:{reasoning_tokens:7}},
+    choices:[{finish_reason:'stop',message:{content:'Measured'}}]}));
+  const backend=createOpenRouter({apiKey:key,fetchImpl:openRouterFetch}),reports=[];let requests=0;
+  assert.equal(await backend.chat({model:'vendor/chat',messages:[{role:'user',content:'Measure'}],stream:false,
+    onUsage:value=>reports.push(value),onRequest:()=>requests++}),'Measured');
+  assert.equal(requests,1,'catalog and key lookups are not counted as model-generation requests');
+  assert.deepEqual(reports,[{promptTokens:100,completionTokens:20,cachedPromptTokens:40,reasoningTokens:7}]);
+});
+
 test('OpenRouter chat uses the selected endpoint, preserves tool receipts and saves provider settings',async t=>{
   const reasoning=[{type:'reasoning.encrypted',data:'fixture-reasoning',index:0}];
   const {calls,openRouterFetch}=mockProvider(body=>{

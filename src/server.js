@@ -1542,7 +1542,56 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           let bindingFailed=false;
           let understandingText='',roundUnderstanding='',executionRound=1,latestContext=null,baseContext=null,telemetryWindow=executionContextWindow({provider:selectedProvider,configured:requestedContextWindow});
           let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null;
-          const modelRoundTimings=[];
+          const modelRoundTimings=[],modelRoundUsage=[];
+          const roundUsageSnapshot=item=>{
+            const totals={round:item.round,provider:selectedProvider,model:selectedModel,
+              usageReports:item.reports.length,
+              promptTokens:item.reports.reduce((sum,x)=>sum+x.promptTokens,0),
+              completionTokens:item.reports.reduce((sum,x)=>sum+x.completionTokens,0),
+              providerRequests:(item.requests||[]).reduce((sum,x)=>sum+x.count,0),
+              providerRetries:(item.requests||[]).reduce((sum,x)=>sum+Math.max(0,x.count-1),0),
+              requestAttempts:(item.requests||[]).length};
+            for(const key of ['cachedPromptTokens','reasoningTokens']){
+              const values=item.reports.filter(x=>Number.isSafeInteger(x[key]));
+              if(values.length){totals[key]=values.reduce((sum,x)=>sum+x[key],0);totals[key==='cachedPromptTokens'?'cachedPromptReports':'reasoningTokensReports']=values.length;}
+            }
+            const providerTimingMs={};
+            for(const report of item.reports)for(const [key,value] of Object.entries(report.providerTimingMs||{}))
+              providerTimingMs[key]=(providerTimingMs[key]||0)+value;
+            if(Object.keys(providerTimingMs).length)totals.providerTimingMs=providerTimingMs;
+            return totals;
+          };
+          const recordModelProviderRequest=data=>{
+            const {round,attempt}=data||{};
+            if(!Number.isSafeInteger(round)||round<1||!Number.isSafeInteger(attempt)||attempt<1)return;
+            let item=modelRoundUsage.find(entry=>entry.round===round);
+            if(!item){item={round,reports:[],requests:[]};modelRoundUsage.push(item);}
+            let request=item.requests.find(entry=>entry.attempt===attempt);
+            if(!request){request={attempt,count:0};item.requests.push(request);}
+            request.count++;
+            evt(res,'model_round_usage',roundUsageSnapshot(item));
+          };
+          const recordModelGenerationUsage=data=>{
+            const {round,attempt,usage}=data||{};
+            if(!Number.isSafeInteger(round)||round<1||!Number.isSafeInteger(attempt)||attempt<1||
+              !Number.isSafeInteger(usage?.promptTokens)||usage.promptTokens<0||
+              !Number.isSafeInteger(usage?.completionTokens)||usage.completionTokens<0)return;
+            let item=modelRoundUsage.find(entry=>entry.round===round);
+            if(!item){item={round,reports:[],requests:[]};modelRoundUsage.push(item);}
+            const report={attempt,promptTokens:usage.promptTokens,completionTokens:usage.completionTokens};
+            for(const key of ['cachedPromptTokens','reasoningTokens'])
+              if(Number.isSafeInteger(usage[key])&&usage[key]>=0)report[key]=usage[key];
+            if(usage.providerTimingMs&&typeof usage.providerTimingMs==='object'){
+              const timing={};
+              for(const [key,value] of Object.entries(usage.providerTimingMs))
+                if(typeof value==='number'&&Number.isFinite(value)&&value>=0)timing[key]=value;
+              if(Object.keys(timing).length)report.providerTimingMs=timing;
+            }
+            const index=item.reports.findIndex(entry=>entry.attempt===attempt);
+            if(index>=0)item.reports[index]=report;else item.reports.push(report);
+            evt(res,'model_round_usage',roundUsageSnapshot(item));
+          };
+          const modelRoundUsageSnapshot=()=>modelRoundUsage.map(roundUsageSnapshot);
           const recordModelGenerationTiming=data=>{
             if(!Number.isSafeInteger(data?.round)||data.round<1||!Number.isSafeInteger(data?.durationMs)||data.durationMs<0)return;
             let timing=modelRoundTimings.find(item=>item.round===data.round);
@@ -1748,7 +1797,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             const files=outputAttachments.slice(publishedAttachmentCount);
             const message=store.addMessage(gid,sid,'assistant',answer,{provider:selectedProvider,model:selectedModel,
               status:'milestone',durationMs:Math.max(0,Math.round(performance.now()-turnStartedAt)),
-              modelRoundTimings:modelRoundTimings.map(item=>({...item})),chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,...activityLink(),
+              modelRoundTimings:modelRoundTimings.map(item=>({...item})),modelRoundUsage:modelRoundUsageSnapshot(),chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,...activityLink(),
               ...(files.length?{attachments:files}:{})});
             publishedAttachmentCount=outputAttachments.length;
             publishedHashes.add(fingerprint);
@@ -1964,6 +2013,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 const onEvent=(event,data)=>{
                   if(event==='thinking'){recordThinking(data.text,data.round);return;}
                   if(event==='model_generation_timing'){recordModelGenerationTiming(data);return;}
+                  if(event==='model_generation_usage'){recordModelGenerationUsage(data);return;}
+                  if(event==='model_provider_request'){recordModelProviderRequest(data);return;}
                   if(event==='draft_reset'){resetDraft();return;}
                   if(event==='token'){
                     if(checkingEvidence)return;
@@ -2158,7 +2209,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     const combinedSignal=AbortSignal.any([generationSignal,steeringSignal]);
                     return chatModel.chat({model:selectedModel,sessionId:sid,messages,
                       signal:combinedSignal,think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:requestedContextWindow,
-                      onUsage:usage=>{if(!combinedSignal.aborted)latestUsage=usage;},
+                      onUsage:usage=>{if(!combinedSignal.aborted){latestUsage=usage;recordModelGenerationUsage({round:generationRound,attempt:1,usage});}},
+                      onRequest:()=>{if(!combinedSignal.aborted)recordModelProviderRequest({round:generationRound,attempt:1});},
                       onThinking:value=>{if(!combinedSignal.aborted)recordThinking(value);},
                       onFinish:reason=>{if(!combinedSignal.aborted)finishReason=reason;},
                       onToken:delta=>{if(!combinedSignal.aborted){entire+=delta;if(!analysisBegun)evt(res,'token',{text:delta});}}});
@@ -2193,7 +2245,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               workProgress.status=pauseReason||workProgress.readyStageIds.length?'paused':'completed';
             assistant=saveAssistant(taskAnswer,{provider:selectedProvider,model:selectedModel,
               status:checkingEvidence?'error':pauseReason?'paused':'complete',durationMs:Math.max(0,Math.round(performance.now()-turnStartedAt)),
-              modelRoundTimings:modelRoundTimings.map(item=>({...item})),agentTrace,chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,...activityLink(),
+              modelRoundTimings:modelRoundTimings.map(item=>({...item})),modelRoundUsage:modelRoundUsageSnapshot(),agentTrace,chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,...activityLink(),
               ...(workProgress?{workProgress}:{}),...(thinking?{thinking}:{}),
               ...(outputAttachments.length>publishedAttachmentCount?{attachments:outputAttachments.slice(publishedAttachmentCount)}:{}),
               ...(taskId?{taskId}:{}),...(pauseReason?{pauseReason}:{})});
@@ -2236,7 +2288,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(workProgress?.status==='running')workProgress.status='paused';
             assistant=saveAssistant((interrupted||suspended)?stopNotice(turnOutcome):(!checkingEvidence&&entire)|| (checkingEvidence?uncertainToolNotice:'['+providerLabel(selectedProvider)+' error: '+e.message+']'),
               {provider:selectedProvider,model:selectedModel,status:(interrupted||suspended)?(turnOutcome==='user_pause'?'paused':'interrupted'):'error',
-               durationMs:Math.max(0,Math.round(performance.now()-turnStartedAt)),modelRoundTimings:modelRoundTimings.map(item=>({...item})),
+               durationMs:Math.max(0,Math.round(performance.now()-turnStartedAt)),modelRoundTimings:modelRoundTimings.map(item=>({...item})),modelRoundUsage:modelRoundUsageSnapshot(),
                ...(turnOutcome==='user_pause'?{pauseReason:turnOutcome}:{}),
                ...(workProgress?{workProgress}:{}),...(taskId?{taskId}:{}),...(thinking?{thinking}:{}),
                ...(outputAttachments.length>publishedAttachmentCount?{attachments:outputAttachments.slice(publishedAttachmentCount)}:{}),
@@ -2311,6 +2363,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               if(assistant){
                 assistant.durationMs=Math.max(0,Math.round(performance.now()-turnStartedAt));
                 assistant.modelRoundTimings=modelRoundTimings.map(item=>({...item}));
+                assistant.modelRoundUsage=modelRoundUsageSnapshot();
                 const {content:answer,role,...extras}=assistant;
                 const thinkingStatus=assistant.status==='complete'?'final':'interrupted',persistedBeforeFinal=thinkingPersistedLength;
                 flushThinking(thinkingStatus,true);

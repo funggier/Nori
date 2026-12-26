@@ -288,14 +288,35 @@ function renderMessageTiming(root,message){
   }
   const timings=Array.isArray(message.modelRoundTimings)?message.modelRoundTimings:[];
   let list=root.querySelector('.modelRoundTimings');
-  if(!timings.length){list?.remove();return;}
-  if(!list){list=document.createElement('div');list.className='modelRoundTimings';root.append(list);}
-  list.replaceChildren();
+  if(!timings.length)list?.remove();
+  else{
+    if(!list){list=document.createElement('div');list.className='modelRoundTimings';root.append(list);}
+    list.replaceChildren();
+  }
   for(const item of timings){
     if(!Number.isSafeInteger(item.round)||!Number.isFinite(item.durationMs))continue;
     const line=document.createElement('div');line.className='modelRoundTiming';
     line.textContent='Model รอบที่ '+item.round+' · '+formatDuration(item.durationMs)+(item.generations>1?' · เรียกโมเดล '+item.generations+' ครั้ง':'');
-    list.append(line);
+    list?.append(line);
+  }
+  const usageRounds=Array.isArray(message.modelRoundUsage)?message.modelRoundUsage:[];
+  let usageList=root.querySelector('.modelRoundUsage');
+  if(!usageRounds.length){usageList?.remove();return;}
+  if(!usageList){usageList=document.createElement('div');usageList.className='modelRoundUsage';root.append(usageList);}
+  usageList.replaceChildren();
+  for(const item of usageRounds){
+    if(!Number.isSafeInteger(item.round))continue;
+    const line=document.createElement('div');line.className='modelRoundUsageLine';
+    const parts=[];
+    if(item.usageReports>0&&Number.isSafeInteger(item.promptTokens)&&Number.isSafeInteger(item.completionTokens))
+      parts.push('Provider usage · Input '+item.promptTokens.toLocaleString(),'Output '+item.completionTokens.toLocaleString());
+    if(Number.isSafeInteger(item.providerRequests))parts.push('Generation API requests '+item.providerRequests,'Provider retries '+item.providerRetries);
+    if(Number.isSafeInteger(item.cachedPromptTokens))parts.push('Cached input '+item.cachedPromptTokens.toLocaleString()+(item.cachedPromptReports<item.usageReports?' (partial)':''));
+    if(Number.isSafeInteger(item.reasoningTokens))parts.push('Reasoning '+item.reasoningTokens.toLocaleString()+(item.reasoningTokensReports<item.usageReports?' (partial)':''));
+    if(item.providerTimingMs)for(const [key,value] of Object.entries(item.providerTimingMs))parts.push(key+' '+formatDuration(value));
+    if(!parts.length)continue;
+    line.textContent=(item.provider||'Provider')+' · Round '+item.round+' · '+parts.join(' · ');
+    usageList.append(line);
   }
 }
 function renderLiveTurnDuration(root,startedAt){
@@ -2666,7 +2687,15 @@ async function sendMessage(){
         const index=timings.findIndex(entry=>entry.round===item.round);
         if(index>=0)timings[index]=item;else timings.push(item);
         root.dataset.modelRoundTimings=JSON.stringify(timings);
-        renderMessageTiming(root,{modelRoundTimings:timings});
+        renderMessageTiming(root,{modelRoundTimings:timings,modelRoundUsage:JSON.parse(root.dataset.modelRoundUsage||'[]')});
+      }
+      if(type==='model_round_usage'&&bubble.parentElement){
+        const root=bubble.parentElement;
+        let usage=[];try{usage=JSON.parse(root.dataset.modelRoundUsage||'[]');}catch{}
+        const index=usage.findIndex(entry=>entry.round===item.round);
+        if(index>=0)usage[index]=item;else usage.push(item);
+        root.dataset.modelRoundUsage=JSON.stringify(usage);
+        renderMessageTiming(root,{modelRoundTimings:JSON.parse(root.dataset.modelRoundTimings||'[]'),modelRoundUsage:usage});
       }
       if(type==='context_usage_live'&&state.groupId===gid&&state.sessionId===sid){contextRequestId++;renderContextUsage(item);}
       if(type==='understanding_analysis'&&state.groupId===gid){

@@ -209,7 +209,8 @@ export async function runAgentTurn({
       const startedAt=performance.now(),attempt=++generationAttempt;
       try{return await modelBackend.chat({
       model,messages,sessionId,stream:false,streamToolRounds:true,think,reasoningEffort,numPredict,numCtx,
-      onUsage:reported=>{usage=reported;onUsage(reported);},
+      onUsage:reported=>{usage=reported;onEvent('model_generation_usage',{round:round+1,attempt,usage:reported});onUsage(reported);},
+      onRequest:()=>onEvent('model_provider_request',{round:round+1,attempt}),
       onThinking:text=>{
         if(modelSignal?.aborted||typeof text!=='string'||!text)return;
         streamedThinking=true;

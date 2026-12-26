@@ -256,15 +256,25 @@ test('Default lifecycle: analyze -> action -> persisted understanding -> final r
  assert.deepEqual(f.app.durable.list(f.group.id),[]);
 });
 test('Direct Chat persists total response duration and streams its model-round timing',async t=>{
- const f=await fixture(t,{workIntent:'conversation'});
+ const f=await fixture(t,{workIntent:'conversation',onAction:options=>{
+  options.onRequest?.();
+  options.onUsage?.({promptTokens:120,completionTokens:18,cachedPromptTokens:40,reasoningTokens:5,
+   providerTimingMs:{promptEvalMs:2,generationMs:3}});
+  options.onToken?.('Hello from Nori');return 'Hello from Nori';
+ }});
  const output=await f.chat('Hello',false);
  const timings=[...output.matchAll(/event: model_round_timing\s+data: (.+)/g)].map(match=>JSON.parse(match[1]));
+ const usage=[...output.matchAll(/event: model_round_usage\s+data: (.+)/g)].map(match=>JSON.parse(match[1])).filter(item=>item.usageReports>0);
  assert.equal(timings.length,1);
  assert.equal(timings[0].round,1);
  assert.ok(Number.isSafeInteger(timings[0].durationMs)&&timings[0].durationMs>=0);
  const assistant=f.app.store.messages(f.group.id,f.sid).findLast(message=>message.role==='assistant');
  assert.ok(Number.isSafeInteger(assistant.durationMs)&&assistant.durationMs>=0);
  assert.deepEqual(assistant.modelRoundTimings,[timings[0]]);
+ assert.deepEqual(usage,[{round:1,provider:'ollama',model:'mock',usageReports:1,promptTokens:120,completionTokens:18,
+  providerRequests:1,providerRetries:0,requestAttempts:1,cachedPromptTokens:40,cachedPromptReports:1,
+  reasoningTokens:5,reasoningTokensReports:1,providerTimingMs:{promptEvalMs:2,generationMs:3}}]);
+ assert.deepEqual(assistant.modelRoundUsage,usage);
 });
 
 for(const phase of ['analysis','consolidation'])test('Stop cancels foreground Ollama '+phase+' without a forced deadline', {timeout:10000},async t=>{

@@ -92,7 +92,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
         return Number.isInteger(length)&&length>=1024&&length<=1048576?length:null;
       }catch{return null;}
     },
-    async chat({model,messages,onToken,onThinking,onUsage,onProgress,onFinish,signal,stream=true,think,reasoningEffort,numPredict,numCtx,tools,returnMessage=false,streamToolRounds=false,format}){
+    async chat({model,messages,onToken,onThinking,onUsage,onRequest,onProgress,onFinish,signal,stream=true,think,reasoningEffort,numPredict,numCtx,tools,returnMessage=false,streamToolRounds=false,format}){
       if(!model)throw limitError('Select an Ollama model',400);
       const effort=validateReasoningEffort(reasoningEffort,{think});
       if(effort!==defaultReasoningEffort){
@@ -106,7 +106,7 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
           ...(Number.isInteger(numCtx)&&numCtx>=1024?{num_ctx:numCtx}:{})
         }};
       const timeout=configuredTimeoutMs(process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS);
-      const response=await openChat(endpoint('/api/chat'),body,timeout,signal);
+      const response=await openChat(endpoint('/api/chat'),body,timeout,signal,onRequest);
       try{
         if(response.statusCode<200||response.statusCode>=300){
           let error='';
@@ -147,7 +147,7 @@ function chatError(error,signal){
 
 // Chat honors the configured idle timeout (zero = no Nori timer), including
 // model load and prompt evaluation. Native transport errors and Stop remain.
-async function openChat(address,body,timeout,signal){
+async function openChat(address,body,timeout,signal,onRequest){
  signal?.throwIfAborted();
  const url=new URL(address);
  const transport=url.protocol==='http:'?http:url.protocol==='https:'?https:null;
@@ -155,6 +155,7 @@ async function openChat(address,body,timeout,signal){
  const payload=JSON.stringify(body);
  try{
   return await new Promise((resolve,reject)=>{
+   onRequest?.();
    const request=transport.request(url,{method:'POST',signal,headers:{
     'Content-Type':'application/json','Content-Length':Buffer.byteLength(payload),'Accept-Encoding':'identity'
    }},resolve);
@@ -189,8 +190,13 @@ function parseChat(line){
  return item;
 }
 function reportUsage(data,onUsage){
- if(Number.isInteger(data.prompt_eval_count)&&Number.isInteger(data.eval_count))
-  onUsage?.({promptTokens:data.prompt_eval_count,completionTokens:data.eval_count});
+ if(Number.isInteger(data.prompt_eval_count)&&data.prompt_eval_count>=0&&Number.isInteger(data.eval_count)&&data.eval_count>=0){
+  const providerTimingMs={};
+  for(const [source,target] of [['prompt_eval_duration','promptEvalMs'],['eval_duration','generationMs'],['load_duration','loadMs'],['total_duration','totalMs']])
+   if(Number.isSafeInteger(data[source])&&data[source]>=0)providerTimingMs[target]=data[source]/1e6;
+  onUsage?.({promptTokens:data.prompt_eval_count,completionTokens:data.eval_count,
+   ...(Object.keys(providerTimingMs).length?{providerTimingMs}:{})});
+ }
 }
 function assistantMessage(message){
  return {role:'assistant',content:message.content||'',thinking:message.thinking||'',

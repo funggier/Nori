@@ -167,7 +167,8 @@ test('OpenCode lists connected Workspace models and uses their Responses and Cha
     }},
     opencode:{models:{'model-free':{...cloudRecord,id:'model-free'}}}
   };
-  const done=(output)=>({status:'completed',output,usage:{input_tokens:25,output_tokens:4}});
+  const done=(output)=>({status:'completed',output,usage:{input_tokens:25,output_tokens:4,
+    input_tokens_details:{cached_tokens:10},output_tokens_details:{reasoning_tokens:2}}});
   const message=text=>({id:'msg_1',type:'message',role:'assistant',content:[{type:'output_text',text}]});
   const openCodeFetch=async(url,options)=>{
     const target=new URL(url);
@@ -210,7 +211,7 @@ test('OpenCode lists connected Workspace models and uses their Responses and Cha
     onThinking:value=>thinking.push(value),onUsage:value=>usage.push(value)}),'Workspace answer');
   assert.deepEqual(delta,['Workspace answer']);
   assert.deepEqual(thinking,['Visible summary']);
-  assert.deepEqual(usage,[{promptTokens:25,completionTokens:4}]);
+  assert.deepEqual(usage,[{promptTokens:25,completionTokens:4,cachedPromptTokens:10,reasoningTokens:2}]);
   const tools=[{type:'function',function:{name:'read',parameters:{type:'object'}}}];
   const request={...options,model:'connected/openai/gpt',returnMessage:true,tools};
   const turn=await client.chat(request);

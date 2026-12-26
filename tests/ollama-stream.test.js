@@ -49,6 +49,15 @@ test('Ollama streams structured rounds and assembles thinking, content, ordered 
  assert.deepEqual(usage,[{promptTokens:50,completionTokens:9}]);
 });
 
+test('Ollama reports provider-native prompt, generation, load and total durations in milliseconds',async t=>{
+ const adapter=await fixture(t,(request,res)=>res.end(JSON.stringify({done:true,prompt_eval_count:12,eval_count:5,
+  prompt_eval_duration:2500000,eval_duration:4000000,load_duration:1000000,total_duration:8000000,message:{content:'Measured'}})));
+ const reports=[];let requests=0;
+ assert.equal(await adapter.chat({model:'fixture',messages:[],stream:false,onUsage:value=>reports.push(value),onRequest:()=>requests++}),'Measured');
+ assert.equal(requests,1);
+ assert.deepEqual(reports,[{promptTokens:12,completionTokens:5,providerTimingMs:{promptEvalMs:2.5,generationMs:4,loadMs:1,totalMs:8}}]);
+});
+
 test('Ollama rejects partial tool rounds and preserves native error details',async t=>{
  let calls=0;
  const adapter=await fixture(t,(request,res)=>{
