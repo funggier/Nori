@@ -13,9 +13,10 @@ export const consolidationSchema={
  properties:{
   summary:{type:'string',maxLength:1000},
   nextSteps:{type:'array',maxItems:4,items:{type:'string',maxLength:180}},
-  userQuotes:{type:'array',maxItems:4,items:{type:'object',additionalProperties:false,required:['source','quote','kind'],properties:{
+  userQuotes:{type:'array',maxItems:4,items:{type:'object',additionalProperties:false,required:['source','quote','kind','interpretation','scope'],properties:{
    source:{type:'integer',minimum:0,maximum:5},quote:{type:'string',minLength:1,maxLength:500},
-   kind:{type:'string',enum:['fact','requirement','decision','goal']}
+   kind:{type:'string',enum:['fact','requirement','decision','goal']},
+   interpretation:{type:'string',minLength:1,maxLength:400},scope:{type:'string',minLength:1,maxLength:200}
   }}}
  }
 };
@@ -57,9 +58,17 @@ export function reconcileGrounded(previous,parsed,recent){
   if(!claim||!claim.includes(quote)){rejected.push('redacted or unavailable source context');continue;}
   const complete=source.userComplete!==false&&claim===source.userExcerpt.trim();
   const ref=(complete?'user-message:':'user-excerpt:')+source.userId;
-  if(!snapshot.evidence.some(e=>e.claim===claim&&e.source===ref)){
+  const meaning=safeExcerpt(entry.interpretation,400),scope=safeExcerpt(entry.scope,200);
+  const interpretation=meaning&&scope?{meaning,scope,kind:entry.kind,
+    ...(typeof source.sessionId==='string'&&source.sessionId.length<=160?{sourceSessionId:source.sessionId}:{})}:null;
+  const existing=snapshot.evidence.find(e=>e.claim===claim&&e.source===ref);
+  if(!existing){
    if(snapshot.evidence.length>=100){rejected.push('evidence capacity reached; source remains in revision history');continue;}
-   snapshot.evidence.push({claim,source:ref,status:'reported'});
+   snapshot.evidence.push({claim,source:ref,status:'reported',...(interpretation?{interpretation}:{})});
+  }else if(interpretation&&!existing.interpretation){
+   // Legacy source entries may be enriched; a later interpretation of an
+   // already paired source never silently replaces the original pairing.
+   existing.interpretation=interpretation;
   }
   // Keep existing explicit settings and user-reported provenance separate.
   accepted.push({source:ref,kind:entry.kind});

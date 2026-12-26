@@ -61,13 +61,28 @@ export function normalizeSnapshot(input) {
   if (!Array.isArray(input.evidence) || input.evidence.length > 100) fail("VALIDATION", "evidence must be an array of at most 100 items");
   for (const item of input.evidence) {
     if (!item || typeof item !== "object" || Array.isArray(item)) fail("VALIDATION", "evidence entries must be objects");
-    if (Object.keys(item).some(k => !["claim", "source", "status"].includes(k))) fail("VALIDATION", "unknown evidence property");
+    if (Object.keys(item).some(k => !["claim", "source", "status", "interpretation"].includes(k))) fail("VALIDATION", "unknown evidence property");
     if (!["observed", "reported", "inferred", "unknown"].includes(item.status)) fail("VALIDATION", "evidence status must be observed/reported/inferred/unknown");
-    snapshot.evidence.push({
+    const evidence = {
       claim: ensureText(item.claim, "evidence.claim", 1600),
       source: ensureText(item.source, "evidence.source", 1300, true),
       status: item.status,
-    });
+    };
+    if (Object.hasOwn(item,"interpretation")) {
+      const value=item.interpretation;
+      if(!value||typeof value!=="object"||Array.isArray(value)||
+        Object.keys(value).some(k=>!["meaning","scope","kind","sourceSessionId"].includes(k))||
+        !["fact","requirement","decision","goal"].includes(value.kind)||
+        item.status!=="reported"||!/^user-(?:message|excerpt):/.test(evidence.source))
+        fail("VALIDATION","invalid source-linked interpretation");
+      evidence.interpretation={
+        meaning:ensureText(value.meaning,"evidence.interpretation.meaning",400),
+        scope:ensureText(value.scope,"evidence.interpretation.scope",200),
+        kind:value.kind,
+        ...(Object.hasOwn(value,"sourceSessionId")?{sourceSessionId:ensureText(value.sourceSessionId,"evidence.interpretation.sourceSessionId",160)}:{})
+      };
+    }
+    snapshot.evidence.push(evidence);
   }
   if (bytes(JSON.stringify(snapshot)) > MAX_SNAPSHOT_BYTES) fail("LIMIT", "understanding snapshot exceeds 180KB; split into focused projects or revise");
   return snapshot;
@@ -145,11 +160,20 @@ export class UnderstandingStore {
     if (!row) fail("NOT_FOUND", "Revision not found");
     return checkedRevision(row);
   }
-  listRevisions(projectId, { limit = 30, offset = 0 } = {}) {
-    const id = ensureId(projectId);
-    const rows = this.db.prepare("SELECT revision,created_at,change_reason,hash,prev_hash FROM revisions WHERE project_id=? ORDER BY revision DESC LIMIT ? OFFSET ?")
-      .all(id, ensureInteger(limit, "limit", 1, 100), ensureInteger(offset, "offset", 0));
-    return { project_id: id, total: this.db.prepare("SELECT count(*) n FROM revisions WHERE project_id=?").get(id).n, revisions: rows };
+  listRevisions(projectId, { limit = 30, offset = 0, query = "", order = "newest", throughRevision = null } = {}) {
+    const id = ensureId(projectId), pageSize=ensureInteger(limit,"limit",1,100), start=ensureInteger(offset,"offset",0);
+    const q=ensureText(query,"query",160,true);
+    if(!["newest","oldest"].includes(order))fail("VALIDATION","order must be newest or oldest");
+    const current=this.projectRow(id)?.current_revision??0;
+    const through=throughRevision===null?current:ensureInteger(throughRevision,"throughRevision",0,current);
+    // Search stored, decoded JSON string values directly. No model re-analysis
+    // and no historical snapshots enter the current context unless requested.
+    const filter=q?" AND (instr(lower(change_reason),lower(?))>0 OR EXISTS (SELECT 1 FROM json_tree(revisions.snapshot) WHERE type='text' AND instr(lower(atom),lower(?))>0))":"";
+    const where=" WHERE project_id=? AND revision<=?"+filter;
+    const params=[id,through,...(q?[q,q]:[])];
+    const total=this.db.prepare("SELECT count(*) n FROM revisions"+where).get(...params).n;
+    const rows=this.db.prepare("SELECT revision,created_at,change_reason,hash,prev_hash FROM revisions"+where+" ORDER BY revision "+(order==="oldest"?"ASC":"DESC")+" LIMIT ? OFFSET ?").all(...params,pageSize,start);
+    return {project_id:id,total,revisions:rows,throughRevision:through,order,query:q,nextOffset:start+rows.length<total?start+rows.length:null};
   }
   save({ project_id, kind, title, repository = "", expected_revision, understanding, change_reason, source_refs = [], request_id = null, record_source_change = false }) {
     if (kind !== undefined && !["project","topic","conversation"].includes(kind)) fail("VALIDATION","kind must be project/topic/conversation");

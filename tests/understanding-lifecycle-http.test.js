@@ -7,10 +7,11 @@ import crypto from 'node:crypto';
 import {createApp} from '../src/server.js';
 import {requestsAnswerBeforeAction} from '../src/core/chat-steering.js';
 import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
+import {registerFilesystemTools} from '../Plugins/LocalComputer/vendor/modules/filesystem.mjs';
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -52,11 +53,16 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
   if(n===3)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:root,message:'Fixture'}});
   return {content:'Reported tool result; check receipt.',tool_calls:[]};
  }};
+ const fileHandlers=new Map();
+ if(realFilesystem)registerFilesystemTools({tool(name,_description,_schema,handler){fileHandlers.set(name,handler);}},{allowedDirectories:[root],fullMachineAccess:false});
+ const realFileTools=[{name:'edit_file',description:'Exact fixture text edit',inputSchema:{type:'object',properties:{path:{type:'string'},edits:{type:'array'},dryRun:{type:'boolean'},expectedSha256:{type:'string'},expectedTargetSha256:{type:'string'}},required:['path','edits']},metadata:{family:'filesystem',safety:'local-mutation'}},{name:'read_text_file',description:'Read exact file lines',inputSchema:{type:'object',properties:{path:{type:'string'},startLine:{type:'integer'},endLine:{type:'integer'}},required:['path']},metadata:{family:'filesystem',safety:'read-only'}}];
  const adapter={
-  async listLocalComputerTools(){return [{name:'git_commit',description:'Fixture git mutation',inputSchema:{type:'object'},metadata:{family:'git',safety:'git-mutation'}},{name:'git_status',description:'Fixture read',inputSchema:experienceSchema?{type:'object',properties:{repo_path:{type:'string'}},required:['repo_path']}:{type:'object'},metadata:{family:'git',safety:'read-only'}},
+  async listLocalComputerTools(){if(realFilesystem)return realFileTools;return [{name:'git_commit',description:'Fixture git mutation',inputSchema:{type:'object'},metadata:{family:'git',safety:'git-mutation'}},{name:'git_status',description:'Fixture read',inputSchema:experienceSchema?{type:'object',properties:{repo_path:{type:'string'}},required:['repo_path']}:{type:'object'},metadata:{family:'git',safety:'read-only'}},
     ...(managedProcess?['start_process','run_tests','terminate_process'].map(name=>({name,description:name,inputSchema:{type:'object'},
       metadata:{family:'process',safety:'process-control'}})):[])]},
   async invokeLocalComputer(name,args){
+   if(onToolDispatch)await onToolDispatch(name,args);
+   if(realFilesystem){invoked++;return fileHandlers.get(name)(args);}
    if(managedProcess&&['start_process','run_tests','terminate_process'].includes(name))return managedProcess(name,args);
    if(name==='git_status')return report({status:'read only'});
    invoked++;
@@ -66,7 +72,7 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
    return uncertain?{isError:true,content:[{type:'text',text:'Unknown outcome'}]}:report({repo_root:root,committed:true,commit_sha:'a'.repeat(40),before_sha:'b'.repeat(40)});
   }
  };
- app=createApp({dataDir:path.join(root,'Data'),modelBackend:backend,toolAdapter:adapter,enableAutomaticMemory:false});
+ app=createApp({dataDir:path.join(root,'Data'),modelBackend:backend,toolAdapter:adapter,enableAutomaticMemory:false,enableScopedSessions});
  group=app.store.createGroup('Main');
  const other=app.store.createGroup('Other');
  sid=app.store.createSession(group.id,'First','mock').id;
@@ -86,6 +92,110 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
  async function view(gid=group.id){return (await (await fetch(base+'/api/groups/'+gid+'/understanding/lifecycle')).json()).lifecycle}
  return {app,group,other,sid,chat,view,phases,captured,base,root,get invoked(){return invoked}};
 }
+test('Session-scoped Analysis endpoint pins session ownership and excludes sibling history',async t=>{
+ const f=await fixture(t);
+ const otherChild=f.app.store.createSession(f.group.id,'Second','mock');
+ const foreign=f.app.store.createSession(f.other.id,'Foreign','mock');
+ const life=await f.app.memory.lifecycle(f.group.id);
+ const run=(turnId,sessionId,goal)=>{
+  life.begin({turnId,sessionId,baseRevision:0});
+  life.update(turnId,{phase:'acting',analysis:{...analysis,goal}});
+  life.workCheckpoint(turnId,{roundsCompleted:1});
+  life.update(turnId,{phase:'completed',finalRevision:0});
+ };
+ run('a1',f.sid,'First context');
+ run('b1',otherChild.id,'Sibling context');
+ run('a2',f.sid,'New first context');
+ const route=f.base+'/api/groups/'+f.group.id+'/sessions/';
+ const fetchView=async sid=>{
+  const response=await fetch(route+sid+'/understanding/lifecycle?sessionId='+otherChild.id);
+  assert.equal(response.status,200);
+  return response.json();
+ };
+ const first=await fetchView(f.sid),second=await fetchView(otherChild.id);
+ assert.equal(first.analysis.sessionId,f.sid);
+ assert.equal(first.analysis.current.turnId,'a2');
+ assert.equal(first.analysis.previous.turnId,'a1');
+ assert.ok(first.history.events.length>=2);
+ assert.ok(first.history.events.every(e=>e.sessionId===f.sid));
+ assert.equal(second.analysis.current.turnId,'b1');
+ assert.ok(second.history.events.every(e=>e.sessionId===otherChild.id));
+ assert.equal((await fetch(route+foreign.id+'/understanding/lifecycle')).status,404);
+ assert.equal((await f.view()).current.turnId,'a2','Legacy Group view remains compatible');
+});
+test('A paused Chat Ticket never returns a different Session or later turn checkpoint',async t=>{
+ const f=await fixture(t),gid=f.group.id,sibling=f.app.store.createSession(gid,'Sibling','mock').id;
+ const requestId=crypto.randomUUID(),{ticket}=f.app.chatTickets.accept(gid,f.sid,requestId,{content:'Fixture pause'});
+ const life=await f.app.memory.lifecycle(gid);
+ life.begin({turnId:ticket.attemptId,sessionId:f.sid,baseRevision:0});
+ life.update(ticket.attemptId,{phase:'acting',analysis});
+ life.workCheckpoint(ticket.attemptId,{roundsCompleted:3});
+ life.update(ticket.attemptId,{phase:'paused'});
+ f.app.chatTickets.finish(gid,ticket.id,ticket.attemptId,{status:'paused',reason:'user_pause'});
+ life.begin({turnId:'sibling-later',sessionId:sibling,baseRevision:0});
+ life.update('sibling-later',{phase:'acting',analysis});
+ life.workCheckpoint('sibling-later',{roundsCompleted:9});
+ life.update('sibling-later',{phase:'completed'});
+ const read=()=>fetch(f.base+'/api/groups/'+gid+'/chat/requests/'+requestId).then(r=>r.json());
+ assert.equal((await read()).workCheckpoint.roundsCompleted,3);
+ life.begin({turnId:'same-session-later',sessionId:f.sid,baseRevision:0});
+ life.update('same-session-later',{phase:'acting',analysis});
+ life.workCheckpoint('same-session-later',{roundsCompleted:7});
+ life.update('same-session-later',{phase:'completed'});
+ assert.equal((await read()).workCheckpoint.roundsCompleted,3,'Historical paused ticket must read its own exact previous snapshot');
+ life.begin({turnId:'same-session-third',sessionId:f.sid,baseRevision:0});
+ life.update('same-session-third',{phase:'acting',analysis});
+ life.workCheckpoint('same-session-third',{roundsCompleted:11});
+ life.update('same-session-third',{phase:'completed'});
+ assert.equal((await read()).workCheckpoint,null,'Do not substitute a recent checkpoint when the exact snapshot is no longer present');
+});
+test('Root Session deletion rejected before any scoped cleanup runs',async t=>{
+ const f=await fixture(t);
+ const root=f.app.store.ensureRootSession(f.group.id);
+ const message=f.app.store.addMessage(f.group.id,root.id,'user','Retain root contents');
+ let cleanupCalls=0;
+ const remove=f.app.durable.deleteForSession.bind(f.app.durable);
+ f.app.durable.deleteForSession=(...args)=>{cleanupCalls++;return remove(...args);};
+ const response=await fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+root.id,{
+  method:'DELETE',headers:{'content-type':'application/json'},body:JSON.stringify({permanent:true,confirmTitle:root.title})});
+ assert.equal(response.status,409);
+ assert.equal(f.app.store.messages(f.group.id,root.id,10)[0].id,message.id);
+ assert.equal(f.app.store.getGroup(f.group.id).rootSessionId,root.id);
+ assert.equal(cleanupCalls,0);
+});
+test('Plugin template REST settings never change actual Group access or broker revision',async t=>{
+ const f=await fixture(t),base=f.base;
+ const previous=f.app.store.getPluginAccess(f.group.id);
+ const defaults=(await (await fetch(base+'/api/plugins/default-access')).json()).defaults;
+ const update=await fetch(base+'/api/plugins/default-access/LocalComputer',{
+  method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({enabled:false,permission:'ask',expectedRevision:defaults.revision})});
+ assert.equal(update.status,200);
+ assert.equal((await update.json()).scope,'new_groups_only');
+ assert.deepEqual(f.app.store.getPluginAccess(f.group.id),previous);
+ const created=await fetch(base+'/api/groups',{
+  method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Future default Group'})});
+ assert.equal(created.status,201);
+ const gid=(await created.json()).group.id;
+ const next=(await (await fetch(base+'/api/groups/'+gid+'/plugin-access')).json()).access;
+ assert.equal(next.enabled.LocalComputer,false);
+ assert.equal(next.permissions.LocalComputer,'ask');
+ assert.equal(next.templateRevision,defaults.revision+1);
+ assert.equal((await fetch(base+'/api/plugins/default-access/LocalComputer',{
+  method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({enabled:true,expectedRevision:defaults.revision})})).status,409);
+});
+test('Group Settings GET/PATCH match the Group URL and never the output listing route',async t=>{
+ const f=await fixture(t),url=f.base+'/api/groups/'+f.group.id;
+ const opened=await fetch(url);
+ assert.equal(opened.status,200);
+ assert.equal((await opened.json()).group.id,f.group.id);
+ const updated=await fetch(url,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Renamed Group'})});
+ assert.equal(updated.status,200);
+ assert.equal((await updated.json()).group.name,'Renamed Group');
+ const invalid=await fetch(url+'/outputs',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Wrong Route'})});
+ assert.notEqual(invalid.status,200);
+ assert.equal(f.app.store.getGroup(f.group.id).name,'Renamed Group');
+ assert.equal((await fetch(url+'/outputs')).status,200);
+});
 test('Effect review REST route pins group and effect identity to the URL, ignoring body overrides',async t=>{
  const f=await fixture(t);
  async function createUncertain(gid,sid,turnId,target){
@@ -231,6 +341,348 @@ test('Operator-configured Ollama Context Window takes precedence over active Run
  assert.equal(f.app.store.getSession(f.group.id,f.sid).contextWindow,8192);
 });
 
+test('Opt-in API creates a Main root and explicitly migrates legacy Groups without replacing old Sessions',async t=>{
+ const f=await fixture(t,{enableScopedSessions:true});
+ const jsonPost=(url,body={})=>fetch(f.base+url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ const res=await jsonPost('/api/groups',{name:'New scoped'});
+ assert.equal(res.status,201);
+ const {group}=await res.json();
+ assert.equal(group.sessionExecution,'scoped');
+ const list=await (await fetch(f.base+'/api/groups/'+group.id+'/sessions')).json();
+ assert.equal(list.sessions.length,1);
+ assert.equal(list.sessions[0].id,group.rootSessionId);
+ assert.equal(list.sessions[0].sessionRole,'root');
+ const created=await jsonPost('/api/groups/'+group.id+'/sessions',{title:'Persistent child',model:'mock'});
+ assert.equal(created.status,201);
+ assert.equal((await created.json()).session.parentSessionId,group.rootSessionId);
+ const selection=await jsonPost('/api/chat/session',{groupId:group.id,model:'mock'});
+ assert.equal((await selection.json()).session.id,group.rootSessionId,'Home shortcut selects Main, not newest child');
+ const old=f.app.store.addMessage(f.group.id,f.sid,'user','Preserve original history');
+ assert.equal(f.app.store.getGroup(f.group.id).sessionExecution,undefined);
+ f.app.store.updateSession(f.group.id,f.sid,{status:'running'});
+ const migration='/api/groups/'+f.group.id+'/activate-sessions';
+ assert.equal((await jsonPost(migration)).status,409);
+ f.app.store.updateSession(f.group.id,f.sid,{status:'idle'});
+ const migrated=await jsonPost(migration);
+ assert.equal(migrated.status,200);
+ const {group:updated}=await migrated.json();
+ assert.equal(updated.sessionExecution,'scoped');
+ assert.notEqual(updated.rootSessionId,f.sid);
+ assert.equal(f.app.store.getSession(f.group.id,f.sid).sessionRole,'child');
+ assert.equal(f.app.store.messages(f.group.id,f.sid,10)[0].id,old.id);
+ const again=await jsonPost(migration);
+ assert.equal((await again.json()).group.rootSessionId,updated.rootSessionId);
+});
+test('Activated root and child Chat use independent semantic, analysis, prompt and history scopes',async t=>{
+ const calls=[];
+ const f=await fixture(t,{enableScopedSessions:true,onChatOptions:(options,phase)=>calls.push({phase,options})});
+ const gid=f.group.id;
+ const main=f.app.store.ensureRootSession(gid),child=f.app.store.getSession(gid,f.sid);
+ f.app.store.activateSessionExecution(gid);
+ const rootMessage='Main-only evidence MIRROR_XYZ_777',childMessage='Child-only evidence CHLD_ABC_999';
+ assert.match(await f.chat(rootMessage,false,main.id),/event: done/);
+ assert.match(await f.chat(childMessage,false,child.id),/event: done/);
+ const root=await f.app.memory.readSession(gid,main.id),branch=await f.app.memory.readSession(gid,child.id);
+ assert.equal(root.revision,1);
+ assert.equal(branch.revision,1);
+ assert.match(root.understanding.current_state,/MIRROR_XYZ_777/);
+ assert.doesNotMatch(root.understanding.current_state,/CHLD_ABC_999/);
+ assert.match(branch.understanding.current_state,/CHLD_ABC_999/);
+ assert.doesNotMatch(branch.understanding.current_state,/MIRROR_XYZ_777/);
+ assert.equal((await f.app.memory.scopedLifecycle(gid,main.id)).view().current.phase,'completed');
+ assert.equal((await f.app.memory.scopedLifecycle(gid,child.id)).view().current.phase,'completed');
+ // Child lineage may reference root ID/revision/hash; it must not inject its content.
+ for(const call of calls.slice(3))assert.doesNotMatch(JSON.stringify(call.options.messages),/MIRROR_XYZ_777/);
+ calls.length=0;
+ assert.match(await f.chat('Continue child',false,child.id),/event: done/);
+ assert.equal((await f.app.memory.readSession(gid,main.id)).revision,1);
+ assert.equal((await f.app.memory.readSession(gid,child.id)).revision,2);
+ assert.match(JSON.stringify(calls[0].options.messages),/CHLD_ABC_999/);
+ assert.doesNotMatch(JSON.stringify(calls[0].options.messages),/MIRROR_XYZ_777/);
+ assert.equal(f.app.store.getGroupContinuity(gid).recent.every(x=>x.sessionId===main.id),true);
+ const preview=await fetch(f.base+'/api/groups/'+gid+'/sessions/'+child.id+'/context');
+ assert.equal(preview.status,200);
+ const base=f.base+'/api/groups/'+gid+'/sessions/'+child.id+'/understanding';
+ const current=await fetch(base+'/versioned');
+ assert.equal(current.status,200);
+ assert.equal((await current.json()).record.revision,2);
+ const history=await fetch(base+'/revisions/1');
+ assert.equal(history.status,200);
+ assert.match((await history.json()).record.understanding.current_state,/CHLD_ABC_999/);
+ const foreign=f.app.store.createSession(f.other.id,'Other');
+ assert.equal((await fetch(f.base+'/api/groups/'+gid+'/sessions/'+foreign.id+'/understanding/versioned')).status,404);
+ const request=(url,body)=>fetch(f.base+'/api/groups/'+gid+url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ assert.equal((await request('/understanding/refresh',{sessionId:child.id})).status,409,'Legacy Group summary must not merge scoped child evidence');
+ assert.equal((await request('/sessions/'+child.id+'/rollover/preview',{model:'mock'})).status,409,'Scoped context renewal is never a new logical Session');
+});
+test('Scoped Sessions admit independently, but local physical generation stays serialized and input belongs to its ticket',async t=>{
+ let release,entered;
+ const gate=new Promise(resolve=>{release=resolve}),started=new Promise(resolve=>{entered=resolve});
+ let running=0,maxRunning=0;
+ const f=await fixture(t,{enableScopedSessions:true,onAnalysis:async(_options,context)=>{
+   running++;maxRunning=Math.max(maxRunning,running);
+   try{if(context.newestMessage==='Root blocked at model'){entered();await gate;}}finally{running--;}
+ }});
+ const gid=f.group.id,main=f.app.store.ensureRootSession(gid),child=f.app.store.getSession(gid,f.sid);
+ f.app.store.activateSessionExecution(gid);
+ const rootId=crypto.randomUUID(),childId=crypto.randomUUID();
+ const base=f.base+'/api/groups/'+gid;
+ const post=(sid,requestId,content)=>fetch(base+'/sessions/'+sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content,model:'mock',useTools:false})});
+ const a=post(main.id,rootId,'Root blocked at model');
+ let b;
+ try{
+  await started;
+  const current=await f.app.memory.read(gid);
+  const forbidden=await fetch(base+'/understanding/versioned',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({expectedRevision:current.revision,understanding:{...current.understanding,current_state:'Do not overwrite active root'}})});
+  assert.equal(forbidden.status,409);
+  const patch=await fetch(base+'/sessions/'+child.id,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({contextWindow:4096,thinkMode:'off'})});
+  assert.equal(patch.status,200,await patch.text());
+  assert.equal(f.app.store.getSession(gid,child.id).contextWindow,4096);
+  assert.notEqual(f.app.store.getSession(gid,main.id).contextWindow,4096);
+  b=post(child.id,childId,'Child queued independently');
+  let childTicket;
+  for(let i=0;i<50;i++){
+   childTicket=f.app.chatTickets.findRequest(gid,childId);
+   if(childTicket)break;
+   await new Promise(r=>setTimeout(r,10));
+  }
+  assert.equal(childTicket?.status,'running','Child has independent durable admission while root is generating');
+  assert.equal(f.app.chatTickets.findRequest(gid,rootId).status,'running');
+  assert.equal(f.captured.length,1,'No second physical local generation while root holds model');
+  const duplicate=await post(main.id,crypto.randomUUID(),'Another root request');
+  assert.equal(duplicate.status,409);
+  const replay=await post(child.id,rootId,'Root blocked at model');
+  assert.equal(replay.status,409,'Another Session cannot reuse the root request identity');
+  const input=await fetch(base+'/chat/requests/'+childId+'/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({inputId:crypto.randomUUID(),attemptId:childTicket.attemptId,content:'Child steering only',deliveryMode:'queue'})});
+  assert.equal(input.status,202,await input.text());
+ }finally{release(); await Promise.allSettled([a,b].filter(Boolean));}
+ const [ra,rb]=await Promise.all([a,b]);
+ assert.equal(ra.status,200);assert.equal(rb.status,200);
+ assert.match(await ra.text(),/event: done/);assert.match(await rb.text(),/event: done/);
+ assert.equal(maxRunning,1);
+ assert.equal(f.app.chatTickets.findRequest(gid,rootId).status,'completed');
+ assert.equal(f.app.chatTickets.findRequest(gid,childId).status,'completed');
+ assert.equal((await f.app.memory.readSession(gid,main.id)).revision,1);
+ assert.equal((await f.app.memory.readSession(gid,child.id)).revision,1);
+ assert.ok(f.app.store.messages(gid,child.id,20).some(m=>m.content==='Child steering only'));
+ assert.ok(f.app.store.messages(gid,main.id,20).every(m=>m.content!=='Child steering only'));
+ assert.ok(f.captured.some(context=>JSON.stringify(context).includes('Child steering only')),'Queued input reached the model');
+});
+for(const mode of ['force-stop','safe-pause'])test('Scoped '+mode+' cancels a queued child without stopping the root',async t=>{
+ let release,enter;
+ const gate=new Promise(r=>{release=r}),started=new Promise(r=>{enter=r});
+ const f=await fixture(t,{enableScopedSessions:true,onAnalysis:async(_options,context)=>{
+  if(context.newestMessage==='Root still working'){enter();await gate;}
+ }});
+ const gid=f.group.id,main=f.app.store.ensureRootSession(gid),child=f.app.store.getSession(gid,f.sid);
+ f.app.store.activateSessionExecution(gid);
+ const base=f.base+'/api/groups/'+gid,rootId=crypto.randomUUID(),childId=crypto.randomUUID();
+ const post=(url,body)=>fetch(base+url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ const root=post('/sessions/'+main.id+'/chat',{requestId:rootId,content:'Root still working',model:'mock',useTools:false});
+ let branch;
+ try{
+  await started;
+  branch=post('/sessions/'+child.id+'/chat',{requestId:childId,content:'Queue child',model:'mock',useTools:false});
+  let ticket;
+  for(let i=0;i<50;i++){ticket=f.app.chatTickets.findRequest(gid,childId);if(ticket?.userMessageId)break;await new Promise(r=>setTimeout(r,10));}
+  assert.ok(ticket?.userMessageId);
+  const answer=mode==='force-stop'?await post('/chat/requests/'+childId+'/stop',{attemptId:ticket.attemptId}):
+   await post('/chat/requests/'+childId+'/input',{inputId:crypto.randomUUID(),attemptId:ticket.attemptId,content:'พักไว้ก่อนครับ'});
+  assert.equal(answer.status,200,await answer.text());
+  assert.equal(f.app.chatTickets.findRequest(gid,rootId).status,'running');
+  for(let i=0;i<100;i++){
+   if(['cancelled','paused'].includes(f.app.chatTickets.findRequest(gid,childId).status))break;
+   await new Promise(r=>setTimeout(r,10));
+  }
+  assert.equal(f.app.chatTickets.findRequest(gid,childId).status,mode==='force-stop'?'cancelled':'paused');
+  assert.equal(f.app.chatTickets.findRequest(gid,rootId).status,'running');
+  assert.equal(f.captured.length,1,'Queued child never entered provider');
+ }finally{release();await Promise.allSettled([root,branch].filter(Boolean));}
+ const answer=await root;assert.equal(answer.status,200);assert.match(await answer.text(),/event: done/);
+ assert.equal(f.app.chatTickets.findRequest(gid,rootId).status,'completed');
+ assert.equal((await f.app.memory.readSession(gid,main.id)).revision,1);
+ assert.equal((await f.app.memory.readSession(gid,child.id)).revision,0);
+});
+test('Root model creates, launches, reads and follows up a persistent child through the real Core Chat entry',{timeout:15000},async t=>{
+ let created,firstRequest,secondRequest,reads=0,phase='list',firstReport;
+ const admissions=[];
+ const f=await fixture(t,{enableScopedSessions:true,
+  onAction:options=>{
+   assert.ok(!options.tools?.some(x=>x.function.name==='nori_create_subagent'));
+   const text=JSON.stringify(options.messages);
+   return text.includes('Second delegated assignment')?'Second child evidence BETA_42':'First child evidence ALPHA_17';
+  },
+  onAgentAction:(options,n)=>{
+   const defs=options.tools.map(x=>x.function.name);
+   assert.ok(defs.includes('nori_create_subagent')&&defs.includes('nori_start_subagent'));
+   const latest=options.messages.filter(x=>x.role==='tool').at(-1);
+   const result=latest?JSON.parse(latest.content):null;
+   if(phase==='list'){phase='create';return tool('nori_list_subagents',{});}
+   if(phase==='create'){
+    assert.ok(result.children.some(x=>x.id===f.sid),'User-created child visible');
+    phase='start1';return tool('nori_create_subagent',{title:'Research child',useTools:false});
+   }
+   if(phase==='start1'){
+    assert.equal(result.status,'created',JSON.stringify(result));
+    created=result.session.id;phase='steer1';
+    return tool('nori_start_subagent',{sessionId:created,content:'First delegated assignment'});
+   }
+   if(phase==='steer1'){
+    assert.equal(result.status,'admitted',JSON.stringify(result));firstRequest=result.requestId;admissions.push(firstRequest);
+    phase='steered';return tool('nori_steer_subagent',{sessionId:created,requestId:firstRequest,content:'Check the evidence carefully'});
+   }
+   if(phase==='steered'){
+    assert.equal(result.status,'queued',JSON.stringify(result));
+    phase='read1';return tool('nori_wait_subagent',{sessionId:created,requestId:firstRequest});
+   }
+   if(phase==='read1'){
+    if(result.ticket?.status==='completed'){
+     firstReport=result.messages.find(m=>m.role==='assistant')?.content;
+     assert.match(firstReport,/ALPHA_17/);
+     phase='read2';return tool('nori_start_subagent',{sessionId:created,content:'Second delegated assignment'});
+    }
+    throw new Error('Event-driven wait did not return a terminal child: '+JSON.stringify(result));
+   }
+   if(phase==='read2'){
+    if(!secondRequest){assert.equal(result.status,'admitted',JSON.stringify(result));secondRequest=result.requestId;admissions.push(secondRequest);}
+    else if(result.ticket?.status==='completed'){
+     assert.ok(result.messages.some(m=>m.role==='assistant'&&m.content.includes('BETA_42')));
+     phase='done';return {content:'Root evaluated both child reports: ALPHA_17 and BETA_42 are reported, not independently verified.',tool_calls:[]};
+    }
+    assert.ok(++reads===1,'Second child wait must produce terminal data in one call, without polling');
+    return tool('nori_wait_subagent',{sessionId:created,requestId:secondRequest});
+   }
+   throw new Error('Unexpected root generation phase '+phase);
+  }});
+ const gid=f.group.id,main=f.app.store.ensureRootSession(gid);
+ f.app.store.activateSessionExecution(gid);
+ const output=await f.chat('Delegate research and follow up with evidence',true,main.id);
+ assert.match(output,/event: done/);
+ assert.equal(phase,'done',output.slice(-1000));
+ assert.equal(admissions.length,2);
+ assert.equal(f.app.store.getSession(gid,created).parentSessionId,main.id);
+ assert.equal((await f.app.memory.readSession(gid,created)).revision,2);
+ assert.equal((await f.app.memory.readSession(gid,main.id)).revision,1);
+ for(const id of admissions)assert.equal(f.app.chatTickets.findRequest(gid,id).status,'completed');
+ const messages=f.app.store.messages(gid,created,10);
+ assert.equal(messages.filter(m=>m.role==='user').length,3);
+ assert.ok(messages.filter(m=>m.role==='user').every(m=>m.delegatedBySessionId===main.id&&m.content.includes('root Session')));
+ assert.ok(messages.some(m=>m.content.includes('Check the evidence carefully')));
+ const activity=f.app.store.activityPage(gid,main.id,{limit:100}).events;
+ assert.ok(activity.some(e=>e.event==='subagent_control'&&e.operation==='start'&&e.targetSessionId===created));
+ assert.ok(activity.some(e=>e.event==='subagent_control'&&e.operation==='child_terminal'&&e.status==='completed'));
+ assert.equal(activity.filter(e=>e.operation==='wait'&&e.status==='waiting').length,2);
+});
+test('Root model can safely pause and force-stop a user-created child using exact ticket control',{timeout:15000},async t=>{
+ let phase='start',requestId,firstId,secondId,reads=0;
+ const f=await fixture(t,{enableScopedSessions:true,onAgentAction:options=>{
+  const result=options.messages.filter(x=>x.role==='tool').at(-1);
+  const value=result?JSON.parse(result.content):null;
+  if(phase==='start'){phase='pause';return tool('nori_start_subagent',{sessionId:f.sid,content:'Work to pause'});}
+  if(phase==='pause'){
+   assert.equal(value.status,'admitted',JSON.stringify(value));requestId=firstId=value.requestId;phase='pauseRequested';
+   return tool('nori_pause_subagent',{sessionId:f.sid,requestId});
+  }
+  if(phase==='pauseRequested'){assert.equal(value.status,'pause_requested',JSON.stringify(value));phase='readPause';}
+  else if(phase==='readPause'&&value.ticket?.status==='paused'){
+   phase='stop';return tool('nori_start_subagent',{sessionId:f.sid,content:'Work to stop'});
+  }
+  else if(phase==='stop'){
+   assert.equal(value.status,'admitted',JSON.stringify(value));requestId=secondId=value.requestId;phase='stopRequested';
+   return tool('nori_stop_subagent',{sessionId:f.sid,requestId});
+  }
+  else if(phase==='stopRequested'){assert.equal(value.status,'stop_requested',JSON.stringify(value));phase='readStop';}
+  else if(phase==='readStop'&&value.ticket?.status==='cancelled'){
+   phase='done';return {content:'Child paused and stopped as requested; root remained active.',tool_calls:[]};
+  }
+  assert.ok(++reads<20,'Child control must settle independently');
+  return tool('nori_read_subagent',{sessionId:f.sid,requestId});
+ }});
+ const gid=f.group.id,main=f.app.store.ensureRootSession(gid);
+ f.app.store.activateSessionExecution(gid);
+ f.app.store.updateSession(gid,f.sid,{useTools:false});
+ const output=await f.chat('Manage the existing child and verify its control state',true,main.id);
+ assert.match(output,/event: done/);
+ assert.equal(phase,'done');
+ assert.equal(f.app.chatTickets.findRequest(gid,firstId).status,'paused');
+ assert.equal(f.app.chatTickets.findRequest(gid,secondId).status,'cancelled');
+ assert.equal((await f.app.memory.readSession(gid,main.id)).revision,1);
+ const events=f.app.store.activityPage(gid,main.id,{limit:100}).events;
+ assert.ok(events.some(e=>e.operation==='pause'&&e.childRequestId===firstId));
+ assert.ok(events.some(e=>e.operation==='stop'&&e.childRequestId===secondId));
+});
+test('Pausing root event wait leaves headless child tool running until its own durable completion',{timeout:15000},async t=>{
+ let release,enter,childRequest,rootRounds=0;
+ const gate=new Promise(r=>{release=r}),entered=new Promise(r=>{enter=r});
+ const f=await fixture(t,{enableScopedSessions:true,onToolDispatch:async(name)=>{
+   if(name==='git_status'){enter();await gate;}
+ },onAgentAction:(options,n)=>{
+   const system=options.messages[0].content;
+   if(system.includes('This work was assigned by the root Session')){
+    if(n===0)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_status'});
+    if(n===1)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_status',arguments:{repo_path:f.root}});
+    return {content:'Child read finished after root paused',tool_calls:[]};
+   }
+   rootRounds++;
+   if(rootRounds===1)return tool('nori_start_subagent',{sessionId:f.sid,content:'Inspect repository status'});
+   if(rootRounds===2){
+    const last=JSON.parse(options.messages.filter(x=>x.role==='tool').at(-1).content);
+    assert.equal(last.status,'admitted');childRequest=last.requestId;
+    return tool('nori_wait_subagent',{sessionId:f.sid,requestId:childRequest});
+   }
+   throw Error('Root should not use a new model round while waiting');
+ }});
+ const gid=f.group.id,main=f.app.store.ensureRootSession(gid);
+ f.app.store.activateSessionExecution(gid);
+ f.app.store.updateSession(gid,f.sid,{useTools:true});
+ const base=f.base+'/api/groups/'+gid,rootRequest=crypto.randomUUID();
+ const post=(url,body)=>fetch(base+url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ const root=post('/sessions/'+main.id+'/chat',{requestId:rootRequest,content:'Start child and wait for its report',model:'mock',useTools:true});
+ try{
+  await entered;
+  for(let i=0;i<50&&!f.app.store.activityPage(gid,main.id).events.some(e=>e.operation==='wait'&&e.status==='waiting');i++)
+   await new Promise(r=>setTimeout(r,10));
+  assert.ok(f.app.store.activityPage(gid,main.id).events.some(e=>e.operation==='wait'&&e.status==='waiting'));
+  const rootTicket=f.app.chatTickets.findRequest(gid,rootRequest);
+  assert.equal((await post('/chat/requests/'+rootRequest+'/input',{inputId:crypto.randomUUID(),attemptId:rootTicket.attemptId,content:'พักไว้ก่อนครับ'})).status,200);
+  const res=await root;
+  assert.match(await res.text(),/event: paused/);
+  assert.equal(f.app.chatTickets.findRequest(gid,rootRequest).status,'paused');
+  assert.equal(f.app.chatTickets.findRequest(gid,childRequest).status,'running');
+  assert.equal(rootRounds,2);
+ }finally{release();}
+ for(let i=0;i<100&&f.app.chatTickets.findRequest(gid,childRequest).status==='running';i++)await new Promise(r=>setTimeout(r,10));
+ assert.equal(f.app.chatTickets.findRequest(gid,childRequest).status,'completed');
+ assert.equal((await f.app.memory.readSession(gid,f.sid)).revision,1);
+ assert.ok(f.app.store.messages(gid,f.sid,10).some(m=>m.role==='assistant'&&m.content.includes('Child read finished')));
+});
+test('Opt-in Group parallel execution reaches two configured local generation slots through actual Chat Core',{timeout:12000},async t=>{
+ const first=Promise.withResolvers(),both=Promise.withResolvers(),release=Promise.withResolvers();
+ let entered=0;
+ const f=await fixture(t,{enableScopedSessions:true,onAnalysis:async()=>{
+   entered++;first.resolve();if(entered===2)both.resolve();await release.promise;
+ }});
+ const gid=f.group.id,main=f.app.store.ensureRootSession(gid);
+ f.app.store.activateSessionExecution(gid);
+ const base=f.base;
+ const settings=await fetch(base+'/api/providers/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({expectedRevision:0,provider:'scheduler',scheduler:{mode:'provider_parallel',capacities:{ollama:2}}})});
+ assert.equal(settings.status,200);
+ const workspace=f.app.store.getWorkspace(gid);
+ const update=await fetch(base+'/api/groups/'+gid+'/workspace',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({expectedRevision:workspace.revision,executionMode:'parallel'})});
+ assert.equal(update.status,200);
+ const a=f.chat('Parallel root',false,main.id);
+ let b;
+ try{
+  await first.promise;
+  b=f.chat('Parallel child',false,f.sid);
+  await Promise.race([both.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('Second generation did not enter configured local pool')),1500))]);
+  assert.equal(entered,2);
+  const state=await (await fetch(base+'/api/groups/'+gid+'/sessions/'+f.sid+'/runtime-state')).json();
+  assert.equal(state.execution.groupExecutionMode,'parallel');
+  assert.equal(state.execution.generationScheduling.state,'generating');
+ }finally{release.resolve();await Promise.allSettled([a,b].filter(Boolean));}
+ assert.match(await a,/event: done/);assert.match(await b,/event: done/);
+});
 test('Default lifecycle: analyze -> action -> persisted understanding -> final response, no new Task',async t=>{
  const f=await fixture(t);
  let result=await f.chat('Hello',false);
@@ -256,8 +708,10 @@ test('Default lifecycle: analyze -> action -> persisted understanding -> final r
  assert.deepEqual(f.app.durable.list(f.group.id),[]);
 });
 test('Direct Chat persists total response duration and streams its model-round timing',async t=>{
+ let inputBytes=0;
  const f=await fixture(t,{workIntent:'conversation',onAction:options=>{
   options.onRequest?.();
+  inputBytes=Buffer.byteLength(JSON.stringify(options.messages));
   options.onUsage?.({promptTokens:120,completionTokens:18,cachedPromptTokens:40,reasoningTokens:5,
    providerTimingMs:{promptEvalMs:2,generationMs:3}});
   options.onToken?.('Hello from Nori');return 'Hello from Nori';
@@ -271,10 +725,82 @@ test('Direct Chat persists total response duration and streams its model-round t
  const assistant=f.app.store.messages(f.group.id,f.sid).findLast(message=>message.role==='assistant');
  assert.ok(Number.isSafeInteger(assistant.durationMs)&&assistant.durationMs>=0);
  assert.deepEqual(assistant.modelRoundTimings,[timings[0]]);
+ assert.equal(timings[0].inputAttempts.length,1);
+ assert.equal(timings[0].inputAttempts[0].messagesBytes,inputBytes);
+ assert.equal(timings[0].inputAttempts[0].toolCount,0);
+ assert.equal(timings[0].inputAttempts[0].measurement,'core_json_utf8');
  assert.deepEqual(usage,[{round:1,provider:'ollama',model:'mock',usageReports:1,promptTokens:120,completionTokens:18,
-  providerRequests:1,providerRetries:0,requestAttempts:1,cachedPromptTokens:40,cachedPromptReports:1,
+  providerRequests:1,providerRetries:0,requestAttempts:1,requestCountSource:'provider_callback',retryCountSource:'provider_callback',cachedPromptTokens:40,cachedPromptReports:1,
   reasoningTokens:5,reasoningTokensReports:1,providerTimingMs:{promptEvalMs:2,generationMs:3}}]);
  assert.deepEqual(assistant.modelRoundUsage,usage);
+});
+
+test('Provider usage without onRequest records a lower-bound generation count and leaves retries unknown',async t=>{
+ const f=await fixture(t,{workIntent:'conversation',onAction:options=>{
+  options.onUsage?.({promptTokens:84,completionTokens:9});
+  return 'Read-only response';
+ }});
+ const output=await f.chat('Hello',false);
+ const usages=[...output.matchAll(/event: model_round_usage\s+data: (.+)/g)].map(match=>JSON.parse(match[1]));
+ const usage=usages.at(-1);
+ assert.equal(usage.providerRequests,1);
+ assert.equal(usage.providerRetries,null);
+ assert.equal(usage.requestCountSource,'usage_callback_fallback');
+ assert.equal(usage.retryCountSource,'not_observable');
+ const assistant=f.app.store.messages(f.group.id,f.sid).findLast(message=>message.role==='assistant');
+ assert.deepEqual(assistant.modelRoundUsage.at(-1),usage);
+});
+
+test('Pre-action Understanding Analysis has separate passive auxiliary-generation timing and usage',async t=>{
+ let modelCallCount=0;
+ const f=await fixture(t,{workIntent:'conversation',onChatOptions:()=>modelCallCount++,
+  onAnalysis:options=>{
+   options.onUsage?.({promptTokens:510,completionTokens:24,cachedPromptTokens:50,reasoningTokens:7,providerTimingMs:{promptEvalMs:4,generationMs:5}});
+  },
+  onAction:options=>{
+   options.onRequest?.();
+   options.onUsage?.({promptTokens:120,completionTokens:18});
+   options.onToken?.('Hello from Nori');return 'Hello from Nori';
+  }});
+ const output=await f.chat('Hello',false);
+ const auxiliary=[...output.matchAll(/event: model_auxiliary_generation\s+data: (.+)/g)].map(match=>JSON.parse(match[1]));
+ const analysisEvents=auxiliary.filter(item=>item.phase==='understanding_analysis');
+ assert.ok(analysisEvents.length>=2,'Running and final auxiliary generation state must be streamed');
+ const final=analysisEvents.at(-1);
+ assert.equal(final.status,'completed');
+ assert.equal(final.providerRequests,1);
+ assert.equal(final.providerRetries,null);
+ assert.equal(final.requestCountSource,'usage_callback_fallback');
+ assert.equal(final.retryCountSource,'not_observable');
+ assert.equal(final.usageReports,1);
+ assert.equal(final.promptTokens,510);
+ assert.equal(final.completionTokens,24);
+ assert.equal(final.cachedPromptTokens,50);
+ assert.equal(final.cachedPromptReports,1);
+ assert.equal(final.reasoningTokens,7);
+ assert.equal(final.reasoningTokensReports,1);
+ assert.deepEqual(final.providerTimingReports,[{promptEvalMs:4,generationMs:5}]);
+ assert.ok(Number.isSafeInteger(final.durationMs)&&final.durationMs>=0);
+ assert.deepEqual(f.phases,['analysis','action','consolidation']);
+ assert.equal(modelCallCount,3,'Passive observability must not add a model invocation');
+ const assistant=f.app.store.messages(f.group.id,f.sid).findLast(message=>message.role==='assistant');
+ assert.equal(assistant.modelAuxiliaryGenerations.length,2);
+ assert.ok(assistant.modelAuxiliaryGenerations.every(item=>item.phase!=='agent'));
+ assert.ok(assistant.modelAuxiliaryGenerations.every(item=>item.input?.measurement==='core_json_utf8'&&item.input.messagesBytes>0&&item.input.toolCount===0));
+ assert.deepEqual(assistant.modelAuxiliaryGenerations.find(item=>item.phase==='understanding_analysis'),final);
+});
+
+test('Evidence-required analysis overrides inferred answer-first so authorized tool discovery is not rejected',async t=>{
+ let firstTool=true;
+ const f=await fixture(t,{answerFirst:true,evidenceRequired:true,onAgentAction:()=>{
+  if(firstTool){firstTool=false;return tool('nori_find_plugins',{query:'LocalComputer'});}
+  return {content:'No live tool outcome was returned.'};
+ }});
+ const output=await f.chat('Check the current system using available tools',true);
+ assert.match(output,/event: agent_step\s+data: .*discover_plugins/);
+ assert.ok(output.includes('event: done')||output.includes('event: error'));
+ const actionCalls=f.phases.filter(phase=>phase==='action').length;
+ assert.ok(actionCalls>=2&&actionCalls<=3,'Expected a bounded evidence retry, received '+actionCalls+' action calls');
 });
 
 for(const phase of ['analysis','consolidation'])test('Stop cancels foreground Ollama '+phase+' without a forced deadline', {timeout:10000},async t=>{
@@ -298,6 +824,11 @@ for(const phase of ['analysis','consolidation'])test('Stop cancels foreground Ol
   assert.equal(after.ticket.status,'cancelled');assert.equal(after.ticket.reason,'user_stop');
   assert.equal(f.invoked,0);assert.equal((await f.app.memory.read(f.group.id)).revision,0);
   assert.equal((await f.view()).current.phase,'interrupted');
+  if(phase==='analysis'){
+   const assistant=f.app.store.messages(f.group.id,f.sid).findLast(message=>message.role==='assistant');
+   assert.equal(assistant.modelAuxiliaryGenerations[0].phase,'understanding_analysis');
+   assert.equal(assistant.modelAuxiliaryGenerations[0].status,'interrupted');
+  }
  }finally{await post(ticket+'/stop',{}).catch(()=>{});}
 });
 
@@ -671,7 +1202,7 @@ test('Model-requested renewal persists a bounded work handoff and resumes the or
  let round=0;
  const f=await fixture(t,{activeWindow:32768,onAgentAction:async options=>{
   round++;
-  assert.equal(options.tools.some(x=>x.function.name==='nori_continue_execution'),round===1,'Renewal control is not advertised again without new settled work');
+  assert.equal(options.tools.some(x=>x.function.name==='nori_continue_execution'),true,'Renewal control remains visible; Core gates redundant use until new settled work');
   if(round===1)return tool('nori_continue_execution',{progress:'Reviewed requirements',nextStep:'Inspect current files'});
   assert.equal(options.sessionId,f.sid);
   assert.match(options.messages[0].content,/Reviewed requirements/);
@@ -1126,7 +1657,7 @@ test('An explicit answer-first request publishes before discovery and uses the s
   round++;
   if(round===1){
    // The Analysis missed the explicit order. Core still preserves it.
-   assert.deepEqual(options.tools,[]);
+   assert.ok(options.tools.some(x=>x.function.name==='nori_find_tools'),'Answer-first keeps the full stable tool surface visible');
    assert.match(options.messages[0].content,/reply now before investigating/i);
    assert.match(options.messages[0].content,/match the language of the latest user message/);
    assert.doesNotMatch(options.messages[0].content,/generally Thai/);
@@ -1135,13 +1666,13 @@ test('An explicit answer-first request publishes before discovery and uses the s
    return tool('nori_read_workspace_knowledge',{kind:'all'});
   }
   if(round===2){
-   assert.deepEqual(options.tools,[]);
+   assert.ok(options.tools.some(x=>x.function.name==='nori_find_tools'),'Answer-first keeps the full stable tool surface visible');
    assert.equal(f.app.store.messages(f.group.id,f.sid).length,1);
    return {content:early,tool_calls:[]};
   }
   if(round===3){
    assert.ok(options.tools.some(x=>x.function.name==='nori_find_tools'));
-   assert.ok(!options.tools.some(x=>x.function.name==='nori_publish_response'));
+   assert.ok(options.tools.some(x=>x.function.name==='nori_publish_response'),'Publication remains visible; Core reports whether a new milestone is currently eligible');
    assert.equal(f.app.store.messages(f.group.id,f.sid).at(-1).content,early);
    assert.equal(options.messages.at(-1).role,'user');
    assert.ok(options.messages[0].content.includes(early));
@@ -1153,7 +1684,7 @@ test('An explicit answer-first request publishes before discovery and uses the s
   }
   if(round===5)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_commit'});
   if(round===6){
-   assert.ok(!options.tools.some(x=>x.function.name==='nori_publish_response'),'Discovery is not a fresh finding');
+   assert.ok(options.tools.some(x=>x.function.name==='nori_publish_response'),'Publication remains visible during discovery; Core enforces milestone eligibility');
    return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_commit',arguments:{repo_path:f.root,message:'Fixture'}});
   }
   assert.ok(options.tools.some(x=>x.function.name==='nori_publish_response'),'An observed outcome can support an additional reply');
@@ -1227,7 +1758,7 @@ test('Repeated empty continuation pauses the ticket and retains its preliminary 
  let calls=0;
  const f=await fixture(t,{expectMilestone:true,onAgentAction:async options=>{
   calls++;
-  if(calls===1){assert.deepEqual(options.tools,[]);return {content:'I will inspect the fixture next.',tool_calls:[]};}
+  if(calls===1){assert.ok(options.tools.some(x=>x.function.name==='nori_publish_response'));return {content:'I will inspect the fixture next.',tool_calls:[]};}
   return {content:'',tool_calls:[]};
  }});
  const output=await f.chat('First answer briefly, then check the fixture.');
@@ -1266,4 +1797,135 @@ test('Uncertain resource scopes conflict only within the same known resource acr
  assert.throws(()=>life.beforeDirectEffect('creative-conflict',{pluginId:'CreativeApps',toolName:'creative_open_project',risk:'external',args:{location:'T:\\Projects\\A'}}),/uncertain|conflict/i);
  const independent=life.beforeDirectEffect('creative-independent',{pluginId:'CreativeApps',toolName:'creative_build',risk:'external',args:{projectPath:'T:\\Projects\\B'}});
  life.effectState('direct:creative-independent',independent.id,'blocked');
+});
+
+test('Core shutdown joins an admitted headless child before closing its broker or memory',{timeout:12000},async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ let childRequest,rounds=0;
+ const f=await fixture(t,{enableScopedSessions:true,onToolDispatch:async(name)=>{
+  if(name==='git_status'){entered.resolve();await release.promise;}
+ },onAgentAction:options=>{
+  const delegated=options.messages[0].content.includes('This work was assigned by the root Session');
+  const n=options.messages.filter(m=>m.role==='tool').length;
+  if(delegated){
+   if(n===0)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_status'});
+   if(n===1)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_status',arguments:{repo_path:f.root}});
+   return {content:'Should not generate once stopped.',tool_calls:[]};
+  }
+  rounds++;
+  if(rounds===1)return tool('nori_start_subagent',{sessionId:f.sid,content:'Inspect status headlessly'});
+  const report=JSON.parse(options.messages.filter(x=>x.role==='tool').at(-1).content);
+  assert.equal(report.status,'admitted');childRequest=report.requestId;
+  return {content:'Child has been admitted; result still pending.',tool_calls:[]};
+ }});
+ const gid=f.group.id,main=f.app.store.ensureRootSession(gid);
+ f.app.store.activateSessionExecution(gid);
+ const root=f.chat('Start background child only',true,main.id);
+ let closed=false,closing;
+ try{
+  await entered.promise;
+  assert.match(await root,/event: done/);
+  assert.equal(f.app.chatTickets.findRequest(gid,childRequest).status,'running');
+  closing=new Promise((resolve,reject)=>f.app.server.close(error=>{closed=true;error?reject(error):resolve();}));
+  await new Promise(r=>setTimeout(r,50));
+  assert.equal(closed,false,'Stop waits for admitted broker operation before resource teardown');
+ }finally{release.resolve();}
+ await closing;
+ assert.equal(closed,true);
+ assert.equal(f.app.chatTickets.findRequest(gid,childRequest).status,'cancelled');
+ assert.equal(rounds,2);
+});
+test('Concurrent scoped Chats block conflicting actual file edit before second dispatch',{timeout:12000},async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ let main,dispatches=0,blocked=null;
+ const original='STATUS=OLD\\r\\n',expected='STATUS=ROOT\\r\\n';
+ const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
+ const f=await fixture(t,{enableScopedSessions:true,realFilesystem:true,onToolDispatch:async(name)=>{
+   if(name==='edit_file'){dispatches++;entered.resolve();await release.promise;}
+ },onAgentAction:async(options,n)=>{
+   const root=options.sessionId===main.id;
+   const prior=options.messages.filter(m=>m.role==='tool').at(-1);
+   const file=path.join(f.root,'shared.txt');
+   if(n===0)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'edit_file'});
+   if(n===1)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'edit_file',arguments:{
+     path:file,edits:[{oldText:'STATUS=OLD',newText:root?'STATUS=ROOT':'STATUS=CHILD'}],expectedSha256:digest(original),
+     expectedTargetSha256:digest(root?expected:'STATUS=CHILD\\r\\n')}});
+   if(!root){
+     blocked=JSON.parse(prior.content);
+     return {content:'Conflicting child edit was not executed',tool_calls:[]};
+   }
+   if(n===2)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'read_text_file'});
+   if(n===3)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'read_text_file',arguments:{path:file}});
+   return {content:'Root edit read back',tool_calls:[]};
+ }});
+ const gid=f.group.id;main=f.app.store.ensureRootSession(gid);f.app.store.activateSessionExecution(gid);
+ const file=path.join(f.root,'shared.txt');fs.writeFileSync(file,original);
+ const root=f.chat('Edit shared fixture as ROOT and read it back',true,main.id);
+ try{
+  await entered.promise;
+  await f.chat('Edit shared fixture differently as CHILD',true,f.sid);
+  assert.equal(dispatches,1,'Resource conflict prevented second dispatch');
+  assert.equal(fs.readFileSync(file,'utf8'),original);
+  assert.ok(blocked&&blocked.status!=='success',JSON.stringify(blocked));
+ }finally{release.resolve();}
+ const result=await root;assert.match(result,/event: done/);
+ assert.equal(dispatches,1);
+ assert.equal(fs.readFileSync(file,'utf8'),expected);
+ const rootLife=await f.app.memory.scopedLifecycle(gid,main.id);
+ assert.ok(rootLife.effects().recent.some(item=>item.toolName==='edit_file'&&item.status==='succeeded'));
+ assert.equal((await f.app.memory.scopedLifecycle(gid,f.sid)).effects().recent.filter(x=>x.toolName==='edit_file'&&x.status==='succeeded').length,0);
+});
+test('Actual exact edit result and its byte receipt survive forced context renewal in the same Session',async t=>{
+ let round=0,preview=null,applied=null;
+ const original='header\r\nSTATUS=OLD\r\nfooter\r\n',expected='header\r\nSTATUS=NEW\r\nfooter\r\n';
+ const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
+ const edit=()=>({path:path.join(f.root,'qualify.txt'),edits:[{oldText:'STATUS=OLD',newText:'STATUS=NEW'}]});
+ const f=await fixture(t,{realFilesystem:true,activeWindow:32768,onAgentAction:async options=>{
+  round++;options.onUsage?.({promptTokens:round===4?30000:2500,completionTokens:30});
+  const prior=options.messages.filter(m=>m.role==='tool').at(-1);
+  const use=(name,args)=>tool('nori_use_tool',{pluginId:'LocalComputer',name,arguments:args});
+  if(round===1)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'edit_file'});
+  if(round===2)return use('edit_file',{...edit(),dryRun:true});
+  if(round===3){
+   preview=JSON.parse(prior.content).output;
+   assert.equal(preview.status,'preview');
+   assert.equal(preview.beforeSha256,digest(original));
+   assert.equal(preview.targetSha256,digest(expected));
+   return use('edit_file',{...edit(),expectedSha256:preview.beforeSha256,expectedTargetSha256:preview.targetSha256});
+  }
+  if(round===4){
+   applied=JSON.parse(prior.content);
+   assert.equal(applied.output.status,'applied');
+   assert.equal(applied.output.observedSha256,digest(expected));
+   // A stale draft that would change an additional line must never dispatch.
+   return use('edit_file',{path:edit().path,edits:[{oldText:'footer',newText:'WRONG'}]});
+  }
+  if(round===5){
+   assert.equal(options.sessionId,f.sid);
+   assert.match(options.messages[0].content,/preceding unexecuted tool proposal was discarded/);
+   assert.ok(options.messages[0].content.includes(applied.actionId),'Exact observed action receipt remains attributable');
+   assert.ok(options.messages[0].content.includes(digest(expected)),'Readback hash is available after renewal without replaying edit');
+   return tool('nori_read_effect_receipt',{receiptId:applied.actionId});
+  }
+  if(round===6){
+   const persisted=JSON.parse(prior.content).receipt;
+   assert.equal(persisted.externalActionId,applied.actionId);
+   assert.equal(persisted.outcome.verification.observedSha256,digest(expected));
+   assert.equal(persisted.outcome.verification.matchesTarget,true);
+   return tool('nori_find_tools',{pluginId:'LocalComputer',query:'read_text_file'});
+  }
+  if(round===7)return use('read_text_file',{path:edit().path,startLine:1,endLine:3});
+  const read=JSON.parse(prior.content);
+  assert.equal(read.output.text,expected);
+  assert.equal(read.output.sha256,digest(expected));
+  return {content:'Exact file edit verified after context renewal',tool_calls:[]};
+ }});
+ fs.writeFileSync(edit().path,original);
+ const output=await f.chat('Update STATUS=OLD to STATUS=NEW then verify the fixture');
+ assert.match(output,/event: round_continued/);
+ assert.match(output,/event: done/);
+ assert.equal(f.invoked,3,'preview, one mutation, one independent range read only');
+ assert.equal(fs.readFileSync(edit().path,'utf8'),expected);
+ assert.equal(f.app.store.listSessions(f.group.id).length,1);
+ assert.deepEqual((await f.view()).unresolved,[]);
 });

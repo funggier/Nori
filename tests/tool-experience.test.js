@@ -123,3 +123,105 @@ test('Patterns-only Tool Experience database migrates failure storage without lo
  assert.deepEqual(migrated.recallFailures(input),[{parameters:[{name:'path',type:'number'}],failureKind:'invalid_arguments',observations:1}]);
  assert.deepEqual(migrated.recall(input),[{parameters:[{name:'path',type:'string'}],previousTool:null,brokerSuccesses:1}]);
 });
+
+test('canonical all-plugin tool discovery learns and recalls successful procedure across sessions',async t=>{
+ const {dataDir,experience}=fixture(t);
+ const registry={discover:()=>[skill],readSkill:()=>skill};
+ const broker={tools:async()=>[tool],prepare:async()=>({toolName:'inspect',ticketId:'t',risk:'read-only'}),execute:async()=>result};
+ async function turn(memory,sessionId){
+  let observed;
+  const modelBackend={chat:async({messages})=>{
+   const done=messages.filter(m=>m.role==='tool');
+   if(!done.length)return {content:'',tool_calls:[{function:{name:'nori_find_tools',arguments:{pluginId:'all',query:'inspect'}}}]};
+   if(done.length===1){
+    observed=JSON.parse(done[0].content);
+    return {content:'',tool_calls:[{function:{name:'nori_use_tool',arguments:{pluginId:'LocalComputer',name:'inspect',arguments:{path:'private-value'}}}}]};
+   }
+   return {content:'Done',tool_calls:[]};
+  }};
+  await runAgentTurn({modelBackend,messages:[],registry,broker,groupId:'g',sessionId,toolExperience:memory,isPluginEnabled:()=>true});
+  return observed.tools.find(t=>t.name==='inspect');
+ }
+ const first=await turn(experience,'a');assert.equal(first.experience,undefined);
+ const second=await turn(createToolExperience({dataDir}),'b');
+ assert.deepEqual(second.experience,[{parameters:[{name:'path',type:'string'}],previousTool:null,brokerSuccesses:1}]);
+});
+test('procedural memory recalls schema-declared nested array/object shapes without literal payloads',t=>{
+ const {dataDir,experience}=fixture(t);
+ const edit={name:'edit_file',description:'Edit exact text',metadata:{safety:'filesystem-write'},inputSchema:{type:'object',properties:{
+  path:{type:'string'},edits:{type:'array',items:{type:'object',properties:{oldText:{type:'string'},newText:{type:'string'}},required:['oldText','newText']}}
+ }}};
+ const input={pluginId:'LocalComputer',skill,tool:edit,execution:{success:true,toolName:'edit_file'},args:{path:'secret-edit-path',edits:[{oldText:'secret-old-code',newText:'secret-new-code'}]}};
+ experience.learn(input);
+ const recalled=createToolExperience({dataDir}).recall(input);
+ assert.deepEqual(recalled[0].parameters,[{name:'edits',type:'array',items:[{type:'object',fields:[{name:'newText',type:'string'},{name:'oldText',type:'string'}]}]},{name:'path',type:'string'}]);
+ assert.doesNotMatch(JSON.stringify(recalled),/secret-edit-path|secret-old-code|secret-new-code/);
+ for(const entry of fs.readdirSync(path.join(dataDir,'Global','ToolExperience')))assert.doesNotMatch(fs.readFileSync(path.join(dataDir,'Global','ToolExperience',entry)).toString('utf8'),/secret-edit-path|secret-old-code|secret-new-code/);
+});
+
+test('broker rejects malformed nested edit arguments before dispatch and agent receives exact remediation',async t=>{
+ const {dataDir,experience}=fixture(t);
+ const {createStore}=await import('../src/core/storage.js');
+ const {createToolBroker}=await import('../src/core/plugin-tools.js');
+ const store=createStore(path.join(dataDir,'Data')),g=store.createGroup('Validation fixture');
+ store.setPluginAccess(g.id,'LocalComputer',true,0);store.setPluginPermission(g.id,'LocalComputer','allow',1,true);
+ const edit={name:'edit_file',description:'Edit file',metadata:{safety:'filesystem-write'},inputSchema:{type:'object',required:['path','edits'],properties:{
+  path:{type:'string'},edits:{type:'array',minItems:1,items:{type:'object',required:['oldText','newText'],properties:{oldText:{type:'string',minLength:1},newText:{type:'string'}}}}
+ }}};
+ let dispatched=0;
+ const broker=createToolBroker({pluginDir:path.resolve('Plugins'),store,adapter:{listLocalComputerTools:async()=>[edit],invokeLocalComputer:async()=>{dispatched++;return {content:[{type:'text',text:'fixture success'}]}}}});
+ t.after(()=>broker.close());
+ const registry={discover:()=>[skill],readSkill:()=>skill};
+ const bad={path:'fixture.txt',edits:[{oldText:'x',newText:42}]},good={path:'fixture.txt',edits:[{oldText:'x',newText:'y'}]};
+ let checked=false;
+ const modelBackend={chat:async({messages})=>{
+  const done=messages.filter(m=>m.role==='tool');
+  const call=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
+  if(!done.length)return call('nori_find_tools',{pluginId:'LocalComputer',query:'edit_file'});
+  if(done.length===1)return call('nori_use_tool',{pluginId:'LocalComputer',name:'edit_file',arguments:bad});
+  if(done.length===2){
+   const receipt=JSON.parse(done.at(-1).content);
+   assert.equal(receipt.status,'blocked');
+   assert.equal(receipt.validation.field,'edits[0].newText');
+   assert.equal(receipt.validation.expected,'string');
+   assert.equal(receipt.validation.actual,'number');
+   assert.equal(receipt.validation.dispatched,false);
+   assert.equal(dispatched,0);
+   checked=true;
+   return call('nori_use_tool',{pluginId:'LocalComputer',name:'edit_file',arguments:good});
+  }
+  return {content:'done',tool_calls:[]};
+ }};
+ await runAgentTurn({modelBackend,messages:[],registry,broker,groupId:g.id,toolExperience:experience,isPluginEnabled:()=>true});
+ assert.equal(checked,true);
+ assert.equal(dispatched,1);
+ const learned=experience.recallFailures({pluginId:'LocalComputer',groupId:g.id,skill,tool:edit});
+ assert.equal(learned[0]?.failureKind,'invalid_arguments');
+ assert.equal(learned[0]?.parameters[0]?.items[0]?.fields.find(f=>f.name==='newText').type,'number');
+});
+
+test('edit schema pattern, exclusive bounds and undeclared fields are rejected before dispatch',async t=>{
+ const {dataDir}=fixture(t);
+ const {createStore}=await import('../src/core/storage.js');
+ const {createToolBroker}=await import('../src/core/plugin-tools.js');
+ const store=createStore(path.join(dataDir,'Data')),g=store.createGroup('Schema constraint fixture');
+ store.setPluginAccess(g.id,'LocalComputer',true,0);store.setPluginPermission(g.id,'LocalComputer','allow',1,true);
+ const edit={name:'edit_file',description:'Exact edit',metadata:{safety:'filesystem-write'},inputSchema:{type:'object',required:['path','edits'],additionalProperties:false,properties:{
+  path:{type:'string'},edits:{type:'array',minItems:1,items:{type:'object',required:['oldText','newText'],additionalProperties:false,properties:{oldText:{type:'string',minLength:1},newText:{type:'string'},occurrence:{type:'integer',exclusiveMinimum:0}}}},
+  expectedSha256:{type:'string',pattern:'^[a-fA-F0-9]{64}$'},dryRun:{type:'boolean'}
+ }}};
+ let dispatched=0;
+ const broker=createToolBroker({pluginDir:path.resolve('Plugins'),store,adapter:{listLocalComputerTools:async()=>[edit],invokeLocalComputer:async()=>{dispatched++;return {content:[{type:'text',text:'fixture success'}]}}}});
+ t.after(()=>broker.close());
+ const base={path:'fixture.txt',edits:[{oldText:'x',newText:'y'}]};
+ for(const [args,field] of [
+  [{...base,expectedSha256:'not-a-sha256'},'expectedSha256'],
+  [{...base,edits:[{oldText:'x',newText:'y',occurrence:0}]},'edits[0].occurrence'],
+  [{...base,edits:[{oldText:'x',newText:'y',unexpected:'private-data'}]},'edits[0].unexpected']
+ ]){
+  await assert.rejects(broker.prepare(g.id,'edit_file',args),err=>err.validation?.dispatched===false&&err.validation.field===field&&err.validation.kind==='invalid_arguments');
+ }
+ assert.equal(dispatched,0);
+ const good=await broker.prepare(g.id,'edit_file',{...base,expectedSha256:'a'.repeat(64)});
+ assert.ok(good.ticketId);
+});

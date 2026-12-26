@@ -39,6 +39,20 @@ export function acquireInstanceLock({
     }
   };
 
+  // wx publishes the empty file before the owner finishes writing JSON.
+  // A competing launcher may briefly observe that valid in-progress state.
+  // Wait only on contention, never delete or accept an unreadable record.
+  // Persistent corruption still fails closed; this is not a stale-lock bypass.
+  const publicationWait=()=>{
+    const waitArray=new Int32Array(new SharedArrayBuffer(4));
+    for(let observation=0;;observation++){
+      try{return readRecord();}catch(error){
+        if(error.code!=='NORI_INSTANCE_LOCK_UNVERIFIED'||observation>=6)throw error;
+        Atomics.wait(waitArray,0,0,40);
+      }
+    }
+  };
+
   for(let attempt=0;attempt<4;attempt++){
     let fd;
     try{
@@ -62,7 +76,7 @@ export function acquireInstanceLock({
       if(error.code!=='EEXIST')throw error;
     }
 
-    const observed=readRecord();
+    const observed=publicationWait();
     if(!observed)continue;
     const ownerPid=Number(observed.pid);
     const ownerRoot=path.resolve(observed.root);
@@ -95,7 +109,7 @@ export function acquireInstanceLock({
     }
 
     try{
-      const current=readRecord();
+      const current=publicationWait();
       if(!current)continue;
       if(current.token!==observed.token||Number(current.pid)!==ownerPid||
          path.resolve(current.root)!==ownerRoot)continue;

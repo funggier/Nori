@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { createChatGPTMcpProvider } from '../src/core/chatgpt-mcp/provider.js';
 import { createStore } from '../src/core/storage.js';
 import { createApp } from '../src/server.js';
@@ -423,4 +424,118 @@ test('ChatGPT-MCP all-provider discovery returns broker-specific remediation wit
   assert.match(unavailable.remediation,/restore or reinstall/);
   assert.equal(value.catalogs.filter(item=>item.available).length,4);
   assert.equal(value.tools.length,4);
+});
+
+test('Scoped ChatGPT-MCP uses exact child memory and effect scope when root is external',async()=>{
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-mcp-scoped-'));
+ const executable=path.join(folder,'blender.exe');fs.writeFileSync(executable,'fixture executable');
+ let generations=0;
+ const modelBackend={base:'mock://mcp-child',models:async()=>[{id:'mock',name:'Mock'}],chat:async options=>{
+  generations++;
+  const system=options.messages[0].content;
+  if(system.includes('pre-action Understanding Analysis module'))return JSON.stringify({interpretation:'Interpret assigned child work',goal:'Child fixture',context:'Root assignment',uncertainty:'Check',approach:'Respond',continuation:false,workIntent:'conversation'});
+  if(system.includes('Maintain the CURRENT understanding'))return JSON.stringify({summary:'Scoped external launch complete',nextSteps:[],userQuotes:[]});
+  return 'Native child report from actual Core';
+ }};
+ const app=createApp({dataDir:path.join(folder,'Data'),enableAutomaticMemory:false,enableUnderstandingLifecycle:true,
+   enableChatGPTMcp:true,enableScopedSessions:true,modelBackend,creativeAdapter:{async listCreativeAppsTools(){return []},async invokeCreativeApps(){return {content:[{type:'text',text:'ok'}]}},async closeCreativeApps(){}}});
+ try{
+  const port=await listenFetchSafe(app.server,'127.0.0.1');
+  const group=app.store.createGroup('Scoped external root'),gid=group.id,main=app.store.ensureRootSession(gid),child=app.store.createSession(gid,'Native child','mock');
+  app.store.activateSessionExecution(gid);
+  app.store.updateSession(gid,main.id,{externalIntelligenceProvider:'chatgpt-mcp'});
+  assert.equal(app.store.getWorkspace(gid).externalIntelligenceProvider,'none');
+  assert.equal(app.store.getSession(gid,child.id).externalIntelligenceProvider,'none');
+  app.store.setPluginAccess(gid,'CreativeApps',true,0);
+  app.store.setPluginPermission(gid,'CreativeApps','allow',1,true);
+  const call=async(name,args)=>{
+   const response=await fetch('http://127.0.0.1:'+port+'/mcp/chatgpt',{method:'POST',headers:requestHeaders,body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+   const result=(await response.json()).result;
+   assert.notEqual(result.isError,true,JSON.stringify(result));
+   return JSON.parse(result.content[0].text);
+  };
+  const groupScope={groupId:gid},childScope={...groupScope,sessionId:child.id},mainScope={...groupScope,sessionId:main.id};
+  assert.ok((await call('nori_list_session_groups',{})).groups.some(g=>g.id===gid));
+  assert.deepEqual(new Set((await call('nori_list_sessions',groupScope)).sessions.map(s=>s.id)),new Set([main.id,child.id]));
+  const start=await call('nori_read_understanding',childScope);
+  assert.equal(start.sessionId,child.id);
+  await call('nori_save_understanding',{...childScope,expectedRevision:start.revision,understanding:{...start.understanding,current_state:'Exact child MCP finding'},changeReason:'Scoped test',confirmed:true});
+  assert.equal((await call('nori_read_understanding',childScope)).understanding.current_state,'Exact child MCP finding');
+  assert.equal((await call('nori_read_understanding',mainScope)).revision,0);
+  assert.equal((await call('nori_read_understanding_history',{...childScope,revision:1})).understanding.current_state,'Exact child MCP finding');
+  const {approval}=await call('nori_prepare_tool',{...childScope,pluginId:'CreativeApps',toolName:'creative_set_program_location',arguments:{provider:'blender',location:executable,purpose:'executable'}});
+  const {execution}=await call('nori_execute_tool',{...childScope,pluginId:'CreativeApps',ticketId:approval.ticketId,confirmed:true});
+  assert.equal(execution.success,true);
+  const childLife=(await call('nori_read_lifecycle',childScope)).lifecycle,mainLife=(await call('nori_read_lifecycle',mainScope)).lifecycle;
+  assert.ok(childLife.recent.some(x=>x.externalActionId===execution.actionId));
+  assert.ok(!mainLife.recent.some(x=>x.externalActionId===execution.actionId));
+  const inputId=crypto.randomUUID(),secondInput=crypto.randomUUID();
+  const queue=async(id,content)=>fetch('http://127.0.0.1:'+port+'/api/groups/'+gid+'/sessions/'+main.id+'/external-inbox',{method:'POST',headers:requestHeaders,body:JSON.stringify({inputId:id,content})});
+  assert.equal((await queue(inputId,'User first external message')).status,202);
+  assert.equal((await queue(secondInput,'User follow-up during external work')).status,202);
+  assert.equal((await queue(inputId,'User first external message')).status,200);
+  const pending=await call('nori_read_external_inbox',mainScope);
+  assert.deepEqual(pending.items.map(x=>x.inputId),[inputId,secondInput]);
+  for(const item of pending.items)assert.equal((await call('nori_ack_external_input',{...mainScope,inputId:item.inputId})).status,'acknowledged');
+  const replyArgs={...mainScope,responseId:crypto.randomUUID(),inputIds:[inputId,secondInput],content:'External root combined both messages'};
+  const published=await call('nori_publish_external_response',replyArgs);
+  const replay=await call('nori_publish_external_response',replyArgs);
+  assert.equal(replay.message.id,published.message.id);
+  assert.equal((await call('nori_read_external_inbox',mainScope)).pendingCount,0);
+  assert.equal(app.store.messages(gid,main.id,10).filter(m=>m.externalResponseId).length,1);
+  assert.equal(generations,0,'External inbox and reply must not invoke a native generation');
+  const nativeDenied=await fetch('http://127.0.0.1:'+port+'/mcp/chatgpt',{method:'POST',headers:requestHeaders,body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'nori_read_external_inbox',arguments:childScope}})});
+  assert.equal((await nativeDenied.json()).result.isError,true,'Root cannot consume native child as an external inbox');
+  const listing=await call('nori_list_subagents',groupScope);
+  assert.ok(listing.children.some(x=>x.id===child.id));
+  const created=await call('nori_create_subagent',{...groupScope,title:'External root launched child',model:'mock',useTools:false});
+  const launched=await call('nori_start_subagent',{...groupScope,sessionId:created.session.id,content:'Produce a native report'});
+  assert.equal(launched.status,'admitted');
+  const report=await call('nori_wait_subagent',{...groupScope,sessionId:created.session.id,requestId:launched.requestId});
+  assert.equal(report.ticket.status,'completed');
+  assert.ok(report.messages.some(m=>m.content==='Native child report from actual Core'));
+  assert.equal(report.understanding.revision,1);
+  assert.equal(generations,3,'Only native child analysis/action/consolidation invoke model');
+  assert.equal((await app.memory.readSession(gid,main.id)).revision,0);
+  assert.ok(app.store.activityPage(gid,main.id).events.some(e=>e.source==='chatgpt-mcp'&&e.operation==='start'&&e.targetSessionId===created.session.id));
+  app.store.updateSession(gid,main.id,{externalIntelligenceProvider:'none'});
+  app.store.updateSession(gid,child.id,{externalIntelligenceProvider:'chatgpt-mcp'});
+  const denied=await fetch('http://127.0.0.1:'+port+'/mcp/chatgpt',{method:'POST',headers:requestHeaders,body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'nori_create_subagent',arguments:{groupId:gid,title:'Must be denied'}}})});
+  assert.equal((await denied.json()).result.isError,true,'External child alone is not root controller');
+ }finally{
+  if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
+  await app.memory.close();fs.rmSync(folder,{recursive:true,force:true,maxRetries:8,retryDelay:100});
+ }
+});
+
+test('ChatGPT-MCP uses shared read-only historical Understanding search and exact revision lookup',async()=>{
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-mcp-history-'));
+ const app=createApp({dataDir:path.join(folder,'Data'),enableAutomaticMemory:false,enableUnderstandingLifecycle:true,enableChatGPTMcp:true});
+ try{
+  const port=await listenFetchSafe(app.server,'127.0.0.1');
+  const group=app.store.createGroup('Research history');
+  app.store.updateWorkspace(group.id,{expectedRevision:0,externalIntelligenceProvider:'chatgpt-mcp'});
+  const session=app.store.createSession(group.id,'External');
+  const start=await app.memory.read(group.id);
+  const first=await app.memory.save(group.id,{expectedRevision:0,understanding:{...start.understanding,current_state:'Former theory'},changeReason:'R1'});
+  const current=await app.memory.save(group.id,{expectedRevision:1,understanding:{...first.understanding,current_state:'Current theory'},changeReason:'R2'});
+  const call=async(name,args)=>{
+   const response=await fetch('http://127.0.0.1:'+port+'/mcp/chatgpt',{method:'POST',headers:requestHeaders,body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+   const result=(await response.json()).result;
+   assert.notEqual(result.isError,true,JSON.stringify(result));
+   return JSON.parse(result.content[0].text);
+  };
+  const scope={groupId:group.id,sessionId:session.id};
+  const found=await call('nori_read_understanding_history',{...scope,query:'Former theory'});
+  assert.deepEqual(found.revisions.map(r=>r.revision),[1]);
+  const record=await call('nori_read_understanding_history',{...scope,revision:1});
+  assert.equal(record.historical,true);
+  assert.equal(record.understanding.current_state,'Former theory');
+  assert.equal(record.hash,first.hash);
+  assert.equal((await app.memory.read(group.id)).hash,current.hash);
+ }finally{
+  if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
+  await app.memory.close();
+  fs.rmSync(folder,{recursive:true,force:true,maxRetries:6,retryDelay:100});
+ }
 });

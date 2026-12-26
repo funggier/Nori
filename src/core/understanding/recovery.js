@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {UnderstandingStore} from './store.mjs';
 import {verifyWorkHistory,workHistorySequence} from './work-history.js';
+import {verifySessionAnalysisSlots} from './session-analysis-slots.js';
 const mainName='understanding.sqlite',markerName='recovery-hold.json';
 const backupName=/^backup-\d{13}-[a-f0-9-]{36}\.sqlite$/;
 const failure=(message,status=503)=>Object.assign(new Error(message),{status});
@@ -41,6 +42,7 @@ function validateDatabase(db,{full=true}={}){
   if(crypto.createHash('sha256').update(row.body).digest('hex')!==row.digest||JSON.parse(row.body).id!==row.id)throw failure('Legacy Task archive checksum mismatch');
  }
  verifyWorkHistory(db);
+ verifySessionAnalysisSlots(db);
  return true;
 }
 function inspectFile(file){
@@ -86,8 +88,13 @@ export function createRecoveryBackup(store,{force=false,intervalMs=60000,retain=
  const dir=store.dataDir,folder=recoveryDir(dir);
  const revision=store.readCurrent('sessiongroup').revision,workRevision=store.readCurrent('work-checkpoints').revision;
  const workEventSequence=workHistorySequence(store.db);
+ // Child semantic and work projects share the physical DB but can advance
+ // without changing the legacy Group heads or work event sequence.
+ const otherHeads=store.listProjects().filter(p=>!['sessiongroup','work-checkpoints'].includes(p.project_id))
+  .map(p=>[p.project_id,p.current_revision]).sort((a,b)=>a[0].localeCompare(b[0]));
+ const scopedHeadsDigest=otherHeads.length?crypto.createHash('sha256').update(JSON.stringify(otherHeads)).digest('hex'):null;
  const candidates=listBackups(dir),existing=intactBackups(dir,candidates);
- if(!force&&existing.length===candidates.length&&existing.length&&Date.now()-Date.parse(existing[0].createdAt)<intervalMs&&workEventSequence===(existing[0].workEventSequence??0)&&workRevision===(existing[0].workRevision??0)&&revision>=existing[0].revision&&revision-existing[0].revision<3&&!(existing[0].revision===0&&revision>0))
+ if(!force&&existing.length===candidates.length&&existing.length&&Date.now()-Date.parse(existing[0].createdAt)<intervalMs&&workEventSequence===(existing[0].workEventSequence??0)&&workRevision===(existing[0].workRevision??0)&&scopedHeadsDigest===(existing[0].scopedHeadsDigest??null)&&revision>=existing[0].revision&&revision-existing[0].revision<3&&!(existing[0].revision===0&&revision>0))
   return {created:false,backup:existing[0]};
  fs.mkdirSync(folder,{recursive:true});
  const file='backup-'+Date.now()+'-'+crypto.randomUUID()+'.sqlite',temp=path.join(folder,file+'.tmp'),target=path.join(folder,file);
@@ -95,7 +102,7 @@ export function createRecoveryBackup(store,{force=false,intervalMs=60000,retain=
   // SQLite opens the destination itself, so pass the extended Windows path to its VFS.
   store.db.prepare('VACUUM INTO ?').run(path.toNamespacedPath(temp));
   syncFile(temp);inspectFile(temp);
-  const manifest={file,sha256:fileHash(temp),revision,workRevision,workEventSequence,createdAt:new Date().toISOString()};
+  const manifest={file,sha256:fileHash(temp),revision,workRevision,workEventSequence,...(scopedHeadsDigest?{scopedHeadsDigest}:{}),createdAt:new Date().toISOString()};
   fs.renameSync(temp,target);atomicJson(target+'.json',manifest);
   // Corrupt copies do not count against the retention quota; preserve them for inspection.
   const valid=intactBackups(dir),keep=new Set([file,...valid.filter(x=>x.name!==file).slice(0,Math.max(2,retain)-1).map(x=>x.name)]);

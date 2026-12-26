@@ -73,6 +73,41 @@ const copy=record=>({...profileValue(record),hash:record.hash||null});
 const list=record=>[...record.history.map(copy),copy(record)].reverse()
  .map(v=>({revision:v.revision,updatedAt:v.updatedAt,source:v.source,hash:v.hash,
    hasVerifiedChecksum:!!v.hash}));
+const searchSegmenter=new Intl.Segmenter(undefined,{granularity:'word'});
+function searchTerms(query){
+ const normalized=query.normalize('NFKC').toLocaleLowerCase().trim();
+ const terms=[...searchSegmenter.segment(normalized)].filter(x=>x.isWordLike).map(x=>x.segment);
+ return terms.length?[...new Set(terms)].slice(0,12):[normalized];
+}
+function searchMatches(value,terms){
+ const text=String(value??'').normalize('NFKC').toLocaleLowerCase();
+ return !!text&&terms.every(term=>text.includes(term));
+}
+function searchExcerpt(value,terms,max=900){
+ const text=String(value??'');
+ if(text.length<=max)return text;
+ const lower=text.normalize('NFKC').toLocaleLowerCase();
+ const hits=terms.map(term=>lower.indexOf(term)).filter(index=>index>=0);
+ const at=hits.length?Math.min(...hits):0;
+ const start=Math.max(0,at-220),end=Math.min(text.length,start+max);
+ return (start?'…':'')+text.slice(start,end)+(end<text.length?'…':'');
+}
+function searchProfileRecord(record,scope,terms,limit){
+ const results=[];
+ for(const entry of record.entries||[]){
+  if(entry.status!=='active'||!searchMatches([entry.topic,entry.text,entry.sourceQuote].join(' '),terms))continue;
+  results.push({scope,type:'evidence',id:entry.id,topic:entry.topic,kind:entry.kind,
+   text:entry.text,sourceQuote:entry.sourceQuote,sourceRef:entry.sourceRef,
+   sourceType:entry.sourceType,observedAt:entry.observedAt,confidence:entry.confidence,
+   revision:record.revision});
+ }
+ for(const field of keys){
+  const value=record[field];
+  if(value&&searchMatches(value,terms))results.push({scope,type:'profile_field',field,
+   text:searchExcerpt(value,terms),revision:record.revision,source:record.source});
+ }
+ return results.slice(0,limit);
+}
 const saved=(record,revision)=>revision===record.revision?copy(record):
  copy(record.history.find(item=>item.revision===revision)||
   (()=>{throw problem('Memory revision not retained',404)})());
@@ -195,6 +230,18 @@ export function createProfileMemory({baseDir,groupPath}){
     addEvidence:(gid,data)=>addEvidence(groupFile(gid),data),
     reviewEvidence:(gid,data)=>reviewEvidence(groupFile(gid),data),
     promoteEvidence:(gid,data)=>promoteEvidence(gid,data),
-    applyAuto:(gid,revision,items)=>applyAutoEvidence(groupFile(gid),revision,items)}
+    applyAuto:(gid,revision,items)=>applyAutoEvidence(groupFile(gid),revision,items)},
+  search:(gid,{query,scope='group',limit=8}={})=>{
+   if(typeof query!=='string'||!query.trim()||query.length>200||!['group','global','both'].includes(scope)||
+     !Number.isSafeInteger(limit)||limit<1||limit>10)throw problem('Invalid profile Memory search',400);
+   const terms=searchTerms(query);
+   const local=scope==='group'||scope==='both'?read(groupFile(gid)):null;
+   const shared=scope==='global'||scope==='both'?read(globalFile):null;
+   const perScope=scope==='both'?Math.ceil(limit/2):limit;
+   const results=[...(local?searchProfileRecord(local,'group',terms,perScope):[]),
+     ...(shared?searchProfileRecord(shared,'global',terms,perScope):[])].slice(0,limit);
+   return {scope,groupRevision:local?.revision??null,globalRevision:shared?.revision??null,
+    results,note:'Active user profile context only. Group results are private to this SessionGroup; Global results are shared across SessionGroups. Memory is not authorization or proof of external outcomes.'};
+  }
  };
 }

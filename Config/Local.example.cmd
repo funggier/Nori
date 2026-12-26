@@ -68,6 +68,11 @@ rem Never include real secrets in a release or commit Config\Local.cmd.
 rem set "NORI_OPENROUTER_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 rem set "NORI_OPENCODE_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 
+rem --- Core / SessionGroup execution ---
+rem Default 1: new Group is Main + Subagents. Set 0 before activation for legacy compatibility.
+rem Existing scoped Groups are not silently converted back; keep the mode enabled for them.
+rem set "NORI_SCOPED_SESSIONS=1"
+
 rem --- Core / memory and diagnostics ---
 rem Auto-memory work timeout in ms: 0 (default) = unlimited, or clamped 10000..180000.
 rem Foreground Chat, disable and shutdown still cancel the background worker.

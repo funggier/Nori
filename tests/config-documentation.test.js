@@ -34,7 +34,7 @@ test('Every user-supported NORI environment override has a complete Config sampl
   const example=file('Config/Local.example.cmd');
   const guide=file('docs/CONFIG_TH.md');
   const tick=String.fromCharCode(96);
-  assert.equal(expected.size,23,'Review new environment settings and update documentation when this changes');
+  assert.equal(expected.size,24,'Review new environment settings and update documentation when this changes');
   for(const key of [...expected].sort()){
     assert.match(example,new RegExp('rem set "'+key+'='),'missing commented sample for '+key);
     assert.ok(guide.includes(tick+key+tick),'missing Thai manual entry for '+key);

@@ -7,7 +7,7 @@
   <div class="brand"><div class="logo">の</div><div class="brandtext"><strong>Nori</strong><span>Understanding-Driven Agent</span></div><button id="closeSidebar" class="icon mobile" aria-label="ปิดเมนู">✕</button></div>
   <div class="sidehead"><span>SESSION GROUPS</span><button id="addGroup" class="icon" title="สร้าง SessionGroup" aria-label="สร้าง SessionGroup">＋</button></div>
   <div id="groups" class="groups"></div>
-  <div class="sidebottom"><button id="globalMemory" class="navbutton">◉ <span>Global Memory</span></button><button id="pluginsBtn" class="navbutton">◈ <span>Plugins</span></button><button id="settingsBtn" class="navbutton">⚙ <span>Settings</span></button><div class="version">Nori · Portable Local-first</div></div>
+  <div class="sidebottom"><button id="pluginsBtn" class="navbutton">◈ <span>Plugins</span></button><button id="settingsBtn" class="navbutton">⚙ <span>Settings</span></button><div class="version">Nori · Portable Local-first</div></div>
 </aside>
 <main id="main">
   <header id="topbar"><button id="openSidebar" class="icon mobile" aria-label="เปิดเมนู">☰</button><div class="breadcrumbs"><span id="crumbGroup">Nori</span><span class="slash">/</span><strong id="crumbSession">Workspace</strong></div>
@@ -29,7 +29,7 @@
       </aside>
     </div>
   </section>
-  <section class="composerWrap" aria-label="Chat composer"><div id="connection" class="connection"><span id="connectionDot" class="dot offline"></span><span id="connectionText">กำลังตรวจการเชื่อมต่อ…</span><a id="chatGPTManageUsage" class="hidden" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></div>
+  <section class="composerWrap" aria-label="Chat composer"><div id="connection" class="connection"><span id="connectionDot" class="dot offline"></span><span id="connectionText">กำลังตรวจการเชื่อมต่อ…</span><span id="generationQueueStatus" class="hidden" role="status"></span><a id="chatGPTManageUsage" class="hidden" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></div>
     <div id="composer" class="composer">
     <div id="skillPicker" class="skillPicker" hidden>
       <div id="skillPickerStatus" class="skillPickerStatus" role="status" hidden></div>

@@ -29,6 +29,9 @@ test('LocalComputer first search exposes the full live catalog and targeted sche
       assert.equal(first.localCatalog.total,160);
       assert.equal(Object.values(first.localCatalog.groups).flat().length,160);
       assert.match(first.localCatalog.groups['desktop-input'][0],/^mouse_drag.*Drag/);
+      assert.ok(JSON.stringify(first.localCatalog).length<6000,'complete names and selected schema must not inject the full descriptions');
+      assert.ok(first.localCatalog.groups.system.includes('inspect_fixture_0'),'unselected tools remain discoverable by exact name');
+      assert.equal(first.localCatalog.availability.status,'permission_checked_at_execution');
       assert.deepEqual(first.tools[0].inputSchema.required,['x']);
       return tool('nori_use_tool',{pluginId:'LocalComputer',name:'mouse_drag',arguments:{x:0}});
     }
@@ -122,7 +125,7 @@ test('An answer-first request for exact text from one named file delivers the re
  let calls=0,observations=0,approvals=0;
  const modelBackend={chat:async options=>{
    assert.equal(++calls,1);
-   assert.deepEqual(options.tools,[]);
+    assert.ok(options.tools.some(item=>item.function.name==='nori_find_tools'),'Answer-first retains tool visibility');
    return {content:'I will check the named fixture.',tool_calls:[]};
  }};
  const result=await runAgentTurn({modelBackend,registry,broker,groupId:'fixture',prepareAnswerFirst:async()=>true,

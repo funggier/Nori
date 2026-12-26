@@ -12,7 +12,7 @@ const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}
 test('The exact-mutation fence permits changed arguments for an independent resource', {timeout:10000}, async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-agent-loop-changed-args-'));
  const first=path.join(root,'first.txt'),second=path.join(root,'second.txt');
- const phases=[],writes=[];
+ const phases=[],writes=[],actionInputs=[];
  const analysis={interpretation:'Understand the request',goal:'Write two independent fixture files',context:'Use exact requested paths',uncertainty:'The first write may have partially completed',approach:'Do not repeat the first resource; proceed only on an independent resource',continuation:false};
  const backend={
   base:'mock://agent-loop-changed-args',
@@ -28,6 +28,7 @@ test('The exact-mutation fence permits changed arguments for an independent reso
     return JSON.stringify({summary:'The first write remains uncertain; the independent second resource was written',nextSteps:['Reconcile the first file'],userQuotes:[]});
    }
    phases.push('action');
+   actionInputs.push({messagesBytes:Buffer.byteLength(JSON.stringify(options.messages)),toolsBytes:Buffer.byteLength(JSON.stringify(options.tools)),messageCount:options.messages.length,toolCount:options.tools.length});
    const count=options.messages.filter(message=>message.role==='tool').length;
    if(count===0)return tool('nori_find_plugins',{query:'LocalComputer'});
    if(count===1)return tool('nori_read_skill',{pluginId:'LocalComputer'});
@@ -72,6 +73,16 @@ test('The exact-mutation fence permits changed arguments for an independent reso
  const assistant=app.store.messages(group.id,session.id).findLast(message=>message.role==='assistant');
  assert.ok(Number.isSafeInteger(assistant?.durationMs)&&assistant.durationMs>=0,'Assistant message should persist total turn duration');
  assert.ok(Array.isArray(assistant.modelRoundTimings)&&assistant.modelRoundTimings.length>0);
+ const observed=assistant.modelRoundTimings.flatMap(round=>round.inputAttempts??[]);
+ assert.equal(observed.length,actionInputs.length);
+ for(const [i,input] of observed.entries()){
+  assert.equal(input.measurement,'core_json_utf8');
+  for(const key of ['messagesBytes','toolsBytes','messageCount','toolCount'])assert.equal(input[key],actionInputs[i][key],key);
+  assert.equal(Object.values(input.byRole).reduce((sum,item)=>sum+item.count,0),input.messageCount);
+  assert.equal(Object.values(input.byRole).reduce((sum,item)=>sum+item.bytes,0)+2+Math.max(0,input.messageCount-1),input.messagesBytes);
+ }
+ assert.equal(JSON.stringify(observed).includes('first payload'),false);
+ assert.equal(JSON.stringify(observed).includes(first),false);
  assert.deepEqual(writes,[first,second]);
  assert.equal(results.filter(item=>item.status==='tool_error').length,1);
  assert.equal(results.filter(item=>item.status==='success').length,1);

@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import {TOOL_PLUGIN_IDS,readCanonicalToolCatalog} from '../tool-catalog.js';
+import {storedToolOutcome} from '../tool-outcome.js';
+import {understandingHistoryView,understandingHistoryDescription,understandingHistoryFields,effectReceiptView,effectReceiptDescription,effectReceiptFields} from '../understanding/projection.js';
 
 const supportedProtocolVersions = new Set(['2025-03-26', '2025-06-18', '2025-11-25']);
 const pluginIds = new Set(TOOL_PLUGIN_IDS);
@@ -42,14 +44,26 @@ const tools = [
   },
   {
     name: 'nori_read_understanding',
-    description: 'Read the current OngoingUnderstanding snapshot for a SessionGroup before planning or changing work. Returns the revision needed for conflict-safe saves. Does not invoke a model.',
+    description: 'Read the current OngoingUnderstanding by exact Session ID in scoped Groups (omitted selects root); legacy Groups use shared Group understanding. Returns revision for conflict-safe saves. Does not invoke a model.',
     inputSchema: schema({ groupId: groupIdProperty, sessionId: sessionIdProperty }, ['groupId']),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
+    name: 'nori_read_understanding_history',
+    description: understandingHistoryDescription,
+    inputSchema: schema({groupId:groupIdProperty,sessionId:sessionIdProperty,...understandingHistoryFields},['groupId']),
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  },
+  {
+    name: 'nori_read_effect_receipt',
+    description: effectReceiptDescription,
+    inputSchema: schema({groupId:groupIdProperty,sessionId:sessionIdProperty,...effectReceiptFields},['groupId','receiptId']),
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  },
+  {
     name: 'nori_read_lifecycle',
-    description: 'Read the exact SessionGroup Understanding lifecycle, unresolved effects and recent effect receipts. This is read-only and does not expose raw tool arguments or secrets.',
-    inputSchema: schema({ groupId: groupIdProperty }, ['groupId']),
+    description: 'Read the exact Session Understanding lifecycle and effect receipts in scoped Groups (omitted selects root), or the legacy shared lifecycle. Read-only; excludes raw arguments and secrets.',
+    inputSchema: schema({ groupId: groupIdProperty,sessionId:sessionIdProperty }, ['groupId']),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
@@ -75,8 +89,8 @@ const tools = [
   },
   {
     name: 'nori_read_work_checkpoints',
-    description: 'Read source-linked Nori Core work checkpoints for a SessionGroup. Checkpoints are evidence of recorded activity, not proof of project completion.',
-    inputSchema: schema({ groupId: groupIdProperty }, ['groupId']),
+    description: 'Read source-linked work checkpoints by exact Session ID in scoped Groups (omitted selects root) or the legacy Group ledger. Checkpoints are recorded activity, not proof of completion.',
+    inputSchema: schema({ groupId: groupIdProperty,sessionId:sessionIdProperty }, ['groupId']),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
@@ -138,10 +152,37 @@ const tools = [
   }
 ];
 
+const subagentControlSchemas=[
+ ['nori_list_subagents','List root children and actual runtime status',{offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:50}},[],true],
+ ['nori_read_subagent','Read one child report and status',{sessionId:sessionIdProperty,requestId:string('Exact child request ID',80),limit:{type:'integer',minimum:1,maximum:20}},['sessionId'],true],
+ ['nori_create_subagent','Create a persistent child, without running a model',{title:string('Child title',160),model:string('Model ID; omit for Group default',200),useTools:{type:'boolean'}},['title'],false],
+ ['nori_start_subagent','Launch a child assignment through Nori Core; returns durable admission, not completion',{sessionId:sessionIdProperty,content:string('Concrete child assignment',12000)},['sessionId','content'],false],
+ ['nori_steer_subagent','Queue additional instructions into exact running child ticket',{sessionId:sessionIdProperty,requestId:string('Exact child request ID',80),content:string('Updated instruction',12000)},['sessionId','requestId','content'],false],
+ ['nori_wait_subagent','Wait on exact child ticket until completion or approval; releases model slot',{sessionId:sessionIdProperty,requestId:string('Exact child request ID',80),limit:{type:'integer',minimum:1,maximum:20}},['sessionId','requestId'],true],
+ ['nori_pause_subagent','Request safe pause of an exact child Chat',{sessionId:sessionIdProperty,requestId:string('Exact child request ID',80)},['sessionId','requestId'],false],
+ ['nori_stop_subagent','Request force cancellation of an exact child Chat',{sessionId:sessionIdProperty,requestId:string('Exact child request ID',80)},['sessionId','requestId'],false]
+];
+const subagentControlNames=new Set(subagentControlSchemas.map(item=>item[0]));
+for(const [name,description,properties,required,readOnly] of subagentControlSchemas)tools.push({
+ name,description:description+'. Requires a scoped SessionGroup whose root selects ChatGPT-MCP. Child work may invoke its configured Nori provider; the external root itself does not.',
+ inputSchema:schema({groupId:groupIdProperty,...properties},['groupId',...required]),
+ annotations:{readOnlyHint:readOnly,destructiveHint:name==='nori_stop_subagent',idempotentHint:readOnly,openWorldHint:!readOnly}
+});
+const inboxTools=[
+ ['nori_read_external_inbox','Read pending and acknowledged user messages for one exact external Session; does not invoke a Nori model',{limit:{type:'integer',minimum:1,maximum:50}},[],true],
+ ['nori_read_external_attachment','Read bounded extracted text from an attachment explicitly shared in one exact external input',{inputId:string('Exact input UUID',80),attachmentId:string('Exact attachment ID from the input message',80),offset:{type:'integer',minimum:0}},['inputId','attachmentId'],true],
+ ['nori_ack_external_input','Acknowledge receipt of the exact input. It stays pending for a response; this is not completion.',{inputId:string('Exact inputId from inbox',80)},['inputId'],false],
+ ['nori_publish_external_response','Publish one visible assistant response addressing one or more acknowledged inputs. Idempotent by responseId. Does not invoke a Nori model.',{responseId:string('New UUID for this response; reuse on retry',80),inputIds:{type:'array',items:string('Exact acknowledged input UUID',80),minItems:1,maxItems:50},content:string('Visible response text',20000)},['responseId','inputIds','content'],false]
+];
+const inboxOperations={'nori_read_external_inbox':'read','nori_read_external_attachment':'attachment','nori_ack_external_input':'ack','nori_publish_external_response':'respond'};
+for(const [name,description,properties,required,readOnly] of inboxTools)tools.push({name,description,
+ inputSchema:schema({groupId:groupIdProperty,sessionId:sessionIdProperty,...properties},['groupId','sessionId',...required]),
+ annotations:{readOnlyHint:readOnly,destructiveHint:false,idempotentHint:true,openWorldHint:false}});
 const instructions = [
   'You are ChatGPT operating Nori as an External Intelligence. ChatGPT supplies reasoning; Nori Core owns SessionGroups, Sessions, Understanding, context, permissions, tool execution, persistence and audit.',
-  'Do not call a Nori model or Nori Chat. Do not treat this bridge as a Model Provider or Plugin. Read current Understanding and relevant Session context before acting.',
+  'Do not call a Nori model for the external root itself. In a scoped Group with ChatGPT-MCP selected at the root, explicit child delegation via nori_start_subagent may invoke the child configured provider through Nori Core. Do not treat this bridge as a model adapter. Read current Understanding and relevant Session context before acting.',
   'Use exact IDs and live tool schemas. Tool execution must follow discover → prepare → inspect ticket → execute. Nori permission and single-use ticket checks are authoritative. Read lifecycle with nori_read_lifecycle; review only an exact Effect ID through nori_review_effect and Nori Core.',
+  'Read and acknowledge human messages via nori_read_external_inbox and nori_ack_external_input for the external-selected Session. Publish the visible reply with nori_publish_external_response and the exact input IDs; acknowledge is not completion.',
   'Record only observable goals, plans, status, tool calls/results, feedback and checkpoints. Never send or store hidden chain-of-thought, secrets or credentials.'
 ].join(' ');
 
@@ -154,7 +195,7 @@ function resultText(value) {
 }
 
 export function createChatGPTMcpProvider({
-  store, memory, brokerFor, prepareTool, executeTool, reviewEffect, appVersion = '0.0.0', enabled = () => false
+  store, memory, brokerFor, prepareTool, executeTool, reviewEffect, scopedEnabled=()=>false, memoryForSession=async()=>memory, saveScopedUnderstanding=null, controlSubagent=null, externalInbox=null, appVersion = '0.0.0', enabled = () => false
 }) {
   if (!store || !memory || typeof brokerFor !== 'function' ||
       typeof prepareTool !== 'function' || typeof executeTool !== 'function' || typeof reviewEffect !== 'function')
@@ -164,24 +205,40 @@ export function createChatGPTMcpProvider({
     if (!enabled()) throw error('ChatGPT-MCP is disabled in Nori settings.', 404);
   }
 
+  function scoped(group){return group.sessionExecution==='scoped';}
+  function eligibleSessions(group){
+    if(!scoped(group))return store.getWorkspace?.(group.id)?.externalIntelligenceProvider==='chatgpt-mcp'?store.listSessions(group.id):[];
+    if(!scopedEnabled())return [];
+    const sessions=store.listSessions(group.id);
+    const root=sessions.find(item=>item.id===group.rootSessionId);
+    return root?.externalIntelligenceProvider==='chatgpt-mcp'?sessions:sessions.filter(item=>item.externalIntelligenceProvider==='chatgpt-mcp');
+  }
   function group(groupId) {
     const id = text(groupId, 80);
     if (!id) throw error('A SessionGroup ID is required.');
     const value = store.getGroup(id);
     if (!value) throw error('SessionGroup not found.', 404);
-    const workspace=store.getWorkspace?.(id);
-    if(workspace?.externalIntelligenceProvider!=='chatgpt-mcp')
-      throw error('Select ChatGPT-MCP in the Nori Chat provider selector before using External Intelligence tools for this SessionGroup.',403);
+    // Legacy mode grants by Group selection. In scoped mode an external root
+    // can control all children; an external child is not the root controller.
+    const allowed=scoped(value)?eligibleSessions(value).length>0:store.getWorkspace?.(id)?.externalIntelligenceProvider==='chatgpt-mcp';
+    if(!allowed)throw error('Select ChatGPT-MCP in the Nori Chat provider selector before using External Intelligence tools for this SessionGroup.',403);
     return value;
   }
 
   function session(groupId, sessionId) {
-    group(groupId);
+    const parent=group(groupId);
     const id = text(sessionId, 80);
     if (!id) throw error('A Session ID is required.');
     const value = store.getSession(groupId, id);
     if (!value) throw error('Session not found in the selected SessionGroup.', 404);
+    if(scoped(parent)&&!eligibleSessions(parent).some(item=>item.id===id))
+      throw error('Select ChatGPT-MCP for this Session or its root controller.',403);
     return value;
+  }
+  async function selectedMemory(parent,sessionId){
+    const selected=sessionId|| (scoped(parent)?parent.rootSessionId:null);
+    if(selected)session(parent.id,selected);
+    return scoped(parent)?memoryForSession(parent.id,selected):memory;
   }
 
   function broker(pluginId) {
@@ -200,14 +257,27 @@ export function createChatGPTMcpProvider({
       status: text(status, 80),
       actionId: text(actionId, 100),
       externalRequestId: text(extra.externalRequestId, 100),
-      summary: text(extra.summary, 1200)
+      summary: text(extra.summary, 1200),
+      ...(storedToolOutcome(extra.outcome)?{outcome:storedToolOutcome(extra.outcome)}:{})
     });
   }
 
-  async function invoke(name, args) {
+  async function invoke(name, args, signal) {
     assertEnabled();
     if (!isObject(args)) throw error('Tool arguments must be a JSON object.');
 
+    if(Object.hasOwn(inboxOperations,name)){
+      session(args.groupId,args.sessionId);
+      if(!externalInbox)throw error('External inbox is unavailable',503);
+      return await externalInbox({groupId:args.groupId,sessionId:args.sessionId,operation:inboxOperations[name],args});
+    }
+    if(subagentControlNames.has(name)){
+      const selected=group(args.groupId);
+      if(!scoped(selected)||!scopedEnabled()||!controlSubagent||
+        store.getSession(selected.id,selected.rootSessionId).externalIntelligenceProvider!=='chatgpt-mcp')
+        throw error('Select ChatGPT-MCP for the scoped root Session to manage children.',403);
+      return await controlSubagent({groupId:selected.id,operation:name,args,signal});
+    }
     switch (name) {
       case 'nori_runtime_info':
         return {
@@ -218,11 +288,12 @@ export function createChatGPTMcpProvider({
           role: 'external-intelligence-control',
           executionAuthority: 'Nori Core',
           modelInvocation: false,
+          delegatedChildModelInvocation:!!scopedEnabled(),
           capabilities: ['session-groups', 'sessions', 'understanding', 'context', 'tool-discovery', 'prepare-execute', 'lifecycle-inspection', 'effect-review', 'activity-checkpoints']
         };
 
       case 'nori_list_session_groups': {
-        const all = store.listGroups().filter(item => store.getWorkspace?.(item.id)?.externalIntelligenceProvider === 'chatgpt-mcp');
+        const all = store.listGroups().filter(item => scoped(item)?eligibleSessions(item).length>0:store.getWorkspace?.(item.id)?.externalIntelligenceProvider === 'chatgpt-mcp');
         const offset = Number.isInteger(args.offset) ? Math.max(0, args.offset) : 0;
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(100, args.limit)) : 50;
         return { total: all.length, offset, limit, hasMore: offset + limit < all.length,
@@ -233,7 +304,7 @@ export function createChatGPTMcpProvider({
 
       case 'nori_list_sessions': {
         const selected = group(args.groupId);
-        const all = store.listSessions(selected.id);
+        const all = scoped(selected)?eligibleSessions(selected):store.listSessions(selected.id);
         const offset = Number.isInteger(args.offset) ? Math.max(0, args.offset) : 0;
         const limit = Number.isInteger(args.limit) ? Math.max(1, Math.min(100, args.limit)) : 50;
         return {
@@ -241,7 +312,7 @@ export function createChatGPTMcpProvider({
           total: all.length, offset, limit, hasMore: offset + limit < all.length,
           sessions: all.slice(offset, offset + limit).map(item => ({
             id: item.id, title: item.title, status: item.status,
-            createdAt: item.createdAt, updatedAt: item.updatedAt
+            createdAt: item.createdAt, updatedAt: item.updatedAt,...(scoped(selected)?{sessionRole:item.sessionRole,parentSessionId:item.parentSessionId,provider:item.provider,model:item.model,externalIntelligenceProvider:item.externalIntelligenceProvider}:{})
           }))
         };
       }
@@ -249,14 +320,30 @@ export function createChatGPTMcpProvider({
       case 'nori_read_understanding': {
         const selected = group(args.groupId);
         if (!memory.enabled(selected.id)) throw error('OngoingUnderstanding is disabled for this SessionGroup.', 403);
-        const current = await memory.read(selected.id);
+        const current = await (await selectedMemory(selected,args.sessionId)).read(selected.id);
         if (args.sessionId) record(selected.id, args.sessionId, 'nori_read_understanding', 'succeeded');
         return current;
       }
 
+      case 'nori_read_understanding_history': {
+        const selected=group(args.groupId);
+        if(args.sessionId)session(selected.id,args.sessionId);
+        const result=await understandingHistoryView(await selectedMemory(selected,args.sessionId),selected.id,args);
+        if(args.sessionId)record(selected.id,args.sessionId,'nori_read_understanding_history','succeeded');
+        return result;
+      }
+
+      case 'nori_read_effect_receipt': {
+        const selected=group(args.groupId);
+        if(args.sessionId)session(selected.id,args.sessionId);
+        const result=await effectReceiptView(await selectedMemory(selected,args.sessionId),selected.id,args.receiptId);
+        if(args.sessionId)record(selected.id,args.sessionId,'nori_read_effect_receipt','succeeded');
+        return result;
+      }
+
       case 'nori_read_lifecycle': {
         const selected = group(args.groupId);
-        const lifecycle = await memory.lifecycleView(selected.id);
+        const lifecycle = await (await selectedMemory(selected,args.sessionId)).lifecycleView(selected.id);
         return { group: { id: selected.id, name: selected.name }, lifecycle };
       }
 
@@ -273,7 +360,7 @@ export function createChatGPTMcpProvider({
         if (!note) throw error('A concrete evidence note is required.');
         if (memory.permission(selected.id) !== 'allow' && args.confirmed !== true)
           throw error('Nori OngoingUnderstanding permission is Ask; explicit confirmation is required.', 403);
-        const effect = await reviewEffect({ groupId: selected.id, effectId, status, note, confirmed: args.confirmed === true });
+        const effect = await reviewEffect({ groupId: selected.id, ...(scoped(selected)?{sessionId:(session(selected.id,args.sessionId||selected.rootSessionId)).id}:{}), effectId, status, note, confirmed: args.confirmed === true });
         if (args.sessionId) record(selected.id, args.sessionId, 'nori_review_effect', 'succeeded', effect?.externalActionId || '', { summary: status + ': ' + note });
         return { effect };
       }
@@ -302,7 +389,7 @@ export function createChatGPTMcpProvider({
       case 'nori_read_work_checkpoints': {
         const selected = group(args.groupId);
         if (!memory.enabled(selected.id)) throw error('OngoingUnderstanding is disabled for this SessionGroup.', 403);
-        return await memory.readWork(selected.id);
+        return await (await selectedMemory(selected,args.sessionId)).readWork(selected.id);
       }
 
       case 'nori_discover_tools': {
@@ -355,8 +442,9 @@ export function createChatGPTMcpProvider({
             ticketId: text(args.ticketId, 80), confirmed: args.confirmed,
             source: 'chatgpt-mcp', sessionId: args.sessionId
           });
+          const outcome=storedToolOutcome(execution.outcome);
           record(args.groupId, args.sessionId, args.pluginId + ':' + execution.toolName,
-            execution.success ? 'succeeded' : 'uncertain', execution.actionId);
+            outcome?.journalState??(execution.success ? 'succeeded' : 'uncertain'), execution.actionId,{outcome});
           return { execution };
         } catch (cause) {
           const status = [400, 401, 403, 404, 409].includes(cause.status) ? 'blocked' : 'uncertain';
@@ -370,13 +458,15 @@ export function createChatGPTMcpProvider({
         if (!memory.enabled(args.groupId)) throw error('OngoingUnderstanding is disabled for this SessionGroup.', 403);
         if (memory.permission(args.groupId) !== 'allow' && args.confirmed !== true)
           throw error('Nori OngoingUnderstanding permission is Ask; explicit confirmation is required.', 403);
-        const saved = await memory.save(args.groupId, {
+        const owner=group(args.groupId);
+        const payload = {
           expectedRevision: args.expectedRevision,
           understanding: args.understanding,
           changeReason: text(args.changeReason, 1200) || 'ChatGPT-MCP updated Nori Understanding',
           sourceRefs: ['external-intelligence:chatgpt-mcp'],
           requestId: crypto.randomUUID()
-        });
+        };
+        const saved=scoped(owner)&&saveScopedUnderstanding?await saveScopedUnderstanding(args.groupId,args.sessionId,payload):await (await selectedMemory(owner,args.sessionId)).save(args.groupId,payload);
         record(args.groupId, args.sessionId, 'nori_save_understanding', 'succeeded');
         return saved;
       }
@@ -397,7 +487,7 @@ export function createChatGPTMcpProvider({
     }
   }
 
-  async function handleHttp({ method = 'POST', headers = {}, body = null } = {}) {
+  async function handleHttp({ method = 'POST', headers = {}, body = null, signal } = {}) {
     if (!enabled()) return { status: 404, body: { error: 'ChatGPT-MCP is disabled.' } };
     if (method !== 'POST') return { status: 405, headers: { Allow: 'POST' }, body: { error: 'Use POST for Streamable HTTP MCP requests.' } };
 
@@ -442,7 +532,7 @@ export function createChatGPTMcpProvider({
           if (typeof name !== 'string' || !isObject(args))
             return { status: 200, body: jsonRpcError(id, -32602, 'Invalid tools/call parameters.') };
           try {
-            result = resultText(await invoke(name, args));
+            result = resultText(await invoke(name, args, signal));
           } catch (cause) {
             result = { content: [{ type: 'text', text: text(cause.message, 1600) || 'Nori tool call failed.' }], isError: true };
           }

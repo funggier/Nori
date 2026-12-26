@@ -29,7 +29,8 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(host,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>!!document.querySelector('#workspaceMenu')&&!document.querySelector('#workspaceMenu').disabled,null,{timeout:12000});
- await page.locator('#globalMemory').click();
+ await page.locator('#settingsBtn').click();
+ await page.locator('#globalMemorySettings').click();
  await page.locator('#profile_preferences').fill('Prefers clear Thai explanations');
  await page.locator('#profile_inferences').fill('May appreciate modular architecture (tentative)');
  await page.locator('#profile_retention').selectOption('2');
@@ -40,7 +41,8 @@ try{
  for(let revision=2;revision<=4;revision++){
   app.store.updateGlobal({expectedRevision:revision-1,notes:'Global checkpoint '+revision});
  }
- await page.locator('#globalMemory').click();
+ await page.locator('#settingsBtn').click();
+ await page.locator('#globalMemorySettings').click();
  await page.getByRole('button',{name:'ดูประวัติ Revision'}).click();
  await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent?.includes('Revision History'),null,{timeout:7000});
  const history=await page.locator('#dialogContent').innerText();

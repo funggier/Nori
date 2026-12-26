@@ -11,6 +11,42 @@ const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Obje
 const digest=x=>crypto.createHash('sha256').update(JSON.stringify(canonical(x))).digest('hex');
 const shapeType=v=>v===null?'null':Array.isArray(v)?'array':typeof v;
 const jsonTypes=new Set(['null','array','object','string','number','boolean']);
+const maxDepth=3,maxNestedKeys=12,maxItems=6;
+// Record only schema-declared names and JSON types, never literal arguments.
+function valueShape(value,schema,depth=0){
+ const shape={type:shapeType(value)};
+ if(depth>=maxDepth||!jsonTypes.has(shape.type))return shape;
+ if(shape.type==='object'&&schema?.properties){
+  const fields=Object.keys(value).sort().filter(k=>safeName(k)&&Object.hasOwn(schema.properties,k)).slice(0,maxNestedKeys);
+  if(fields.length)shape.fields=fields.map(name=>({name,...valueShape(value[name],schema.properties[name],depth+1)}));
+ }else if(shape.type==='array'&&schema?.items&&!Array.isArray(schema.items)){
+  const shapes=new Map();
+  for(const item of value.slice(0,maxItems)){
+   const observed=valueShape(item,schema.items,depth+1);
+   if(jsonTypes.has(observed.type))shapes.set(JSON.stringify(observed),observed);
+  }
+  if(shapes.size)shape.items=[...shapes.values()];
+ }
+ return shape;
+}
+function recalledShape(value,schema,depth=0){
+ if(!jsonTypes.has(value?.type))return null;
+ const shape={type:value.type};
+ if(depth>=maxDepth)return shape;
+ if(shape.type==='object'&&schema?.properties&&Array.isArray(value.fields)){
+  const fields=value.fields.slice(0,maxNestedKeys).flatMap(field=>{
+   if(!safeName(field?.name)||!Object.hasOwn(schema.properties,field.name))return [];
+   const child=recalledShape(field,schema.properties[field.name],depth+1);
+   return child?[{name:field.name,...child}]:[];
+  });
+  if(fields.length)shape.fields=fields;
+ }else if(shape.type==='array'&&schema?.items&&!Array.isArray(schema.items)&&Array.isArray(value.items)){
+  const items=value.items.slice(0,maxItems).map(item=>recalledShape(item,schema.items,depth+1)).filter(Boolean);
+  if(items.length)shape.items=items;
+ }
+ return shape;
+}
+
 const identity=(pluginId,skill,tool,groupId)=>{
  if(!supported.has(pluginId)||!safeName(tool?.name)||typeof skill?.content!=='string'||!tool.inputSchema)return null;
  if(pluginId==='CreativeApps'&&typeof groupId!=='string')return null;
@@ -33,14 +69,13 @@ export function createToolExperience({dataDir}){
  function learn({pluginId,skill,tool,execution,args,previous,groupId}){
   const id=identity(pluginId,skill,tool,groupId);
   if(!id||execution?.success!==true||execution.toolName!==tool.name||execution.result?.isError===true)return;
-  // Save only top-level keys declared by the CURRENT schema and value TYPES.
-  // No argument values, outputs, group IDs, paths, credentials, free text or
-  // unverified model descriptions are persisted.
+  // Save only bounded schema-declared keys and JSON value types, including
+  // nested arguments. No values, outputs, paths or credentials are persisted.
   const properties=tool.inputSchema?.properties;
   if(!properties||typeof properties!=='object'||!args||typeof args!=='object'||Array.isArray(args))return;
   const keys=Object.keys(args).sort();
   if(keys.length>24||keys.some(k=>!safeName(k)||!Object.hasOwn(properties,k)))return;
-  const parameters=keys.map(name=>({name,type:shapeType(args[name])}));
+  const parameters=keys.map(name=>({name,...valueShape(args[name],properties[name])}));
   if(parameters.some(x=>!jsonTypes.has(x.type)))return;
   const predecessor=pluginId!=='CreativeApps'&&previous?.pluginId===pluginId&&safeName(previous.toolName)&&previous.toolName!==tool.name?previous.toolName:null;
   const pattern=JSON.stringify({parameters,previousTool:predecessor});
@@ -50,11 +85,12 @@ export function createToolExperience({dataDir}){
    d.prepare('DELETE FROM patterns WHERE rowid IN (SELECT rowid FROM patterns ORDER BY last_seen DESC, rowid DESC LIMIT -1 OFFSET ?)').run(MAX_RECORDS);
   }finally{d.close();}
  }
- function learnFailure({pluginId,skill,tool,execution,args,readOnly,groupId}){
+ function learnFailure({pluginId,skill,tool,execution,args,readOnly,preDispatchValidation=false,groupId}){
   const id=identity(pluginId,skill,tool,groupId);
   const failureKinds=new Set(['invalid_arguments','tool_reported_error','timeout','connector_unavailable','tool_unavailable',
    'path_scope','path_link','path_missing','os_permission','desktop_target','desktop_unavailable','desktop_input_rejected']);
-  if(!id||readOnly!==true||execution?.success!==false||execution.toolName!==tool.name)return;
+  if(!id||execution?.success!==false||execution.toolName!==tool.name||
+    (readOnly!==true&&!(preDispatchValidation===true&&execution.blocker?.kind==='invalid_arguments')))return;
   const reportedKind=execution.blocker?.kind;
   if(reportedKind&&!failureKinds.has(reportedKind))return;
   const failureKind=reportedKind||'tool_reported_error';
@@ -62,7 +98,7 @@ export function createToolExperience({dataDir}){
   if(!properties||typeof properties!=='object'||!args||typeof args!=='object'||Array.isArray(args))return;
   const keys=Object.keys(args).sort();
   if(keys.length>24||keys.some(k=>!safeName(k)||!Object.hasOwn(properties,k)))return;
-  const parameters=keys.map(name=>({name,type:shapeType(args[name])}));
+  const parameters=keys.map(name=>({name,...valueShape(args[name],properties[name])}));
   if(parameters.some(x=>!jsonTypes.has(x.type)))return;
   const shape=JSON.stringify({parameters});
   const d=db();
@@ -83,7 +119,7 @@ export function createToolExperience({dataDir}){
       const value=JSON.parse(row.shape),properties=tool.inputSchema.properties??{};
       if(!Array.isArray(value.parameters)||value.parameters.length>24||!Number.isSafeInteger(row.count)||row.count<1||
        value.parameters.some(x=>!safeName(x?.name)||!Object.hasOwn(properties,x.name)||!jsonTypes.has(x.type)))return [];
-      return [{parameters:value.parameters.map(({name,type})=>({name,type})),failureKind:row.failure_kind,observations:row.count}];
+      return [{parameters:value.parameters.map(item=>({name:item.name,...recalledShape(item,properties[item.name])})),failureKind:row.failure_kind,observations:row.count}];
      }catch{return [];}
     });
   }finally{d.close();}
@@ -99,7 +135,7 @@ export function createToolExperience({dataDir}){
      const value=JSON.parse(row.shape),properties=tool.inputSchema.properties??{};
      if(!Array.isArray(value.parameters)||value.parameters.length>24||!Number.isSafeInteger(row.count)||row.count<1||
        value.parameters.some(x=>!safeName(x?.name)||!Object.hasOwn(properties,x.name)||!jsonTypes.has(x.type)))return [];
-     return [{parameters:value.parameters.map(({name,type})=>({name,type})),previousTool:pluginId!=='CreativeApps'&&safeName(value.previousTool)?value.previousTool:null,brokerSuccesses:row.count}];
+     return [{parameters:value.parameters.map(item=>({name:item.name,...recalledShape(item,properties[item.name])})),previousTool:pluginId!=='CreativeApps'&&safeName(value.previousTool)?value.previousTool:null,brokerSuccesses:row.count}];
     }catch{return [];}
    });
   }finally{d.close();}

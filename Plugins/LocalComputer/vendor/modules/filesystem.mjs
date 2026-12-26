@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { makeExistingPathGuard } from "./path-utils.mjs";
-import { readScopedText, resolveScopedRead, scopedReadTools } from "./scoped-filesystem.mjs";
+import { readScopedFile, readScopedText, resolveScopedRead, scopedReadTools } from "./scoped-filesystem.mjs";
+import {readUtf8FileRange,verifyRangeTarget} from "./file-range.mjs";
 
 function normalizeCompare(value) {
   const resolved = path.resolve(value).replace(/[\\/]+$/, "");
@@ -51,10 +53,30 @@ const textSchema = {
   path: z.string().min(1),
   head: z.number().int().min(1).optional(),
   tail: z.number().int().min(1).optional(),
+  startLine: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional().describe("First line, 1-based inclusive; use with endLine"),
+  endLine: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional().describe("Last line, 1-based inclusive; use with startLine"),
   max_chars: z.number().int().min(1).max(2000000).optional(),
 };
 
-async function readText({ path: inputPath, head, tail, max_chars = 200000 }, resolveAllowed, readTextFile) {
+async function readText({ path: inputPath, head, tail, startLine, endLine, max_chars = 200000 }, resolveAllowed, readTextFile, readScopedRange) {
+  const rangeRequested=startLine!==undefined||endLine!==undefined;
+  if(rangeRequested){
+    if(head!==undefined||tail!==undefined||!Number.isSafeInteger(startLine)||!Number.isSafeInteger(endLine)||
+        startLine<1||endLine<startLine||!Number.isSafeInteger(max_chars)||max_chars<1||max_chars>2000000)
+      throw Object.assign(new Error("Provide an inclusive 1-based startLine and endLine range, without head/tail."),{code:"INVALID_TEXT_RANGE"});
+    const options={path:path.resolve(inputPath),startLine,endLine,max_chars};
+    let range;
+    if(readScopedRange)range=await readScopedRange(inputPath,handle=>readUtf8FileRange(handle,options));
+    else{
+      const filePath=await resolveAllowed(inputPath);
+      const handle=await fsp.open(filePath,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
+      try{
+        range=await readUtf8FileRange(handle,options);
+        await verifyRangeTarget(handle,async()=>fsp.stat(await resolveAllowed(inputPath),{bigint:true}));
+      }finally{await handle.close();}
+    }
+    return {content:[{type:"text",text:range.text}],structuredContent:range};
+  }
   if (head && tail) throw new Error("Use either head or tail, not both.");
   const text = readTextFile ? await readTextFile(inputPath) : await fsp.readFile(await resolveAllowed(inputPath), "utf8");
   let selected = text;
@@ -92,7 +114,7 @@ async function getFileInfo({ path: inputPath }, resolveAllowed) {
 
 const boundedTools = {
   read_text_file: {
-    description: "Read a text file with optional head/tail selection and a bounded text result.",
+    description: "Read text with head/tail or an inclusive 1-based startLine/endLine range. Range returns raw UTF-8 text, line bounds, truncation metadata and observed SHA-256. Use narrower ranges for large files.",
     schema: textSchema, run: readText,
   },
   read_file: {
@@ -110,9 +132,9 @@ const boundedTools = {
   },
 };
 
-async function runBoundedTool(name, args, resolveAllowed, readTextFile) {
+async function runBoundedTool(name, args, resolveAllowed, readTextFile, readScopedRange) {
   try {
-    return await boundedTools[name].run(args, resolveAllowed, readTextFile);
+    return await boundedTools[name].run(args, resolveAllowed, readTextFile, readScopedRange);
   } catch (error) {
     return filesystemError(error);
   }
@@ -125,7 +147,8 @@ export async function invokeScopedFilesystemTool(name, args, root) {
   const parsed = z.object(boundedTools[name].schema).safeParse(args);
   if (!parsed.success) return textResult("Invalid arguments for scoped filesystem tool", true);
   return runBoundedTool(name, parsed.data, (requested) => resolveScopedRead(requested, root),
-    (requested) => readScopedText(requested, root));
+    (requested) => readScopedText(requested, root),
+    (requested,reader) => readScopedFile(requested,root,reader));
 }
 
 function formatBytes(bytes) {
@@ -309,29 +332,66 @@ export function registerFilesystemTools(server, config) {
     }
   });
 
-  server.tool("edit_file", "Replace exact text sequences in a text file and return a compact diff.", {
+  server.tool("edit_file", "Edit UTF-8 text in order. Use unique exact oldText including whitespace, or choose a 1-based occurrence among non-overlapping matches. Include an anchor for insertion, use empty newText for deletion. dryRun previews without writing. Pass beforeSha256 and targetSha256 from preview as expectedSha256 and expectedTargetSha256 to detect stale or changed edits and enable independent SHA-256 readback after a lost result. applied means bytes read back matched.", {
     path: z.string().min(1),
     edits: z.array(z.object({
-      oldText: z.string(),
+      oldText: z.string().min(1),
       newText: z.string(),
+      occurrence: z.number().int().positive().optional(),
     })).min(1),
+    expectedSha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
+    expectedTargetSha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional().describe("Optional targetSha256 returned by a preview; reject if the planned edit would produce different bytes."),
     dryRun: z.boolean().optional(),
-  }, async ({ path: inputPath, edits, dryRun }) => {
+  }, async ({ path: inputPath, edits, dryRun, expectedSha256, expectedTargetSha256 }) => {
+    let attempted = false;
+    const digest = data => createHash("sha256").update(data).digest("hex");
+    const receipt = (status, fields, failed = false) => textResult(JSON.stringify({
+      contract: "edit_file.v1", status, writeAttempted: attempted, ...fields
+    }), failed);
+    const reject = (code, message, fields = {}) =>
+      receipt("rejected", { code, message, ...fields }, true);
     try {
-      const filePath = resolveAllowed(inputPath);
-      const before = await fsp.readFile(filePath, "utf8");
-      let after = before;
+      const { real } = await resolveExisting(inputPath);
+      const bytes = await fsp.readFile(real);
+      const beforeSha256 = digest(bytes);
+      if (expectedSha256 !== undefined && expectedSha256.toLowerCase() !== beforeSha256)
+        return reject("STALE_FILE", "File changed. Read the current target before editing.", { beforeSha256 });
+      let after = bytes.toString("utf8");
+      if (!Buffer.from(after).equals(bytes) || after.includes("\0"))
+        return reject("INVALID_TEXT", "Expected UTF-8 text without NUL bytes.");
       const changes = [];
-      for (const edit of edits) {
-        const index = after.indexOf(edit.oldText);
-        if (index < 0) throw new Error(`Could not find exact match for edit:\n${edit.oldText}`);
-        after = after.slice(0, index) + edit.newText + after.slice(index + edit.oldText.length);
-        changes.push(`- ${edit.oldText}\n+ ${edit.newText}`);
+      for (const [i, edit] of edits.entries()) {
+        const { oldText, newText, occurrence } = edit;
+        if (!oldText) return reject("EMPTY_ANCHOR", "Include adjacent text for insertion.");
+        let index = after.indexOf(oldText);
+        if (occurrence === undefined && index >= 0 && after.indexOf(oldText, index + 1) >= 0)
+          return reject("AMBIGUOUS_MATCH", "Include more surrounding text or specify occurrence.", { edit: i + 1 });
+        for (let n = 1; index >= 0 && n < occurrence; n++)
+          index = after.indexOf(oldText, index + oldText.length);
+        if (index < 0) return reject("MATCH_NOT_FOUND", "Check occurrence, whitespace and line endings.", { edit: i + 1 });
+        if (i < 8) changes.push({ edit: i + 1, line: after.slice(0,index).split("\n").length,
+          removed: oldText.slice(0,120), added: newText.slice(0,120),
+          clipped: oldText.length > 120 || newText.length > 120 });
+        after = after.slice(0,index) + newText + after.slice(index + oldText.length);
       }
-      if (!dryRun) await fsp.writeFile(filePath, after, "utf8");
-      return textResult(`File: ${filePath}\n${dryRun ? "DRY RUN\n" : ""}${changes.join("\n\n")}`);
+      const target = Buffer.from(after);
+      const summary = { beforeSha256, targetSha256: digest(target), editCount: edits.length,
+        changes, changesTruncated: changes.length < edits.length };
+      if(expectedTargetSha256!==undefined&&expectedTargetSha256.toLowerCase()!==summary.targetSha256)
+        return reject("TARGET_HASH_MISMATCH", "The edit does not produce the previewed target hash. Preview again before writing.", summary);
+      if (dryRun) return receipt("preview", summary);
+      if (target.equals(bytes)) return receipt("unchanged", summary);
+      if (!(await fsp.readFile(real)).equals(bytes))
+        return reject("STALE_FILE", "File changed during preparation. Read it again.");
+      attempted = true;
+      await fsp.writeFile(real, target);
+      const observedSha256 = digest(await fsp.readFile(real));
+      if (observedSha256 !== summary.targetSha256)
+        return receipt("uncertain", { ...summary, observedSha256, code: "READBACK_MISMATCH" }, true);
+      return receipt("applied", { ...summary, observedSha256 });
     } catch (error) {
-      return textResult(error.message, true);
+      return receipt(attempted ? "uncertain" : "rejected",
+        { code: error.code || "EDIT_ERROR", message: error.message }, true);
     }
   });
 

@@ -54,7 +54,8 @@ try{
  assert.equal(app.store.getGlobal().entries[0].status,'pending');
  assert.equal(promptEvidence(app.store.getGlobal()).length,0);
  await page.locator('#dialogClose').click();
- await page.locator('#globalMemory').click();
+ await page.locator('#settingsBtn').click();
+ await page.locator('#globalMemorySettings').click();
  await page.getByRole('button',{name:'Memory Records & Corrections'}).click();
  await page.getByRole('button',{name:'Use as context'}).click();
  await page.waitForFunction(()=>document.getElementById('dialogContent').textContent.includes('active'),null,{timeout:7000});

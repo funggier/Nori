@@ -11,6 +11,60 @@ function canGrantToolPath(adapter,name,requested){
   try{absoluteScopePath(requested);return true;}catch{return false;}
 }
 const isObject=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const actualType=value=>value===null?'null':Array.isArray(value)?'array':typeof value;
+// A bounded preflight reports only schema fields, never argument values.
+// Complex $ref/combinator semantics remain the connector's responsibility.
+function argumentIssue(schema,value,field='arguments',depth=0){
+  if(!schema||typeof schema!=='object'||depth>8)return null;
+  const actual=actualType(value),expected=schema.type;
+  const issue=(wanted,kind=actual)=>({kind:'invalid_arguments',field,expected:wanted,actual:kind,dispatched:false});
+  const matches=type=>type==='integer'?Number.isInteger(value):type===actual;
+  if(typeof expected==='string'&&!matches(expected))return issue(expected);
+  if(Array.isArray(expected)&&!expected.some(matches))return issue(expected.join(' or '));
+  if(actual==='string'){
+    if(Number.isInteger(schema.minLength)&&[...value].length<schema.minLength)return issue('string length >= '+schema.minLength);
+    if(Number.isInteger(schema.maxLength)&&[...value].length>schema.maxLength)return issue('string length <= '+schema.maxLength);
+    // This declared digest pattern is used by the actual exact-edit contract.
+    // Don't evaluate arbitrary connector-provided regex in the main Core loop.
+    if(schema.pattern==='^[a-fA-F0-9]{64}$'&&!/^[a-fA-F0-9]{64}$/.test(value))return issue('64 hexadecimal SHA-256 characters');
+  }
+  if(actual==='number'){
+    if(typeof schema.minimum==='number'&&value<schema.minimum)return issue('number >= '+schema.minimum);
+    if(typeof schema.maximum==='number'&&value>schema.maximum)return issue('number <= '+schema.maximum);
+    if(typeof schema.exclusiveMinimum==='number'&&value<=schema.exclusiveMinimum)return issue('number > '+schema.exclusiveMinimum);
+    if(typeof schema.exclusiveMaximum==='number'&&value>=schema.exclusiveMaximum)return issue('number < '+schema.exclusiveMaximum);
+  }
+  if(actual==='array'){
+    if(Number.isInteger(schema.minItems)&&value.length<schema.minItems)return issue('array length >= '+schema.minItems);
+    if(Number.isInteger(schema.maxItems)&&value.length>schema.maxItems)return issue('array length <= '+schema.maxItems);
+    if(schema.items&&!Array.isArray(schema.items))for(let i=0;i<value.length;i++){
+      const failure=argumentIssue(schema.items,value[i],field+'['+i+']',depth+1);
+      if(failure)return failure;
+    }
+  }
+  if(actual==='object'){
+    const properties=schema.properties??{};
+    if(schema.additionalProperties===false&&!schema.patternProperties&&schema.properties){
+      const extra=Object.keys(value).find(name=>!Object.hasOwn(properties,name));
+      if(extra!==undefined){
+        const safeName=/^[A-Za-z_][A-Za-z0-9_]{0,79}$/.test(extra)?extra:'[undeclared field]';
+        const child=field==='arguments'?safeName:field+'.'+safeName;
+        return {kind:'invalid_arguments',field:child,expected:'declared schema field',actual:'undeclared field',dispatched:false};
+      }
+    }
+    for(const name of schema.required??[]){
+      const child=field==='arguments'?name:field+'.'+name;
+      if(!Object.hasOwn(value,name))return {kind:'invalid_arguments',field:child,expected:properties[name]?.type??'required argument',actual:'missing',dispatched:false};
+    }
+    for(const name of Object.keys(properties)){
+      if(!Object.hasOwn(value,name))continue;
+      const failure=argumentIssue(properties[name],value[name],field==='arguments'?name:field+'.'+name,depth+1);
+      if(failure)return failure;
+    }
+  }
+  return null;
+}
+
 const lookupTool={
   name:'local_process_lookup',
   description:'Identify a local Windows process by one PID, local TCP/UDP port, or executable name. For a port, returns each owning PID and binding; for a PID, returns the process identity and creation time. ค้นโปรเซสจาก PID พอร์ต หรือชื่อโปรแกรม',
@@ -141,18 +195,9 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
       const tools=await availableTools(groupId);
       const found=tools.find(t=>t.name===toolName);
       if(!found)throw blocked('tool_unavailable',404);
-      // Reject malformed required parameters before a mutation can acquire a
-      // write-ahead journal. The live connector remains the full validator.
-      const schema=found.inputSchema;
-      for(const key of schema?.required??[]){
-        if(!Object.hasOwn(args,key))throw err('Missing required tool argument: '+key);
-        const rule=schema.properties?.[key],value=args[key];
-        if(rule?.type==='string'&&(typeof value!=='string'||(rule.minLength??0)>value.length))
-          throw err('Invalid string tool argument: '+key);
-        if(rule?.type==='array'&&!Array.isArray(value))throw err('Invalid array tool argument: '+key);
-        if(rule?.type==='integer'&&!Number.isInteger(value))throw err('Invalid integer tool argument: '+key);
-        if(rule?.type==='boolean'&&typeof value!=='boolean')throw err('Invalid boolean tool argument: '+key);
-      }
+      // Validate declared simple shapes before any approval or mutation journal.
+      const validation=argumentIssue(found.inputSchema,args);
+      if(validation)throw Object.assign(err('Invalid tool argument '+validation.field+': expected '+validation.expected+', got '+validation.actual+'. No tool dispatched.'),{validation});
       if(toolName===lookupTool.name){
         const route=processQuery(args);
         if(!tools.some(tool=>tool.name===route.toolName&&tool.metadata?.safety==='read-only'))

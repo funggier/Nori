@@ -1,4 +1,5 @@
 import {createOllama} from './ollama.js';
+import {createModelScheduler,schedulerSettings} from './model-scheduler.js';
 import {createOpenRouter} from './openrouter.js';
 import {createOpenCode} from './opencode.js';
 import {createChatGPT} from './chatgpt.js';
@@ -59,36 +60,16 @@ export function createModelProviders({
     }
   }
   load();
-  const waiting=[];
-  let generating=false;
-  function startNext(){
-    if(generating||!waiting.length)return;
-    const next=waiting.shift();
-    next.signal?.removeEventListener('abort',next.cancel);
-    generating=true;
-    Promise.resolve().then(next.run).then(next.resolve,next.reject).finally(()=>{
-      generating=false;
-      startNext();
-    });
-  }
+  const scheduler=createModelScheduler();
   function generate(options){
-    const {signal}=options;
-    return new Promise((resolve,reject)=>{
-      signal?.throwIfAborted();
-      // Pin the adapter at admission. Settings changes apply to later chats.
-      const {adapter,name}=adapterFor(options.model);
-      const entry={signal,resolve,reject,run:()=>{
-        signal?.throwIfAborted();
-        return adapter.chat({...options,model:name});
-      },cancel(){
-        const index=waiting.indexOf(entry);
-        if(index>=0)waiting.splice(index,1);
-        reject(signal.reason);
-      }};
-      waiting.push(entry);
-      signal?.addEventListener('abort',entry.cancel,{once:true});
-      startNext();
-    });
+    const {signal,scheduling,onSchedulingState,...providerOptions}=options;
+    const {adapter,name,id}=adapterFor(options.model);
+    const groupId=typeof scheduling?.groupId==='string'?scheduling.groupId:null;
+    const groupMode=scheduling?.mode==='parallel'?'parallel':'single';
+    // Pin adapter and scheduler settings on admission; internal routing
+    // metadata never becomes part of a provider request.
+    return scheduler.generate({provider:id,profile:schedulerSettings(settings.scheduler),groupId,groupMode,signal,onState:onSchedulingState,
+      run:()=>adapter.chat({...providerOptions,signal,model:name})});
   }
   const definitionsForUi=({allowChatGPT=true}={})=>ids.map(id=>{
     const configured=id==='ollama'||adapters[id].configured;
@@ -104,12 +85,18 @@ export function createModelProviders({
         source:configured?(settings[key]===undefined?'environment':'settings'):'none'}];
     }));
     return {revision:settings.revision,providers:definitionsForUi(),
-      ollama:{url:settings.ollamaUrl||environment.ollamaUrl},...credentials};
+      ollama:{url:settings.ollamaUrl||environment.ollamaUrl},...credentials,
+      scheduler:{...schedulerSettings(settings.scheduler),runtime:scheduler.runtime()}};
   }
-  function update({expectedRevision,provider,url,apiKey}={}){
+  function update({expectedRevision,provider,url,apiKey,scheduler:desiredScheduler}={}){
     if(expectedRevision!==settings.revision)throw error('การตั้งค่าถูกเปลี่ยน กรุณาเปิด Settings อีกครั้ง',409);
     const next={...settings,revision:settings.revision+1};
-    if(provider==='ollama'){
+    if(provider==='scheduler'){
+      if(scheduler.busy())throw error('Finish active and queued generations before changing scheduler settings',409);
+      if(!desiredScheduler||typeof desiredScheduler!=='object'||Array.isArray(desiredScheduler))throw error('Invalid scheduler settings',400);
+      const current=schedulerSettings(settings.scheduler);
+      next.scheduler=schedulerSettings({...current,...desiredScheduler,capacities:{...current.capacities,...desiredScheduler.capacities}});
+    }else if(provider==='ollama'){
       if(url===null)delete next.ollamaUrl;
       else next.ollamaUrl=validateOllamaUrl(url);
     }else if(hosted.includes(provider)){

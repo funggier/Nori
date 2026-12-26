@@ -59,6 +59,34 @@ test('malformed instance lock fails closed instead of allowing a duplicate',()=>
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('A lock still publishing metadata is observed without deleting it or claiming a second instance',async()=>{
+  const root=tempRoot('nori-instance-publishing-'),runtime=path.join(root,'Data','Runtime');
+  fs.mkdirSync(runtime,{recursive:true});
+  const lockPath=path.join(runtime,'nori-instance.lock'),ready=path.join(root,'ready');
+  const worker=String.raw`
+    import fs from 'node:fs';
+    const [lock,ready,root]=process.argv.slice(1);
+    const fd=fs.openSync(lock,'wx',0o600);
+    fs.writeFileSync(ready,'ready');
+    await new Promise(resolve=>setTimeout(resolve,80));
+    fs.writeFileSync(fd,JSON.stringify({pid:process.pid,root,token:'publishing-fixture'}));
+    fs.closeSync(fd);
+    await new Promise(resolve=>setTimeout(resolve,500));
+  `;
+  const child=spawn(process.execPath,['--input-type=module','-e',worker,lockPath,ready,root],{cwd:here,stdio:'ignore'});
+  try{
+    const deadline=Date.now()+5000;
+    while(!fs.existsSync(ready)){
+      if(Date.now()>deadline)throw new Error('Lock publisher not ready');
+      await new Promise(resolve=>setTimeout(resolve,5));
+    }
+    assert.throws(()=>acquireInstanceLock({root}),error=>error.code==='NORI_INSTANCE_ALREADY_RUNNING'&&error.pid===child.pid);
+    assert.equal(JSON.parse(fs.readFileSync(lockPath,'utf8')).token,'publishing-fixture');
+  }finally{
+    if(child.exitCode===null){child.kill();await new Promise(resolve=>child.once('exit',resolve));}
+    fs.rmSync(root,{recursive:true,force:true});
+  }
+});
 test('simultaneous independent Node launchers cannot acquire the same installation lock',async()=>{
   const root=tempRoot('nori-instance-race-');
   const ready=path.join(root,'ready');

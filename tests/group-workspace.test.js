@@ -67,6 +67,125 @@ test('SessionGroup owns all agent settings, durable Task, Plugin Allow, rules an
  }finally{clear(dir)}
 });
 
+test('Plugin defaults snapshot only new Groups; all root/children share the live Group revision',()=>{
+ const dir=make();try{
+  const data=path.join(dir,'Data'),store=createStore(data);
+  const old=store.createGroup('Old Group');
+  const original=store.getPluginAccess(old.id);
+  let defaults=store.getPluginDefaults();
+  assert.throws(()=>store.updatePluginDefaults('LocalComputer',{permission:'allow',expectedRevision:defaults.revision}),/acknowledgement/);
+  defaults=store.updatePluginDefaults('LocalComputer',{enabled:true,permission:'allow',expectedRevision:defaults.revision,acknowledgedRisk:true});
+  assert.deepEqual(store.getPluginAccess(old.id),original);
+  const group=store.createGroup('New Group'),main=store.ensureRootSession(group.id),child=store.createSession(group.id,'Child');
+  const actual=store.getPluginAccess(group.id);
+  assert.equal(actual.templateRevision,defaults.revision);
+  assert.equal(actual.enabled.LocalComputer,true);
+  assert.equal(actual.permissions.LocalComputer,'allow');
+  defaults=store.updatePluginDefaults('LocalComputer',{enabled:false,permission:'ask',expectedRevision:defaults.revision});
+  assert.deepEqual(store.getPluginAccess(group.id),actual,'Template never changes an existing Group');
+  const another=store.createGroup('Another Group');
+  assert.equal(store.getPluginAccess(another.id).enabled.LocalComputer,false);
+  assert.equal(store.getPluginAccess(another.id).permissions.LocalComputer,'ask');
+  store.setPluginAccess(group.id,'LocalComputer',false,actual.revision);
+  assert.equal(store.getSession(group.id,main.id).groupId,group.id);
+  assert.equal(store.getSession(group.id,child.id).groupId,group.id);
+  assert.equal(store.getPluginAccess(group.id).enabled.LocalComputer,false);
+  assert.equal(store.getPluginAccess(group.id).revision,actual.revision+1);
+  assert.throws(()=>store.updatePluginDefaults('LocalComputer',{enabled:true,expectedRevision:0}),/revision conflict/);
+  const reopened=createStore(data);
+  assert.equal(reopened.getPluginDefaults().revision,defaults.revision);
+  assert.equal(reopened.getPluginAccess(group.id).templateRevision,actual.templateRevision);
+  assert.equal(reopened.getPluginAccess(group.id).enabled.LocalComputer,false);
+ }finally{clear(dir)}
+});
+test('Root allocation is explicit, stable, purely additive and protects the root from child deletion',()=>{
+ const dir=make();try{
+  const data=path.join(dir,'Data'),store=createStore(data),g=store.createGroup('Root migration');
+  const a=store.createSession(g.id,'Legacy A','mock'),b=store.createSession(g.id,'Legacy B','mock');
+  const msg=store.addMessage(g.id,a.id,'user','Keep legacy history');
+  assert.equal(store.getGroup(g.id).rootSessionId,undefined);
+  const root=store.ensureRootSession(g.id);
+  assert.equal(root.sessionRole,'root');
+  assert.equal(store.getGroup(g.id).rootSessionId,root.id);
+  assert.equal(store.listSessions(g.id).length,3);
+  assert.equal(store.getSession(g.id,a.id).sessionRole,'child');
+  assert.equal(store.getSession(g.id,b.id).parentSessionId,root.id);
+  assert.deepEqual(store.messages(g.id,a.id,10).map(x=>x.id),[msg.id]);
+  assert.equal(store.messages(g.id,root.id,10).length,0);
+  const child=store.createSession(g.id,'New child','mock');
+  assert.equal(child.parentSessionId,root.id);
+  assert.throws(()=>store.deleteSession(g.id,root.id),/root/i);
+  store.deleteSession(g.id,child.id);
+  const reboot=createStore(data);
+  assert.equal(reboot.ensureRootSession(g.id).id,root.id);
+  assert.equal(reboot.listSessions(g.id).filter(s=>s.sessionRole==='root').length,1);
+  assert.equal(reboot.getSession(g.id,b.id).id,b.id);
+ }finally{clear(dir)}
+});
+test('Reserved root allocation recovers a pending ID without adopting an unrelated legacy Session',()=>{
+ const dir=make();try{
+  const data=path.join(dir,'Data'),store=createStore(data),g=store.createGroup('Pending');
+  const legacy=store.createSession(g.id,'Existing','mock');
+  const file=path.join(data,'SessionGroups',g.id,'group.json');
+  const reserved='12345678-1234-4234-8234-123456789abc';
+  fs.writeFileSync(file,JSON.stringify({...store.getGroup(g.id),rootSessionId:reserved,rootSessionState:'pending'}));
+  const reboot=createStore(data);
+  assert.equal(reboot.ensureRootSession(g.id).id,reserved);
+  assert.equal(reboot.getGroup(g.id).rootSessionState,'ready');
+  assert.equal(reboot.getSession(g.id,legacy.id).parentSessionId,reserved);
+  const second=store.createGroup('Conflict'),old=store.createSession(second.id,'Not root');
+  const file2=path.join(data,'SessionGroups',second.id,'group.json');
+  fs.writeFileSync(file2,JSON.stringify({...store.getGroup(second.id),rootSessionId:old.id,rootSessionState:'pending'}));
+  assert.throws(()=>store.ensureRootSession(second.id),/root allocation identity/i);
+  assert.equal(store.listSessions(second.id).length,1);
+ }finally{clear(dir)}
+});
+test('Explicit scoped execution snapshots effective settings and isolates root and child configuration',()=>{
+ const dir=make();try{
+  const data=path.join(dir,'Data'),store=createStore(data);
+  const g=store.createGroup('Scoped settings'),legacy=store.createSession(g.id,'Legacy','old');
+  const other=store.createGroup('Legacy group'),otherA=store.createSession(other.id,'A','mock'),otherB=store.createSession(other.id,'B','mock');
+  store.updateWorkspace(g.id,{expectedRevision:0,model:'qwen3.5:9b',thinkMode:'on',contextWindow:8192,useTools:true});
+  const root=store.ensureRootSession(g.id);
+  const message=store.addMessage(g.id,legacy.id,'user','Existing evidence');
+  store.updateSession(g.id,legacy.id,{status:'running'});
+  assert.throws(()=>store.activateSessionExecution(g.id),/idle/i);
+  assert.equal(store.getGroup(g.id).sessionExecution,undefined);
+  store.updateSession(g.id,legacy.id,{status:'idle'});
+  const actualBefore=store.getPluginAccess(g.id);
+  assert.equal(store.activateSessionExecution(g.id).sessionExecution,'scoped');
+  assert.equal(store.getSession(g.id,legacy.id).model,'qwen3.5:9b');
+  assert.equal(store.getSession(g.id,root.id).contextWindow,8192);
+  const a=store.createSession(g.id,'Child A','openrouter://example/a');
+  const b=store.createSession(g.id,'Child B');
+  store.updateSession(g.id,a.id,{thinkMode:'off',contextWindow:4096,useTools:false,externalIntelligenceProvider:'chatgpt-mcp'});
+  assert.equal(store.getSession(g.id,a.id).model,'openrouter://example/a');
+  assert.equal(store.getSession(g.id,a.id).provider,'openrouter');
+  assert.equal(store.getSession(g.id,a.id).thinkMode,'off');
+  assert.equal(store.getSession(g.id,a.id).contextWindow,4096);
+  assert.equal(store.getSession(g.id,a.id).externalIntelligenceProvider,'chatgpt-mcp');
+  assert.equal(store.getSession(g.id,b.id).thinkMode,'on');
+  assert.equal(store.getSession(g.id,b.id).useTools,true);
+  assert.equal(store.getSession(g.id,b.id).externalIntelligenceProvider,'none');
+  assert.equal(store.getSession(g.id,root.id).model,'qwen3.5:9b');
+  store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,model:'mock-new',thinkMode:'auto',contextWindow:16384});
+  const c=store.createSession(g.id,'Child C');
+  assert.equal(c.model,'mock-new');
+  assert.equal(c.contextWindow,16384);
+  assert.equal(store.getSession(g.id,b.id).model,'qwen3.5:9b');
+  assert.equal(store.getSession(g.id,b.id).contextWindow,8192);
+  assert.deepEqual(store.getPluginAccess(g.id),actualBefore);
+  store.updateSession(other.id,otherA.id,{model:'legacy-shared',thinkMode:'off'});
+  assert.equal(store.getSession(other.id,otherB.id).model,'legacy-shared');
+  const reopened=createStore(data);
+  assert.equal(reopened.activateSessionExecution(g.id).sessionExecution,'scoped');
+  assert.equal(reopened.getSession(g.id,a.id).model,'openrouter://example/a');
+  assert.equal(reopened.getSession(g.id,a.id).contextWindow,4096);
+  assert.equal(reopened.getSession(g.id,b.id).model,'qwen3.5:9b');
+  assert.deepEqual(reopened.messages(g.id,legacy.id,10).map(x=>x.id),[message.id]);
+  assert.equal(reopened.listSessions(g.id).filter(s=>s.sessionRole==='root').length,1);
+ }finally{clear(dir)}
+});
 test('New Chat uses Group behavioral rules, durable continuity and Tasks after all prior Sessions are deleted',async t=>{
  const dir=make();
  const recorded=[];

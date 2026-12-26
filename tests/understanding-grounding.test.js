@@ -65,6 +65,43 @@ test('Pending sources survive restart and group switching; process only after su
  }finally{await refiner?.close();await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
 });
 
+test('Scoped semantic consolidation can overlap separate Sessions without mixing sources or root state',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-scoped-consolidation-')),store=createStore(dir),g=store.createGroup('Main');
+ const a=store.createSession(g.id,'A'),b=store.createSession(g.id,'B'),main=store.ensureRootSession(g.id);
+ const memory=createUnderstandingManager({store});let refiner;
+ try{
+  const rootBase=await memory.read(g.id);
+  const rootSaved=await memory.save(g.id,{expectedRevision:0,understanding:{...rootBase.understanding,current_state:'Root state kept'}});
+  const lifeA=await memory.scopedLifecycle(g.id,a.id),lifeB=await memory.scopedLifecycle(g.id,b.id);
+  lifeA.begin({turnId:'scope-a',sessionId:a.id,baseRevision:0,userMessage:{id:'a-user',content:'A unique idea'}});
+  lifeB.begin({turnId:'scope-b',sessionId:b.id,baseRevision:0,userMessage:{id:'b-user',content:'B unique idea'}});
+  const pa=lifeA.pending(),pb=lifeB.pending();
+  let concurrent=0,maxConcurrent=0;const seen=[];
+  refiner=createGroupContinuityRefiner({store,memory,modelBackend:{chat:async options=>{
+   const input=JSON.parse(options.messages[1].content);
+   seen.push(input);
+   concurrent++;maxConcurrent=Math.max(maxConcurrent,concurrent);
+   await new Promise(resolve=>setImmediate(resolve));concurrent--;
+   return JSON.stringify({summary:input.recent[0].userReported,nextSteps:[],userQuotes:[]});
+  }}});
+  assert.deepEqual(await Promise.all([
+   refiner.refine(g.id,'mock',{sessionId:a.id,turn:pa[0],pending:pa}),
+   refiner.refine(g.id,'mock',{sessionId:b.id,turn:pb[0],pending:pb})
+  ]),[true,true]);
+  assert.equal(maxConcurrent,2);
+  assert.equal(seen.length,2);
+  for(const input of seen){
+   assert.equal(input.recent.length,1);
+   assert.equal(input.recent[0].sourceSessionId,input.sessionId);
+   assert.equal(input.previousUnderstanding,undefined,'Do not inject root or sibling memory');
+  }
+  assert.equal((await memory.readSession(g.id,a.id)).understanding.current_state,'A unique idea');
+  assert.equal((await memory.readSession(g.id,b.id)).understanding.current_state,'B unique idea');
+  assert.equal((await memory.readSession(g.id,main.id)).hash,rootSaved.hash);
+  assert.equal(await refiner.refine(g.id,'mock',{sessionId:a.id,turn:pa[0],pending:[pa[0],pb[0]]}),false);
+  assert.equal(seen.length,2,'Wrong-scope sources must not reach provider');
+ }finally{await refiner?.close();await memory.close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+});
 test('Exploratory user statements and assistant proposals remain reported context, not authorization',()=>{
  const recent=[{userId:'u1',userExcerpt:'What if we built a research agent?',assistantExcerpt:'Proposal: create a prototype.'}];
  const proposal=reconcileGrounded(initial,{summary:'Exploration; prototype is only a proposal.',nextSteps:['Proposal: create a prototype'],userQuotes:[{source:0,quote:'built a research agent',kind:'goal'}]},recent).snapshot;
@@ -76,4 +113,35 @@ test('Exploratory user statements and assistant proposals remain reported contex
  assert.equal(agreed.evidence.length,2);
  assert.equal(agreed.evidence[1].status,'reported');
  assert.deepEqual(agreed.decisions,initial.decisions);
+});
+
+test('material user source is paired with AI interpretation and scope in durable Understanding and model preview',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-source-pair-')),store=createStore(root),g=store.createGroup('Source pair'),sid=store.createSession(g.id).id;
+ let memory=createUnderstandingManager({store});
+ try{
+  const {understandingPreview}=await import('../src/core/understanding/projection.js');
+  const source={userId:'source-one',sessionId:sid,userExcerpt:'For this project, do not use C: for cache. Use T: instead.'};
+  const parsed={summary:'Use T: cache for this project rather than C:.',nextSteps:[],userQuotes:[{source:0,quote:'Use T: instead.',kind:'requirement',interpretation:'Store this project cache on T:, not C:.',scope:'This project cache only'}]};
+  const result=reconcileGrounded(initial,parsed,[source]).snapshot;
+  const evidence=result.evidence[0];
+  assert.equal(evidence.claim,source.userExcerpt);
+  assert.equal(evidence.source,'user-message:source-one');
+  assert.equal(evidence.status,'reported');
+  assert.deepEqual(evidence.interpretation,{meaning:parsed.userQuotes[0].interpretation,scope:parsed.userQuotes[0].scope,kind:'requirement',sourceSessionId:sid});
+  assert.deepEqual(result.requirements,initial.requirements,'AI meaning is not a new authorization');
+  const saved=await memory.save(g.id,{expectedRevision:0,understanding:result,changeReason:'Source pairing fixture'});
+  await memory.close();memory=createUnderstandingManager({store});
+  const reopened=await memory.read(g.id);
+  assert.equal(reopened.hash,saved.hash);
+  assert.deepEqual(reopened.understanding.evidence[0],evidence);
+  const preview=understandingPreview(reopened);
+  assert.match(preview,/For this project, do not use C: for cache/);
+  assert.match(preview,/AI interpretation/);
+  assert.match(preview,/Store this project cache on T:/);
+  assert.match(preview,/This project cache only/);
+  const rejected=reconcileGrounded(result,{summary:'Only greeted',nextSteps:[],userQuotes:[]},[{userId:'greeting',userExcerpt:'สวัสดีครับ'}]).snapshot;
+  assert.equal(rejected.evidence.length,1);
+  const unsupported=reconcileGrounded(result,{summary:'No new supported evidence',nextSteps:[],userQuotes:[{source:0,quote:'invented words',kind:'fact',interpretation:'invented',scope:'global'}]},[source]).snapshot;
+  assert.equal(unsupported.evidence.length,1);
+ }finally{await memory.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });

@@ -65,7 +65,7 @@ export function createChatSteering(){
  return {
   get pending(){return entries.size>applied;},
   get appliedCount(){return applied;},
-  publish(inputId,content,persist,attachmentIds=[]){
+  publish(inputId,content,persist,attachmentIds=[],deliveryMode='interrupt'){
    const existing=entries.get(inputId);
    if(existing){
     const priorIds=existing.attachments?.map(item=>item.id)??[];
@@ -75,7 +75,7 @@ export function createChatSteering(){
    }
    const message=persist();
    entries.set(inputId,message);
-   for(const listener of listeners)listener();
+   for(const listener of listeners)listener(deliveryMode);
    return {message,replayed:false};
   },
   appendTo(transcript){
@@ -92,12 +92,12 @@ export function createChatSteering(){
    return [...entries.values()].slice(0,applied).map(modelInput);
   },
   appliedEntries(){return [...entries.values()].slice(0,applied);},
-  async watch(signal,run){
+  async watch(signal,run,{interruptQueued=true}={}){
    signal?.throwIfAborted();
    if(entries.size>applied)return {changed:true};
    const controller=new AbortController();
    let changed=false;
-   const update=()=>{changed=true;controller.abort();};
+   const update=mode=>{changed=true;if(mode!=='queue'||interruptQueued)controller.abort();};
    const stop=()=>controller.abort(signal.reason);
    listeners.add(update);
    signal?.addEventListener('abort',stop,{once:true});

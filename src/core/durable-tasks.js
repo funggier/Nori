@@ -45,6 +45,12 @@ export function readbackRecord(pluginId,toolName,args){
   const target=absoluteTarget(args.path);
   if(target)return {kind:'file_sha256',target:hash(target),expected:hash(args.content)};
  }
+ if(toolName==='edit_file'&&args?.dryRun!==true&&typeof args?.expectedSha256==='string'&&/^[a-f0-9]{64}$/i.test(args.expectedSha256)&&
+    typeof args?.expectedTargetSha256==='string'&&/^[a-f0-9]{64}$/i.test(args.expectedTargetSha256)&&
+    args.expectedSha256.toLowerCase()!==args.expectedTargetSha256.toLowerCase()){
+   const target=absoluteTarget(args.path);
+   if(target)return {kind:'file_sha256',target:hash(target),expected:args.expectedTargetSha256.toLowerCase()};
+ }
  if(toolName==='create_directory'){
   const target=absoluteTarget(args?.path);
   if(target)return {kind:'directory_exists',target:hash(target),expected:'directory'};

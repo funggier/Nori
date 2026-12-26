@@ -121,12 +121,66 @@ function Stop-NoriOwnedTunnel {
   }
 }
 
+# If Core has already exited, detached managed executables may no longer be in
+# its process tree. Discover bundled binaries only by this installation's exact
+# directory boundary; never stop a process merely because its command line
+# mentions the root. Unknown executables in the root are reported, not guessed.
+function Get-NoriInstallationExecutableProcesses {
+  $rootPrefix = [IO.Path]::GetFullPath($NoriRoot).TrimEnd('\') + '\'
+  $managedPrefixes = @('Runtime','Plugins' | ForEach-Object {
+    [IO.Path]::GetFullPath((Join-Path $NoriRoot $_)).TrimEnd('\') + '\'
+  })
+  foreach ($candidate in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
+    $exe = [string]$candidate.ExecutablePath
+    if ([string]::IsNullOrWhiteSpace($exe)) { continue }
+    try { $exe = [IO.Path]::GetFullPath($exe) } catch { continue }
+    if (-not $exe.StartsWith($rootPrefix,[StringComparison]::OrdinalIgnoreCase)) { continue }
+    $managed = @($managedPrefixes | Where-Object {
+      $exe.StartsWith($_,[StringComparison]::OrdinalIgnoreCase)
+    }).Count -gt 0
+    [pscustomobject]@{process=$candidate; executable=$exe; managed=$managed}
+  }
+}
+
+function Stop-NoriBundledOrphans {
+  # After the normal Core/tunnel shutdown, sweep detached executables launched
+  # from this installation's bundled Runtime/Plugins. PID creation time and
+  # executable path are both rechecked before terminating a tree.
+  for ($attempt=0; $attempt -lt 3; $attempt++) {
+    $candidates = @(Get-NoriInstallationExecutableProcesses | Where-Object {$_.managed})
+    foreach ($entry in $candidates) {
+      $id = [int]$entry.process.ProcessId
+      $live = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
+      if (-not $live -or $live.CreationDate.ToUniversalTime().Ticks -ne $entry.process.CreationDate.ToUniversalTime().Ticks) { continue }
+      if (-not [string]::Equals([string]$live.ExecutablePath,$entry.executable,[StringComparison]::OrdinalIgnoreCase)) {
+        throw "NORI_BUNDLED_PROCESS_IDENTITY_CHANGED: PID $id"
+      }
+      Write-Host "[Nori] Stopping detached bundled process PID $id ($([IO.Path]::GetFileName($entry.executable)))."
+      try { $null = Stop-NoriProcessTree -RootProcess $live }
+      catch {
+        if (Test-NoriSameProcessInstance $entry) { throw }
+      }
+    }
+    if (-not @(Get-NoriInstallationExecutableProcesses | Where-Object {$_.managed}).Count) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  $remaining = @(Get-NoriInstallationExecutableProcesses)
+  if ($remaining.Count) {
+    $details = @($remaining | ForEach-Object {
+      "PID $([int]$_.process.ProcessId) ($($_.executable))"
+    }) -join ', '
+    throw "NORI_INSTALLATION_EXECUTABLES_REMAIN: Refusing to report STOPPED while processes from this installation remain: $details"
+  }
+  Write-Host '[Nori] Verified no executable process remains inside this installation.'
+}
+
 $status=Read-NoriStatus
 if(!$status.running){
   if($status.unverified.Count){
     throw 'A process is running this installation server entry point, but its executable identity could not be verified. Refusing to report STOPPED or terminate it.'
   }
   Stop-NoriOwnedTunnel
+  Stop-NoriBundledOrphans
   Clear-NoriStaleRuntimeMarkers -Record $status.record
   Write-Host '[Nori] STOPPED: no running Nori Core process or owned Tunnel remains.'
   exit 0
@@ -213,5 +267,6 @@ if($status.record.url){
 # Tunnel is a detached process, not a child of Nori Core. Stop and verify it
 # only after Core shutdown has fenced any automatic reconnect/startup work.
 Stop-NoriOwnedTunnel
+Stop-NoriBundledOrphans
 Clear-NoriStaleRuntimeMarkers -Record $status.record
 Write-Host "[Nori] STOPPED successfully. Verified shutdown of $stoppedCount Nori process(es) plus this installation's Tunnel ($shutdownMode). External Ollama and unrelated applications were not stopped."

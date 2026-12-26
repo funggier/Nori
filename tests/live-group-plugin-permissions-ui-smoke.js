@@ -80,9 +80,35 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll('.groupTitle').length===2,null,{timeout:12000});
  await page.locator('.groupTitle').filter({hasText:'Group Alpha'}).click();
  await page.waitForFunction(()=>document.querySelector('#crumbGroup')?.textContent.includes('Group Alpha'),null,{timeout:7000});
+ const openGroupPlugins=async()=>{
+  await page.locator('#workspaceMenu').click();
+  await page.locator('#groupSettings').click();
+  try{await page.getByRole('button',{name:'Plugin Settings · SessionGroup'}).click({timeout:7000});}
+  catch(error){console.error('GROUP_SETTINGS_DEBUG',await page.locator('#dialogTitle').textContent(),await page.locator('#dialogContent').innerText(),errors);throw error;}
+  await page.waitForFunction(()=>!!document.getElementById('groupPluginPermissionPanel'));
+ };
+ assert.equal(await page.locator('#globalMemory').count(),0,'Global Memory not in sidebar');
+ await page.locator('#settingsBtn').click();
+ await page.locator('#globalMemorySettings').click();
+ await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent==='Global Memory');
+ await page.locator('#dialogClose').click();
+ const baselineA=app.store.getPluginAccess(a.id),baselineB=app.store.getPluginAccess(b.id);
  await page.locator('#pluginsBtn').click();
+ await page.waitForFunction(()=>!!document.getElementById('pluginDefaultsPermissionPanel'));
+ assert.match(await page.locator('#dialogContent').innerText(),/สร้างใหม่เท่านั้น/);
+ const templateResponse=page.waitForResponse(r=>r.url().endsWith('/api/plugins/default-access/LocalComputer')&&r.request().method()==='PUT');
+ await page.locator('#defaultPermission-LocalComputer').selectOption('ask');
+ assert.equal((await templateResponse).status(),200);
+ await page.waitForFunction(()=>!document.getElementById('defaultPermission-LocalComputer').disabled);
+ assert.deepEqual(app.store.getPluginAccess(a.id),baselineA);
+ assert.deepEqual(app.store.getPluginAccess(b.id),baselineB);
+ const future=app.store.createGroup('Future Group');
+ assert.equal(app.store.getPluginAccess(future.id).enabled.LocalComputer,true);
+ assert.equal(app.store.getPluginAccess(future.id).permissions.LocalComputer,'ask');
+ await page.locator('#dialogClose').click();
+ await openGroupPlugins();
  await page.waitForFunction(()=>!!document.getElementById('groupPermission-LocalComputer'),null,{timeout:8000});
- assert.match(await page.locator('#dialogContent').innerText(),/ทุก Session/);
+ assert.match(await page.locator('#dialogContent').innerText(),/Root และ Subagent ทุกตัว/);
  assert.match(await page.locator('#dialogContent').innerText(),/Group Alpha/);
  const groupUrl='http://127.0.0.1:'+app.server.address().port+'/api/groups/'+a.id;
  const readAccess=async()=>(await (await fetch(groupUrl+'/plugin-access')).json()).access;
@@ -142,7 +168,7 @@ try{
  }
  await page.reload({waitUntil:'domcontentloaded'});
  await page.locator('.groupTitle').filter({hasText:'Group Alpha'}).click();
- await page.locator('#pluginsBtn').click();
+ await openGroupPlugins();
  for(const pluginId of modePlugins)
   assert.equal(await page.locator('#groupPermission-'+pluginId).inputValue(),'allow');
 
@@ -171,7 +197,7 @@ try{
  const chatTools=page.locator('#agentTools');
  await chatTools.uncheck();
  await postChat('Check the current CreativeApps mode','CreativeApps is enabled in Ask mode.');
- await page.locator('#pluginsBtn').click();
+ await openGroupPlugins();
  await changeMode('CreativeApps','allow');
  await page.locator('#dialogClose').click();
  await chatTools.check();
@@ -180,13 +206,13 @@ try{
  assert.equal(trace.find(item=>item.toolName===toolName)?.status,'success');
  if(!await page.locator('.sessionItem').filter({hasText:'Alpha Session 2'}).isVisible())await alphaHistory.click();
  await page.locator('.sessionItem').filter({hasText:'Alpha Session 2'}).click();
- await page.locator('#pluginsBtn').click();
+ await openGroupPlugins();
  assert.equal(await page.locator('#groupPermission-LocalComputer').inputValue(),'allow');
  assert.equal(await page.locator('#groupPermission-CreativeApps').inputValue(),'allow');
  await page.locator('#dialogClose').click();
  await page.locator('.groupTitle').filter({hasText:'Group Beta'}).click();
  await page.waitForFunction(()=>document.getElementById('crumbGroup')?.textContent.includes('Group Beta'),null,{timeout:7000});
- await page.locator('#pluginsBtn').click();
+ await openGroupPlugins();
  await page.waitForFunction(()=>document.querySelector('#dialogContent')?.textContent.includes('Group Beta')&&
    document.querySelector('#groupPermission-LocalComputer')?.value==='off',null,{timeout:8000});
  for(const pluginId of modePlugins)
@@ -199,7 +225,7 @@ try{
  await page.locator('.groupTitle').filter({hasText:'Group Alpha'}).click();
  await page.locator('#workspaceMenu').click();
  await page.locator('#groupSettings').click();
- await page.getByRole('button',{name:'Plugin Permissions · SessionGroup'}).click();
+ await page.getByRole('button',{name:'Plugin Settings · SessionGroup'}).click();
  await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent==='SessionGroup Plugins & Permissions',null,{timeout:8000});
  assert.equal(await page.locator('#groupPermission-LocalComputer').inputValue(),'allow');
  const successor=app.store.createHandoffSession(a.id,sa.id,{
@@ -214,7 +240,7 @@ try{
   persistedModes:[...modePlugins,...remaining],legacyOff:true,cancelSafe:true,revisionConflict:true,reloadPersists:true,
   activeChatMode:true,creativeToolExecution:true,
   brokerFollowsMode:true,groupIsolation:true,sameGroupSessions:2,rolloverInherits:true,
-  allSessionScope:true,groupDetailsEntry:true,mobile:true}));
+  allSessionScope:true,groupDetailsEntry:true,templateNewGroupsOnly:true,mobile:true}));
 }finally{
  if(browser)await browser.close().catch(()=>{});
  if(app.server.listening)await new Promise(done=>app.server.close(done));

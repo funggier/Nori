@@ -50,7 +50,7 @@ export async function resolveScopedRead(input,root){
   return real;
 }
 
-export async function readScopedText(input,root){
+export async function readScopedFile(input,root,reader){
   const target=await resolveScopedRead(input,root);
   const flags=constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0);
   const handle=await fs.open(target,flags);
@@ -60,6 +60,14 @@ export async function readScopedText(input,root){
     const current=await fs.stat(await resolveScopedRead(input,root),{bigint:true});
     if(opened.dev!==current.dev||opened.ino!==current.ino)
       throw pathFailure('LOCAL_PATH_LINK','The file changed during path verification');
-    return await handle.readFile('utf8');
+    const result=await reader(handle);
+    const after=await fs.stat(await resolveScopedRead(input,root),{bigint:true});
+    if(opened.dev!==after.dev||opened.ino!==after.ino)
+      throw pathFailure('LOCAL_PATH_LINK','The file changed during scoped read');
+    return result;
   }finally{await handle.close();}
+}
+
+export async function readScopedText(input,root){
+  return readScopedFile(input,root,handle=>handle.readFile('utf8'));
 }

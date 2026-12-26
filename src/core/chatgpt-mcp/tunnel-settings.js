@@ -3,6 +3,15 @@ import path from 'node:path';
 
 const failure=(message,status=400)=>Object.assign(new Error(message),{status});
 
+// Running process identity alone is not proof of ready connectivity.
+export function observedTunnelSettings(settings,connecting=false){
+  const value=settings&&typeof settings==='object'?settings:{};
+  const configured=value.configured===true,running=value.running===true;
+  const ready=running&&value.ready===true?true:running&&value.ready===false?false:null;
+  const connectionState=ready===true?'ready':connecting?'connecting':!configured&&!running?'unconfigured':!running?'configured_not_running':ready===false?'running_not_ready':'running_readiness_unknown';
+  return {...value,configured,running,ready,connectionState,observedAt:new Date().toISOString()};
+}
+
 export function createChatGPTMcpTunnelSettings({root,spawnImpl=spawn,powershell='powershell.exe',timeoutMs=120000}={}){
   if(!root)throw new TypeError('Nori project root is required');
   const script=path.join(root,'scripts','Manage-Nori-ChatGPT-MCP-Tunnel.ps1');

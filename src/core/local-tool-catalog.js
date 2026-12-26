@@ -1,11 +1,12 @@
 const instruction='This is the complete live LocalComputer catalog. Use exact tool names. Call nori_find_tools with an exact name for the full input schema and options. Metadata does not grant execution.';
 
-export function localToolOverview(tools,budget){
+export function localToolOverview(tools,budget,{detailedNames=null}={}){
   const groups=new Map();
+  const selected=detailedNames===null?null:new Set(detailedNames);
   for(const tool of tools){
     const family=tool.metadata?.family||'other';
     if(!groups.has(family))groups.set(family,[]);
-    const description=String(tool.description||'').replace(/\s+/g,' ').trim();
+    const description=selected&&!selected.has(tool.name)?'':String(tool.description||'').replace(/\s+/g,' ').trim();
     groups.get(family).push({name:tool.name,description});
   }
   const render=width=>({total:tools.length,instruction,groups:Object.fromEntries(

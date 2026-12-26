@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {createProfileMemory} from './profile-memory.js';
+import {createExternalInbox} from './external-inbox.js';
+import {storedToolOutcome} from './tool-outcome.js';
 import {searchChatHistory} from './understanding/history.js';
 import {groupToolPluginIds} from './plugins.js';
 import {providerForModel} from './model-providers.js';
@@ -27,10 +29,10 @@ const trustedTools=trustedAgent?{LocalComputer:true,CreativeApps:true,WebAccess:
 const trustedPermissions=trustedAgent?{LocalComputer:'allow',CreativeApps:'allow',WebAccess:'allow'}:{};
 const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true,...trustedTools});
 const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow',...trustedPermissions});
-export const workspacePolicyFields=Object.freeze(['model','thinkMode','reasoningEffort','useTools','externalIntelligenceProvider','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules']);
+export const workspacePolicyFields=Object.freeze(['model','thinkMode','reasoningEffort','useTools','externalIntelligenceProvider','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules','executionMode']);
 const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,externalIntelligenceProvider:'none',thinkMode:'auto',
   reasoningEffort:defaultReasoningEffort,
-  contextWindow:null,agentRoundLimit:null,agentToolCallLimit:null,agentRules:'',
+  contextWindow:null,agentRoundLimit:null,agentToolCallLimit:null,agentRules:'',executionMode:'single',
   autoRollover:{enabled:true,revision:0,thresholdPercent:85,model:''},
   updatedAt:now()});
 const ensurePolicy = p => ({...groupPolicyDefaults(),...p,
@@ -49,6 +51,7 @@ export function createStore(baseDir) {
   fs.mkdirSync(globalDir, { recursive: true });
   const globalPath = path.join(globalDir, 'memory.json');
   const providerSettingsPath = path.join(globalDir, 'model-providers.json');
+  const pluginDefaultsPath=path.join(globalDir,'plugin-defaults.json');
   const searxngSettingsPath=path.join(data,'Plugins','SearXNG','settings.json');
   if (!fs.existsSync(globalPath)) writeJson(globalPath, { revision: 0, preferences: '', notes: '', updatedAt: now() });
   const groupPath = id => {
@@ -111,6 +114,9 @@ export function createStore(baseDir) {
         if(value!==null&&(!Number.isSafeInteger(value)||value<1))
           throw httpError('Group '+key+' must be null or a positive safe integer');
         patch[key]=value;
+      }else if(key==='executionMode'){
+        if(!['single','parallel'].includes(value))throw httpError('Invalid Group execution mode');
+        patch.executionMode=value;
       }else if(key==='agentRules'){
         if(typeof value!=='string'||value.length>4000)throw httpError('Group rules must be 0-4000 characters');
         patch.agentRules=value.trim();
@@ -140,8 +146,51 @@ export function createStore(baseDir) {
       }
     }
   }
+  // Root identity is a Group-owned relation. Legacy Groups are not silently
+  // migrated while the old Group-wide lifecycle is still the execution owner.
+  const roleFor=(group,sid)=>group.rootSessionState==='ready'&&validId(group.rootSessionId)
+    ?sid===group.rootSessionId?{sessionRole:'root',parentSessionId:null}:{sessionRole:'child',parentSessionId:group.rootSessionId}:{};
+  // Runtime choices are independently owned only after explicit activation.
+  // Group plugin access, rules and rollover policy remain Group-owned.
+  const sessionPolicyFields=['model','thinkMode','reasoningEffort','useTools','externalIntelligenceProvider','contextWindow'];
+  const scoped=group=>group.sessionExecution==='scoped';
+  const snapshotPolicy=(policy,model,revision=0)=>({
+    revision, ...Object.fromEntries(sessionPolicyFields.map(key=>[key,key==='model'?model:policy[key]]))
+  });
+  const ownPolicy=(group,session,defaults)=>{
+    if(!scoped(group))return {...defaults,model:defaults.model||session.model};
+    const own=session.sessionPolicy;
+    if(!own||!Number.isSafeInteger(own.revision)||sessionPolicyFields.some(key=>!Object.hasOwn(own,key)))
+      throw httpError('Scoped Session policy is missing or invalid',409);
+    return {...defaults,...own};
+  };
+  const projectSession=(group,session,defaults)=>{
+    const p=ownPolicy(group,session,defaults);
+    return {...session,model:p.model,provider:providerForModel(p.model),useTools:p.useTools,
+      externalIntelligenceProvider:p.externalIntelligenceProvider||'none',thinkMode:p.thinkMode,
+      reasoningEffort:p.reasoningEffort,contextWindow:p.contextWindow,autoRollover:p.autoRollover,
+      ...roleFor(group,session.id)};
+  };
+  const materializeSession=(gid,id,dir,title,model,{handoff,after,status='idle',rootAllocation=null}={})=>{
+    const policy=policyFor(gid),group=readJson(path.join(groupPath(gid),'group.json'));
+    const selected=scoped(group)?clean(model,200)||policy.model:policy.model||clean(model,200);
+    fs.mkdirSync(dir,{recursive:true});
+    const s={id,groupId:gid,title:clean(title,160)||'New Session',provider:providerForModel(selected),model:selected,
+      thinkMode:policy.thinkMode,useTools:policy.useTools,reasoningEffort:policy.reasoningEffort,contextWindow:policy.contextWindow,
+      lastUsage:null,autoRollover:policy.autoRollover,createdAt:now(),
+      updatedAt:after?new Date(Math.max(Date.now(),Date.parse(after)+1)).toISOString():now(),
+      status,contextHandoffCount:Number.isSafeInteger(handoff?.contextHandoffCount)?handoff.contextHandoffCount:0,
+      contextHandoffKeys:Array.isArray(handoff?.contextHandoffKeys)?handoff.contextHandoffKeys:[],
+      ...(scoped(group)?{sessionPolicy:snapshotPolicy({...policy,reasoningEffort:selected!==policy.model?defaultReasoningEffort:policy.reasoningEffort},selected)}:{}),
+      ...(handoff?{handoff}:{}),...(rootAllocation?{rootAllocation}:{})};
+    fs.writeFileSync(path.join(dir,'messages.jsonl'),'');
+    writeJson(path.join(dir,'checkpoint.json'),{status,updatedAt:now()});
+    writeJson(path.join(dir,'session.json'),s);
+    return s;
+  };
+  const externalInbox=createExternalInbox({sessionPath,getSession:(gid,sid)=>api.getSession(gid,sid),touchGroup});
   const api = {
-    baseDir: data,
+    baseDir: data,...externalInbox,
     readSearxngSettings(){return readJson(searxngSettingsPath,{revision:0});},
     writeSearxngSettings(settings){writeJson(searxngSettingsPath,settings,{encoding:'utf8',mode:0o600,flag:'wx'});},
     readModelProviderSettings(){return readJson(providerSettingsPath,{revision:0});},
@@ -155,12 +204,13 @@ export function createStore(baseDir) {
     },
     createGroup(name, goal = '') {
       name = clean(name, 100); if (!name) throw httpError('Group name is required');
+      const defaults=this.getPluginDefaults();
       const id = crypto.randomUUID(), dir = path.join(groupsDir, id);
       fs.mkdirSync(path.join(dir, 'Sessions'), { recursive: true });
       const g = { id, name, goal: clean(goal, 4000), createdAt: now(), updatedAt: now() };
       writeJson(path.join(dir, 'group.json'), g);
       writeJson(path.join(dir, 'understanding.json'), { revision: 0, summary: '', decisions: [], facts: [], nextSteps: [], updatedAt: now(), source: 'local' });
-      writeJson(path.join(dir, 'plugins.json'), { revision: 0, enabled: {...defaultPluginEnabled}, permissions: {...defaultPluginPermissions}, updatedAt: now() });
+      writeJson(path.join(dir, 'plugins.json'), {revision:0,templateRevision:defaults.revision,enabled:{...defaults.enabled},permissions:{...defaults.permissions},updatedAt:now()});
       writeJson(path.join(dir, 'workspace.json'), groupPolicyDefaults());
       writeJson(path.join(dir, 'continuity.json'), {revision:0,summary:'',recent:[],updatedAt:now()});
       return g;
@@ -252,34 +302,79 @@ export function createStore(baseDir) {
       return next;
     },
     listSessions(gid) {
-      const dir = path.join(groupPath(gid), 'Sessions'),policy=policyFor(gid);
+      const dir = path.join(groupPath(gid), 'Sessions'),policy=policyFor(gid),group=this.getGroup(gid);
       return fs.readdirSync(dir, { withFileTypes: true }).filter(x => x.isDirectory())
         .map(x => readJson(path.join(dir, x.name, 'session.json'))).filter(Boolean)
-        .map(s=>({...s,model:policy.model||s.model,provider:providerForModel(policy.model||s.model),
-          useTools:policy.useTools,externalIntelligenceProvider:policy.externalIntelligenceProvider||'none',thinkMode:policy.thinkMode,reasoningEffort:policy.reasoningEffort,
-          contextWindow:policy.contextWindow,autoRollover:policy.autoRollover}))
+        .map(s=>projectSession(group,s,policy))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
     createSession(gid, title = 'New Session', model = '', {handoff,after,status='idle'}={}) {
-      const policy=policyFor(gid);
-      const id = crypto.randomUUID(), dir = path.join(groupPath(gid), 'Sessions', id);
-      fs.mkdirSync(dir, { recursive: true });
-      const selected=policy.model||clean(model,200);
-      const s = { id, groupId: gid, title: clean(title, 160) || 'New Session', provider:providerForModel(selected), model:selected, thinkMode: policy.thinkMode, useTools: policy.useTools,
-        reasoningEffort:policy.reasoningEffort,contextWindow:policy.contextWindow,lastUsage:null,autoRollover:policy.autoRollover,
-        createdAt:now(),updatedAt:after?new Date(Math.max(Date.now(),Date.parse(after)+1)).toISOString():now(),
-        status,contextHandoffCount:Number.isSafeInteger(handoff?.contextHandoffCount)?handoff.contextHandoffCount:0,
-        contextHandoffKeys:Array.isArray(handoff?.contextHandoffKeys)?handoff.contextHandoffKeys:[],...(handoff?{handoff}:{}) };
-      fs.writeFileSync(path.join(dir, 'messages.jsonl'), '');
-      writeJson(path.join(dir, 'checkpoint.json'), { status, updatedAt: now() });
-      // Publish the metadata, including a handoff if present, as a single-file commit.
-      writeJson(path.join(dir, 'session.json'), s);
-      touchGroup(gid); return s;
+      const id=crypto.randomUUID(),root=groupPath(gid);
+      const s=materializeSession(gid,id,path.join(root,'Sessions',id),title,model,{handoff,after,status});
+      touchGroup(gid);
+      return projectSession(readJson(path.join(root,'group.json')),s,policyFor(gid));
+    },
+    // Reserve a stable ID before creating an empty dedicated root. Never
+    // guess an existing primary from its title, modification time or position.
+    // The caller must explicitly invoke this migration only when Group idle.
+    ensureRootSession(gid){
+      const root=groupPath(gid),file=path.join(root,'group.json');
+      const group=readJson(file);
+      if(group.rootSessionState!=='ready'&&this.listSessions(gid).some(s=>['running','pending_approval'].includes(s.status)))
+        throw httpError('Root allocation requires an idle SessionGroup',409);
+      if(group.rootSessionId===undefined){
+        group.rootSessionId=crypto.randomUUID();
+        group.rootSessionState='pending';
+        group.updatedAt=now();writeJson(file,group);
+      }
+      const id=group.rootSessionId;
+      if(typeof id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)||
+        !['pending','ready'].includes(group.rootSessionState))throw httpError('Invalid root allocation identity',409);
+      const destination=path.join(root,'Sessions',id);
+      if(group.rootSessionState==='ready'){
+        const existing=readJson(path.join(destination,'session.json'));
+        if(existing?.id!==id||existing.groupId!==gid)throw httpError('Root Session record is missing or mismatched',409);
+        return this.getSession(gid,id);
+      }
+      if(fs.existsSync(destination)){
+        const existing=readJson(path.join(destination,'session.json'));
+        if(existing?.id!==id||existing.groupId!==gid||existing.rootAllocation!==id)
+          throw httpError('Pending root allocation identity mismatch; existing Session retained',409);
+      }else{
+        // Stage outside the visible Sessions directory. Publication by same-
+        // volume rename makes partial creation recoverable without overwrites.
+        const stage=path.join(root,'.root-session-'+id+'-'+crypto.randomUUID());
+        try{
+          materializeSession(gid,id,stage,'Main','',{rootAllocation:id});
+          fs.renameSync(stage,destination);
+        }finally{if(fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:true});}
+      }
+      group.rootSessionState='ready';group.updatedAt=now();writeJson(file,group);
+      return this.getSession(gid,id);
+    },
+    // Prepare every record first. The Group commit marker is written LAST;
+    // a crash before it leaves legacy semantics intact and retry re-snapshots
+    // the current effective policy. Never activate a Group with live work.
+    activateSessionExecution(gid){
+      const group=this.getGroup(gid);
+      if(scoped(group))return group;
+      if(group.rootSessionState!=='ready')throw httpError('Allocate the root Session first',409);
+      this.ensureRootSession(gid);
+      const sessions=this.listSessions(gid);
+      if(sessions.some(s=>['running','pending_approval'].includes(s.status)))
+        throw httpError('Scoped execution activation requires an idle SessionGroup',409);
+      const defaults=policyFor(gid);
+      for(const session of sessions){
+        const file=path.join(sessionPath(gid,session.id),'session.json'),raw=readJson(file);
+        writeJson(file,{...raw,sessionPolicy:snapshotPolicy(defaults,session.model)});
+      }
+      const next={...group,sessionExecution:'scoped',updatedAt:now()};
+      writeJson(path.join(groupPath(gid),'group.json'),next);
+      return next;
     },
     getSession(gid, sid) {
-      const s=readJson(path.join(sessionPath(gid,sid),'session.json')),p=policyFor(gid);
-      return {...s,model:p.model||s.model,provider:providerForModel(p.model||s.model),useTools:p.useTools,externalIntelligenceProvider:p.externalIntelligenceProvider||'none',thinkMode:p.thinkMode,
-        reasoningEffort:p.reasoningEffort,contextWindow:p.contextWindow,autoRollover:p.autoRollover};
+      const s=readJson(path.join(sessionPath(gid,sid),'session.json'));
+      return projectSession(this.getGroup(gid),s,policyFor(gid));
     },
     // An explicit, user-approved handoff creates a clean Session. It does NOT
     // duplicate conversation, checkpoint, approvals or prior Tool execution.
@@ -359,6 +454,7 @@ export function createStore(baseDir) {
       return s.lastUsage;
     },
     deleteSession(gid,sid) {
+      if(this.getGroup(gid).rootSessionId===sid)throw httpError('Root Session is removed only by deleting its SessionGroup',409);
       const directory=sessionPath(gid,sid);
       policyFor(gid); // Migrate legacy Group policy before deleting the last Session.
       const session=readJson(path.join(directory,'session.json'));
@@ -375,6 +471,20 @@ export function createStore(baseDir) {
     updateSession(gid, sid, changes) {
       const f = path.join(sessionPath(gid, sid), 'session.json');
       const s = readJson(f);
+      const group=this.getGroup(gid);
+      if(scoped(group)){
+        const before=ownPolicy(group,s,policyFor(gid));
+        const patch=checkPolicyChanges(before,Object.fromEntries(sessionPolicyFields.filter(k=>Object.hasOwn(changes,k)).map(k=>[k,changes[k]])));
+        if(Object.keys(patch).some(k=>before[k]!==patch[k])){
+          const next={...before,...patch};
+          s.sessionPolicy=snapshotPolicy(next,next.model,s.sessionPolicy.revision+1);
+          for(const k of sessionPolicyFields)s[k]=next[k];
+          s.provider=providerForModel(next.model);
+        }
+        if('title' in changes)s.title=clean(changes.title,160)||s.title;
+        if('status' in changes)s.status=clean(changes.status,32);
+        s.updatedAt=now();writeJson(f,s);touchGroup(gid);return this.getSession(gid,sid);
+      }
       if ('model' in changes) {
         s.model=clean(changes.model,200);
         s.provider=providerForModel(s.model);
@@ -516,10 +626,14 @@ export function createStore(baseDir) {
       const items=[];
       let count=0;
       for(const {item,start,end} of reverseMessages(file,{after:after??0,before,withOffsets:true})){
-        const {event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,source,intelligence,externalRequestId,summary,provider,model}=item;
+        const {event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,source,intelligence,externalRequestId,summary,provider,model,operation,sourceSessionId,targetSessionId,childRequestId,assistantId}=item;
         const row={id:start,cursor:end,event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,
           ...(source?{source}:{}),...(intelligence?{intelligence}:{}),
-          ...(externalRequestId?{externalRequestId}:{}),...(summary?{summary}:{}),...(provider?{provider}:{}),...(model?{model}:{})};
+          ...(externalRequestId?{externalRequestId}:{}),...(summary?{summary}:{}),...(provider?{provider}:{}),...(model?{model}:{}),
+          ...(event==='subagent_control'&&sourceSessionId===sid&&validId(targetSessionId)&&
+            ['create','start','steer','pause','stop','wait','child_terminal'].includes(operation)?{
+              operation,sourceSessionId,targetSessionId,...(validId(childRequestId)?{childRequestId}:{}),...(validId(assistantId)?{assistantId}:{})
+            }:{})};
         count++;
         if(after===null){
           if(count>limit)break;
@@ -576,9 +690,16 @@ export function createStore(baseDir) {
         ...(typeof entry.model==='string'&&entry.model.trim()?{model:clean(entry.model,200)}:{}),
         ...(entry.intelligence==='ChatGPT'?{intelligence:'ChatGPT'}:{}),
         ...(validId(entry.externalRequestId)?{externalRequestId:entry.externalRequestId}:{}),
+        ...(entry.event==='subagent_control'&&entry.sourceSessionId===sid&&validId(entry.targetSessionId)&&
+          ['create','start','steer','pause','stop','wait','child_terminal'].includes(entry.operation)?{
+            operation:entry.operation,sourceSessionId:sid,targetSessionId:entry.targetSessionId,
+            ...(validId(entry.childRequestId)?{childRequestId:entry.childRequestId}:{}),
+            ...(validId(entry.assistantId)?{assistantId:entry.assistantId}:{})
+          }:{}),
         ...(typeof entry.summary==='string'&&entry.summary.trim()?{summary:clean(entry.summary,1200)}:{}),
         ...(Number.isSafeInteger(entry.round)?{round:entry.round}:{}),
-        ...(Number.isSafeInteger(entry.exitCode)?{exitCode:entry.exitCode}:{})};
+        ...(Number.isSafeInteger(entry.exitCode)?{exitCode:entry.exitCode}:{}),
+        ...(storedToolOutcome(entry.outcome)?{outcome:storedToolOutcome(entry.outcome)}:{})};
       const file=path.join(dir,'agent-events.jsonl');
       const fd=fs.openSync(file,'a+');
       try{
@@ -608,6 +729,7 @@ export function createStore(baseDir) {
     reviewGlobalMemoryEvidence(payload){return profiles.global.reviewEvidence(payload)},
     applyAutoGlobalMemory(revision,items){return profiles.global.applyAuto(revision,items)},
     getGroupMemory(gid){return profiles.group.read(gid)},
+    searchProfileMemory(gid,options){this.getGroup(gid);return profiles.search(gid,options)},
     updateGroupMemory(gid,payload){return profiles.group.update(gid,payload)},
     addGroupMemoryEvidence(gid,payload){return profiles.group.addEvidence(gid,payload)},
     reviewGroupMemoryEvidence(gid,payload){return profiles.group.reviewEvidence(gid,payload)},
@@ -616,8 +738,38 @@ export function createStore(baseDir) {
     groupMemoryHistory(gid){return profiles.group.history(gid)},
     groupMemoryRevision(gid,revision){return profiles.group.revision(gid,revision)},
     verifyGroupMemory(gid){return profiles.group.verify(gid)},
+    // A template is copied once on Group creation; it never authorizes a
+    // current Group tool call. Runtime brokers still read getPluginAccess.
+    getPluginDefaults(){
+      const record=readJson(pluginDefaultsPath,null);
+      if(!record)return {revision:0,enabled:{...defaultPluginEnabled},permissions:{...defaultPluginPermissions},updatedAt:null};
+      if(!Number.isSafeInteger(record.revision)||record.revision<1||!record.enabled||typeof record.enabled!=='object'||Array.isArray(record.enabled)||!record.permissions||typeof record.permissions!=='object'||Array.isArray(record.permissions)||
+        Object.entries(record.enabled).some(([id,value])=>!/^[a-zA-Z0-9_-]{1,96}$/.test(id)||typeof value!=='boolean')||
+        Object.entries(record.permissions).some(([id,value])=>!groupToolPluginIds.includes(id)||!['ask','allow'].includes(value)))
+        throw httpError('Plugin defaults template cannot be verified',503);
+      return {...record,enabled:{...record.enabled},permissions:{...record.permissions}};
+    },
+    updatePluginDefaults(pluginId,{enabled,permission,expectedRevision,acknowledgedRisk=false}={}){
+      if(typeof pluginId!=='string'||!/^[a-zA-Z0-9_-]{1,96}$/.test(pluginId))throw httpError('Invalid plugin ID');
+      if(enabled===undefined&&permission===undefined)throw httpError('No Plugin default change was supplied');
+      if(enabled!==undefined&&typeof enabled!=='boolean')throw httpError('enabled must be boolean');
+      if(permission!==undefined){
+        if(!groupToolPluginIds.includes(pluginId))throw httpError('Unknown Plugin permission scope',404);
+        if(!['ask','allow'].includes(permission))throw httpError('Permission must be ask or allow');
+        if(permission==='allow'&&acknowledgedRisk!==true)throw httpError('Allow All requires risk acknowledgement',403);
+      }
+      const current=this.getPluginDefaults();
+      if(current.revision!==expectedRevision)throw httpError('Plugin defaults revision conflict',409);
+      const next={...current,revision:current.revision+1,
+        enabled:enabled===undefined?current.enabled:{...current.enabled,[pluginId]:enabled},
+        permissions:permission===undefined?current.permissions:{...current.permissions,[pluginId]:permission},updatedAt:now()};
+      writeJson(pluginDefaultsPath,next);return next;
+    },
     getPluginAccess(gid) {
       const record=readJson(path.join(groupPath(gid), 'plugins.json'), { revision: 0, enabled: {}, permissions: {}, updatedAt: null });
+      if(Number.isSafeInteger(record.templateRevision)&&record.templateRevision>=0)
+        return {...record,enabled:{...(record.enabled||{})},permissions:{...(record.permissions||{})}};
+      // Legacy Group behavior is preserved, never re-read the editable template.
       return { ...record, enabled: {...defaultPluginEnabled,...(record.enabled||{})}, permissions: {...defaultPluginPermissions,...(record.permissions||{})} };
     },
     setPluginAccess(gid, pluginId, enabled, expectedRevision) {

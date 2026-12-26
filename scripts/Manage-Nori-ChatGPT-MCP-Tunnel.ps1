@@ -12,6 +12,17 @@ function Get-Status {
   if($configured){$settings=Get-NoriChatGPTTunnelSettings -Paths $Paths}
   $client=$null
   if(Test-Path -LiteralPath $Paths.ClientFile -PathType Leaf){try{$client=Get-NoriChatGPTTunnelClientVersion -ClientPath $Paths.ClientFile}catch{}}
+  $ready=$null
+  $readinessReason=if($owned){'health_probe_unavailable'}else{'not_running'}
+  if($owned -and $client -and (Test-Path -LiteralPath $Paths.HealthUrlFile -PathType Leaf) -and (Test-Path -LiteralPath $Paths.PidFile -PathType Leaf)){
+    try {
+      $probe=@(& $Paths.ClientFile health --json --url-file $Paths.HealthUrlFile --pid-file $Paths.PidFile --require-control-plane-poll 2>&1)
+      $probeExit=$LASTEXITCODE
+      if($probeExit -eq 0){$ready=$true;$readinessReason='control_plane_health_verified'}
+      elseif($probeExit -eq 2){$ready=$false;$readinessReason='control_plane_not_ready'}
+      else{$readinessReason='health_probe_failed_exit_'+$probeExit}
+    } catch {$readinessReason='health_probe_failed'}
+  }
   return [ordered]@{
     configured=($configured -and $credential)
     settings_present=$configured
@@ -20,6 +31,9 @@ function Get-Status {
     organization_id=if($settings){[string]$settings.organization_id}else{''}
     mcp_port=if($settings){[int]$settings.mcp_port}else{8899}
     running=[bool]($null -ne $owned)
+    ready=$ready
+    readiness_reason=$readinessReason
+    readiness_checked_at=(Get-Date).ToUniversalTime().ToString('o')
     process_id=if($owned){[int]$owned.Process.ProcessId}else{$null}
     client_version=if($client){[string]$client.version}else{''}
     endpoint=if($owned){[string]$owned.State.endpoint}else{''}

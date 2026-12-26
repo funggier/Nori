@@ -803,3 +803,32 @@ test('Additive live input keeps the original goal, prior receipts and remaining 
  assert.equal(final.status,'completed');
  assert.equal(final.assistant.content,'Outline, draft and bibliography saved');
 });
+
+test('Queued ordinary live dialogue is durably accepted without aborting a running model request',async t=>{
+ const entered=deferred(),release=deferred();
+ let calls=0,firstSignal;
+ t.after(()=>release.resolve('Earlier draft'));
+ const f=await fixture(t,{chat:async input=>{
+  if(input.format==='json')return JSON.stringify({summary:'Fixture continuity.',nextSteps:[]});
+  if(++calls===1){firstSignal=input.signal;entered.resolve();return release.promise;}
+  const users=input.messages.filter(m=>m.role==='user').map(m=>m.content);
+  assert.deepEqual(users.slice(-3),['Work on the outline','I like the idea','Add a compact introduction']);
+  return 'Updated answer with additions';
+ }});
+ const requestId=crypto.randomUUID(),url=f.groupUrl+'/sessions/'+f.session.id+'/chat',target=f.groupUrl+'/chat/requests/'+requestId;
+ const started=post(url,{requestId,content:'Work on the outline',model,useTools:false});
+ await entered.promise;
+ const {ticket}=await get(target);
+ for(const content of ['I like the idea','Add a compact introduction']){
+  const sent=await post(target+'/input',{inputId:crypto.randomUUID(),attemptId:ticket.attemptId,content,deliveryMode:'queue'});
+  assert.equal(sent.status,202);
+ }
+ assert.equal(firstSignal.aborted,false,'ordinary queued messages must not abort an in-flight request');
+ assert.equal(calls,1,'no replacement request before safe completion boundary');
+ release.resolve('Earlier draft');
+ await (await started).text();
+ const final=(await get(target)).ticket;
+ assert.equal(final.status,'completed');
+ assert.equal(final.assistant.content,'Updated answer with additions');
+ assert.equal(calls,2);
+});

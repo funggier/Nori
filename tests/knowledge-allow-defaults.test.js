@@ -56,6 +56,7 @@ test('OngoingUnderstanding and shared EpiWeave default to enabled Allow All; exp
   // Legacy Group files without explicit keys inherit defaults without rewriting data.
   const file=path.join(store.baseDir,'SessionGroups',b.id,'plugins.json');
   const legacy=JSON.parse(fs.readFileSync(file,'utf8'));
+  delete legacy.templateRevision; // A true pre-template Group has no inherited template marker.
   delete legacy.permissions.OngoingUnderstanding;
   delete legacy.enabled.EpiWeave;
   fs.writeFileSync(file,JSON.stringify(legacy,null,2)+'\n','utf8');
