@@ -9,7 +9,9 @@ import {registerFileIntegrityTools} from '../Plugins/LocalComputer/vendor/module
 import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 
 async function fixture(t,mode,{loseApplied=false,editError=null}={}){
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-outcome-http-'));
+  // Windows runners may expose TEMP through a junction or short-name alias.
+  // Scoped read and effect readback intentionally require canonical target identity.
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'nori-outcome-http-')));
   const file=path.join(root,'fixture.js');
   fs.writeFileSync(file,'foo\nfoo\n');
   let edit,read,fileHash;

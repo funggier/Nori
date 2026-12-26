@@ -9,7 +9,9 @@ import {runAgentTurn} from '../src/core/agent.js';
 
 const digest=s=>crypto.createHash('sha256').update(s).digest('hex');
 function fixture(t){
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-range-'));
+  // Windows runners may expose TEMP through a junction or short-name alias.
+  // Scoped read and effect readback intentionally require canonical target identity.
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'nori-range-')));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const file=path.join(root,'code.js');
   const original='\ufeffstart\r\nalpha\r\nสวัสดี😀\r\nend';
