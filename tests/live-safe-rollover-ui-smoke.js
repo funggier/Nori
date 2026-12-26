@@ -39,30 +39,15 @@ try{
  await page.goto(host,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>!document.getElementById('workspaceMenu').disabled,null,{timeout:12000});
  await page.locator('#workspaceMenu').click();
- await page.locator('#handoffSession').click();
- await page.getByRole('button',{name:'Generate Rollover Draft (Ollama)'}).click();
- await page.waitForFunction(()=>document.querySelector('#rolloverSourceIds')?.textContent.includes('Source Message IDs:'),null,{timeout:12000});
- assert.match(await page.locator('#rolloverSourceIds').innerText(),new RegExp(user.id));
- assert.match(await page.locator('#handoffSummary').inputValue(),/safe, verifiable changes/);
- assert.equal(summarizerCalls,1);
- assert.equal(app.store.listSessions(g.id).length,1,'Preview must never create Session');
- await page.locator('#handoffSummary').fill('Operator-confirmed continuation of Nori development. Do not replay previous Tool effects; verify all claims before acting.');
- await page.locator('#dialogSave').click();
- await page.waitForFunction(()=>document.getElementById('crumbSession').textContent.includes('ต่อจาก'),null,{timeout:10000});
- const sessions=app.store.listSessions(g.id);
- assert.equal(sessions.length,2);
- const next=sessions.find(x=>x.id!==original.id);
- assert.equal(next.handoff.provenance.kind,'model_generated_operator_confirmed');
- assert.deepEqual(next.handoff.provenance.sourceMessageIds,[user.id]);
- assert.match(next.handoff.summary,/Operator-confirmed/);
- assert.equal(app.store.messages(g.id,next.id).length,0);
- assert.equal(app.store.messages(g.id,original.id).length,2);
- await page.setViewportSize({width:390,height:800});
+ assert.equal(await page.locator('#handoffSession').count(),0,'Workspace must not offer Continue in new Session');
+ assert.equal(summarizerCalls,0,'Workspace must not generate a manual Session handoff');
+ assert.equal(app.store.listSessions(g.id).length,1,'Opening Workspace must preserve the current Session');
+ await page.keyboard.press('Escape'); await page.setViewportSize({width:390,height:800});
  const mobile=await page.evaluate(()=>({viewport:innerWidth,doc:document.documentElement.scrollWidth}));
  assert.ok(mobile.doc<=mobile.viewport+1,'Mobile document must not overflow');
  if(errors.length)throw Error('Browser UI exception '+errors.join('; '));
- console.log('SAFE_ROLLOVER_UI_PASS '+JSON.stringify({draftWithoutWrite:true,citations:true,
-  operatorConfirmed:true,sourceRetained:true,newSessionEmpty:true,replayCount:0,mobile:true}));
+ console.log('WORKSPACE_SAME_SESSION_UI_PASS '+JSON.stringify({newSessionOptionAbsent:true,
+  currentSessionPreserved:true,noSummaryGeneration:true,mobile:true}));
 }finally{
  if(browser)await browser.close().catch(()=>{});
  if(app.server.listening)await new Promise(done=>app.server.close(done));

@@ -53,10 +53,8 @@ try{
  const page=context.pages()[0]||await context.newPage();
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(url,{waitUntil:'domcontentloaded'});
- await page.locator('#addGroup').click();
- await page.locator('#groupName').fill('Safe Handoff UI');
- await page.locator('#dialogSave').click();
- const gid=app.store.listGroups().find(x=>x.name==='Safe Handoff UI').id;
+ const group=app.store.createGroup('Same Session UI');
+ const gid=group.id;
  app.store.createSession(gid,'Original','mock-model');
  await page.reload({waitUntil:'domcontentloaded'});
  const prior=app.store.listSessions(gid);
@@ -68,16 +66,11 @@ try{
  if(app.store.getSession(gid,source.id).contextWindow!==8192)throw Error('Context budget not stored');
  await page.locator('#workspaceMenu').click();
  if(await page.locator('#durableTasks').count())throw Error('Task management is still visible');
- await page.locator('#handoffSession').click();
- await page.locator('#handoffSummary').fill('User confirmed goal and scope for next session');
- await page.locator('#dialogSave').click();
- await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent.includes('ต่อจาก'),null,{timeout:10000});
+ if(await page.locator('#handoffSession').count())throw Error('Continue in new Session must not be offered by Workspace');
+ await page.keyboard.press('Escape');
  const sessions=app.store.listSessions(gid);
- if(sessions.length!==prior.length+1)throw Error('Handoff must create exactly one new Session: '+JSON.stringify({before:prior.length,sessions:sessions.map(s=>({id:s.id,title:s.title})),toast:await page.locator('#toast').innerText(),crumb:await page.locator('#crumbSession').innerText()}));
- const target=sessions.find(s=>s.handoff?.sourceSessionId===source.id&&!prior.some(p=>p.id===s.id));
- if(!target)throw Error('Handoff target missing');
- if(app.store.messages(gid,target.id).length)throw Error('Prior messages leaked into new Session');
- if(app.durable.list(gid).length)throw Error('A summary-only handoff created a work ledger');
+ if(sessions.length!==prior.length)throw Error('Workspace interaction must not create a successor Session');
+ const target=source;
  await page.locator('#agentTools').uncheck();
  await page.locator('#messageInput').fill('What is the task goal?');
  await page.locator('#sendBtn').click();
@@ -164,7 +157,7 @@ try{
  await page.locator('#composerAttachments .attachmentRemove').click();
  const stagedAfterRemove=await fetch(url+'/api/groups/'+gid+'/sessions/'+target.id+'/attachments').then(response=>response.json());
  if(stagedAfterRemove.attachments.length)throw Error('Removing a restored draft did not delete its staged Core attachment');
- if(await page.locator('#contextHandoffCount').innerText()!=='Context handoffs: 1')
+ if(await page.locator('#contextHandoffCount').innerText()!=='Context handoffs: 0')
    throw Error('Context handoff counter did not survive a full page reload');
  // Drafts are scoped to the exact Group/Session and must not bleed across Sessions.
  await page.locator('.sessionDisclosure').click();
@@ -193,11 +186,11 @@ try{
    actionsScroll:document.querySelector('#topbar .topActions').scrollWidth}));
  if(mobile.docWidth>mobile.viewport+1)throw Error('Mobile UI horizontal document overflow '+JSON.stringify(mobile));
  if(errors.length)throw Error('Browser JavaScript errors: '+errors.join('; '));
- console.log('CONTEXT_HANDOFF_UI_REAL '+JSON.stringify({success:true,contextWindow:final.contextWindow,
+ console.log('SAME_SESSION_CONTINUITY_UI_REAL '+JSON.stringify({success:true,contextWindow:final.contextWindow,
    sessionCount:sessions.length,taskControlsRemoved:true,priorMessagesCopied:0,
    actionsReplayed:0,ollamaReportedPromptTokens:final.lastUsage.promptTokens,
    stoppedFromSendButton:true,draftPreserved:true,sameSessionFollowUp:true,restoredTicketWithoutReplay:true,evidenceOutcomeSurvivesReload:true,
-   workProgressSurvivesReload:true,contextHandoffCount:1}));
+   workProgressSurvivesReload:true,sameSessionContextCompactions:1}));
 }finally{
  reloadAnswer.resolve('Answer restored from the same Ticket');
  if(context)await context.close().catch(()=>{});

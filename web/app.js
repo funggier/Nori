@@ -868,8 +868,7 @@ function openGroupWorkspace(){
       ]],
       ['Workspace',[
         ['Workspace settings','groupSettings',()=>openGroupSettings(gid)],
-        ['Workspace status','groupDetails',()=>openWorkspaceStatus(gid)],
-        ['Continue in new Session','handoffSession',()=>openHandoff()]
+        ['Workspace status','groupDetails',()=>openWorkspaceStatus(gid)]
       ]]
     ];
     for(const [label,links] of sections){

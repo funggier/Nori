@@ -43,6 +43,25 @@ test('Renewal adapts optional result excerpts to fit without shortening original
  assert.ok(createContextTelemetry({messages:result.messages,tools:input.tools,windowTokens:8192}).snapshot().promptTokens<8192*.75);
 });
 
+test('Renewal omits prior Session transcript while preserving the exact current request and its attachments',async()=>{
+ const {continuation,calls,input}=fixture({windowTokens:32768});
+ const current={role:'user',content:'Continue using this newly attached source',attachments:[{id:'current-file',name:'source.txt',kind:'document',size:1200}]};
+ const original=[{role:'system',content:'Synthesized Group Understanding and Core instructions'},
+  {role:'user',content:'An old request from this Session'},
+  {role:'assistant',content:'A long prior answer that is already stored in Session history'},current];
+ const result=await continuation({...input,baseMessages:original});
+ assert.ok(result&&!result.pause);
+ assert.equal(result.sessionId,'session');
+ assert.equal(result.messages.length,2);
+ assert.deepEqual(result.messages[1],current);
+ assert.doesNotMatch(JSON.stringify(result.messages),/An old request from this Session|A long prior answer/);
+ assert.match(result.messages[0].content,/Session history remains durably stored/);
+ assert.match(result.messages[0].content,/Core Understanding Analysis for the current request/);
+ assert.match(result.messages[0].content,/Inspect the project/);
+ assert.equal(calls.moves.length,1);
+ assert.equal(calls.pressures.length,0);
+});
+
 test('Irreducible base pressure still pauses without deleting Understanding or original input',async()=>{
  const {continuation,calls,input}=fixture();
  const original=[{role:'system',content:'Understanding '+ 'u'.repeat(24000)},{role:'user',content:'Retain this request'}];
