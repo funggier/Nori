@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createCoreContinuation} from '../src/core/understanding/continuation.js';
 import {createContextTelemetry} from '../src/core/context-telemetry.js';
 
-function fixture({windowTokens=8192,checkpointError=false,readError=false,backupError=false,changeAccess=false,abortOnBackup=false,unsettled=false,badHash=false}={}){
+function fixture({windowTokens=8192,checkpointError=false,readError=false,backupError=false,changeAccess=false,abortOnBackup=false,unsettled=false,badHash=false,compactContext=false,basePromptUsage=()=>null}={}){
  const trace=[{actionId:'receipt-1',status:'success',readOnly:true},{actionId:'receipt-2',status:'success',readOnly:true}];
  const receipts=trace.map(x=>({externalActionId:x.actionId,toolName:'inspect',status:x.status,readOnly:true}));
  const calls={moves:[],pressures:[],backups:0};
@@ -19,7 +19,7 @@ function fixture({windowTokens=8192,checkpointError=false,readError=false,backup
   memory,life:{view:()=>({current:record}),rolloverEvidence:()=>unsettled?null:receipts},
   modelBackend:{activeContextWindow:async()=>windowTokens},gid:'group',turnId:'turn',model:'fixture',
   signal:abort.signal,currentSession:()=> 'session',canMove:()=>true,
-  onMove:data=>calls.moves.push(data),onPressure:data=>calls.pressures.push(data)
+  onMove:data=>calls.moves.push(data),onPressure:data=>calls.pressures.push(data),compactContext,basePromptUsage
  });
  const recentResults=trace.map((x,i)=>({actionId:x.actionId,toolName:'inspect',excerpt:'detail-'+i+' '+('x'.repeat(1050))}));
  const input={usage:{promptTokens:windowTokens-200,completionTokens:100},trace,recentResults,roundsCompleted:1,
@@ -153,4 +153,20 @@ test('Strategy requests never bypass unresolved tool effects or context fit',asy
   const result=await continuation({...input,baseMessages:original,request:{strategyChange:{method:'diagnosis',reason:'Reconsider the cause',experiment:'Inspect an independent fixture'}}});
   assert.equal(result.pause,true);assert.equal(calls.pressures.at(-1).reason,reason);assert.equal(calls.moves.length,0);
  }
+});
+
+
+test('Compact renewal uses observed original prompt plus conservative new handoff allowance, not byte proxy alone',async()=>{
+ const {continuation,calls,input}=fixture({compactContext:true,basePromptUsage:()=>({promptTokens:3900,windowTokens:8192})});
+ const base=[{role:'system',content:'Original compact instructions '+ 'x'.repeat(18500)},{role:'user',content:'Keep exact request'}];
+ const result=await continuation({...input,baseMessages:base});
+ assert.ok(result&&!result.pause,'measured original prompt leaves room for checkpoint handoff');
+ assert.deepEqual(result.messages[1],base[1]);assert.match(result.messages[0].content,/receipt-1/);assert.match(result.messages[0].content,/receipt-2/);
+ assert.equal(calls.moves.length,1);assert.equal(calls.backups,1);
+});
+test('Compact renewal with no valid measured original prompt retains conservative pressure guard',async()=>{
+ const {continuation,calls,input}=fixture({compactContext:true,basePromptUsage:()=>({promptTokens:3900,windowTokens:16384})});
+ const base=[{role:'system',content:'Original instructions '+ 'x'.repeat(24000)},{role:'user',content:'Keep exact request'}];
+ const result=await continuation({...input,baseMessages:base});
+ assert.equal(result.pause,true);assert.equal(calls.pressures[0].reason,'fresh_context_pressure');assert.equal(calls.moves.length,0);
 });

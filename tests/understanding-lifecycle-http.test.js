@@ -1292,9 +1292,10 @@ test('Output-token limit below context threshold pauses instead of claiming comp
  assert.equal(round,1);
 });
 
-test('Fresh context pressure includes real tool schema overhead, not a fixed small allowance',async t=>{
+test('Fresh context pressure includes actual exposed schemas even with the compact presentation',async t=>{
  let round=0;
- const f=await fixture(t,{activeWindow:8192,onAgentAction:async options=>{
+ // 8K now fits the compact projection; 4K still needs a genuine fit guard.
+ const f=await fixture(t,{activeWindow:4096,onAgentAction:async options=>{
   round++;
   if(round===1)return tool('nori_continue_execution',{progress:'Reviewed request',nextStep:'Inspect current files'});
   return {content:'A renewal that should not fit',tool_calls:[]};

@@ -5,6 +5,7 @@ import {readyWorkStages} from './work-plan.js';
 import {CreativeLocationRejected} from './creative-tools.js';
 import {understandingReadView,understandingHistoryView,understandingHistoryFields,understandingHistoryDescription,effectReceiptView,effectReceiptFields,effectReceiptDescription} from './understanding/projection.js';
 import {localToolOverview} from './local-tool-catalog.js';
+import {compactToolDefinitions} from './compact-agent-context.js';
 
 import {readCanonicalToolCatalog} from './tool-catalog.js';
 import {ollamaToolCallXmlError} from './ollama.js';
@@ -169,7 +170,7 @@ export async function runAgentTurn({
   isPluginEnabled=()=>true,
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
-  maxRounds, maxActions, pauseAtActionLimit=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
+  maxRounds, maxActions, pauseAtActionLimit=false, compactContext=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
   prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false,recoverEffects=null,verifyWorkCompletion=()=>false,supersedeFileEffect=null,suspension=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
@@ -203,7 +204,7 @@ export async function runAgentTurn({
     }catch{return {};}
   }
   function includeLocalCatalog(result,tools){
-    localCatalog=localToolOverview(tools,14500-reply(result).length,{detailedNames:(result.tools??[]).map(tool=>tool.name)});
+    localCatalog=localToolOverview(tools,(compactContext?5500:14500)-reply(result).length,{detailedNames:compactContext?[]:(result.tools??[]).map(tool=>tool.name)});
     const plugin=discoverToolPlugin('LocalComputer');
     const enabled=plugin?!!isPluginEnabled(plugin):null;
     localCatalog.availability={status:enabled===false?'plugin_disabled':evidenceOnly()?'read_only_only_for_mutations':'permission_checked_at_execution',pluginEnabled:enabled,permission:'checked_at_execution'};
@@ -213,7 +214,7 @@ export async function runAgentTurn({
   const transcript=[...messages];
   function renewTranscript(continuation){
     transcript.splice(0,transcript.length,...continuation.messages,...(steering?.messages()??[]));
-    if(!localCatalog)return;
+    if(!localCatalog||compactContext)return;
     const content='LocalComputer catalog already read in this interaction. '+reply(localCatalog);
     if(transcript[0]?.role==='system'&&typeof transcript[0].content==='string')
       transcript[0]={...transcript[0],content:transcript[0].content+'\n\n'+content};
@@ -221,11 +222,13 @@ export async function runAgentTurn({
   }
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
   const historicalFileRecoveryTool=definition('nori_resume_inspected_project','After inspecting current project files, set aside an earlier uncheckable write_file/create_directory receipt (missing original readback descriptor). This does NOT verify success or authorize replay. Continue only independently required remaining work, preserving existing files. Only available on continuation, with a successful LocalComputer filesystem observation from this interaction.',{effectId:{type:'string'},receiptId:{type:'string'},reason:{type:'string',maxLength:300}},['effectId','receiptId','reason']);
-  const toolDefinitions=[...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
+  const fullDefinitions=[...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
+  const toolDefinitions=compactContext?compactToolDefinitions(fullDefinitions):fullDefinitions;
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false,hasPublished=false,rejectedPreliminaryTool=false,reconsideredEvidence=false;
   let attemptedSubagentControl=false;
+  const createdWithoutAdmission=new Map(),reviewedUnstarted=new Set();
   let preliminaryText='',retryEmptyReply=false,directReadAttempted=false,directReadEvidence='';
   let observedOutcomes=0,publishedOutcomes=0,publishedInputCount=0;
   const recentResults=[];
@@ -432,6 +435,18 @@ export async function runAgentTurn({
       if(steering?.pending)continue;
     }
     if(!response.tool_calls.length){
+      // Creation is not assignment admission. Ask the model once to reconcile
+      // newly created children with the user goal; never start a child ourselves.
+      const unreviewed=[...createdWithoutAdmission.entries()].filter(([id])=>!reviewedUnstarted.has(id));
+      if(unreviewed.length&&needsLiveEvidence()&&!evidenceOnly()&&!steering?.pending&&round+1<roundLimit&&actionCount<actionLimit){
+        for(const [id] of unreviewed)reviewedUnstarted.add(id);
+        transcript.pop();
+        const reminder='Runtime evidence: these children were created but no assignment was admitted by this interaction: '+JSON.stringify(unreviewed.map(([id,title])=>({id,title})))+'. They are not started by creation. If the authorized goal requires their work, call nori_start_subagent with the exact sessionId and concrete assignment now; then wait/read evidence as needed. If the goal only requests creation, report creation without starting. Do not imply waiting alone starts work.';
+        transcript[0]={...transcript[0],content:transcript[0].content+'\n\n'+reminder};
+        if(streamedThinking)onEvent('draft_reset',{});
+        onEvent('agent_step',{step:'review_unstarted_subagents',count:unreviewed.length});
+        continue;
+      }
       // Reflect once only on a specifically requested live check that has not
       // attempted any action. Do not replay denied/failed/dispatched tools,
       // impose a workflow on ordinary chat, or manufacture a tool call.
@@ -483,7 +498,12 @@ export async function runAgentTurn({
         const message='Nori บันทึกการเปลี่ยนแปลงแล้ว แต่ยังไม่มีผลตรวจสอบไฟล์หรือพฤติกรรมหลังการเปลี่ยนแปลงล่าสุด จึงยังไม่ยืนยันว่างานเสร็จครบ';
         onEvent('token',{text:message});return {content:message,trace,tooling,reason:'verification_incomplete'};
       }
-      const answer=assistant.content|| (tooling?'Agent finished without a text response.':'No response from the model.');
+      let answer=assistant.content|| (tooling?'Agent finished without a text response.':'No response from the model.');
+      if(createdWithoutAdmission.size){
+        const titles=[...createdWithoutAdmission.values()].join(', ');
+        const latest=transcript.findLast(entry=>entry.role==='user')?.content;
+        answer+='\n\n'+(typeof latest==='string'&&/[\u0e00-\u0e7f]/u.test(latest)?'สถานะจาก Nori: สร้าง Subagent '+titles+' แล้ว แต่ยังไม่มีการรับงานที่มอบหมายจากรอบนี้':'Nori runtime: created '+titles+'; no assignment was admitted in this interaction.');
+      }
       onEvent('token',{text:answer});
       return {content:answer,trace,tooling};
     }
@@ -560,6 +580,10 @@ export async function runAgentTurn({
           // admission/child reports are not proof of external side effects.
           attemptedSubagentControl=true;
           result=await subagentControl(name,args);
+          if(name==='nori_create_subagent'&&result?.status==='created'&&typeof result.session?.id==='string')
+            createdWithoutAdmission.set(result.session.id,String(result.session.title||result.session.id).slice(0,160));
+          if(name==='nori_start_subagent'&&result?.status==='admitted'&&result.sessionId===args.sessionId&&typeof result.requestId==='string')
+            createdWithoutAdmission.delete(args.sessionId);
           const observed=!!result&&!result.error&&(Array.isArray(result.children)||!!result.session||
             ['admitted','queued','pause_requested','stop_requested','not_running','not_accepted'].includes(result.status));
           if(observed)observedOutcomes++;
@@ -789,14 +813,14 @@ export async function runAgentTurn({
           const all=catalogs.flatMap(catalog=>catalog.tools.map(tool=>({...tool,pluginId:catalog.pluginId})));
           const ranked=rankToolMetadata(all,limited(args.query,160));
           const allOffset=Number.isInteger(args.offset)?Math.max(0,Math.min(5000,args.offset)):0;
-          const subset=ranked.slice(allOffset,allOffset+12);
+          const subset=ranked.slice(allOffset,allOffset+(compactContext?3:12));
           const tools=subset.map(({pluginId:source,...tool})=>({
             pluginId:source,name:tool.name,description:limited(tool.description,1400),inputSchema:tool.inputSchema,risk:tool.metadata?.safety,availability:toolAvailability(source,tool),...experienceMetadata(source,tool)
           }));
           result={pluginId:'all',catalogs:catalogs.map(({pluginId,available,total,error,remediation})=>({pluginId,available,total,...(error?{error}:{}),...(remediation?{remediation}:{})})),
             tools,total:ranked.length,searchMode:'canonical_catalog_ranked',page:{offset:allOffset,returned:tools.length,nextOffset:allOffset+tools.length<ranked.length?allOffset+tools.length:null},
             notice:'One canonical live catalog across all Nori brokers. Each result carries its pluginId; execution capability and permission are checked separately at use time.'};
-          while(tools.length>1&&reply(result).length>14500)tools.pop();
+          while(tools.length>1&&reply(result).length>(compactContext?4000:14500))tools.pop();
           if(reply(result).length>14500){
             for(const item of tools){delete item.experience;delete item.experienceNotice;delete item.knownFailures;delete item.knownFailuresNotice;}
           }
@@ -812,7 +836,8 @@ export async function runAgentTurn({
         else if(!brokers[pluginId])result={error:pluginId+' Broker is not installed'};
         else try{
           const query=limited(args.query,160),offset=Number.isInteger(args.offset)?Math.max(0,Math.min(5000,args.offset)):0,selected=brokers[pluginId];
-          const firstLocalSearch=pluginId==='LocalComputer'&&!localCatalog?.groups;
+          // For tight contexts a focused query retrieves exact schemas, never an unsolicited full catalog.
+          const firstLocalSearch=pluginId==='LocalComputer'&&!localCatalog?.groups&&(!compactContext||!query);
           let localTools=null,localCatalogError=null;
           if(firstLocalSearch)try{localTools=observableTools(pluginId,await selected.tools(groupId,''));}
           catch(error){if(!query)throw error;localCatalogError=error.blocker||{message:limited(error.message,350)};}
@@ -825,17 +850,19 @@ export async function runAgentTurn({
           const tools=fallback?await selected.tools(groupId,''):matched;
           const available=observableTools(pluginId,tools);
           const ranked=fallback?rankToolMetadata(available,query):available;
-          const subset=ranked.slice(offset,offset+12);
+          const focused=compactContext&&query&&ranked.some(t=>t.name.toLowerCase()===query.toLowerCase());
+          const ordered=focused?[...ranked.filter(t=>t.name.toLowerCase()===query.toLowerCase()),...ranked.filter(t=>t.name.toLowerCase()!==query.toLowerCase())]:ranked;
+          const subset=ordered.slice(offset,offset+(compactContext?(focused&&offset===0?1:3):12));
           result={pluginId,tools:subset.map(t=>{
             return {name:t.name,description:limited(t.description,1400),inputSchema:t.inputSchema,risk:t.metadata?.safety,availability:toolAvailability(pluginId,t),...experienceMetadata(pluginId,t)};
           }),
             total:ranked.length,queryFallback:fallback,searchMode:fallback?'catalog_ranked_fallback':'direct',page:{offset,returned:subset.length,nextOffset:offset+subset.length<ranked.length?offset+subset.length:null},
-            ...(firstSearch&&inspectedSkills.get(pluginId)&&!firstLocalSearch
+            ...(firstSearch&&inspectedSkills.get(pluginId)&&!firstLocalSearch&&!compactContext
               ?{guidance:limited(inspectedSkills.get(pluginId).content,1800)}:{}),
             notice:fallback?'No direct match. Candidates are ranked heuristically from the full live catalog, not semantically verified. Inspect schemas, retry with shorter synonyms, or request the next page. Metadata is read-only; execution still requires current Plugin enablement and SessionGroup permission.':'Metadata is read-only. Execution requires Plugin enablement and the SessionGroup tool permission.'};
           // Experience must never displace the live schema in the bounded response.
           if(reply(result).length>14500)for(const item of result.tools){delete item.experience;delete item.experienceNotice;delete item.knownFailures;delete item.knownFailuresNotice;}
-          const schemaBudget=firstLocalSearch?5000:14500;
+          const schemaBudget=compactContext?4000:firstLocalSearch?5000:14500;
           while(result.tools.length>1&&reply(result).length>schemaBudget)result.tools.pop();
           if(result.page){result.page.returned=result.tools.length;const next=offset+result.tools.length;result.page.nextOffset=next<ranked.length?next:null;}
           if(reply(result).length>14500){

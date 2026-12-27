@@ -37,7 +37,7 @@ try{
   }
   Push-Location -LiteralPath $relocated
   $pushRelocatedRoot=$true
-  & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\nori-cortex-core.test.js') (Join-Path $relocated 'tests\cortex-model-policy.test.js') (Join-Path $relocated 'tests\workspace-learning.test.js') (Join-Path $relocated 'tests\nori-computer.test.js') (Join-Path $relocated 'tests\nori-computer-input.test.js') (Join-Path $relocated 'tests\nori-computer-http.test.js') (Join-Path $relocated 'tests\nori-computer-mcp.test.js')
+  & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\nori-cortex-core.test.js') (Join-Path $relocated 'tests\cortex-model-policy.test.js') (Join-Path $relocated 'tests\workspace-learning.test.js') (Join-Path $relocated 'tests\nori-computer.test.js') (Join-Path $relocated 'tests\nori-computer-input.test.js') (Join-Path $relocated 'tests\nori-computer-http.test.js') (Join-Path $relocated 'tests\nori-computer-mcp.test.js') (Join-Path $relocated 'tests\small-context-efficiency.test.js') (Join-Path $relocated 'tests\subagent-admission-review.test.js') (Join-Path $relocated 'tests\execution-round-adaptation.test.js')
   if($LASTEXITCODE -ne 0){throw "Relocated NoriCortex Core and model policy smoke failed (exit $LASTEXITCODE)"}
   & $node --test (Join-Path $relocated 'tests\chat-attachments.test.js')
   if($LASTEXITCODE -ne 0){throw "Relocated attachment storage and API tests failed (exit $LASTEXITCODE)"}

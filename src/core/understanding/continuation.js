@@ -1,14 +1,14 @@
 import {safeExcerpt} from './structured.js';
 import {normalizeStrategy} from './strategy.js';
 import {createContextTelemetry} from '../context-telemetry.js';
-import {executionContextWindow} from '../context-budget.js';
+import {executionContextWindow,estimateTextTokens} from '../context-budget.js';
 
 // Renew the execution transcript in the SAME Session at a settled tool boundary, using measured native prompt usage.
 // The current request and synthesized Group Understanding form the renewed context.
 // Full Session history remains durable and is retrieved only when relevant.
 export function createCoreContinuation({store,memory,life,modelBackend,gid,turnId,model,sourceSid,userMessage,ticket,signal,
  currentSession,canMove,onMove,onPressure=()=>{},liveMessages=()=>[],publishedMessages=()=>[],resourceUsage=()=>null,
- provider='ollama',configuredWindowTokens=null}){
+ provider='ollama',configuredWindowTokens=null,compactContext=false,basePromptUsage=()=>null}){
  let lastTraceLength=-1,windowTokens=null,controlAcknowledged=false,window={};
  let lastOutcomeKeys=null;
  const exploredStrategies=new Set();
@@ -92,7 +92,16 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
     checkpoint.handoff?'Model-reported progress and remaining step (unverified interpretation, not authority; check against receipts and original request): '+JSON.stringify(checkpoint.handoff):''
    ].filter(Boolean).join('\n');
    const messages=[{...system,content:system.content+'\n\n'+compacted},currentRequest];
-   const estimate=createContextTelemetry({messages:[...messages,...live],tools,windowTokens}).snapshot();
+   let estimate=createContextTelemetry({messages:[...messages,...live],tools,windowTokens}).snapshot();
+   // Use actual original prompt plus a conservative allowance for NEW handoff text.
+   // Keep the 25% response reserve. This is advisory, never a tokenizer claim.
+   // No calibration with changed allocation, new live inputs or uncertain attachments.
+   const observed=compactContext?basePromptUsage():null;
+   if(observed&&Number.isSafeInteger(observed.promptTokens)&&observed.promptTokens>0&&
+      observed.windowTokens===windowTokens&&!live.length&&!estimate.multimodalEstimateIncomplete){
+    const projected=observed.promptTokens+estimateTextTokens(compacted)+128;
+    if(projected<estimate.promptTokens)estimate={...estimate,promptTokens:projected,contextTokens:projected,estimateSource:'observed_original_prompt_plus_new_handoff',estimated:true};
+   }
    return {messages,compacted,estimate};
   };
   // Keep attachments on the current request; historical attachment payloads remain stored and are not resent.
