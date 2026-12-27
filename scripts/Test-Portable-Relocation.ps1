@@ -77,6 +77,7 @@ try{
     'safe-suspension-stale-approval-replay.test.js',
     'safe-suspension-tool-http.test.js',
     'tool-discovery-recovery.test.js',
+    'goal-continuity-http.test.js',
     'tool-experience.test.js',
     'analysis-intent-guard.test.js',
     'agent-loop-changed-args.test.js',
@@ -127,7 +128,7 @@ try{
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium model provider smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-scoped-session-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium scoped Session smoke failed (exit $LASTEXITCODE)"}
-      foreach($cortexSmoke in @('live-auto-memory-ui-smoke.js','live-readonly-autonomy-ui-smoke.mjs','live-research-knowledge-ui-smoke.mjs','live-memory-evidence-ui-smoke.js','live-two-level-memory-ui-smoke.js','live-workspace-navigation-ui-smoke.mjs','live-nori-computer-ui-smoke.mjs','live-native-window-helper-qualification.mjs','live-nori-computer-native-ui-smoke.mjs','live-understanding-ui-smoke.mjs','live-model-rounds-ui-smoke.mjs','live-noriworking-docks-ui-smoke.mjs','live-free-navigation-ui-smoke.mjs','group-archive-browser-smoke.js')){
+      foreach($cortexSmoke in @('live-auto-memory-ui-smoke.js','live-readonly-autonomy-ui-smoke.mjs','live-research-knowledge-ui-smoke.mjs','live-memory-evidence-ui-smoke.js','live-two-level-memory-ui-smoke.js','live-workspace-navigation-ui-smoke.mjs','live-nori-computer-ui-smoke.mjs','live-native-window-helper-qualification.mjs','live-nori-computer-native-ui-smoke.mjs','live-understanding-ui-smoke.mjs','live-model-rounds-ui-smoke.mjs','live-noriworking-docks-ui-smoke.mjs','live-free-navigation-ui-smoke.mjs','live-paused-ticket-ui-smoke.mjs','live-goal-continuity-ui-smoke.mjs','group-archive-browser-smoke.js')){
         & $node (Join-Path $relocated ('tests\'+$cortexSmoke))
         if($LASTEXITCODE -ne 0){throw "Relocated NoriCortex Chromium smoke $cortexSmoke failed (exit $LASTEXITCODE)"}
         if($cortexSmoke -eq 'live-nori-computer-native-ui-smoke.mjs'){
