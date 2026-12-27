@@ -132,7 +132,26 @@ export function createChatTickets({store,durable}){
   },
   get(gid,id){return withDatabase(gid,db=>publicTicket(gid,checked(db,id)));},
   update(gid,id,attemptId,patch){return publicTicket(gid,update(gid,id,attemptId,patch));},
-  finish(gid,id,attemptId,patch){return publicTicket(gid,update(gid,id,attemptId,patch,{allowStopping:true}));},
+  finish(gid,id,attemptId,patch){
+   if(!['completed','paused','failed','cancelled','interrupted'].includes(patch.status))throw error('Invalid terminal Chat Ticket status',500);
+   return publicTicket(gid,update(gid,id,attemptId,patch,{allowStopping:true}));
+  },
+  // Called by Core only when the ticket has no active in-memory owner.
+  // Repair exclusively from an exact terminal message; never invent a completion, replay work, or interrupt a new admission.
+  reconcileTerminal(gid,id){
+   return withDatabase(gid,db=>{
+    const ticket=checked(db,id);
+    if(!['running','stopping'].includes(ticket.status))return publicTicket(gid,ticket);
+    let answer;
+    try{
+     answer=store.messages(gid,ticket.sessionId,500).find(m=>m.role==='assistant'&&m.chatTicketId===ticket.id&&m.chatAttemptId===ticket.attemptId&&['complete','paused','interrupted','error'].includes(m.status));
+    }catch(e){if(e.status!==404)throw e;}
+    if(!answer)return publicTicket(gid,ticket);
+    const status={complete:'completed',paused:'paused',interrupted:'cancelled',error:'failed'}[answer.status];
+    const reason=status==='completed'?null:answer.pauseReason||(status==='paused'?'round_limit':status==='cancelled'?'user_stop':'turn_error');
+    return publicTicket(gid,save(db,{...ticket,status,reason,assistantId:answer.id,content:undefined,updatedAt:now()}));
+   });
+  },
   stop(gid,requestId,attemptId,reason='user_stop'){
    return withDatabase(gid,db=>{
     const ticket=read(db,'request_id',requestId);

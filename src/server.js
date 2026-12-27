@@ -628,6 +628,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         function stopChatRequest(gid,requestId,attemptId,childSessionId=null){
           if(childSessionId&&chatTickets.findRequest(gid,requestId)?.sessionId!==childSessionId)
             throw requestError('Chat ticket does not belong to selected child',404);
+          const found=chatTickets.findRequest(gid,requestId);
+          const owner=found&&activeTickets.get(found.id);
+          if(!owner)return {stopped:false,ticket:found?chatTickets.reconcileTerminal(gid,found.id):null};
           const ticket=chatTickets.stop(gid,requestId,attemptId);
           const running=ticket&&activeTickets.get(ticket.id);
           const stopped=!!(ticket?.status==='stopping'&&running?.attemptId===ticket.attemptId);
@@ -1835,13 +1838,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             let finalized=null;
             try{
               const outcome=task?.status==='needs_review'&&turnOutcome!=='interrupted'?'tool_outcome_uncertain':turnOutcome;
+              // A new Agent pause reason must never strand a durable ticket as running.
+              // The assistant's persisted terminal state supplies the safe fallback.
               const status=({success:'completed',round_limit:'paused',tool_limit:'paused',workflow_incomplete:'paused',
-                context_pressure:'paused',provider_tool_format:'paused',provider_empty_response:'paused',verification_incomplete:'paused',tool_outcome_uncertain:'failed',interrupted:'cancelled',
-                user_pause:'paused',user_finished:'cancelled',error:'failed'})[outcome];
-              const reason=({success:null,round_limit:'round_limit',tool_limit:'tool_limit',workflow_incomplete:'workflow_incomplete',
-                context_pressure:'context_pressure',provider_tool_format:'provider_tool_format',provider_empty_response:'provider_empty_response',verification_incomplete:'verification_incomplete',
-                tool_outcome_uncertain:'tool_outcome_uncertain',
-                interrupted:'user_stop',user_pause:'user_pause',user_finished:'user_finished',error:'turn_error'})[outcome];
+                context_pressure:'paused',provider_tool_format:'paused',provider_empty_response:'paused',verification_incomplete:'paused',
+                evidence_not_attempted:'paused',repeated_blocked_effect:'paused',tool_outcome_uncertain:'failed',interrupted:'cancelled',
+                user_pause:'paused',user_finished:'cancelled',error:'failed'})[outcome]??(assistant?.status==='paused'?'paused':'failed');
+              const reason=outcome==='success'?null:outcome==='interrupted'?'user_stop':outcome==='error'?'turn_error':String(outcome||'turn_error');
               finalized=chatTickets.finish(gid,ticket.id,ticket.attemptId,{status,reason,assistantId:assistant?.id??null,taskId,sessionId:sid,content:undefined});
             }catch(error){evt(res,'error',{error:'Could not persist the Chat Ticket: '+error.message});}
             if(latestActivity!==null||finalized?.status==='paused'||finalized?.status==='failed'||finalized?.status==='cancelled')
@@ -2910,7 +2913,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return json(res,200,{accepted:true,approved:body.approved});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/chat\/tickets\/([0-9a-f-]+)$/i);
-        if(match&&req.method==='GET')return json(res,200,{ticket:chatTickets.get(match[1],match[2])});
+        if(match&&req.method==='GET'){
+          const ticket=chatTickets.get(match[1],match[2]);
+          return json(res,200,{ticket:!activeTickets.has(ticket.id)?chatTickets.reconcileTerminal(match[1],ticket.id):ticket});
+        }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/chat\/requests\/([0-9a-f-]+)\/input$/i);
         if(match&&req.method==='POST'){
           const result=await deliverChatInput(match[1],match[2],await payload(req));
@@ -2923,9 +2929,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           return json(res,200,stopChatRequest(gid,requestId,attemptId));
         }
         if(match&&!match[3]&&req.method==='GET'){
-          const ticket=chatTickets.findRequest(match[1],match[2]);
+          let ticket=chatTickets.findRequest(match[1],match[2]);
           if(!ticket)throw requestError('Chat Ticket not found',404);
           const running=activeTickets.get(ticket.id);
+          if(!running)ticket=chatTickets.reconcileTerminal(match[1],ticket.id);
           const liveUsage=running?.attemptId===ticket.attemptId?running.contextUsage??null:null;
           let workCheckpoint=null;
           if(enableUnderstandingLifecycle&&ticket.status==='paused'){

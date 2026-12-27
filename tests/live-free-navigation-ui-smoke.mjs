@@ -29,6 +29,18 @@ try{
  await page.locator('#messageInput').fill('Hold model while navigating');await page.locator('#sendBtn').click();
  await Promise.race([entered.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('model gate not entered')),10000))]);
  const pending=await fetch(base+'/api/groups/'+old.id+'/sessions/'+session.id+'/chat/pending').then(r=>r.json());assert.ok(pending.activeChat?.attemptId);
+ const disposable=await fetch(base+'/api/groups',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Delete idle during active'})}).then(r=>r.json());
+ await page.locator('[data-group-row="'+disposable.group.id+'"]').waitFor();
+ await page.locator('[data-group-row="'+disposable.group.id+'"] .rowOptions').click();await page.locator('#rowMenu #groupDelete').click();
+ await page.locator('#deleteConfirmation').fill('Delete idle during active');await page.locator('#dialogSave').click();
+ await page.locator('[data-group-row="'+disposable.group.id+'"]').waitFor({state:'detached'});
+ assert.equal(await page.locator('#crumbSession').textContent(),'Legacy active');
+ assert.equal((await fetch(base+'/api/groups/'+old.id+'/sessions/'+session.id+'/chat/pending').then(r=>r.json())).activeChat.attemptId,pending.activeChat.attemptId);
+ assert.ok(!await page.locator('#pauseBtn').evaluate(el=>el.hidden),'active chat still owns controls after deleting different Group');
+ await page.locator('[data-group-row="'+old.id+'"] .rowOptions').click();await page.locator('#rowMenu #groupDelete').click();
+ await page.locator('#deleteConfirmation').fill('Legacy navigation');await page.locator('#dialogSave').click();await page.waitForFunction(()=>!document.getElementById('dialogSave').disabled);
+ assert.ok(await page.locator('[data-group-row="'+old.id+'"]').count(),'Core refuses deletion of active target');
+ await page.locator('#dialogClose').click();
  await page.locator('[data-session-row="'+sibling.id+'"] .sessionItem').click();await page.waitForFunction(()=>document.getElementById('crumbSession').textContent==='Sibling idle'&&!document.getElementById('messageInput').disabled);
  assert.equal((await fetch(base+'/api/groups/'+old.id+'/sessions/'+session.id+'/chat/pending').then(r=>r.json())).activeChat.attemptId,pending.activeChat.attemptId);
  await selectGroup('Other navigation');assert.equal(await page.locator('#modelSelect').inputValue(),'different');assert.ok(await page.locator('#modelProvider').isEnabled());

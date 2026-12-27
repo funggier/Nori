@@ -2013,3 +2013,34 @@ test('Deferred Analysis does not turn an inferred answer-first flag into a separ
  assert.equal(inputs.length,1);assert.deepEqual(inputs[0].tools.map(x=>x.function.name),['nori_load_tools']);
  assert.doesNotMatch(output,/event: response_milestone/);
 });
+test('Unattempted evidence ends with a durable paused ticket and terminal event instead of a phantom running chat',async t=>{
+ const f=await fixture(t,{workIntent:'new',evidenceRequired:true,toolContext:'full',onAgentAction:()=>({content:'No action yet.',tool_calls:[]})});
+ const requestId=crypto.randomUUID(),url=f.base+'/api/groups/'+f.group.id;
+ const response=await fetch(url+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Create a real file now',model:'mock',useTools:true})});
+ const sse=await response.text();assert.equal(response.status,200);
+ const ticket=(await fetch(url+'/chat/requests/'+requestId).then(r=>r.json())).ticket;
+ assert.equal(ticket.status,'paused');assert.equal(ticket.reason,'evidence_not_attempted');assert.equal(ticket.assistant.status,'paused');
+ assert.match(sse,/event: paused/);
+ assert.equal((await fetch(url+'/sessions/'+f.sid+'/chat/pending').then(r=>r.json())).activeChat,null);
+});
+test('An orphan running ticket with an exact persisted terminal assistant reconciles without replay',async t=>{
+ const f=await fixture(t),id=crypto.randomUUID(),url=f.base+'/api/groups/'+f.group.id;
+ const {ticket}=f.app.chatTickets.accept(f.group.id,f.sid,id,{content:'Create actual file',model:'mock',useTools:true});
+ const answer=f.app.store.addMessage(f.group.id,f.sid,'assistant','No verified effect',{status:'paused',pauseReason:'evidence_not_attempted',chatTicketId:ticket.id,chatAttemptId:ticket.attemptId});
+ const fixed=(await fetch(url+'/chat/requests/'+id).then(r=>r.json())).ticket;
+ assert.equal(fixed.status,'paused');assert.equal(fixed.reason,'evidence_not_attempted');assert.equal(fixed.assistantId,answer.id);assert.equal(fixed.assistant.id,answer.id);
+ assert.equal((await fetch(url+'/chat/tickets/'+ticket.id).then(r=>r.json())).ticket.status,'paused');
+ assert.equal(f.invoked,0);
+});
+test('No-action recovery exposes actual installed discovery metadata, then permits real tool use',async t=>{
+ let rounds=0;
+ const f=await fixture(t,{workIntent:'new',evidenceRequired:true,toolContext:'full',onAgentAction(options,n){
+  rounds++;
+  if(rounds<=2)return {content:'I can do the task.',tool_calls:[]};
+  if(rounds===3){assert.match(options.messages[0].content,/Nori tool discovery recovery/);assert.match(options.messages[0].content,/LocalComputer/);return tool('nori_load_tools',{});}
+  if(rounds===4){assert.match(options.messages.at(-1).content,/LocalComputer/);return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_status'});}
+  if(rounds===5)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_status',arguments:{}});
+  return {content:'Verified actual state.',tool_calls:[]};
+ }});
+ const output=await f.chat('Inspect actual git status now');assert.match(output,/event: done/);assert.match(output,/Verified actual state/);assert.equal(rounds,6);
+});

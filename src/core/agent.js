@@ -224,15 +224,17 @@ export async function runAgentTurn({
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
   const historicalFileRecoveryTool=definition('nori_resume_inspected_project','After inspecting current project files, set aside an earlier uncheckable write_file/create_directory receipt (missing original readback descriptor). This does NOT verify success or authorize replay. Continue only independently required remaining work, preserving existing files. Only available on continuation, with a successful LocalComputer filesystem observation from this interaction.',{effectId:{type:'string'},receiptId:{type:'string'},reason:{type:'string',maxLength:300}},['effectId','receiptId','reason']);
   const fullDefinitions=[...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
-  const toolDefinitions=compactContext?compactToolDefinitions(fullDefinitions):fullDefinitions;
-  const loadToolContext=definition('nori_load_tools','Load the complete available Nori tool definitions now. Tools remain available; call only when you want to inspect or use them. This is read-only metadata, not permission or execution.',{});
+  const loadToolContext=definition('nori_load_tools','Load or review the complete available Nori tool definitions now. Tools remain available; call only when you want to inspect or use them. This is read-only metadata, not permission or execution.',{});
+  const toolDefinitions=[...(compactContext?compactToolDefinitions(fullDefinitions):fullDefinitions),loadToolContext];
+  const discoveryOverview=()=>registry.discover('').map(p=>({id:p.id,enabled:!!isPluginEnabled(p),capabilities:p.capabilities}));
+  const discoveryProgress=()=>discovered.size+inspected.size+visibleTools.size;
   let toolContextLoaded=typeof deferredToolPrompt!=='string';
   const activateToolContext=reason=>{if(!toolContextLoaded){toolContextLoaded=true;onEvent('agent_step',{step:'tool_context_loaded',reason});}};
   if(!toolContextLoaded)onEvent('agent_step',{step:'tool_context_deferred'});
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false,hasPublished=false,rejectedPreliminaryTool=false,reconsideredEvidence=false;
-  let attemptedSubagentControl=false;
+  let attemptedSubagentControl=false,evidenceRetryProgress=-1,evidenceRecoveryOffered=false;
   const createdWithoutAdmission=new Map(),reviewedUnstarted=new Set();
   let preliminaryText='',retryEmptyReply=false,directReadAttempted=false,directReadEvidence='';
   let observedOutcomes=0,publishedOutcomes=0,publishedInputCount=0;
@@ -468,12 +470,26 @@ export async function runAgentTurn({
       // attempted any action. Do not replay denied/failed/dispatched tools,
       // impose a workflow on ordinary chat, or manufacture a tool call.
       if(needsLiveEvidence()&&!trace.length&&!attemptedSubagentControl&&!evidenceOnly()&&!steering?.pending&&
-          !reconsideredEvidence&&round+1<roundLimit&&actionCount<actionLimit){
+          (!reconsideredEvidence||evidenceRetryProgress!==discoveryProgress())&&round+1<roundLimit&&actionCount<actionLimit){
         reconsideredEvidence=true;
+        evidenceRetryProgress=discoveryProgress();
         transcript.pop();
         if(streamedThinking)onEvent('draft_reset',{});
         transcript[0]={...transcript[0],content:transcript[0].content+'\n\nThe user requested actual external work or verification. No tool has been attempted yet. Inspect the current state with permitted tools now rather than claiming an outcome.'};
         onEvent('provider_retry',{reason:'unattempted_requested_evidence'});
+        continue;
+      }
+      // A failed reminder is not evidence that tools are unavailable. Supply
+      // actual installed metadata and allow a new discovery strategy before pausing.
+      if(needsLiveEvidence()&&!trace.length&&!attemptedSubagentControl&&!evidenceOnly()&&!steering?.pending&&
+          reconsideredEvidence&&!evidenceRecoveryOffered&&round+1<roundLimit&&actionCount<actionLimit){
+        evidenceRecoveryOffered=true;
+        transcript.pop();
+        activateToolContext('evidence_discovery_recovery');
+        const catalog=discoveryOverview();
+        transcript[0]={...transcript[0],content:transcript[0].content+'\n\nNori tool discovery recovery (actual installed metadata, not external work evidence): '+JSON.stringify(catalog)+'. The complete Core tool schemas remain available. Call nori_load_tools to review them or nori_find_tools with pluginId "all" and a useful query (or an empty query) to inspect the live catalog. Then use the exact returned schema and nori_use_tool when appropriate. Do not merely promise work or publish a milestone without a real outcome. Report an observed blocker if no authorized method remains.'};
+        if(streamedThinking)onEvent('draft_reset',{});
+        onEvent('agent_step',{step:'tool_discovery_recovery',count:catalog.length});
         continue;
       }
       if(needsLiveEvidence()&&!trace.length&&!attemptedSubagentControl&&!evidenceOnly()&&reconsideredEvidence){
@@ -535,7 +551,7 @@ export async function runAgentTurn({
         transcript.push({role:'tool',tool_name:proposed?.function?.name||'invalid',
           content:reply(milestone?{status:'published',messageId:milestone.id}:
             {status:'blocked',message:evidenceGateBlocked?
-              'This turn requires live evidence. A response milestone cannot be published until at least one tool outcome has been observed. Obtain an actual tool result, or return a normal final reply that clearly states the blocker; do not imply verification.':readyToPublish?
+              'This turn requires live evidence. A response milestone cannot be published until at least one tool outcome has been observed. Inspect available tool schemas with nori_find_tools (pluginId "all" or exact Plugin ID), obtain an actual result, or clearly state an observed blocker; do not imply verification.':readyToPublish?
               'Publish a useful response by itself when another round is available. Re-propose other actions only if authorized.':
               'Continue the work. Another response milestone needs a new observed outcome or user input. A normal final reply is available.'}),
           ...(typeof proposed?.id==='string'?{tool_call_id:proposed.id}:{})});
@@ -606,6 +622,10 @@ export async function runAgentTurn({
           if(observed)observedOutcomes++;
           onEvent('agent_step',{step:'subagent_control',toolName:name,status:observed?'observed':result?.status||'unknown'});
         }catch(error){result={status:'error',error:limited(error.message,300)};}
+      }
+      else if(name==='nori_load_tools'){
+        result={status:'loaded',plugins:discoveryOverview(),coreTools:toolDefinitions.map(t=>t.function.name),notice:'Complete Core tool schemas remain available. Use nori_find_tools with pluginId "all" or an exact plugin ID to read live callable tool schemas. This metadata read is not external work evidence or permission.'};
+        onEvent('agent_step',{step:'tool_context_reviewed',count:result.plugins.length});
       }
       else if(name==='nori_find_plugins'){
         const query=limited(args.query,120).toLowerCase();

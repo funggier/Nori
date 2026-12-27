@@ -984,7 +984,6 @@ $('addGroup').onclick=()=>openModal('New SessionGroup',c=>{
   setTimeout(()=>ui.input.focus({preventScroll:true}),0);
 });
 function showDeletePrompt({title,description,confirmText,action,buttonLabel}){
-  if(state.busy){toast('กรุณาหยุดหรือรอการทำงานปัจจุบันก่อนลบ');return;}
   openModal(title,content=>{
     const warning=document.createElement('p');warning.className='deleteWarning';warning.textContent=description;
     const confirm=input('พิมพ์ชื่อให้ตรงเพื่อยืนยันการลบถาวร: '+confirmText);
@@ -1002,8 +1001,9 @@ function confirmDeleteSession(gid,sid){
     description:'การลบ Session จะลบข้อความ ไฟล์แนบ Tool Event Journal และ Checkpoint ของ Session นี้อย่างถาวร แต่ Workspace Policy, Plugin Permissions, Durable Tasks, OngoingUnderstanding และ Group Continuity ที่บันทึกไว้ใน SessionGroup จะยังอยู่ ข้อความบางส่วนที่บันทึกเป็น Group Continuity อาจยังคงอยู่แม้ลบ Session แล้ว จึงไม่ใช่การลบข้อความทุกสำเนา',
     action:async title=>{
       await api('/api/groups/'+gid+'/sessions/'+sid,'DELETE',{confirmTitle:title,permanent:true});
-      if(state.groupId===gid&&state.sessionId===sid)state.sessionId=null;
-      await refreshGroups({selectFirst:false});await showSession();
+      const selected=state.groupId===gid&&state.sessionId===sid;
+      if(selected)state.sessionId=null;
+      await refreshGroups({selectFirst:false});if(selected)await showSession();
       toast('ลบ Session แล้ว · ความจำของกลุ่มยังคงอยู่');
     }
   });
@@ -1017,8 +1017,9 @@ function confirmDeleteGroup(gid){
     action:async name=>{
       await api('/api/groups/'+gid,'DELETE',{confirmName:name,permanent:true});
       state.expanded.delete(gid);
-      if(state.groupId===gid){state.groupId=null;state.sessionId=null;}
-      await refreshGroups({selectFirst:true});await showSession();
+      const selected=state.groupId===gid;
+      if(selected){state.groupId=null;state.sessionId=null;}
+      await refreshGroups({selectFirst:true});if(selected)await showSession();
       toast('ลบ SessionGroup แล้ว · Global Memory และกลุ่มอื่นไม่เปลี่ยน');
     }
   });

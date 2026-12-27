@@ -272,7 +272,7 @@ test('Requested live evidence gets one reconsideration, while banter and explici
   assert.equal(casual.content,'Haha!');assert.equal(casualRounds,1);
   let noToolsRounds=0;
   const unverified=await runAgentTurn({...common,modelBackend:{async chat(){noToolsRounds++;return {content:'It cannot work.',tool_calls:[]};}},needsLiveEvidence:()=>true,maxRounds:6});
-  assert.equal(noToolsRounds,2);assert.equal(unverified.reason,'evidence_not_attempted');assert.match(unverified.content,/remains unverified/);
+  assert.equal(noToolsRounds,3);assert.equal(unverified.reason,'evidence_not_attempted');assert.match(unverified.content,/remains unverified/);
   assert.deepEqual(calls,['test']);
  }finally{await broker.close();await fs.promises.rm(dir,{recursive:true,force:true});}
 });
