@@ -3,6 +3,7 @@ import {createAttachmentComposer,disposeAttachmentViews,renderCodeBlocks,renderM
 import {createSkillPicker} from './skill-picker.js';
 import {createChatActivity} from './chat-activity.js';
 import {describeTunnelStatus} from './tunnel-status-ui.js';
+import {mountNoriComputer} from './nori-computer-ui.js';
 
 const $ = id => document.getElementById(id);
 const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', modelBackendProvider:'ollama', externalIntelligenceProvider:'none', preferredThinkMode:'auto', preferredUseTools:true, online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, pausePending:false, pauseRequested:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
@@ -106,6 +107,15 @@ function input(label, value='', long=false) {
   wrapper.append(el); return {wrapper,el};
 }
 let surfaceEpoch=0,inspectorGroup=null,surfacePageScope=null;
+let computerPanel=null;
+function disposeComputerPanel(){computerPanel?.dispose();computerPanel=null;}
+function openNoriComputer(gid){
+  const group=state.groups.find(item=>item.id===gid);if(!group)return;
+  inspectorGroup=gid;
+  openInspector('NoriComputer · '+group.name,content=>{
+    computerPanel=mountNoriComputer({container:content,gid,api,notify:toast});
+  });
+}
 let inspectorWidth=420;try{const saved=Number(localStorage.getItem('nori.inspectorWidth'));if(saved>=300&&saved<=760)inspectorWidth=saved;}catch{}
 const resizeInspector=$('inspectorResize');
 function applyInspectorWidth(value=inspectorWidth,save=false){
@@ -126,7 +136,7 @@ function syncSurface(){
  $('activityToggle').textContent=matchMedia('(max-width:780px)').matches||!activityVisible?'งานของ Nori':'ซ่อนงานของ Nori';$('activityToggle').setAttribute('aria-expanded',String(activityVisible));
 }
 function closeSurface(){
- const d=$('dialog');surfaceEpoch++;
+ const d=$('dialog');surfaceEpoch++;disposeComputerPanel();
  if(d.open)d.close();
  syncSurface();
 }
@@ -143,6 +153,7 @@ function surfaceNav(mode,scope){
    if(gid){
      add('Cortex home',()=>openNoriCortex(gid));
      add('Files',()=>openGroupFiles(gid));
+     add('NoriComputer',()=>openNoriComputer(gid));
      add('Understanding',()=>gid===state.groupId?(closeSurface(),panelOpen(true)):openCortexUnderstanding(gid,groupMain(gid)));
    }
  }else if(scope?.kind==='global'){
@@ -150,7 +161,7 @@ function surfaceNav(mode,scope){
    add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
  }else if(scope?.kind==='group'){
    add('Group Settings',()=>openGroupSettings(scope.gid));add('Plugins & Permissions',()=>openPluginSettings(scope.gid));
-   add('Group Status',()=>openWorkspaceStatus(scope.gid));add('Group Files',()=>openGroupFiles(scope.gid));
+   add('Group Status',()=>openWorkspaceStatus(scope.gid));add('Group Files',()=>openGroupFiles(scope.gid));add('NoriComputer',()=>openNoriComputer(scope.gid));
  }else if(scope?.kind==='session'){
    add('Session Settings',()=>openSessionSettings(scope.gid,scope.sid));
    add('Group Settings',()=>openGroupSettings(scope.gid));
@@ -159,6 +170,7 @@ function surfaceNav(mode,scope){
 function openSurface(mode,title,setup,saveAction=null,saveLabel='บันทึก',scope=null){
  const d=$('dialog'), content=$('dialogContent'),epoch=++surfaceEpoch;
  const sameMode=d.open&&d.dataset.surface===mode;
+ disposeComputerPanel();
  if(d.open&&!sameMode)d.close();
  if(mode!=='modal')panelOpen(false);
  content.querySelectorAll('.groupFileList').forEach(disposeAttachmentViews);
@@ -193,6 +205,7 @@ $('surfaceExpand').onclick=()=>{
 };
 $('dialog').addEventListener('close',()=>{
  if($('dialog').open)return;
+ disposeComputerPanel();
  $('dialogContent').querySelectorAll('.groupFileList').forEach(disposeAttachmentViews);
  surfacePageScope=null;syncSurface();
 });
@@ -606,6 +619,7 @@ function renderSidebar() {
     const options=rowOptions('group:'+group.id,'Group options: '+group.name,[
       ['Group Settings','groupSettings',()=>openGroupSettings(group.id)],
       ['Group Files','groupFilesButton',()=>openGroupFiles(group.id)],
+      ['NoriComputer','groupComputer',()=>openNoriComputer(group.id)],
       ['NoriCortex','groupCortex',()=>openNoriCortex(group.id)],
       ['Group Status','groupDetails',()=>openWorkspaceStatus(group.id)],
       ['Rename Group',null,()=>renameGroup(group.id)],

@@ -31,11 +31,13 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
     ?object(execution?.result?.content?.[0]?.text):null;
   const edit=(toolName==='edit_file'&&rawEdit?.contract==='edit_file.v1'||toolName==='workspace_write_script'&&rawEdit?.contract==='workspace_file.v1')&&
     ['preview','rejected','unchanged','applied','uncertain'].includes(rawEdit.status)?rawEdit:null;
-  const rejected=!success&&edit?.status==='rejected'&&edit.writeAttempted===false;
+  const browserReceipt=pluginId==='WebAccess'&&toolName.startsWith('web_browser_')?object(execution?.result?.structuredContent):null;
+  const browserRejected=!success&&browserReceipt?.contract==='nori.browser-dispatch.v1'&&browserReceipt.toolName===toolName&&browserReceipt.status==='blocked'&&browserReceipt.dispatched===false&&['BROWSER_CONTROL_BLOCKED','BROWSER_PERMISSION_BLOCKED'].includes(browserReceipt.code);
+  const rejected=!success&&edit?.status==='rejected'&&edit.writeAttempted===false||browserRejected;
   const noWriteSuccess=success&&['preview','unchanged'].includes(edit?.status)&&edit.writeAttempted===false;
   const processRecord=success&&pluginId==='LocalComputer'&&(managedStarts.has(toolName)||toolName==='session_status')
     ?managedProcessRecord(execution.result):null;
-  const operation=edit?.status??(processRecord?.session_id
+  const operation=edit?.status??(browserRejected?'rejected':processRecord?.session_id
     ?processRecord.completed===true?'completed':processRecord.running===true?'running':'unknown':null);
   const journalState=success&&!noWriteSuccess?'succeeded':readOnly||rejected||noWriteSuccess?'blocked':'uncertain';
   // blocked is the legacy journal's no-effect settlement, not a claim that
@@ -57,7 +59,7 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
       'MCP error -32602: Input validation error: Invalid arguments for tool '+toolName+':'
     ].some(prefix=>errorText.startsWith(prefix));
   const blockerKind=execution?.blocker?.kind;
-  const reasonCode=typeof edit?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(edit.code)?edit.code:
+  const reasonCode=browserRejected?browserReceipt.code:typeof edit?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(edit.code)?edit.code:
     success?null:reportedInputError?'MCP_INPUT_VALIDATION_REPORTED':
       pluginId==='LocalComputer'&&typeof blockerKind==='string'&&/^[a-z_]{1,40}$/.test(blockerKind)
         ?'LOCAL_'+blockerKind.toUpperCase():

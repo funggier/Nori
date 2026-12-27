@@ -272,7 +272,7 @@ foreach($file in $requiredRelease){
 & (Join-Path $root 'scripts\Build-Execution-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Execution') -BasePythonDirectory (Join-Path $stage 'Runtime\SearXNG\Python')
 Push-Location $stage
 try {
-  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js
+  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js
   if($LASTEXITCODE -ne 0){throw 'Staged Execution Workspace qualification failed'}
 } finally {Pop-Location}
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Attachments') -BuildNode $runtime
@@ -405,6 +405,14 @@ try {
     'Runtime/Execution/Python/LICENSE.txt',
     'Runtime/Execution/MANIFEST.json',
     'src/core/execution-workspace.js',
+    'src/core/nori-computer.js',
+    'web/nori-computer-ui.js',
+    'tests/nori-computer.test.js',
+    'tests/nori-computer-http.test.js',
+    'tests/nori-computer-mcp.test.js',
+    'tests/nori-computer-input.test.js',
+    'tests/live-nori-computer-ui-smoke.mjs',
+    'docs/NORI_COMPUTER_TH.md',
     'src/native/NoriJobRunner.cs',
     'scripts/Build-Execution-Runtime.ps1',
     'tests/execution-workspace-integration.test.js',

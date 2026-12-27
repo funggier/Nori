@@ -37,7 +37,7 @@ try{
   }
   Push-Location -LiteralPath $relocated
   $pushRelocatedRoot=$true
-  & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\nori-cortex-core.test.js') (Join-Path $relocated 'tests\cortex-model-policy.test.js') (Join-Path $relocated 'tests\workspace-learning.test.js')
+  & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\nori-cortex-core.test.js') (Join-Path $relocated 'tests\cortex-model-policy.test.js') (Join-Path $relocated 'tests\workspace-learning.test.js') (Join-Path $relocated 'tests\nori-computer.test.js') (Join-Path $relocated 'tests\nori-computer-input.test.js') (Join-Path $relocated 'tests\nori-computer-http.test.js') (Join-Path $relocated 'tests\nori-computer-mcp.test.js')
   if($LASTEXITCODE -ne 0){throw "Relocated NoriCortex Core and model policy smoke failed (exit $LASTEXITCODE)"}
   & $node --test (Join-Path $relocated 'tests\chat-attachments.test.js')
   if($LASTEXITCODE -ne 0){throw "Relocated attachment storage and API tests failed (exit $LASTEXITCODE)"}
@@ -125,7 +125,7 @@ try{
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium model provider smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-scoped-session-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium scoped Session smoke failed (exit $LASTEXITCODE)"}
-      foreach($cortexSmoke in @('live-auto-memory-ui-smoke.js','live-readonly-autonomy-ui-smoke.mjs','live-research-knowledge-ui-smoke.mjs','live-memory-evidence-ui-smoke.js','live-two-level-memory-ui-smoke.js','live-workspace-navigation-ui-smoke.mjs','live-understanding-ui-smoke.mjs','group-archive-browser-smoke.js')){
+      foreach($cortexSmoke in @('live-auto-memory-ui-smoke.js','live-readonly-autonomy-ui-smoke.mjs','live-research-knowledge-ui-smoke.mjs','live-memory-evidence-ui-smoke.js','live-two-level-memory-ui-smoke.js','live-workspace-navigation-ui-smoke.mjs','live-nori-computer-ui-smoke.mjs','live-understanding-ui-smoke.mjs','group-archive-browser-smoke.js')){
         & $node (Join-Path $relocated ('tests\'+$cortexSmoke))
         if($LASTEXITCODE -ne 0){throw "Relocated NoriCortex Chromium smoke $cortexSmoke failed (exit $LASTEXITCODE)"}
       }

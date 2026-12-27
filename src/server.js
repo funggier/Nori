@@ -232,7 +232,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     autoMemory:autoMemory.isBusy()?1:0,
     autoRollover:autoRollover.isBusy()?1:0,
     continuity:groupContinuity.isBusy()?1:0,
-    workspaceProcesses:executionWorkspace?.activeCount()||0,processObservers:processObserver.activeCount(),startupTaskCheckpoints:recoveringTasks?1:0
+    workspaceProcesses:executionWorkspace?.activeCount()||0,browserOperatorLeases:webTools.computer.operatorCount(),processObservers:processObserver.activeCount(),startupTaskCheckpoints:recoveringTasks?1:0
   }),checkReceipts:async()=>enableUnderstandingLifecycle?await memory.countUnresolved():durable.countUnresolvedToolReceipts()});
   // NoriCortex mode and state are available through cortex.status().
   const pendingApprovals = new Map();
@@ -1921,7 +1921,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           // Gate all mutating API requests before parsing their bodies or performing
           // asynchronous writes. Only Stop is admitted during drain to cancel an
           // existing Chat turn; rejected actions are never dispatched.
-          const stopRoute=route==='/api/shutdown'||/^\/api\/groups\/[0-9a-f-]+\/(?:chat\/requests\/[0-9a-f-]+\/stop|sessions\/[0-9a-f-]+\/chat\/stop)$/i.test(route);
+          const stopRoute=route==='/api/shutdown'||/^\/api\/groups\/[0-9a-f-]+\/(?:chat\/requests\/[0-9a-f-]+\/stop|sessions\/[0-9a-f-]+\/chat\/stop|computer\/(?:return|close))$/i.test(route);
           releaseMutation=upgradeQuiesce.admitMutation({allowDuringDrain:stopRoute});
           if(!releaseMutation){
             res.setHeader('Retry-After','2');
@@ -2145,6 +2145,36 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(!plugins.discover().some(p=>p.id===match[2])) throw requestError('Plugin not installed',404);
           const body=await payload(req);
           return json(res,200,{access:pluginAccessForUi(store.setPluginMode(match[1],match[2],body.mode,body.expectedRevision,body.acknowledgedRisk))});
+        }
+        // Operator-only live view of the existing Group WebAccess tab.
+        // This route is not exposed as a model/ChatGPT-MCP tool.
+        const computerMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/computer\/(status|frame|takeover|return|input|close)$/i);
+        if(computerMatch){
+          const gid=computerMatch[1],action=computerMatch[2].toLowerCase();
+          store.getGroup(gid);
+          const origin=req.headers.origin;
+          if(req.headers['sec-fetch-site']==='cross-site'||origin&&new URL(origin).host!==req.headers.host)
+            throw requestError('Cross-site NoriComputer requests are not allowed',403);
+          const computer=webTools.computer;
+          if(req.method==='GET'&&action==='status')
+            return json(res,200,{state:await computer.status(gid),localClient});
+          if(req.method==='GET'&&action==='frame')
+            return json(res,200,{frame:await computer.frame(gid)});
+          if(req.method==='POST'&&['takeover','return','input','close'].includes(action)){
+            const body=await payload(req,20000);
+            const required=action==='takeover'?[]:action==='input'?['lease','action']:['lease'];
+            const fields=action==='input'?[...required,'frameRevision']:required;
+            if(!body||typeof body!=='object'||Array.isArray(body)||
+              Object.keys(body).some(key=>!fields.includes(key))||required.some(key=>!Object.hasOwn(body,key))||
+              (Object.hasOwn(body,'frameRevision')&&(!Number.isSafeInteger(body.frameRevision)||body.frameRevision<0))||
+              (fields.includes('lease')&&(typeof body.lease!=='string'||body.lease.length>100)))
+              throw requestError('Invalid NoriComputer request',400);
+            if(action==='takeover')return json(res,200,await computer.takeover(gid));
+            if(action==='return')return json(res,200,{state:await computer.release(gid,body.lease)});
+            if(action==='input')return json(res,200,{result:await computer.input(gid,body.lease,body.action,body.frameRevision)});
+            return json(res,200,{state:await computer.close(gid,body.lease)});
+          }
+          throw requestError('Method not allowed',405);
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/plugins\/WebAccess\/providers$/i);
         if(match&&req.method==='GET'){

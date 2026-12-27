@@ -226,3 +226,24 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
  #dialog :is(.modalHead,.modalFooter){gap:5px}
  #dialog:is([data-surface="page"],[data-surface="inspector"]) #dialogForm{padding:10px}
 }
+
+/* Group live browser: same responsive inspector, no embedded foreign origin. */
+
+.noriComputerPanel{display:flex;flex-direction:column;gap:10px;width:100%;min-width:0}
+.noriComputerHeading,.noriComputerToolbar,.noriComputerNav,.noriComputerTextBar,.noriComputerKeys{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.noriComputerHeading{justify-content:space-between}
+.noriComputerState{font-size:13px;line-height:1.35}
+.noriComputerState[data-owner="human"]{color:#8bd5ac}
+.noriComputerState[data-owner="taking-over"],.noriComputerState[data-owner="returning"]{color:#efc97a}
+.noriComputerLan{border-left:3px solid #b78a49;padding-left:9px}
+.noriComputerAddress,.noriComputerText{flex:1 1 145px;min-width:0}
+.noriComputerUrl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--muted,#aab0bb);min-width:0;max-width:100%}
+.noriComputerFrameBox{width:100%;min-width:0;min-height:100px;background:#11151b;border:1px solid #343a43;border-radius:8px;overflow:hidden}
+.noriComputerFrame{display:block;width:100%;height:auto;max-width:100%;user-select:none;outline:none}
+.noriComputerFrame[data-control="human"]{cursor:crosshair;touch-action:pan-y}
+.noriComputerFrame:focus-visible{outline:2px solid #77a8ff;outline-offset:-2px}
+.noriComputerEmpty{padding:20px 12px;text-align:center;color:#aab0bb;font-size:13px}
+.noriComputerPanel [hidden]{display:none!important}
+.noriComputerMask{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}
+.noriComputerKeys{gap:4px}
+@media(max-width:780px){.noriComputerHeading{align-items:flex-start}.noriComputerToolbar{width:100%}.noriComputerAddress,.noriComputerText{flex-basis:120px}}

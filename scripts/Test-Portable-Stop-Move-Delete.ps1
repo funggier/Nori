@@ -74,6 +74,27 @@ if(process.argv[2]==='child'){
   return $owned
 }
 
+
+function Start-ComputerFixture($rootPid){
+  $origin="http://127.0.0.1:$port"
+  $group=(Invoke-RestMethod -Method Post -Uri "$origin/api/groups" -ContentType 'application/json' -Body (@{name=('Browser stop fixture '+[guid]::NewGuid().ToString('N'))}|ConvertTo-Json -Compress)).group
+  $base="$origin/api/groups/$($group.id)"
+  $access=(Invoke-RestMethod -Uri "$base/plugin-access").access
+  $null=Invoke-RestMethod -Method Put -Uri "$base/plugins/WebAccess/enable" -ContentType 'application/json' -Body (@{enabled=$true;expectedRevision=$access.revision}|ConvertTo-Json -Compress)
+  $control=Invoke-RestMethod -Method Post -Uri "$base/computer/takeover" -ContentType 'application/json' -Body '{}'
+  if($control.state.owner -ne 'human' -or -not $control.state.open -or -not $control.lease){throw 'NoriComputer did not acquire live operator browser'}
+  $frame=(Invoke-RestMethod -Uri "$base/computer/frame").frame
+  $bytes=[Convert]::FromBase64String($frame.image)
+  if($frame.mimeType -ne 'image/jpeg' -or $bytes.Length -lt 100 -or $bytes[0] -ne 255 -or $bytes[1] -ne 216){throw 'Actual browser frame missing'}
+  $owned=@(Get-NoriProcessTree ([int]$rootPid) | Where-Object {
+    $_.process.Name -match '^(chrome|chrome-headless-shell|chromium)\.exe$' -and
+    $_.process.ExecutablePath -and $_.process.ExecutablePath.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)
+  })
+  if(!$owned.Count){throw 'No owned Chromium process found for NoriComputer'}
+  Write-Host "NORI_COMPUTER_BROWSER_OWNED_BEFORE_STOP $($owned.Count)"
+  return $owned
+}
+
 try{
   # Exercise the emergency Process Tree Fallback first by removing only the
   # disposable test instance's shutdown token. The normal authenticated
@@ -83,7 +104,8 @@ try{
   $record=Get-NoriRecord
   if(-not $record -or -not(Get-NoriIdentity $record)){throw 'Fallback test Nori process identity was not recorded.'}
   $workspaceOwned=@(Start-WorkspaceFixture)
-  $owned=@(Get-NoriProcessTree ([int]$record.processId))+@($workspaceOwned)
+  $computerOwned=@(Start-ComputerFixture ([int]$record.processId))
+  $owned=@(Get-NoriProcessTree ([int]$record.processId))+@($workspaceOwned)+@($computerOwned)
   if(!$owned.Count){throw 'Could not snapshot the fallback test Nori process tree.'}
   $record.shutdownToken=$null
   [IO.File]::WriteAllText($NoriState,($record|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
@@ -99,6 +121,7 @@ try{
     }
   }
   if(Test-Path -LiteralPath $NoriState){throw 'Fallback lifecycle state remains after successful Stop.'}
+  Write-Output 'NORI_COMPUTER_BROWSER_FALLBACK_STOP_PASS'
   Write-Output 'PORTABLE_PROCESS_TREE_FALLBACK_PASS'
 
   # Start the same relocated application again and prove the preferred
@@ -109,7 +132,8 @@ try{
   $record=Get-NoriRecord
   if(-not $record -or -not(Get-NoriIdentity $record)){throw 'Graceful test Nori process identity was not recorded.'}
   $workspaceOwned=@(Start-WorkspaceFixture)
-  $owned=@(Get-NoriProcessTree ([int]$record.processId))+@($workspaceOwned)
+  $computerOwned=@(Start-ComputerFixture ([int]$record.processId))
+  $owned=@(Get-NoriProcessTree ([int]$record.processId))+@($workspaceOwned)+@($computerOwned)
   if(!$owned.Count){throw 'Could not snapshot the graceful test Nori process tree.'}
   & (Join-Path $root 'Stop-Nori.cmd')
   if(-not $?) {throw 'Portable Nori Graceful Stop CMD wrapper reported failure.'}
@@ -129,6 +153,7 @@ try{
   if(-not(Test-Path -LiteralPath $moved -PathType Container)){throw 'Portable root move destination is missing.'}
   Remove-Item -LiteralPath $moved -Recurse -Force -ErrorAction Stop
   if(Test-Path -LiteralPath $moved){throw 'Moved portable root could not be fully deleted.'}
+  Write-Output 'NORI_COMPUTER_BROWSER_GRACEFUL_STOP_PASS'
   Write-Output 'PORTABLE_STOP_MOVE_DELETE_PASS'
 }finally{
   if($record -and (Get-NoriIdentity $record) -and (Test-Path -LiteralPath $root)){

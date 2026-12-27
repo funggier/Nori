@@ -4,6 +4,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {safeHttpGet,assertReadableContent,responseText,LIMITS} from './web-security.js';
 import {searchWeb,availableSearchProviders} from './web-search.js';
+import {createNoriComputer,BrowserActionNotDispatched} from './nori-computer.js';
 
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const readable=new Set(['web_search','web_read','web_browser_snapshot','web_browser_close']);
@@ -125,6 +126,17 @@ export function createWebToolBroker({
     }
     return browserLoader;
   };
+  const computer=createNoriComputer({getBrowser});
+  const isBrowserAction=name=>name.startsWith('web_browser_');
+  const operatorComputer={
+    async status(gid){store.getGroup(gid);return {...await computer.status(gid),enabled:installed()&&access(gid).enabled?.[pluginId]===true}},
+    async frame(gid){enabled(gid);return computer.frame(gid,()=>enabled(gid))},
+    async takeover(gid){enabled(gid);return computer.takeover(gid,()=>enabled(gid))},
+    async release(gid,lease){store.getGroup(gid);return computer.release(gid,lease)},
+    async input(gid,lease,action,frameRevision){enabled(gid);return computer.input(gid,lease,action,()=>enabled(gid),frameRevision)},
+    async close(gid,lease){store.getGroup(gid);return computer.closeOperator(gid,lease)},
+    operatorCount:computer.operatorCount
+  };
   async function read(url,signal){
     const response=await fetchImpl(url,{signal,maxBytes:LIMITS.maxHTMLBytes});
     assertReadableContent(response.contentType);
@@ -210,6 +222,7 @@ export function createWebToolBroker({
     }
   }
   return{
+    computer:searchOnly?null:operatorComputer,
     providers,
     async testSearxng(body){
       if(!installed())throw error(pluginLabel+' Plugin is not installed',404);
@@ -244,7 +257,8 @@ export function createWebToolBroker({
       const risk=tool.metadata.safety;
       const usesShared=searchOnly||(name==='web_search'&&shared()&&!env.NORI_SEARXNG_URL&&(!args.provider||args.provider==='searxng'));
       const searchRevision=usesShared?searxngSettings.read().revision:null;
-      pending.set(ticketId,{gid,name,args:JSON.parse(JSON.stringify(args)),revision:current.revision,searchRevision,expiresAt:Date.now()+110000});
+      const browserEpoch=isBrowserAction(name)?computer.prepare(gid):null;
+      pending.set(ticketId,{gid,name,args:JSON.parse(JSON.stringify(args)),revision:current.revision,searchRevision,browserEpoch,expiresAt:Date.now()+110000});
       return{ticketId,plugin:pluginLabel,toolName:name,arguments:args,risk,
         permission:permission(gid),requiresConfirmation:confirm,
         expiresAt:new Date(Date.now()+110000).toISOString()};
@@ -272,23 +286,29 @@ export function createWebToolBroker({
         else if(name==='web_read')data=await read(args.url,signal);
         else if(name==='web_download')data=await download(args,signal);
         else{
-          const browser=await getBrowser();
-          if(name==='web_browser_open')data=await browser.open(gid,args.url);
-          else if(name==='web_browser_snapshot')data=await browser.snapshot(gid);
-          else if(name==='web_browser_click')data=await browser.click(gid,args.selector);
-          else if(name==='web_browser_fill')data=await browser.fill(gid,args.selector,args.value);
-          else if(name==='web_browser_close')data=await browser.close(gid);
+          data=await computer.model(gid,ticket.browserEpoch,name.slice('web_browser_'.length),args,()=>{
+            enabled(gid);
+            if(access(gid).revision!==ticket.revision)throw error('Plugin permissions changed; retry the request',409);
+            if(signal?.aborted)throw signal.reason;
+          });
         }
         status='success';
         const result={isError:false,structuredContent:data,
           content:[{type:'text',text:limited(JSON.stringify(data),29000)}]};
         return{actionId,pluginId,toolName:name,success:true,result};
-      }catch(e){status='error';throw e}
+      }catch(e){
+        if(isBrowserAction(ticket.name)&&e instanceof BrowserActionNotDispatched){
+          status='blocked';const receipt={contract:'nori.browser-dispatch.v1',toolName:ticket.name,dispatched:false,status:'blocked',code:e.code,message:e.message};
+          return{actionId,pluginId,toolName:ticket.name,success:false,blocker:{kind:'browser_control_blocked',message:e.message},
+            result:{isError:true,structuredContent:receipt,content:[{type:'text',text:JSON.stringify(receipt)}]}};
+        }
+        status='error';throw e
+      }
       finally{audit(gid,{actionId,name:ticket.name,risk:catalog.find(t=>t.name===ticket.name).metadata.safety,
         status,permission:permission(gid),startedAt})}
     },
     discard(gid,ticketId){if(pending.get(ticketId)?.gid===gid)pending.delete(ticketId)},
-    async closeGroup(gid){if(browserLoader||browserAdapter){const b=await getBrowser();await b.close(gid)}},
-    async close(){if(browserLoader||browserAdapter){const b=await getBrowser();await b.closeAll()}}
+    async closeGroup(gid){await computer.closeGroup(gid)},
+    async close(){await computer.closeAll()}
   };
 }

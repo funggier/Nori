@@ -940,7 +940,7 @@ export async function runAgentTurn({
               }
               if(journalAction)await toolJournal.actionState(journalAction.id,outcome.journalState,
                 {externalActionId:execution.actionId,managedSessionId:startsManagedProcess?processRecord?.session_id:undefined,outcome,
-                 note:noWrite?'Edit rejected before write':outcome.effectState==='preview'||outcome.effectState==='unchanged'?'Edit observation; no file write':execution.success?'Broker reported success':'Broker reported tool error; partial effects may require review'});
+                 note:noWrite?(edit?'Edit rejected before write':'Browser action blocked before dispatch'):outcome.effectState==='preview'||outcome.effectState==='unchanged'?'Edit observation; no file write':execution.success?'Broker reported success':'Broker reported tool error; partial effects may require review'});
               const blocker=execution.blocker,content=execution.result?.content;
               const range=execution.success&&pluginId==='LocalComputer'&&['read_text_file','read_file'].includes(args.name)&&execution.result?.structuredContent?.contract==='nori.file-range.v1'&&typeof execution.result.structuredContent.text==='string'?boundedRangeView(execution.result.structuredContent):null;
               const fileText=!range&&execution.success&&pluginId==='LocalComputer'&&['read_text_file','read_file'].includes(args.name)&&
