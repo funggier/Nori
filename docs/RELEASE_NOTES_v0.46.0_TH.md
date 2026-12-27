@@ -18,7 +18,7 @@
 
 ## หลักฐานจากการทดสอบ source และ runtime จริง (2026-12-27 ICT)
 - Full source regression หลังแก้ Core evidence gate: 642 tests, 640 pass, 0 fail, 2 skip. Regression ใหม่ 3 กรณีล้มเหลวก่อนแก้และผ่านหลังแก้; ชุดเกี่ยวข้องกับ Chat, MCP และการรายงาน 48/48 ผ่าน
-- CI รอบแรกพบ test fixture ใช้ TEMP ที่เป็น path alias ทำให้การตรวจ canonical path ไม่ตรงกัน; สร้าง junction จำลองบน Windows แล้วเกิดข้อผิดพลาดเดียวกัน 3 กรณี แก้เฉพาะการสร้าง fixture ให้ใช้ canonical path และทดสอบซ้ำ 17/17 ผ่าน โดยไม่ลดการตรวจ identity ของ Core
+- CI พบปัญหาการทดสอบ canonical path 3 กรณี. สร้าง TEMP junction จำลองบน Windows แล้วเกิดข้อผิดพลาดเดียวกัน; แก้เฉพาะ fixture ให้ใช้ native realpath ที่ตรงกับ filesystem API และเพิ่ม diagnostics เมื่อการตรวจ path identity ไม่ตรง โดยไม่ลดการตรวจของ Core. ทดสอบซ้ำกับ TEMP junction ผ่าน 17/17
 - Actual Chromium ทดสอบ Root/Child พร้อมกัน สลับหน้า, queue/steer, settings, MCP external inbox/attachment, scheduler, reload และ safe pause/force stop ผ่าน; HTTP สอง scoped Chats ชนไฟล์เดียวกันหยุด effect ที่สองก่อน dispatch; Core shutdown รอ admitted headless child ผ่าน
 - Windows 10 x64 + Ollama `qwen3.5:9b` CPU: Root สร้าง Child เอง สั่งงานและรอ Child โดยปล่อยช่อง inference. Child ทำงาน 8 รอบ แก้ไฟล์จริงตรงทุก byte ตรวจ CRLF, HEADER/FOOTER และ SHA256 ตรง; edit receipt succeeded, unresolved effects = 0
 - การทดลอง Root รุ่นก่อนแก้เจอ false retry `unattempted_requested_evidence` หลังอ่านผล Child และหยุดแบบ `context_pressure` ที่ 10 รอบ (76 นาที); **ไม่ถือว่า Root รอบแรกสำเร็จ**. แก้ Core ให้แยกการเรียก controller จาก broker effect และนับ actual observations โดยไม่สร้าง receipt เทียม

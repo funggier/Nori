@@ -11,7 +11,7 @@ const digest=s=>crypto.createHash('sha256').update(s).digest('hex');
 function fixture(t){
   // Windows runners may expose TEMP through a junction or short-name alias.
   // Scoped read and effect readback intentionally require canonical target identity.
-  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'nori-range-')));
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'nori-range-')));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const file=path.join(root,'code.js');
   const original='\ufeffstart\r\nalpha\r\nสวัสดี😀\r\nend';
@@ -54,6 +54,7 @@ test('range caps output visibly and rejects invalid mode and beyond-file request
 test('range works through scoped read and does not permit outside-scope files',async t=>{
   const f=fixture(t);
   const r=await invokeScopedFilesystemTool('read_text_file',{path:f.file,startLine:2,endLine:2},f.root);
+  assert.equal(r.isError,undefined,JSON.stringify({scope:f.root,file:f.file,native:fs.realpathSync.native(f.root),async:await fs.promises.realpath(f.root),error:r.content}));
   assert.equal(r.structuredContent.text,'alpha\r\n');
   const denied=await invokeScopedFilesystemTool('read_text_file',{path:path.join(path.dirname(f.root),'outside.txt'),startLine:1,endLine:1},f.root);
   assert.equal(denied.isError,true);

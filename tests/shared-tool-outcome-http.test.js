@@ -11,7 +11,7 @@ import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 async function fixture(t,mode,{loseApplied=false,editError=null}={}){
   // Windows runners may expose TEMP through a junction or short-name alias.
   // Scoped read and effect readback intentionally require canonical target identity.
-  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'nori-outcome-http-')));
+  const root=await fs.promises.realpath(fs.mkdtempSync(path.join(os.tmpdir(),'nori-outcome-http-')));
   const file=path.join(root,'fixture.js');
   fs.writeFileSync(file,'foo\nfoo\n');
   let edit,read,fileHash;
@@ -137,7 +137,8 @@ for(const mode of ['manual','mcp']){
     assert.equal(life.pendingReadbacks()[0].name,'file_hash');
     const observed=await f.via('file_hash',{path:f.file,algorithm:'sha256'});
     assert.equal(observed.success,true);
-    assert.equal(life.countUnresolved(),0,'independent stable file hash must reconcile exact expected edit bytes');
+    const hashEvidence=JSON.parse(observed.result.content[0].text);
+    assert.equal(life.countUnresolved(),0,'independent stable file hash must reconcile exact expected edit bytes: '+JSON.stringify({requested:f.file,canonical:await fs.promises.realpath(f.file),observed:hashEvidence.path,algorithm:hashEvidence.algorithm,stable:hashEvidence.stability?.stable_observed,identity:hashEvidence.stability?.path_identity_stable,digestMatches:hashEvidence.digest===targetSha256}));
     assert.equal(life.effects().recent.find(e=>e.externalActionId===lost.actionId)?.status,'succeeded');
   });
 }
