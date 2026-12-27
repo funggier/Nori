@@ -20,7 +20,7 @@ try{
  const s=store.createSession(g.id,'Older Session','mock');
  const original=store.addMessage(g.id,s.id,'user','Continue Nori in a new Session without replaying Tool calls');
  store.addMessage(g.id,s.id,'assistant','A plan was proposed only',{status:'complete',model:'mock'});
- const task=app.durable.create(g.id,{goal:'Complete rollover',steps:['Verify']});
+ const task=app.durable.create(g.id,{goal:'Complete rollover',sessionId:s.id,steps:['Verify']});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+app.server.address().port;
  const call=async(route,body)=>fetch(base+route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});

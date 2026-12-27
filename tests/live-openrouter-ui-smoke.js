@@ -20,6 +20,11 @@ const local=http.createServer((req,res)=>{
     res.end(JSON.stringify({capabilities:['completion']}));
     return;
   }
+  if(req.url==='/api/ps'){
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({models:[]}));
+    return;
+  }
   assert.equal(req.url,'/api/tags');
   res.setHeader('Content-Type','application/json');
   res.end(JSON.stringify({models:[{name:'changed-local-model'}]}));
@@ -40,6 +45,12 @@ const openRouterFetch=async(url,options)=>{
   const body=JSON.parse(options.body);
   assert.equal(body.model,'vendor/chat');
   assert.equal(body.tools,undefined);
+  // Legacy Group continuity makes a legitimate separate nonstreaming summary call.
+  if(body.stream===false){
+    const input=JSON.parse(body.messages.at(-1).content);
+    assert.ok(Array.isArray(input.recent));
+    return Response.json({choices:[{message:{role:'assistant',content:JSON.stringify({summary:'Provider UI test conversation',nextSteps:[]})},finish_reason:'stop'}],usage});
+  }
   generation++;
   if(generation===1)return new Response([
     'data: '+JSON.stringify({choices:[{delta:{content:'Cloud UI answer'}}]}),
@@ -107,7 +118,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(address,{waitUntil:'domcontentloaded'});
   const provider=page.locator('#modelProvider'),models=page.locator('#modelSelect');
-  await page.waitForFunction(()=>document.querySelector('#modelProvider')?.options.length===4);
+  await page.waitForFunction(()=>['ollama','openrouter','opencode','chatgpt','chatgpt-mcp'].every(id=>Array.from(document.querySelector('#modelProvider')?.options??[]).some(option=>option.value===id)));
   assert.equal(await provider.inputValue(),'ollama');
   await page.locator('#settingsBtn').click();
   await page.getByRole('button',{name:'Ollama',exact:true}).click();
@@ -131,14 +142,23 @@ try{
   await status.getByText('เชื่อมต่อได้ · 1 โมเดล',{exact:true}).waitFor();
   await page.locator('#dialogClose').click();
 
+  // Native provider switches must not write the unchanged external channel or race with the model PATCH.
+  let redundantWorkspaceWrites=0;
+  page.on('request',req=>{if(req.method()==='PUT'&&req.url().endsWith('/workspace'))redundantWorkspaceWrites++;});
   await provider.selectOption('openrouter');
   assert.equal(await models.inputValue(),'');
   await models.selectOption('openrouter://vendor/chat');
+  await page.waitForTimeout(800);
+  assert.equal(redundantWorkspaceWrites,0,'Native provider switch must not write unchanged Workspace channel');
+  assert.equal(await provider.inputValue(),'openrouter');
+  assert.equal(await models.inputValue(),'openrouter://vendor/chat');
+  assert.equal(app.store.getSession(group.id,session.id).model,'openrouter://vendor/chat');
   assert.equal(await page.locator('#agentTools').isDisabled(),true);
   await page.locator('#messageInput').fill('Connect to the cloud model');
   await page.locator('#sendBtn').click();
   await page.getByText('Cloud UI answer',{exact:true}).waitFor();
   await page.waitForFunction(()=>/Context \d+ \/ 32,000/.test(document.querySelector('#contextUsageText')?.textContent?.trim()??''));
+  await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor();
   await page.setViewportSize({width:412,height:740});
   assert.equal(await provider.isVisible(),true);
   await page.locator('#messageInput').fill('Exercise the stop button');
@@ -153,8 +173,12 @@ try{
   const deadline=Date.now()+10000;
   while(generation<2&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25));
   assert.equal(generation,2);
+  const stopResponse=page.waitForResponse(res=>res.request().method()==='POST'&&res.url().endsWith('/stop'));
   await stop.click();
+  const receipt=await stopResponse;console.log('STOP_RECEIPT',receipt.status(),await receipt.json());
   await page.getByRole('button',{name:'ส่งข้อความ',exact:true}).waitFor();
+  const stopDeadline=Date.now()+10000;
+  while(!stopped&&Date.now()<stopDeadline)await new Promise(resolve=>setTimeout(resolve,25));
   assert.equal(stopped,true);
   await page.reload({waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='openrouter://vendor/chat');
@@ -289,9 +313,11 @@ try{
   console.log('MODEL_PROVIDERS_UI_PASS '+JSON.stringify({
     settings:true,liveEndpointChange:true,openRouter:true,openCodeConsole:true,openCodeFreeHidden:true,openCodeGo:true,openCodeWorkspace:true,chatGPT:true,reload:true,sse:true,usage:true,mobile:true,stopCentered:true,scrollWhileStreaming:true,reasoningEffort:true
   }));
+}catch(error){
+  console.error('MODEL_PROVIDERS_UI_FAILURE',error);throw error;
 }finally{
   if(context)await context.close().catch(()=>{});
-  await Promise.all([app.server,local].map(server=>new Promise(resolve=>server.close(resolve))));
+  await Promise.all([app.server,local].map(server=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections?.();})));
   await app.memory.close();
   fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:120});
 }

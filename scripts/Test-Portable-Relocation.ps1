@@ -121,6 +121,8 @@ try{
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium Ticket handoff smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-openrouter-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium model provider smoke failed (exit $LASTEXITCODE)"}
+      & $node (Join-Path $relocated 'tests\live-scoped-session-ui-smoke.js')
+      if($LASTEXITCODE -ne 0){throw "Relocated Chromium scoped Session smoke failed (exit $LASTEXITCODE)"}
     }finally{Pop-Location}
   }
   Pop-Location

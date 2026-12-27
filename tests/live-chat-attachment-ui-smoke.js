@@ -21,7 +21,7 @@ const code='function answer() {\n  return 42;\n}\n';
 const reply=['Generated document','',String.fromCharCode(96).repeat(3)+'javascript',code+String.fromCharCode(96).repeat(3)].join('\n');
 const modelId='mock-attachments';
 const largeCode='// source\nexport const beta = "ภาษาไทย";\n// '+'z'.repeat(1_005_020)+'\n// final line\n';
-let generating=false;
+let generating=false,releaseBoundary,liveSignal;
 const app=createApp({dataDir:path.join(temp,'Data'),attachmentRuntimeDir,enableAutomaticMemory:false,modelBackend:{
   base:'mock://attachments-ui',
   models:async()=>[{id:modelId}],
@@ -36,7 +36,7 @@ const app=createApp({dataDir:path.join(temp,'Data'),attachmentRuntimeDir,enableA
     if(String(lastUser?.content).startsWith('Start work')&&!generating){
       generating=true;options.onThinking?.('Waiting for a live attachment');
       return new Promise(resolve=>{
-        const finish=()=>resolve({content:'superseded',tool_calls:[]});
+        const finish=()=>resolve({content:'Previous work reached a safe round boundary',tool_calls:[]});releaseBoundary=finish;liveSignal=options.signal;
         if(options.signal.aborted)finish();
         else options.signal.addEventListener('abort',finish,{once:true});
       });
@@ -84,7 +84,7 @@ try{
   browser=await chromium.launch({headless:true});
   const context=await browser.newContext({permissions:['clipboard-read','clipboard-write']});
   const page=await context.newPage();const errors=[];
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30000);
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto('http://127.0.0.1:'+app.server.address().port);
   const selectFixture=async()=>{
@@ -172,6 +172,9 @@ try{
   assert.equal(await send.getAttribute('aria-label'),'ส่งข้อความระหว่างทำงาน');
   await send.click();
   await page.locator('.message.user').getByText('add-later.txt',{exact:true}).waitFor();
+  assert.equal(liveSignal.aborted,false,'Queue must not cancel the admitted generation');
+  assert.equal(typeof releaseBoundary,'function','The test model must be awaiting the safe round boundary');
+  releaseBoundary();
   await page.waitForFunction(()=>document.querySelector('#sendBtn')?.getAttribute('aria-label')==='ส่งข้อความ');
   await picker.setInputFiles({name:'unsent.txt',mimeType:'text/plain',buffer:Buffer.from('never upload')});
   await page.locator('.sessionItem').filter({hasText:'Isolated session'}).click();

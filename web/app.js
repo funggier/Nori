@@ -18,6 +18,7 @@ function persistCurrentView(){
   try{sessionStorage.setItem(currentViewStorageKey,JSON.stringify({groupId:state.groupId,sessionId:state.sessionId}));}catch{}
 }
 const isExternalControlMode=()=>state.externalIntelligenceProvider==='chatgpt-mcp';
+let providerChangePending=false;
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), pause:$('pauseBtn'), select:$('modelSelect'), toast:$('toast')};
 const composerDraftKey=(gid,sid)=>'nori.composerDraft.'+(gid||'workspace')+'.'+(sid||'none');
 function persistComposerDraft(){
@@ -187,7 +188,7 @@ function renderGenerationQueue(value){
  label.textContent=!active?'':value.state==='queued'?' · รอคิวโมเดล ('+value.pool+')':' · กำลังประมวลผลโมเดล ('+value.pool+')';
 }
 function enableControls() {
-  const ready = state.viewReady,externalMode=isExternalControlMode();
+  const ready = state.viewReady&&!providerChangePending,externalMode=isExternalControlMode();
   const selected=state.models.find(model=>model.id===ui.select.value);
   const modelAvailable=!!selected;
   ui.input.disabled=!ready||(externalMode&&!state.sessionId);
@@ -2487,6 +2488,8 @@ async function saveExternalIntelligenceProvider(value){
   await api('/api/groups/'+gid+'/workspace','PUT',{expectedRevision:workspace.revision,externalIntelligenceProvider:value});
 }
 $('modelProvider').onchange=async()=>{
+  if(providerChangePending)return;
+  const gid=state.groupId,sid=state.sessionId;
   const selected=$('modelProvider').value;
   const previous={provider:state.modelProvider,external:state.externalIntelligenceProvider,model:state.preferredModel,backend:state.modelBackendProvider,think:state.preferredThinkMode,useTools:state.preferredUseTools};
   if(selected==='chatgpt-mcp'){
@@ -2499,10 +2502,14 @@ $('modelProvider').onchange=async()=>{
     state.externalIntelligenceProvider='none';
     setComposerModel(selected===previous.backend?previous.model:'',selected);
   }
-  enableControls();
+  // A native-to-native choice does not modify the external channel. A redundant Workspace PUT
+  // races the subsequent Session model PATCH through its shared policy revision.
+  if(state.externalIntelligenceProvider===previous.external){enableControls();renderContextUsage(null);return;}
+  providerChangePending=true;enableControls();
   try{await saveExternalIntelligenceProvider(state.externalIntelligenceProvider);}
-  catch(error){state.externalIntelligenceProvider=previous.external;state.modelBackendProvider=previous.backend;state.preferredThinkMode=previous.think;state.preferredUseTools=previous.useTools;setComposerModel(previous.model,previous.backend);$('modelProvider').value=previous.provider;toast(error.message);enableControls();}
-  renderContextUsage(null);
+  catch(error){if(gid===state.groupId&&sid===state.sessionId){state.externalIntelligenceProvider=previous.external;state.modelBackendProvider=previous.backend;state.preferredThinkMode=previous.think;state.preferredUseTools=previous.useTools;setComposerModel(previous.model,previous.backend);$('modelProvider').value=previous.provider;toast(error.message);}}
+  finally{providerChangePending=false;enableControls();}
+  if(gid===state.groupId&&sid===state.sessionId)renderContextUsage(null);
 };
 async function saveComposerSetting(patch){
   if(!state.groupId||!state.sessionId)return false;
@@ -2797,6 +2804,7 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
 async function sendMessage(){
   let liveTurnTimer=null;
   const liveTurnStartedAt=performance.now();
+  if(providerChangePending)return;
   if(isExternalControlMode())return sendExternalInput();
   if(state.stopPending||!state.viewReady)return;
   if(state.busy)return sendChatInput();

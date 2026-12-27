@@ -125,6 +125,30 @@ try{
  await mcp('nori_publish_external_response',{responseId:crypto.randomUUID(),inputIds:inbox.items.map(x=>x.inputId),content:'EXTERNAL_UI_RESPONSE'});
  await page.waitForFunction(()=>document.querySelector('#messages')?.textContent.includes('EXTERNAL_UI_RESPONSE'),null,{timeout:10000});
  assert.equal(generations,beforeExternal,'External UI sends/acks/reply did not invoke a model');
+ // A real external-channel change is persisted before the native composer can send or pick a model.
+ let releaseProviderPatch,providerPatchEntered;
+ const providerPatchGate=new Promise(resolve=>{releaseProviderPatch=resolve;});
+ const providerPatchSeen=new Promise(resolve=>{providerPatchEntered=resolve;});
+ const providerRoute=base+'/api/groups/'+gid+'/sessions/'+main;
+ const gateProviderPatch=async route=>{
+  if(route.request().method()==='PATCH'&&route.request().postDataJSON()?.externalIntelligenceProvider==='none'){
+   providerPatchEntered();await providerPatchGate;
+  }
+  await route.continue();
+ };
+ await page.route(providerRoute,gateProviderPatch);
+ await page.locator('#modelProvider').selectOption('ollama');
+ await providerPatchSeen;
+ try{
+  assert.equal(await page.locator('#messageInput').isDisabled(),true);
+  assert.equal(await page.locator('#modelSelect').isDisabled(),true);
+  assert.equal(app.store.getSession(gid,main).externalIntelligenceProvider,'chatgpt-mcp');
+ }finally{releaseProviderPatch();}
+ await wait(()=>app.store.getSession(gid,main).externalIntelligenceProvider==='none','native channel persisted');
+ await page.unroute(providerRoute,gateProviderPatch);
+ await page.waitForFunction(()=>document.querySelector('#modelProvider')?.value==='ollama'&&!document.querySelector('#modelSelect')?.disabled);
+ assert.equal(await page.locator('#modelSelect').inputValue(),'mock');
+ assert.equal(app.store.getSession(gid,child.id).externalIntelligenceProvider,'none');
  await page.locator('#settingsBtn').click();
  await page.getByRole('button',{name:'Model Scheduler'}).click();
  await page.locator('#schedulerMode').selectOption('provider_parallel');
