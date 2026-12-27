@@ -675,8 +675,8 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       const items=[];
       let count=0;
       for(const {item,start,end} of reverseMessages(file,{after:after??0,before,withOffsets:true})){
-        const {event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,source,intelligence,externalRequestId,summary,provider,model,operation,sourceSessionId,targetSessionId,childRequestId,assistantId}=item;
-        const row={id:start,cursor:end,event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,
+        const {event,createdAt,toolName,status,actionId,attemptId,messageId,round,sequence,exitCode,source,intelligence,externalRequestId,summary,provider,model,operation,sourceSessionId,targetSessionId,childRequestId,assistantId}=item;
+        const row={id:start,cursor:end,event,createdAt,toolName,status,actionId,attemptId,messageId,round,exitCode,...(Number.isSafeInteger(sequence)?{sequence}:{}),
           ...(source?{source}:{}),...(intelligence?{intelligence}:{}),
           ...(externalRequestId?{externalRequestId}:{}),...(summary?{summary}:{}),...(provider?{provider}:{}),...(model?{model}:{}),
           ...(event==='subagent_control'&&sourceSessionId===sid&&validId(targetSessionId)&&
@@ -747,6 +747,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
           }:{}),
         ...(typeof entry.summary==='string'&&entry.summary.trim()?{summary:clean(entry.summary,1200)}:{}),
         ...(Number.isSafeInteger(entry.round)?{round:entry.round}:{}),
+        ...(entry.event==='model_thinking'&&Number.isSafeInteger(entry.sequence)?{sequence:entry.sequence}:{}),
         ...(Number.isSafeInteger(entry.exitCode)?{exitCode:entry.exitCode}:{}),
         ...(storedToolOutcome(entry.outcome)?{outcome:storedToolOutcome(entry.outcome)}:{})};
       const file=path.join(dir,'agent-events.jsonl');

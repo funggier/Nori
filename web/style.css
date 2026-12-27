@@ -256,3 +256,5 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .noriComputerMask{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}
 .noriComputerKeys{gap:4px}
 @media(max-width:780px){.noriComputerHeading{align-items:flex-start}.noriComputerToolbar{width:100%}.noriComputerAddress,.noriComputerText{flex-basis:120px}}
+
+.modelRoundPhase{max-width:100%;box-sizing:border-box;min-width:0;color:#b6c2d0;background:#212a36;border:1px solid #39485b;border-radius:7px;padding:6px 10px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.modelRoundPhase[data-status="running"]{border-color:#657d9b;color:#c7ddf8}.modelRoundPhase[data-status="failed"],.modelRoundPhase[data-status="interrupted"]{border-color:#83585b;color:#ffc4c5}.modelThinking[data-status="discarded"]{opacity:.8}

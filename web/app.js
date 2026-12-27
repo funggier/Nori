@@ -329,23 +329,56 @@ function appendThinking(text,live=false){
   body.append(document.createTextNode(text));
   activity.controls();activity.snap();
 }
-function appendTimelineThinking(text,{attemptId=state.chatAttemptId,provider='',model='',status='partial',replace=false,before=null}={}){
+function appendTimelineThinking(text,{attemptId=state.chatAttemptId,provider='',model='',status='partial',replace=false,before=null,round=null,sequence=null}={}){
   if(typeof text!=='string'||!text)return;
-  const key=String(attemptId||'active');
-  let panel=[...ui.messages.querySelectorAll('details.modelThinking')].find(item=>item.dataset.attemptId===key);
+  const key=String(attemptId||'active'),part=Number.isSafeInteger(sequence)?'seq-'+sequence:Number.isSafeInteger(round)?'round-'+round:'legacy';
+  let panel=[...ui.messages.querySelectorAll('details.modelThinking')].find(item=>item.dataset.attemptId===key&&item.dataset.thinkingPart===part);
   if(!panel){
-    panel=document.createElement('details');panel.className='modelThinking';panel.dataset.attemptId=key;panel.open=status==='partial';
-    const title=document.createElement('summary');
-    const identity=[provider,model].filter(Boolean).join(' · ');
-    title.textContent='Model Thinking'+(identity?' · '+identity:'');
-    const body=document.createElement('div');body.className='modelThinkingText';
+    panel=document.createElement('details');panel.className='modelThinking';panel.dataset.attemptId=key;panel.dataset.thinkingPart=part;panel.open=status==='partial';
+    if(Number.isSafeInteger(round))panel.dataset.round=String(round);
+    if(Number.isSafeInteger(sequence))panel.dataset.sequence=String(sequence);
+    const title=document.createElement('summary'),body=document.createElement('div');body.className='modelThinkingText';
     panel.append(title,body);ui.messages.insertBefore(panel,before||null);
   }
+  const identity=[provider,model].filter(Boolean).join(' · '),title=panel.querySelector('summary');
+  title.textContent='Model Thinking'+(Number.isSafeInteger(round)?' · รอบ '+round:'')+(identity?' · '+identity:'')+(status==='discarded'?' · รอบที่ยกเลิก':'');
   const body=panel.querySelector('.modelThinkingText');
   if(replace)body.textContent=text;else body.append(document.createTextNode(text));
   panel.dataset.status=status;
-  if(status==='final'||status==='interrupted')panel.open=false;
+  if(status!=='partial')panel.open=false;
   scrollBottom();
+}
+function markTimelineThinking(attemptId,sequence,status){
+  const panel=[...ui.messages.querySelectorAll('details.modelThinking')].find(item=>item.dataset.attemptId===String(attemptId||'active')&&item.dataset.sequence===String(sequence));
+  if(panel){panel.dataset.status=status;panel.open=false;if(status==='discarded'&&!panel.querySelector('summary').textContent.includes('รอบที่ยกเลิก'))panel.querySelector('summary').textContent+=' · รอบที่ยกเลิก';}
+}
+function renderTimelinePhase({attemptId=state.chatAttemptId,phase,id,provider='',model='',status='running',durationMs,providerTimingMs,providerTimingReports},before=null){
+  if(!Number.isSafeInteger(id))return;
+  const key=String(attemptId||'active'),phaseKey=String(phase),part=String(id);
+  let panel=[...ui.messages.querySelectorAll('.modelRoundPhase')].find(x=>x.dataset.attemptId===key&&x.dataset.phase===phaseKey&&x.dataset.phaseId===part);
+  if(!panel){panel=document.createElement('div');panel.className='modelRoundPhase';panel.dataset.attemptId=key;panel.dataset.phase=phaseKey;panel.dataset.phaseId=part;ui.messages.insertBefore(panel,before||null)}
+  const phaseName=phase==='main'?'Model รอบ '+id:phase==='understanding_analysis'?'Understanding Analysis · รอบช่วย '+id:phase==='understanding_consolidation'?'Understanding Consolidation · รอบช่วย '+id:phase+' · '+id;
+  const label=({running:'กำลังทำงาน',completed:'เสร็จแล้ว',failed:'ไม่สำเร็จ',interrupted:'หยุดแล้ว',partial:'กำลังทำงาน'})[status]||status;
+  const time=Number.isFinite(durationMs)&&durationMs>0?formatDuration(durationMs):'';
+  const timings=providerTimingMs||providerTimingReports?.at(-1)||{};
+  const parts=Object.entries(timings).filter(([,v])=>Number.isFinite(v)).map(([k,v])=>k+' '+formatDuration(v));
+  panel.dataset.status=status;panel.textContent=[phaseName,[provider,model].filter(Boolean).join(' / '),label,time,...parts].filter(Boolean).join(' · ');
+}
+function renderModelTimeline(message,before=null){
+  const attemptId=message.chatAttemptId||message.id||state.chatAttemptId,provider=message.provider,model=message.model;
+  const aux=Array.isArray(message.modelAuxiliaryGenerations)?message.modelAuxiliaryGenerations:[];
+  const thoughts=Array.isArray(message.thinkingRounds)?message.thinkingRounds:[];
+  const timing=Array.isArray(message.modelRoundTimings)?message.modelRoundTimings:[],usage=Array.isArray(message.modelRoundUsage)?message.modelRoundUsage:[];
+  for(const item of aux.filter(x=>x.phase==='understanding_analysis'))renderTimelinePhase({...item,attemptId},before);
+  const rounds=[...new Set([...timing,...usage,...thoughts].map(x=>x.round).filter(Number.isSafeInteger))].sort((a,b)=>a-b);
+  const status=message.status==='complete'?'final':'interrupted';
+  for(const round of rounds){
+    const t=timing.find(x=>x.round===round)||{},u=usage.find(x=>x.round===round)||{};
+    renderTimelinePhase({...u,...t,attemptId,phase:'main',id:round,provider:u.provider||provider,model:u.model||model,status:t.durationMs!==undefined?'completed':status==='final'?'completed':'interrupted'},before);
+    for(const item of thoughts.filter(x=>x.round===round))appendTimelineThinking(item.text,{attemptId,provider,model,round:item.round,sequence:item.sequence,status:item.status||status,replace:true,before});
+  }
+  if(!thoughts.length&&typeof message.thinking==='string'&&message.thinking)appendTimelineThinking(message.thinking,{attemptId,provider,model,status,replace:true,before});
+  for(const item of aux.filter(x=>x.phase!=='understanding_analysis'))renderTimelinePhase({...item,attemptId},before);
 }
 function renderWorkProgress(container,progress,before=null){
   if(!progress)return;
@@ -478,8 +511,7 @@ function createMessage(role,content='',model='',status='',before=null,attachment
 }
 function renderStoredMessage(message,before=null){
   if(!message?.id||ui.messages.querySelector('[data-message-id="'+CSS.escape(message.id)+'"]'))return;
-  if(message.role==='assistant'&&typeof message.thinking==='string'&&message.thinking)
-    appendTimelineThinking(message.thinking,{attemptId:message.chatAttemptId||message.id,provider:message.provider,model:message.model,status:'final',replace:true,before});
+  if(message.role==='assistant')renderModelTimeline(message,before);
   const bubble=createMessage(message.role,message.content,message.model,message.status,before,message.attachments);
   const root=bubble.parentElement;
   root.dataset.messageId=message.id;
@@ -931,19 +963,20 @@ async function showSession() {
       if(continuation?.message)createMessage('user',continuation.message.content,'','',null,continuation.message.attachments);
       for(const m of view.history)renderStoredMessage(m);
 
-      const completedThinking=new Set(view.history.filter(message=>message.role==='assistant'&&message.thinking&&message.chatAttemptId)
+      const completedThinking=new Set(view.history.filter(message=>message.role==='assistant'&&(message.thinking||message.thinkingRounds?.length)&&message.chatAttemptId)
         .map(message=>message.chatAttemptId));
       const partialThinking=new Map();
       for(const event of activityHistory.events||[]){
         if(event.event!=='model_thinking'||!event.attemptId||completedThinking.has(event.attemptId))continue;
-        const item=partialThinking.get(event.attemptId)||{text:'',provider:event.provider,model:event.model,status:event.status,createdAt:event.createdAt};
-        item.text+=event.summary||'';item.status=event.status||item.status;partialThinking.set(event.attemptId,item);
+        const key=event.attemptId+':'+(event.sequence??event.round??'legacy');
+        const item=partialThinking.get(key)||{attemptId:event.attemptId,round:event.round,sequence:event.sequence,text:'',provider:event.provider,model:event.model,status:event.status,createdAt:event.createdAt};
+        item.text+=event.summary||'';item.status=event.status||item.status;partialThinking.set(key,item);
       }
-      for(const [attemptId,item] of partialThinking){
+      for(const item of partialThinking.values()){
         if(!item.text)continue;
         const next=view.history.find(message=>message.createdAt>item.createdAt);
         const before=next?ui.messages.querySelector('[data-message-id="'+CSS.escape(next.id)+'"]'):null;
-        appendTimelineThinking(item.text,{attemptId,provider:item.provider,model:item.model,status:item.status||'partial',replace:true,before});
+        appendTimelineThinking(item.text,{attemptId:item.attemptId,round:item.round,sequence:item.sequence,provider:item.provider,model:item.model,status:item.status||'partial',replace:true,before});
       }
       if(!waiting.activeChat)activityThinking.replaceChildren();
       if(details.activeWork&&!details.workItems?.some(work=>work.taskId===details.activeWork.taskId))renderWorkProgress($('activityNotices'),details.activeWork);
@@ -2842,8 +2875,7 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
      renderMessageTiming(bubble.parentElement,assistant);
   }
   if(state.groupId===gid&&state.sessionId===sid){
-    if(typeof assistant.thinking==='string'&&assistant.thinking)
-      appendTimelineThinking(assistant.thinking,{attemptId:assistant.chatAttemptId||state.chatAttemptId,provider:assistant.provider,model:assistant.model,status:'final',replace:true});
+    renderModelTimeline(assistant,bubble.parentElement);
     activityThinking.replaceChildren();activity.controls();
   }
   renderWorkProgress($('activityNotices'),assistant.workProgress);
@@ -2961,6 +2993,8 @@ async function sendMessage(){
         const index=timings.findIndex(entry=>entry.round===item.round);
         if(index>=0)timings[index]=item;else timings.push(item);
         root.dataset.modelRoundTimings=JSON.stringify(timings);
+        const usageForRound=JSON.parse(root.dataset.modelRoundUsage||'[]').find(x=>x.round===item.round)||{};
+        renderTimelinePhase({...usageForRound,...item,phase:'main',id:item.round,status:'completed'},root);
         renderMessageTiming(root,{modelRoundTimings:timings,modelRoundUsage:JSON.parse(root.dataset.modelRoundUsage||'[]'),modelAuxiliaryGenerations:JSON.parse(root.dataset.modelAuxiliaryGenerations||'[]')});
       }
       if(type==='model_round_usage'&&bubble.parentElement){
@@ -2969,6 +3003,8 @@ async function sendMessage(){
         const index=usage.findIndex(entry=>entry.round===item.round);
         if(index>=0)usage[index]=item;else usage.push(item);
         root.dataset.modelRoundUsage=JSON.stringify(usage);
+        const timingForRound=JSON.parse(root.dataset.modelRoundTimings||'[]').find(x=>x.round===item.round);
+        renderTimelinePhase({...item,...timingForRound,phase:'main',id:item.round,status:timingForRound?'completed':'running'},root);
         renderMessageTiming(root,{modelRoundTimings:JSON.parse(root.dataset.modelRoundTimings||'[]'),modelRoundUsage:usage,
           modelAuxiliaryGenerations:JSON.parse(root.dataset.modelAuxiliaryGenerations||'[]')});
       }
@@ -2978,6 +3014,7 @@ async function sendMessage(){
         const index=auxiliary.findIndex(entry=>entry.id===item.id);
         if(index>=0)auxiliary[index]=item;else auxiliary.push(item);
         root.dataset.modelAuxiliaryGenerations=JSON.stringify(auxiliary);
+        renderTimelinePhase(item,root);
         renderMessageTiming(root,{modelRoundTimings:JSON.parse(root.dataset.modelRoundTimings||'[]'),
           modelRoundUsage:JSON.parse(root.dataset.modelRoundUsage||'[]'),modelAuxiliaryGenerations:auxiliary});
       }
@@ -2998,6 +3035,7 @@ async function sendMessage(){
         if(pending&&!pending.hidden)renderMessageAttachments(bubble,files,gid,sid,{append:true});
       }
       if(type==='draft_reset'){
+        if(Number.isSafeInteger(item.sequence))markTimelineThinking(state.chatAttemptId,item.sequence,'discarded');
         bubble.textContent='';
         if(bubble.parentElement)bubble.parentElement.hidden=true;
         activityThinking.replaceChildren();activity.controls();
@@ -3034,7 +3072,7 @@ async function sendMessage(){
         if(bubble.parentElement)bubble.parentElement.hidden=false;
         bubble.textContent+=item.text||'';scrollBottom();
       }
-      if(type==='thinking'&&item.text)appendTimelineThinking(item.text,{attemptId:state.chatAttemptId,provider:item.provider,model:item.model,status:'partial'});
+      if(type==='thinking'&&item.text)appendTimelineThinking(item.text,{attemptId:state.chatAttemptId,provider:item.provider,model:item.model,round:item.round,sequence:item.sequence,status:'partial',before:bubble.parentElement});
       if(type==='agent_step'){showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
       if(type==='tool_result'){
         const blocker=item.blocker;

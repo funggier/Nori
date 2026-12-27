@@ -20,7 +20,7 @@ export function normalizeAnalysis(value){
   typeof value.continuation!=='boolean')throw fail('Model did not return a valid observable Understanding Analysis',422);
  const workIntent=['continue','revise','conversation','cancel','new'].includes(value.workIntent)?value.workIntent:value.continuation?'continue':'new';
  const continuation=workIntent==='continue'||workIntent==='revise';
- return {...Object.fromEntries(fields.map(key=>[key,clean(value[key])])),continuation,...(value.answerFirst===true?{answerFirst:true}:{}),...(value.evidenceRequired===true?{evidenceRequired:true}:{}),workIntent};
+ return {...Object.fromEntries(fields.map(key=>[key,clean(value[key])])),continuation,...(value.answerFirst===true?{answerFirst:true}:{}),...(value.evidenceRequired===true?{evidenceRequired:true}:{}),...(['deferred','full'].includes(value.toolContext)?{toolContext:value.toolContext}:{}),workIntent};
 }
 export function createUnderstandingLifecycle(store,{scope=null,sharedSlots=null}={}){
  const db=store.db;

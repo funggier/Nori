@@ -11,7 +11,7 @@ import {registerFilesystemTools} from '../Plugins/LocalComputer/vendor/modules/f
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null,coreManagedMemory=true}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,toolContext=null,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null,coreManagedMemory=true}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -25,7 +25,7 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
    if(onAnalysis)await onAnalysis(options,context);
    if(badAnalysis)return 'bad JSON';
    if(truncatedAnalysis)options.onFinish?.('length');
-   return JSON.stringify({...analysis,interpretation:'Understand: '+context.newestMessage,continuation:context.newestMessage==='ทำต่อ',answerFirst,workIntent:workIntent??(context.newestMessage==='ทำต่อ'?'continue':'new'),evidenceRequired});
+   return JSON.stringify({...analysis,interpretation:'Understand: '+context.newestMessage,continuation:context.newestMessage==='ทำต่อ',answerFirst,workIntent:workIntent??(context.newestMessage==='ทำต่อ'?'continue':'new'),evidenceRequired,...(toolContext?{toolContext:typeof toolContext==='function'?toolContext(context):toolContext}:{})});
   }
   if(system.includes('Maintain the CURRENT understanding')){
    phases.push('consolidation');
@@ -1929,4 +1929,86 @@ test('Actual exact edit result and its byte receipt survive forced context renew
  assert.equal(fs.readFileSync(edit().path,'utf8'),expected);
  assert.equal(f.app.store.listSessions(f.group.id).length,1);
  assert.deepEqual((await f.view()).unresolved,[]);
+});
+
+test('Deferred conversational Analysis still exposes an immediate full-tool-context request but no actual tool schemas',async t=>{
+ const phases=[],inputs=[];
+ const f=await fixture(t,{workIntent:'conversation',toolContext:'deferred',onChatOptions(options,phase){phases.push(phase);if(phase==='action')inputs.push(options)},onAgentAction:async()=>({content:'Hello!',tool_calls:[]})});
+ const result=await f.chat('สวัสดีครับ');
+ assert.match(result,/event: done/);assert.equal(inputs.length,1);
+ assert.deepEqual(inputs[0].tools.map(x=>x.function.name),['nori_load_tools']);
+ assert.match(inputs[0].messages[0].content,/nori_load_tools/);
+ assert.doesNotMatch(inputs[0].messages[0].content,/nori_find_tools|nori_use_tool/);
+ assert.deepEqual(phases,['analysis','action','consolidation']);
+ const last=f.app.store.messages(f.group.id,f.sid,2).at(-1);assert.equal(last.modelRoundTimings[0].inputAttempts[0].toolCount,1);
+ assert.equal(f.app.store.getSession(f.group.id,f.sid).useTools,true,'persistent tool policy is unchanged');
+});
+
+test('Model can load full tool context on demand even after deferred Analysis; no co-proposed external call dispatches',async t=>{
+ const inputs=[],dispatched=[];
+ const f=await fixture(t,{workIntent:'conversation',toolContext:'deferred',onToolDispatch(name){dispatched.push(name)},onAgentAction(options,n){
+  inputs.push(options);
+  if(!n)return {content:'',tool_calls:[{function:{name:'nori_load_tools',arguments:{}}},{function:{name:'nori_use_tool',arguments:{pluginId:'LocalComputer',name:'git_status',arguments:{}}}}]};
+  if(n===2)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_status'});
+  if(n===3)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_status',arguments:{}});
+  return {content:'Verified.',tool_calls:[]};
+ }});
+ const result=await f.chat('Could you tell me what is currently in this repository?');
+ assert.match(result,/event: done/);assert.equal(inputs.length,4);assert.deepEqual(inputs[0].tools.map(x=>x.function.name),['nori_load_tools']);
+ assert.ok(inputs[1].tools.some(x=>x.function.name==='nori_find_tools'));assert.ok(inputs[1].tools.some(x=>x.function.name==='nori_use_tool'));assert.ok(inputs[1].tools.some(x=>x.function.name==='nori_read_continuity'));assert.ok(inputs[1].tools.length>1);
+ assert.deepEqual(inputs.slice(1).map(x=>x.tools.map(t=>t.function.name)),Array(3).fill(inputs[1].tools.map(t=>t.function.name)));
+ assert.deepEqual(dispatched,['git_status']);
+});
+test('Explicit live evidence overrides deferred classification without disabling the existing full tool set',async t=>{
+ const inputs=[];
+ const f=await fixture(t,{workIntent:'new',evidenceRequired:true,toolContext:'deferred',onAgentAction(options,n){inputs.push(options);if(!n)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_status'});if(n===1)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_status',arguments:{}});return {content:'Checked.',tool_calls:[]}}});
+ await f.chat('Inspect git status now');
+ assert.ok(inputs[0].tools.some(x=>x.function.name==='nori_use_tool'));assert.ok(inputs[0].tools.length>1);
+});
+
+test('Live input reanalysis can load full tool context in the same turn after a deferred first round',{timeout:10000},async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers(),inputs=[];
+ const f=await fixture(t,{workIntent:'conversation',toolContext:context=>context.newestMessage==='Please inspect git status'?'full':'deferred',onAgentAction:async(options,n)=>{
+  inputs.push(options);
+  if(inputs.length===1){entered.resolve();await release.promise;return {content:'Obsolete answer.',tool_calls:[]};}
+  if(!n)return tool('nori_find_tools',{pluginId:'LocalComputer',query:'git_status'});
+  if(n===1)return tool('nori_use_tool',{pluginId:'LocalComputer',name:'git_status',arguments:{}});
+  return {content:'Verified live status.',tool_calls:[]};
+ }});
+ const requestId=crypto.randomUUID(),groupPath=f.base+'/api/groups/'+f.group.id;
+ const chat=fetch(groupPath+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Talk about files',model:'mock',useTools:true})}).then(r=>r.text());
+ try{await entered.promise;const response=await fetch(groupPath+'/chat/requests/'+requestId+'/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'Please inspect git status',inputId:crypto.randomUUID()})});assert.equal(response.status,202);release.resolve();const output=await chat;assert.match(output,/Verified live status/);assert.doesNotMatch(output,/Obsolete answer/);assert.deepEqual(inputs[0].tools.map(x=>x.function.name),['nori_load_tools']);assert.ok(inputs[1].tools.some(x=>x.function.name==='nori_use_tool'));assert.equal(f.captured.length,2)}finally{release.resolve();await chat.catch(()=>{})}
+});
+test('Operator tool-off policy is not overridden by tool context routing',async t=>{
+ const f=await fixture(t,{workIntent:'conversation',toolContext:'full',onAction(options){assert.ok(!options.tools?.length);return 'No tools.'}});
+ const result=await f.chat('Hello',false);assert.match(result,/No tools/);
+});
+test('Absent or invalid Analysis tool context safely retains complete tool definitions',async t=>{
+ for(const context of [null,'invalid']){
+  let seen;
+  const f=await fixture(t,{workIntent:'conversation',toolContext:context,onAgentAction(options){seen=options.tools;return {content:'Answer',tool_calls:[]}}});
+  await f.chat('Question');assert.ok(seen.some(x=>x.function.name==='nori_use_tool'));
+ }
+});
+test('Provider Thinking is persisted separately per model round, with auxiliary generation metadata distinct',async t=>{
+ const f=await fixture(t,{workIntent:'conversation',toolContext:'deferred',onAgentAction(options,n){
+  options.onThinking?.(n?'Second round provider thought':'First round provider thought');
+  if(!n)return tool('nori_load_tools',{});
+  return {content:'Final answer',tool_calls:[]};
+ }});
+ const output=await f.chat('I might want live information');
+ const assistant=f.app.store.messages(f.group.id,f.sid,2).at(-1);
+ assert.deepEqual(assistant.thinkingRounds.map(x=>({round:x.round,text:x.text})),[{round:1,text:'First round provider thought'},{round:2,text:'Second round provider thought'}]);
+ assert.ok(assistant.thinking.includes('First round provider thought'));assert.ok(assistant.thinking.includes('Second round provider thought'));
+ assert.deepEqual(assistant.modelAuxiliaryGenerations.map(x=>x.phase),['understanding_analysis','understanding_consolidation']);
+ assert.match(output,/"round":1,"sequence":1/);assert.match(output,/"round":2,"sequence":2/);
+ const entries=f.app.store.activityPage(f.group.id,f.sid,{limit:100}).events.filter(x=>x.event==='model_thinking');
+ assert.ok(entries.some(x=>x.round===1&&x.sequence===1));assert.ok(entries.some(x=>x.round===2&&x.sequence===2));
+});
+test('Deferred Analysis does not turn an inferred answer-first flag into a separate milestone or full-schema round',async t=>{
+ const inputs=[];
+ const f=await fixture(t,{workIntent:'new',toolContext:'deferred',answerFirst:true,expectMilestone:false,onAgentAction(options){inputs.push(options);return {content:'A normal conversational reply.',tool_calls:[]}}});
+ const output=await f.chat('สวัสดีครับ');assert.match(output,/event: done/);
+ assert.equal(inputs.length,1);assert.deepEqual(inputs[0].tools.map(x=>x.function.name),['nori_load_tools']);
+ assert.doesNotMatch(output,/event: response_milestone/);
 });

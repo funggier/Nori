@@ -33,6 +33,7 @@
 | External Intelligence | `NORI_CHATGPT_MCP_ENABLED` | `0` ปิดเป็นค่าเริ่มต้น; `1` เปิด | เปิด endpoint MCP เฉพาะ `/mcp/chatgpt` ให้ ChatGPT ทำหน้าที่ External Intelligence ผ่าน Nori Core โดยไม่เรียก Nori Model; ต้องเปิด Understanding Core ด้วย; รีสตาร์ต Nori หลังเปลี่ยน; Secure MCP Tunnel เป็น lifecycle แยกและเริ่มแบบ manual ดู [คู่มือ Tunnel](CHATGPT_MCP_TUNNEL_TH.md) |
 | Core | `NORI_DATA_DIR` | `Data` ภายในโฟลเดอร์ Nori | Override ตำแหน่ง Data; อย่าเลือกนอก Nori ถ้าต้องการ Portable |
 | Model | `NORI_OLLAMA_URL` | `http://127.0.0.1:11434` | **Fallback**; URL ใน Settings > Ollama ชนะ |
+| Model | `NORI_OLLAMA_NUM_THREAD` | ไม่ตั้งหรือ `0` = Ollama เลือกเอง; จำนวนเต็มบวก | จำนวน CPU threads ที่ส่งเป็น `options.num_thread` ให้ Ollama ทุก generation (Analysis, Model, Consolidation) เช่น 10; ไม่ผูก affinity และอาจ reload โมเดลเมื่อเปลี่ยนค่า |
 | Model | `NORI_OLLAMA_LOAD_TIMEOUT_MS` | `0` = ไม่จำกัด; 30000–2147483647 ms | เวลารอขณะ Ollama ยังไม่ส่งข้อมูล ก่อนหรือระหว่างสตรีม รวม Understanding Analysis, การวิเคราะห์ข้อความเสริม และการสังเคราะห์ระหว่าง Chat |
 | Core | `NORI_ATTACHMENT_MAX_BYTES` | `104857600`; 1024–1073741824 ไบต์ | ขนาดสูงสุดต่อไฟล์แนบใน Chat อ่านเพิ่มใน [คู่มือไฟล์แนบ](CHAT_ATTACHMENTS_TH.md) |
 | Model | `NORI_OPENROUTER_API_KEY` | ไม่ตั้ง | **Fallback** หากไม่มี Key ใน Settings |
@@ -71,6 +72,7 @@ set "NORI_DATA_DIR=%~dp0..\Data"
 rem === Models (Ollama / external API providers) ===
 set "NORI_OLLAMA_URL=http://127.0.0.1:11434"
 set "NORI_OLLAMA_LOAD_TIMEOUT_MS=0"
+set "NORI_OLLAMA_NUM_THREAD=10"
 set "NORI_ATTACHMENT_MAX_BYTES=104857600"
 rem set "NORI_OPENROUTER_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 rem set "NORI_OPENCODE_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"

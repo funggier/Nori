@@ -33,7 +33,7 @@ $releaseDir=Join-Path $dist ('Release-'+$version+'-'+[guid]::NewGuid().ToString(
 $zip=Join-Path $releaseDir ('Nori-v'+$version+'-Portable-Windows-x64.zip')
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
-$sourceFolders=@('src','web','docs','scripts','tests')
+$sourceFolders=@('src','web','docs','scripts','tests','UtilityScripts')
 # Source-owned directories come from the checkout so deleted files cannot
 # survive an upgrade of the base archive.
 $excluded=@('Data','Backups','Manager','Development','Runtime\SearXNG','Runtime\Execution','Runtime\Attachments','third_party\attachments','Plugins\OngoingUnderstanding')+$sourceFolders | ForEach-Object {Join-Path $base $_}

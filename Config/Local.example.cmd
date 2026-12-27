@@ -56,6 +56,9 @@ rem Applies while waiting for the first response and during gaps in the response
 rem Foreground Understanding Analysis/re-analysis/consolidation honor this setting too.
 rem Nonstreaming structured output may be silent until the full response is ready.
 rem set "NORI_OLLAMA_LOAD_TIMEOUT_MS=0"
+rem Optional CPU inference thread count for all Ollama model requests.
+rem Unset or 0 leaves Ollama default intact; changing may reload a model.
+rem set "NORI_OLLAMA_NUM_THREAD=10"
 
 rem --- Core: chat attachments ---
 rem Per-file upload limit in bytes. Default: 104857600 (100 MiB).

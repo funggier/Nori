@@ -335,3 +335,15 @@ test('Ollama provider round uses the shared Core Understanding and Effect Journa
  assert.ok(requests.some(body=>body.stream===true&&Array.isArray(body.tools)&&body.tools.length));
 
 });
+
+test('Optional Nori Ollama thread override is sent on every chat mode and omitted for auto',async t=>{
+ const key='NORI_OLLAMA_NUM_THREAD',prior=process.env[key],bodies=[];
+ t.after(()=>{if(prior===undefined)delete process.env[key];else process.env[key]=prior;});
+ const adapter=await fixture(t,(request,res)=>{bodies.push(request);if(request.stream)sendRound(res,{message:{content:'OK'}},done);else res.end(JSON.stringify({done:true,message:{content:'OK'}}));});
+ const req={model:'fixture',messages:[],stream:false};
+ delete process.env[key];await adapter.chat(req);assert.equal(Object.hasOwn(bodies.at(-1).options,'num_thread'),false);
+ process.env[key]='0';await adapter.chat(req);assert.equal(Object.hasOwn(bodies.at(-1).options,'num_thread'),false);
+ process.env[key]='10';await adapter.chat(req);assert.equal(bodies.at(-1).options.num_thread,10);
+ await adapter.chat({...req,returnMessage:true,streamToolRounds:true});assert.equal(bodies.at(-1).options.num_thread,10);
+ process.env[key]='invalid';await assert.rejects(adapter.chat(req),/NORI_OLLAMA_NUM_THREAD/);assert.equal(bodies.length,4);
+});

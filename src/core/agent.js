@@ -171,7 +171,8 @@ export async function runAgentTurn({
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
   maxRounds, maxActions, pauseAtActionLimit=false, compactContext=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
-  prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false,recoverEffects=null,verifyWorkCompletion=()=>false,supersedeFileEffect=null,suspension=null
+  prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false,recoverEffects=null,verifyWorkCompletion=()=>false,supersedeFileEffect=null,suspension=null,
+  deferredToolPrompt=null,shouldLoadToolContext=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
   function discoverToolPlugin(id){
@@ -224,6 +225,10 @@ export async function runAgentTurn({
   const historicalFileRecoveryTool=definition('nori_resume_inspected_project','After inspecting current project files, set aside an earlier uncheckable write_file/create_directory receipt (missing original readback descriptor). This does NOT verify success or authorize replay. Continue only independently required remaining work, preserving existing files. Only available on continuation, with a successful LocalComputer filesystem observation from this interaction.',{effectId:{type:'string'},receiptId:{type:'string'},reason:{type:'string',maxLength:300}},['effectId','receiptId','reason']);
   const fullDefinitions=[...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[])];
   const toolDefinitions=compactContext?compactToolDefinitions(fullDefinitions):fullDefinitions;
+  const loadToolContext=definition('nori_load_tools','Load the complete available Nori tool definitions now. Tools remain available; call only when you want to inspect or use them. This is read-only metadata, not permission or execution.',{});
+  let toolContextLoaded=typeof deferredToolPrompt!=='string';
+  const activateToolContext=reason=>{if(!toolContextLoaded){toolContextLoaded=true;onEvent('agent_step',{step:'tool_context_loaded',reason});}};
+  if(!toolContextLoaded)onEvent('agent_step',{step:'tool_context_deferred'});
   const roundLimit=maxRounds??Infinity,actionLimit=maxActions??Infinity;
   let actionCount=0,tooling=false;
   let promptedForPending=false,hasPublished=false,rejectedPreliminaryTool=false,reconsideredEvidence=false;
@@ -266,6 +271,7 @@ export async function runAgentTurn({
     if(round===0&&recoverEffects){
       const recovered=await recoverEffects();
       if(recovered.length){
+        activateToolContext('effect_recovery');
         trace.push(...recovered.map(({matched,...receipt})=>receipt));
         transcript[0]={...transcript[0],content:transcript[0].content+'\n\nAutomatic independent readback before resuming: '+reply(recovered)+'. Matched IDs are now settled; do not repeat their effects. Inspect current deliverables and continue the remaining work.'};
       }
@@ -277,7 +283,7 @@ export async function runAgentTurn({
     // handles that safely. Native pressure checks remain active.
     const readyToPublish=!hasPublished||(steering?.appliedCount??0)>publishedInputCount||
       observedOutcomes>publishedOutcomes;
-    const availableTools=toolDefinitions; // Never hide tools because of round/progress state.
+    let availableTools=toolContextLoaded?toolDefinitions:[loadToolContext]; // Full catalog remains exposed once requested.
     let generationAttempt=0;
     const generateOnce=async(modelSignal,messages)=>{
       let input=null;
@@ -299,6 +305,8 @@ export async function runAgentTurn({
     };
     const generate=async modelSignal=>{
       answerBeforeWork=!!(publishResponse&&!hasPublished&&prepareAnswerFirst&&await prepareAnswerFirst(modelSignal));
+      if(!toolContextLoaded&&(needsLiveEvidence()||await shouldLoadToolContext?.(modelSignal)))activateToolContext('updated_understanding');
+      availableTools=toolContextLoaded?toolDefinitions:[loadToolContext];
       raiseIfAborted(modelSignal);
       if(preliminaryText&&!directReadAttempted&&broker){
         const filename=requestedExactFilePath(transcript.findLast(entry=>entry.role==='user')?.content);
@@ -320,7 +328,7 @@ export async function runAgentTurn({
         }
       }
       const [system,...dialogue]=transcript;
-      let input=transcript;
+      let input=!toolContextLoaded&&system?.role==='system'?[{...system,content:deferredToolPrompt},...dialogue]:transcript;
       if(answerBeforeWork&&system?.role==='system'){
         const retry=rejectedPreliminaryTool?' The last draft tried to use a tool. Give only the preliminary text.':'';
         const empty=retryEmptyReply?' The previous draft was empty. Provide the preliminary answer as plain text.':'';
@@ -388,6 +396,8 @@ export async function runAgentTurn({
     if(!streamedThinking&&typeof response.thinking==='string'&&response.thinking)
       onEvent('thinking',{text:assistant.thinking,round:round+1});
     if(response.finishReason==='length'){
+      // A context renewal uses the existing complete Core contract and fresh system context.
+      activateToolContext('context_pressure');
       // A provider-truncated answer is not a completed interaction or an
       // executable tool proposal. Only verified context pressure can renew it.
       const continuation=allowEmptyContinuation&&beforeToolRound&&usage&&round+1<roundLimit&&actionCount<actionLimit
@@ -415,6 +425,13 @@ export async function runAgentTurn({
         trace,tooling,reason:'provider_empty_response'};
     }
     retryEmptyReply=false;
+    if(!toolContextLoaded&&response.tool_calls.length){
+      // Deferred exposure is not a permission rule. A request for tool metadata (or an unadvertised action) opens the complete current set; no co-proposed action is dispatched before its schema is presented.
+      if(round+1>=roundLimit)return {content:'Tool definitions are available, but another model round is needed to use them under the current round limit.',trace,tooling,reason:'tool_limit'};
+      activateToolContext('model_requested');
+      for(const call of response.tool_calls){const name=call?.function?.name;transcript.push({role:'tool',tool_name:typeof name==='string'?name:'invalid',content:reply(name==='nori_load_tools'?{status:'loaded',notice:'The complete available Nori tool definitions are now supplied. Use them only if useful, with existing permissions.'}:{status:'not_dispatched',notice:'Tool definitions are now supplied; re-propose using the live schema if appropriate. No action was executed.'}),...(typeof call?.id==='string'?{tool_call_id:call.id}:{})});}
+      continue;
+    }
     if(answerBeforeWork){
       if(response.tool_calls.length){
         // Nothing from this generation was dispatched. Drop the whole draft

@@ -100,10 +100,14 @@ export function createOllama(url = process.env.NORI_OLLAMA_URL || 'http://127.0.
         think=effort;
       }
       const streaming=returnMessage?streamToolRounds:stream;
+      const rawThreads=String(process.env.NORI_OLLAMA_NUM_THREAD??'').trim();
+      const numThread=rawThreads===''?0:Number(rawThreads);
+      if(!Number.isSafeInteger(numThread)||numThread<0||rawThreads&&!/^\d+$/.test(rawThreads))throw limitError('NORI_OLLAMA_NUM_THREAD must be a non-negative integer (0 or unset = Ollama default)',400);
       const body={model,messages,stream:streaming,...(format?{format}:{}),...(Array.isArray(tools)?{tools}:{}),
         ...(typeof think==='boolean'||effort!==defaultReasoningEffort?{think}:{}),options:{
           ...(Number.isInteger(numPredict)&&numPredict>0?{num_predict:numPredict}:{}),
-          ...(Number.isInteger(numCtx)&&numCtx>=1024?{num_ctx:numCtx}:{})
+          ...(Number.isInteger(numCtx)&&numCtx>=1024?{num_ctx:numCtx}:{}),
+          ...(numThread>0?{num_thread:numThread}:{})
         }};
       const timeout=configuredTimeoutMs(process.env.NORI_OLLAMA_LOAD_TIMEOUT_MS);
       const response=await openChat(endpoint('/api/chat'),body,timeout,signal,onRequest);
