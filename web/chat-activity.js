@@ -20,62 +20,70 @@ const statusLabels={
 const pageSize=60;
 const maxVisible=180;
 
-export function createChatActivity({api,notify}){
+export function createChatActivity({api,notify,onOpen}){
   const byId=id=>document.getElementById(id);
   const workspace=byId('chatWorkspace'),pane=byId('activityPane'),scroller=byId('activityScroll');
   const list=byId('activityEntries'),notices=byId('activityNotices'),prompts=byId('activityPrompts');
   const latest=byId('activityLatest'),older=byId('activityOlder'),toggle=byId('activityToggle');
   const thinkingHistory=byId('activityThinkingHistory'),thinkingOlder=byId('activityThinkingOlder');
   let thoughtBase=null,thoughtCursor=null,thoughtMore=false,thoughtLoading=false,thoughtInitialized=false,thoughts=new Map();
-  const conversation=byId('conversationToggle'),split=byId('chatSplit');
+  const split=byId('chatSplit'),shell=byId('shell'),close=byId('workingClose');
   let scope=null,cursor=null,entries=new Map(),follow=true,newest=true,hasOlder=false,snapshot=null;
-  const mobile=matchMedia('(max-width: 780px)');
-  const storageKey='nori.chatLayout';
-  let preference={visible:true,width:34};
+  const overlay=matchMedia('(max-width: 1100px)'),dual=matchMedia('(min-width: 1460px)');
+  const topbar=byId('topbar'),composer=document.querySelector('.composerWrap');
+  // Narrow screens overlay only the transcript, never the topbar or composer.
+  function fitOverlay(){shell.style.setProperty('--working-overlay-top',topbar.offsetHeight+'px');shell.style.setProperty('--working-overlay-bottom',composer.offsetHeight+'px');}
+  const overlayBounds=new ResizeObserver(fitOverlay);overlayBounds.observe(topbar);overlayBounds.observe(composer);fitOverlay();
+  const storageKey='nori.workingDock';
+  let preference={visible:true,width:420};
   try{
     const stored=JSON.parse(localStorage.getItem(storageKey));
+    const legacy=JSON.parse(localStorage.getItem('nori.chatLayout'));
     if(stored&&typeof stored.visible==='boolean'&&Number.isFinite(stored.width))preference=stored;
+    else if(legacy&&typeof legacy.visible==='boolean')preference.visible=legacy.visible;
   }catch{}
-  const clamp=value=>Math.min(56,Math.max(24,value));
+  const clamp=value=>Math.min(760,Math.max(300,Math.round(value)));
   function layout(){
-    workspace.dataset.activity=mobile.matches?(pane.dataset.selected==='true'?'open':'closed'):
-      preference.visible?'open':'closed';
-    workspace.style.setProperty('--activity-width',clamp(preference.width)+'%');
-    const open=workspace.dataset.activity==='open';
+    const wanted=overlay.matches?pane.dataset.selected==='true':preference.visible;
+    const open=wanted&&shell.dataset.fullSurface!=='open'&&(dual.matches||shell.dataset.inspector!=='open');
+    pane.hidden=!open;
+    workspace.dataset.activity=open?'open':'closed';
+    shell.dataset.working=open?'open':'closed';
+    shell.style.setProperty('--working-width',clamp(preference.width)+'px');
     toggle.setAttribute('aria-expanded',String(open));
-    conversation.setAttribute('aria-pressed',String(!open));
-    toggle.textContent=mobile.matches||!open?'งานของ Nori':'ซ่อนงานของ Nori';
-    split.setAttribute('aria-valuenow',String(Math.round(clamp(preference.width))));
+    split.setAttribute('aria-valuenow',String(clamp(preference.width)));
   }
   function save(){try{localStorage.setItem(storageKey,JSON.stringify(preference));}catch{}}
   function openPane(){
+    if(!dual.matches)onOpen?.();
     pane.dataset.selected='true';
-    if(!mobile.matches){preference.visible=true;save();}
-    layout();
+    if(!overlay.matches){preference.visible=true;save();}
+    layout();snap();
   }
-  toggle.onclick=()=>{
-    if(mobile.matches)pane.dataset.selected=pane.dataset.selected==='true'?'false':'true';
-    else {preference.visible=!preference.visible;save();}
+  function closePane({focus=false}={}){
+    pane.dataset.selected='false';
+    if(!overlay.matches){preference.visible=false;save();}
     layout();
-    snap();
-  };
-  conversation.onclick=()=>{pane.dataset.selected='false';layout();};
-  mobile.addEventListener('change',layout);
+    if(focus)toggle.focus({preventScroll:true});
+  }
+  toggle.onclick=()=>pane.hidden?openPane():closePane();
+  close.onclick=()=>closePane({focus:true});
+  overlay.addEventListener('change',layout);
+  dual.addEventListener('change',layout);
   layout();
   let resizing=false;
-  split.onpointerdown=event=>{split.setPointerCapture(event.pointerId);resizing=true;event.preventDefault();};
+  split.onpointerdown=event=>{if(event.button!==0)return;split.setPointerCapture(event.pointerId);resizing=true;event.preventDefault();};
   split.onpointermove=event=>{
     if(!resizing)return;
-    const box=workspace.getBoundingClientRect();
-    preference.width=clamp((box.right-event.clientX)/box.width*100);
+    preference.width=clamp(pane.getBoundingClientRect().right-event.clientX);
     layout();
   };
   split.onlostpointercapture=()=>{resizing=false;save();};
   split.onkeydown=event=>{
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
     event.preventDefault();
-    preference.width=event.key==='Home'?24:event.key==='End'?56:
-      clamp(preference.width+(event.key==='ArrowLeft'?3:-3));
+    preference.width=event.key==='Home'?300:event.key==='End'?760:
+      clamp(preference.width+(event.key==='ArrowLeft'?30:-30));
     layout();save();
   };
   function snap(){if(follow)scroller.scrollTop=scroller.scrollHeight;}
@@ -116,7 +124,7 @@ export function createChatActivity({api,notify}){
       const link=document.createElement('button');
       link.type='button';link.className='secondary compact';link.textContent='ดูข้อความ';
       link.onclick=()=>{
-        pane.dataset.selected='false';layout();
+        if(overlay.matches)closePane();
         const target=document.querySelector('[data-message-id="'+CSS.escape(item.messageId)+'"]');
         if(target)target.scrollIntoView({block:'nearest'});
         else notify('ข้อความอยู่ในประวัติก่อนหน้านี้');
@@ -277,5 +285,5 @@ export function createChatActivity({api,notify}){
     target?.scrollIntoView({block:'nearest'});
     target?.focus({preventScroll:true});
   }
-  return {setScope,loadLatest,sync,ingest,notice,prompts,reveal,showAnalysis,snap,controls,openPane,ingestThinking,recordThinking};
+  return {setScope,loadLatest,sync,ingest,notice,prompts,reveal,showAnalysis,snap,controls,openPane,closePane,syncLayout:layout,ingestThinking,recordThinking};
 }

@@ -49,3 +49,24 @@ test('Model scheduler preserves single default and opt-in provider pools, group 
  provider.update({expectedRevision:1,provider:'scheduler',scheduler:{mode:'single'}});
  assert.equal(provider.visible().scheduler.mode,'single');
 });
+
+// The same exact model must wait without consuming another configured pool slot.
+test('Provider/model identity queues same model while different models and providers run independently',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-model-identity-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const store=createStore(dir),a=store.createGroup('A'),b=store.createGroup('B'),c=store.createGroup('C');
+ const hold=gate(),entered=gate(),different=gate(),otherEntered=gate();const calls=[],states=[];
+ const provider=createModelProviders({store,chatGPTAuth:{visible:()=>({sharing:false})},openRouterKey:'fixture-not-real',ollama:{async chat(options){calls.push(options.model);if(options.model==='same'){entered.resolve();await hold.promise;}else if(options.model==='different'){otherEntered.resolve();await different.promise;}return options.model;}},openRouterFetch:async(url)=>{
+ if(url.endsWith('/key'))return response({data:{label:'fixture'}});if(url.endsWith('/models'))return response({data:[{id:'test/model',name:'Fixture',context_length:8192,supported_parameters:[]}]});calls.push('cloud');return response({choices:[{message:{role:'assistant',content:'cloud'},finish_reason:'stop'}]});}});
+ provider.update({expectedRevision:0,provider:'scheduler',scheduler:{mode:'provider_parallel',capacities:{ollama:2,openrouter:1}}});
+ const ask=(model,group,onSchedulingState)=>provider.chat({model,messages:[{role:'user',content:'fixture'}],stream:false,scheduling:{groupId:group.id,mode:'parallel'},onSchedulingState});
+ try{
+ const first=ask('same',a);await entered.promise;
+ const second=ask('same',b,s=>states.push(s));await sleep(20);
+ assert.deepEqual(calls,['same'],'same model must remain queued while generation already active');
+ assert.equal(states.at(-1)?.reason,'model_busy');assert.equal(states.at(-1)?.model,'same');
+ const third=ask('different',b);await otherEntered.promise;assert.equal(await ask('openrouter://test/model',c),'cloud');
+ assert.deepEqual(calls,['same','different','cloud']);assert.equal(provider.visible().scheduler.runtime.queued,1);
+ different.resolve();assert.equal(await third,'different');hold.resolve();assert.equal(await first,'same');assert.equal(await second,'same');
+ assert.equal(states.filter(s=>s.state==='generating').length,1);
+ }finally{hold.resolve();different.resolve();}
+});

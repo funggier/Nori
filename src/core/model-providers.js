@@ -68,7 +68,7 @@ export function createModelProviders({
     const groupMode=scheduling?.mode==='parallel'?'parallel':'single';
     // Pin adapter and scheduler settings on admission; internal routing
     // metadata never becomes part of a provider request.
-    return scheduler.generate({provider:id,profile:schedulerSettings(settings.scheduler),groupId,groupMode,signal,onState:onSchedulingState,
+    return scheduler.generate({provider:id,model:name,profile:schedulerSettings(settings.scheduler),groupId,groupMode,signal,onState:onSchedulingState,
       run:()=>adapter.chat({...providerOptions,signal,model:name})});
   }
   const definitionsForUi=({allowChatGPT=true}={})=>ids.map(id=>{

@@ -11,11 +11,11 @@ import {registerFilesystemTools} from '../Plugins/LocalComputer/vendor/modules/f
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,toolContext=null,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null,coreManagedMemory=true}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,toolContext=null,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null,coreManagedMemory=true,modelIds=['mock']}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
- const backend={base:'mock://understanding',activeContextWindow:async()=>typeof activeWindow==='function'?activeWindow():activeWindow,models:async()=>[{id:'mock',name:'Mock'}],chat:async options=>{
+ const backend={base:'mock://understanding',activeContextWindow:async()=>typeof activeWindow==='function'?activeWindow():activeWindow,models:async()=>modelIds.map(id=>({id,name:id})),chat:async options=>{
   const system=options.messages[0]?.content??'';
   const phase=system.includes('pre-action Understanding Analysis module')?'analysis':system.includes('Maintain the CURRENT understanding')?'consolidation':'action';
   onChatOptions?.(options,phase);
@@ -85,8 +85,8 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
   for(const key of ['autoMemory','autoRollover','groupContinuity','memory','tools','creativeTools','webTools','epiweaveBroker'])await app[key]?.close?.();
   fs.rmSync(root,{recursive:true,force:true,maxRetries:8,retryDelay:100});
  });
- async function chat(content,useTools=true,sessionId=sid){
-  const response=await fetch(base+'/api/groups/'+group.id+'/sessions/'+sessionId+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId:crypto.randomUUID(),content,model:'mock',useTools})});
+ async function chat(content,useTools=true,sessionId=sid,model='mock'){
+  const response=await fetch(base+'/api/groups/'+group.id+'/sessions/'+sessionId+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId:crypto.randomUUID(),content,model,useTools})});
   const text=await response.text();assert.equal(response.status,200,text);return text;
  }
  async function view(gid=group.id){return (await (await fetch(base+'/api/groups/'+gid+'/understanding/lifecycle')).json()).lifecycle}
@@ -656,11 +656,11 @@ test('Pausing root event wait leaves headless child tool running until its own d
  assert.equal((await f.app.memory.readSession(gid,f.sid)).revision,1);
  assert.ok(f.app.store.messages(gid,f.sid,10).some(m=>m.role==='assistant'&&m.content.includes('Child read finished')));
 });
-test('Opt-in Group parallel execution reaches two configured local generation slots through actual Chat Core',{timeout:12000},async t=>{
+test('Opt-in Group parallel execution reaches two different configured local models through actual Chat Core',{timeout:12000},async t=>{
  const first=Promise.withResolvers(),both=Promise.withResolvers(),release=Promise.withResolvers();
- let entered=0;
- const f=await fixture(t,{enableScopedSessions:true,onAnalysis:async()=>{
-   entered++;first.resolve();if(entered===2)both.resolve();await release.promise;
+ let entered=0;const models=new Set();
+ const f=await fixture(t,{enableScopedSessions:true,modelIds:['mock','mock-child'],onAnalysis:async options=>{
+   entered++;models.add(options.model);first.resolve();if(entered===2)both.resolve();await release.promise;
  }});
  const gid=f.group.id,main=f.app.store.ensureRootSession(gid);
  f.app.store.activateSessionExecution(gid);
@@ -670,13 +670,14 @@ test('Opt-in Group parallel execution reaches two configured local generation sl
  const workspace=f.app.store.getWorkspace(gid);
  const update=await fetch(base+'/api/groups/'+gid+'/workspace',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({expectedRevision:workspace.revision,executionMode:'parallel'})});
  assert.equal(update.status,200);
+ f.app.store.updateSession(gid,f.sid,{model:'mock-child'});
  const a=f.chat('Parallel root',false,main.id);
  let b;
  try{
   await first.promise;
-  b=f.chat('Parallel child',false,f.sid);
+  b=f.chat('Parallel child',false,f.sid,'mock-child');
   await Promise.race([both.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('Second generation did not enter configured local pool')),1500))]);
-  assert.equal(entered,2);
+  assert.equal(entered,2);assert.deepEqual([...models].sort(),['mock','mock-child']);
   const state=await (await fetch(base+'/api/groups/'+gid+'/sessions/'+f.sid+'/runtime-state')).json();
   assert.equal(state.execution.groupExecutionMode,'parallel');
   assert.equal(state.execution.generationScheduling.state,'generating');

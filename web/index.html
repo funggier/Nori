@@ -4,29 +4,19 @@
 <link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
 <body><div id="shell">
 <aside id="sidebar">
-  <div class="brand"><div class="logo">の</div><div class="brandtext"><strong>Nori</strong><span>Understanding-Driven Agent</span></div><button id="closeSidebar" class="icon mobile" aria-label="ปิดเมนู">✕</button></div>
+  <div class="brand"><img id="noriBrandLogo" class="brandLogo" src="/nori-logo.png" alt="Nori" width="2172" height="724"><div class="brandtext"><span>Understanding-Driven Agent</span></div><button id="closeSidebar" class="icon mobile" aria-label="ปิดเมนู">✕</button></div>
   <div class="sidehead"><span>SESSION GROUPS</span><button id="addGroup" class="icon" title="สร้าง SessionGroup" aria-label="สร้าง SessionGroup">＋</button></div>
   <div id="groups" class="groups"></div>
   <div class="sidebottom"><button id="settingsBtn" class="navbutton">⚙ <span>Settings</span></button><div class="version">Nori · Portable Local-first</div></div>
 </aside>
 <main id="main">
   <header id="topbar"><button id="openSidebar" class="icon mobile" aria-label="เปิดเมนู">☰</button><div class="breadcrumbs"><span id="crumbGroup">Nori</span><span class="slash">/</span><strong id="crumbSession">Workspace</strong></div>
-  <div class="topActions"><button id="contextUsage" type="button" class="contextUsage hidden" aria-label="ดูสถานะ Context ของ Session" title="ข้อมูล Context ของ Session จากโมเดล"><span id="contextUsageText">Context —</span><span class="contextUsageTrack" aria-hidden="true"><span id="contextUsageFill"></span></span><span id="understandingUsageText">Understanding —</span><span class="contextUsageTrack" aria-hidden="true"><span id="understandingUsageFill"></span></span></button><span id="contextHandoffCount" class="contextHandoffCount">Context handoffs: 0</span><button id="understandingToggle" class="secondary compact" type="button" aria-controls="dialog" aria-expanded="false" title="เปิด NoriCortex Inspector">NoriCortex</button></div></header>
+  <div class="topActions"><button id="contextUsage" type="button" class="contextUsage hidden" aria-label="ดูสถานะ Context ของ Session" title="ข้อมูล Context ของ Session จากโมเดล"><span id="contextUsageText">Context —</span><span class="contextUsageTrack" aria-hidden="true"><span id="contextUsageFill"></span></span><span id="understandingUsageText">Understanding —</span><span class="contextUsageTrack" aria-hidden="true"><span id="understandingUsageFill"></span></span></button><span id="contextHandoffCount" class="contextHandoffCount">Context handoffs: 0</span><button id="activityToggle" class="secondary compact" type="button" aria-controls="activityPane" aria-expanded="false" title="เปิด NoriWorking">NoriWorking</button><button id="understandingToggle" class="secondary compact" type="button" aria-controls="dialog" aria-expanded="false" title="เปิด NoriCortex Inspector">NoriCortex</button></div></header>
   <section id="chatWorkspace" class="chatWorkspace" data-activity="open" aria-label="แชท">
-    <div class="chatPaneBar"><button id="conversationToggle" type="button" class="secondary compact">สนทนา</button><button id="activityToggle" type="button" class="secondary compact" aria-controls="activityPane" aria-expanded="true">งานของ Nori</button></div>
     <div class="chatPanes">
-  <div id="chatArea" class="chatArea"><div id="empty" class="empty"><div class="emptyIcon">の</div><h1>คุยกับ Nori</h1><p>พิมพ์ข้อความหรือบอกงานที่อยากให้ Nori ช่วย</p></div><div id="messages" class="messages"></div></div>
-      <div id="chatSplit" class="chatSplit" role="separator" tabindex="0" aria-label="ปรับความกว้างงานของ Nori" aria-controls="activityPane" aria-orientation="vertical" aria-valuemin="24" aria-valuemax="56" aria-valuenow="34"></div>
-      <aside id="activityPane" class="activityPane" aria-label="งานของ Nori">
-        <div class="activityHeader"><strong>งานของ Nori</strong><button id="activityOlder" type="button" class="secondary compact" hidden>โหลดก่อนหน้า</button><button id="activityLatest" type="button" class="secondary compact" hidden>ไปล่าสุด</button></div>
-        <div id="activityAnalysis" class="activityAnalysis" role="status" hidden></div>
-        <div id="activityScroll" class="activityScroll" tabindex="0">
-          <p id="activityEmpty" class="hint">ยังไม่มีงานใน Session นี้</p>
-          <div id="activityEntries" class="activityEntries"></div><div id="activityNotices" class="activityNotices"></div>
-          <button id="activityThinkingOlder" type="button" class="secondary compact" hidden>ความคิดก่อนหน้า</button><div id="activityThinkingHistory"></div><div id="activityThinking"></div>
-        </div>
-        <div id="activityPrompts" class="activityPrompts"></div>
-      </aside>
+  <div id="chatArea" class="chatArea"><div id="empty" class="empty"><img id="noriEmptyLogo" class="emptyLogo" src="/nori-logo.png" alt="Nori" width="2172" height="724"><h1>Understanding-Driven Agent</h1><p>พิมพ์ข้อความหรือบอกงานที่อยากให้ Nori ช่วย</p></div><div id="messages" class="messages"></div></div>
+
+
     </div>
   </section>
   <section class="composerWrap" aria-label="Chat composer"><div id="connection" class="connection"><span id="connectionDot" class="dot offline"></span><span id="connectionText">กำลังตรวจการเชื่อมต่อ…</span><span id="generationQueueStatus" class="hidden" role="status"></span><a id="chatGPTManageUsage" class="hidden" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></div>
@@ -41,8 +31,17 @@
     <div class="sendControls"><input id="attachmentPicker" type="file" multiple hidden><button id="attachFiles" type="button" class="icon small" title="แนบไฟล์" aria-label="แนบไฟล์" disabled>＋</button><button id="pauseBtn" type="button" class="secondary compact" hidden>พัก</button><button id="sendBtn" type="button" class="send" aria-label="ส่งข้อความ" title="ส่งข้อความ" disabled>↑</button></div></div></div>
     <div class="composerHint">Enter เพื่อส่ง · Shift+Enter ขึ้นบรรทัดใหม่ · @ เพื่อเลือกสกิล</div>
   </section>
-</main><aside id="understandingSidebar" aria-label="Understanding ของ SessionGroup" hidden><div class="understandingHead"><button id="understandingBack" type="button" class="secondary compact" title="กลับ NoriCortex">‹ NoriCortex</button><strong>Understanding</strong><button type="button" class="icon" id="understandingClose" aria-label="ปิด Understanding">✕</button></div><div class="understandingBody"><section class="understandingSection"><h3>Understanding Analysis</h3><div id="currentAnalysis" class="understandingData"></div><details id="previousAnalysis"><summary>Previous Analysis</summary><div id="previousAnalysisContent" class="understandingData"></div></details></section><section class="understandingSection"><h3>Understanding Core</h3><div id="understandingCore" class="understandingData"></div><div id="understandingEffects" class="understandingData"></div><div id="understandingRecovery" class="understandingData"></div><div class="understandingActions"><button id="understandingHistory" class="secondary compact" type="button">Revision History</button></div></section></div></aside>
+</main><aside id="activityPane" class="activityPane" aria-label="NoriWorking" hidden><div id="chatSplit" class="chatSplit" role="separator" tabindex="0" aria-label="ปรับความกว้าง NoriWorking" aria-controls="activityPane" aria-orientation="vertical" aria-valuemin="300" aria-valuemax="760" aria-valuenow="420"></div>
+        <div class="activityHeader"><strong>NoriWorking</strong><button id="activityOlder" type="button" class="secondary compact" hidden>โหลดก่อนหน้า</button><button id="activityLatest" type="button" class="secondary compact" hidden>ไปล่าสุด</button><button id="workingClose" type="button" class="icon" aria-label="ปิด NoriWorking">✕</button></div>
+        <div id="activityAnalysis" class="activityAnalysis" role="status" hidden></div>
+        <div id="activityScroll" class="activityScroll" tabindex="0">
+          <p id="activityEmpty" class="hint">ยังไม่มีงานใน Session นี้</p>
+          <div id="activityEntries" class="activityEntries"></div><div id="activityNotices" class="activityNotices"></div>
+          <button id="activityThinkingOlder" type="button" class="secondary compact" hidden>ความคิดก่อนหน้า</button><div id="activityThinkingHistory"></div><div id="activityThinking"></div>
+        </div>
+        <div id="activityPrompts" class="activityPrompts"></div>
+      </aside><aside id="understandingSidebar" aria-label="Understanding ของ SessionGroup" hidden><div class="understandingHead"><button id="understandingBack" type="button" class="secondary compact" title="กลับ NoriCortex">‹ NoriCortex</button><strong>Understanding</strong><button type="button" class="icon" id="understandingClose" aria-label="ปิด Understanding">✕</button></div><div class="understandingBody"><section class="understandingSection"><h3>Understanding Analysis</h3><div id="currentAnalysis" class="understandingData"></div><details id="previousAnalysis"><summary>Previous Analysis</summary><div id="previousAnalysisContent" class="understandingData"></div></details></section><section class="understandingSection"><h3>Understanding Core</h3><div id="understandingCore" class="understandingData"></div><div id="understandingEffects" class="understandingData"></div><div id="understandingRecovery" class="understandingData"></div><div class="understandingActions"><button id="understandingHistory" class="secondary compact" type="button">Revision History</button></div></section></div></aside>
 <dialog id="dialog" aria-labelledby="dialogTitle"><div id="inspectorResize" role="separator" aria-label="ปรับความกว้าง Inspector" aria-orientation="vertical" aria-valuemin="300" aria-valuemax="760" aria-valuenow="420" tabindex="0" hidden></div><form id="dialogForm" method="dialog"><div class="modalHead"><h2 id="dialogTitle">Settings</h2><div class="surfaceHeaderActions"><button id="surfaceExpand" type="button" class="icon" aria-label="ขยาย Inspector" hidden>↔</button><button id="dialogClose" type="button" class="icon" aria-label="ปิดหน้าต่าง">✕</button></div></div><div id="surfaceBody"><nav id="surfaceNav" aria-label="เมนูหน้าปัจจุบัน" hidden></nav><div id="dialogContent"></div></div>
-<div class="modalFooter"><button type="button" id="dialogCancel" class="secondary">ปิด</button><button id="dialogSave" type="submit" class="primary">บันทึก</button></div></form></dialog></div>
+<div id="dialogFooter" class="modalFooter" hidden><button id="dialogSave" type="submit" class="primary">บันทึก</button></div></form></dialog></div>
 <div id="rowMenu" role="menu" aria-label="ตัวเลือกการจัดการ" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div></body></html>

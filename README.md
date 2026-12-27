@@ -20,10 +20,11 @@ The experimental **ChatGPT-MCP External Intelligence bridge** exposes a separate
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is public; bundled components retain their own licenses.
 
-## Status — v0.47.6 (Windows x64)
+## Status — v0.47.7 (Windows x64)
 
 Start locally with `Start-Nori.cmd`. For a trusted LAN setup, configure your own address, port and password; the retired `Start-Nori-8898.cmd` is not included. See [Config and LAN Guide (Thai)](docs/CONFIG_TH.md). For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
 
+- **v0.47.7 (NoriWorking and Independent Navigation)** Independently resizable NoriWorking and NoriCortex docks, unconstrained read/navigation during admitted model work, provider/model-aware queueing, unified generation metrics cards, compact response total, and a new silver Nori wordmark. [Thai release notes](docs/RELEASE_NOTES_v0.47.7_TH.md).
 - **v0.47.6 (Adaptive Tool Context and Model Rounds)** The model can request the complete tool schema when needed; ordinary conversation keeps a lightweight tool-context loader. Model Thinking and auxiliary phases are displayed separately by round. [Thai release notes](docs/RELEASE_NOTES_v0.47.6_TH.md).
 - **v0.47.5 (NoriComputer Live Browser Window)** Native Chromium window streaming and independent virtual cursor, scoped operator input, verified active native tab, and explicit headless preview mode. [Thai release notes](docs/RELEASE_NOTES_v0.47.5_TH.md).
 - **v0.47.4 (Context Efficiency)** Compact Core guidance and native schemas for small effective context windows, exact-schema lookup and complete catalog paging, measured renewal estimates, and child assignment admission review. Tool authority and validation remain unchanged. [Thai release notes](docs/RELEASE_NOTES_v0.47.4_TH.md).
