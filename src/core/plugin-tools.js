@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import {classifyLocalBlocker,createLocalPathGrants,localBlocker,scopedReadTools,absoluteScopePath} from './local-scope.js';
+import {isExecutionWorkspaceTool,isWorkspaceProcessTool,isWorkspaceProcessId,executionProcessTools} from './execution-workspace.js';
 
 const err=(message,status=400,blocker)=>Object.assign(new Error(message),{status,...(blocker?{blocker}:{})});
 const blocked=(kind,status)=>{const blocker=localBlocker(kind);return err(blocker.message,status,blocker);};
@@ -93,7 +94,7 @@ function processQuery(args){
   return {toolName:lookupRoutes[key],args:{[key]:key==='name'?value.trim():value,
     ...(key==='name'?{limit:30}:{}),...(key==='port'?{protocol:args.protocol??'both'}:{})}};
 }
-export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifiedPermission=false}){
+export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifiedPermission=false,workspace=null}){
   const root=path.resolve(pluginDir);
   const tickets=new Map();
   const grants=createLocalPathGrants(store.baseDir);
@@ -112,6 +113,8 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
     if(!store.getPluginAccess(groupId).enabled?.[pluginId])throw blocked('plugin_disabled',403);
   }
   const registered=()=>fs.existsSync(path.join(root,'LocalComputer','plugin.json'));
+  const workspaceSpec=name=>workspace&&([...workspace.tools,...executionProcessTools].find(t=>t.name===name)||null);
+  const workspaceRoute=(name,args)=>!!workspace&&(isExecutionWorkspaceTool(name)||isWorkspaceProcessTool(name)&&isWorkspaceProcessId(args?.session_id));
   const availableTools=async(groupId)=>{
     // Discovery is intentionally available without Tool permission.
     // Reading a tool name, description or schema must not grant execution rights.
@@ -125,7 +128,7 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
       throw err(blocker.message,503,blocker);
     }
     if(!Array.isArray(result))throw blocked('connector_unavailable',503);
-    return [...(result.some(tool=>Object.values(lookupRoutes).includes(tool.name))?[lookupTool]:[]),...result];
+    return [...(result.some(tool=>Object.values(lookupRoutes).includes(tool.name))?[lookupTool]:[]),...result,...(workspace?[...workspace.tools,...executionProcessTools.filter(t=>!result.some(v=>v.name===t.name))]:[])];
   };
   function purge(){
     const time=Date.now();
@@ -157,8 +160,14 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
       catch(error){throw err(error.message,400);}
     },
     async tools(groupId,query=''){
-      const list=await availableTools(groupId);
       const q=String(query).trim().toLowerCase();
+      if(workspace){store.getPluginAccess(groupId);const exact=workspaceSpec(q);if(exact&&isExecutionWorkspaceTool(q))return [exact];}
+      let list;try{list=await availableTools(groupId);}catch(error){
+        if(!workspace)throw error;
+        const exact=workspaceSpec(q);if(exact)return [exact];
+        if(!/(workspace|script|python)/i.test(q))throw error;
+        list=workspace.tools;
+      }
       if(!q)return list;
       const exact=list.find(tool=>tool.name.toLowerCase()===q);
       if(exact)return [exact];
@@ -186,14 +195,16 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
         return {tool:t,score};
       }).filter(v=>v.score>0).sort((a,b)=>b.score-a.score||a.tool.name.localeCompare(b.tool.name)).map(v=>v.tool);
     },
-    async prepare(groupId,toolName,args){
+    async prepare(groupId,toolName,args,{sessionId=null}={}){
       ensureEnabled(groupId);
       if(typeof toolName!=='string'||toolName.length>180)throw err('Invalid tool name');
       if(!isObject(args))throw err('Tool arguments must be a JSON object');
       const serialized=JSON.stringify(args);
       if(serialized.length>30000)throw err('Tool arguments too large',413);
-      const tools=await availableTools(groupId);
-      const found=tools.find(t=>t.name===toolName);
+      const ownRoute=workspaceRoute(toolName,args);
+      if(ownRoute&&isExecutionWorkspaceTool(toolName)){if(!sessionId)throw err('An exact Session scope is required for Execution Workspace');store.getSession(groupId,sessionId);}
+      const tools=ownRoute?[workspaceSpec(toolName)]:await availableTools(groupId);
+      const found=tools.find(t=>t?.name===toolName);
       if(!found)throw blocked('tool_unavailable',404);
       // Validate declared simple shapes before any approval or mutation journal.
       const validation=argumentIssue(found.inputSchema,args);
@@ -206,7 +217,7 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
       purge();
       if(tickets.size>1000)throw err('Too many pending tool approvals',429);
       const ticketId=crypto.randomUUID(),created=Date.now();
-      const approval={ticketId,groupId,pluginId:'LocalComputer',toolName,args:JSON.parse(serialized),
+      const approval={ticketId,groupId,pluginId:'LocalComputer',toolName,args:JSON.parse(serialized),sessionId,workspaceRoute:ownRoute,
         expires:created+120000,accessRevision:store.getPluginAccess(groupId).revision,
         description:found.description,risk:found.metadata?.safety||'unclassified',family:found.metadata?.family||'unknown'};
       tickets.set(ticketId,approval);
@@ -230,6 +241,12 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
       const route=ticket.toolName===lookupTool.name?processQuery(ticket.args):ticket;
       const requestedPath=route.args.path;
       try{
+        if(ticket.workspaceRoute){
+          if(ticket.accessRevision!==store.getPluginAccess(groupId).revision)throw err('Plugin permission changed; prepare a new tool request',409);
+          ensureEnabled(groupId);
+          const value=await workspace.invoke(groupId,ticket.sessionId,route.toolName,route.args);
+          result={structuredContent:value,content:[{type:'text',text:JSON.stringify(value)}],...(route.toolName==='workspace_run_script'&&value.status==='launch_failed'?{isError:true}:{})};
+        }else{
         const a=await adapter();
         // Only the broker derives host access from a validated single-use ticket.
         // Model-supplied arguments cannot choose the connection's access mode.
@@ -241,16 +258,17 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
         if(scopeSupported)grant=grants.matching(groupId,route.toolName,requestedPath);
         result=grant?await a.invokeScopedLocalComputer(route.toolName,route.args,grant.root):
           await a.invokeLocalComputer(route.toolName,route.args,30000,{authorized});
+        }
         if(!isObject(result))throw blocked('connector_unavailable',503);
         success=!result.isError;
-        blocker=success?null:classifyLocalBlocker(result,{scopeSupported:scopeSupported&&!grant,requestedPath});
+        blocker=success||ticket.workspaceRoute?null:classifyLocalBlocker(result,{scopeSupported:scopeSupported&&!grant,requestedPath});
         message=success?'completed':blocker?.kind||'tool returned isError';
         if(blocker)result={isError:true,content:[{type:'text',text:blocker.message}]};
         const body=JSON.stringify(result);
         if(body.length>150000)result={isError:!!result.isError,content:[{type:'text',text:body.slice(0,130000)+'\n[RESULT_TRUNCATED]'}]};
         return {actionId,toolName:ticket.toolName,success,result,...(blocker?{blocker}:{})};
       }catch(error){
-        blocker=error.blocker||classifyLocalBlocker(error,{scopeSupported:scopeSupported&&!grant,requestedPath});
+        blocker=error.blocker||(!ticket.workspaceRoute?classifyLocalBlocker(error,{scopeSupported:scopeSupported&&!grant,requestedPath}):null);
         message=blocker?.kind||'tool invocation failed';
         if(blocker)throw err(blocker.message,error.status||503,blocker);
         throw error;
@@ -267,7 +285,8 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
       // Server shutdown and explicit teardown can overlap; share the result.
       if(!closePromise)closePromise=(async()=>{
         const a=injectedAdapter??(adapterPromise?await adapterPromise:null);
-        await a?.closeLocalComputer?.();
+        const settled=await Promise.allSettled([Promise.resolve().then(()=>a?.closeLocalComputer?.()),Promise.resolve().then(()=>workspace?.close())]);
+        const rejected=settled.find(item=>item.status==='rejected');if(rejected)throw rejected.reason;
       })();
       return closePromise;
     }

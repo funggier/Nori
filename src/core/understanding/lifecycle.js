@@ -318,7 +318,7 @@ export function createUnderstandingLifecycle(store,{scope=null,sharedSlots=null}
    const rawDigest=hash(JSON.stringify(action.args??{})),canonicalDigest=hash(JSON.stringify(canonicalArgs(action.args??{})));
    const legacyMatches=db.prepare("SELECT e.* FROM understanding_effects e JOIN legacy_effect_keys k ON k.effect_id=e.id WHERE e.plugin=? AND e.tool=? AND e.state IN ('succeeded','dismissed') AND (k.canonical_digest=? OR k.args_digest=? OR k.args_digest=?) ORDER BY e.created_at DESC").all(action.pluginId,action.toolName,canonicalDigest,rawDigest,canonicalDigest);
    const prior=[...matches,...legacyMatches].find(x=>['uncertain','dismissed','superseded_unverified'].includes(x.state)||x.turn_id===turnId||(!direct&&current.analysis.continuation));
-   if(prior&&!(prior.state==='succeeded'&&action.pluginId==='LocalComputer'&&action.toolName==='start_process'&&prior.turn_id!==turnId&&prior.managed_session&&action.closedProcessSessions?.has(prior.managed_session)))
+   if(prior&&!(prior.state==='succeeded'&&action.pluginId==='LocalComputer'&&['start_process','workspace_run_script'].includes(action.toolName)&&prior.turn_id!==turnId&&prior.managed_session&&action.closedProcessSessions?.has(prior.managed_session)))
     throw fail('The same effect is already recorded in this interaction or continued work. Inspect the existing receipt instead of repeating it.');
    const id=crypto.randomUUID(),stamp=now();
    db.prepare('INSERT INTO understanding_effects(id,turn_id,plugin,tool,risk,fingerprint,readback,state,created_at,updated_at,session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)')

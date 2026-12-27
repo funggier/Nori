@@ -42,7 +42,7 @@ try{
  await page.goto(base,{waitUntil:'domcontentloaded'});
  await page.locator('.groupTitle').filter({hasText:'Nav Alpha'}).click();
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Main'&&!document.querySelector('#messageInput').disabled);
- assert.equal(await page.locator('#workspaceMenu').count(),0,'Workspace button removed');
+ assert.equal(await page.locator('#workspaceMenu').count(),0,'Workspace button removed');assert.equal(await page.locator('#pluginsBtn').count(),0,'Plugin Default only in Settings');assert.ok((await page.locator('#sidebar').boundingBox()).width>=300,'Wider desktop Sidebar');
  const group=id=>page.locator('[data-group-row="'+id+'"]');
  const menu=async(id,item)=>{await group(id).locator('.rowOptions').click();await page.locator('#rowMenu').getByRole('menuitem',{name:item,exact:true}).click();};
  assert.equal(await page.locator('.groupDelete').count(),0,'delete not always visible');
@@ -79,7 +79,7 @@ try{
  await page.locator('#groupExecutionMode').waitFor();
  assert.equal(app.store.getSession(a.id,a.rootSessionId).status,'running','settings did not stop Chat');
  await page.locator('#dialogClose').click();
- await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Model Scheduler',exact:true}).waitFor();
+ await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Plugin Default',exact:true}).waitFor();await page.getByRole('button',{name:'Model Scheduler',exact:true}).waitFor();
  assert.equal(await page.locator('#dialog').getAttribute('data-surface'),'page');
  await page.locator('#dialogClose').click();
  await page.locator('#understandingToggle').click();

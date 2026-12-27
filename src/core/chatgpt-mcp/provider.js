@@ -43,6 +43,12 @@ const tools = [
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
+    name: 'nori_read_continuity',
+    description: 'Read the same bounded NoriCortex continuity dossier as native providers: current understanding and work checkpoint revisions, latest user source, unresolved effects. Read-only; no model invocation. Use before resuming external work.',
+    inputSchema: schema({groupId:groupIdProperty,sessionId:sessionIdProperty},['groupId','sessionId']),
+    annotations: {readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}
+  },
+  {
     name: 'nori_read_understanding',
     description: 'Read the current OngoingUnderstanding by exact Session ID in scoped Groups (omitted selects root); legacy Groups use shared Group understanding. Returns revision for conflict-safe saves. Does not invoke a model.',
     inputSchema: schema({ groupId: groupIdProperty, sessionId: sessionIdProperty }, ['groupId']),
@@ -180,7 +186,7 @@ for(const [name,description,properties,required,readOnly] of inboxTools)tools.pu
  annotations:{readOnlyHint:readOnly,destructiveHint:false,idempotentHint:true,openWorldHint:false}});
 const instructions = [
   'You are ChatGPT operating Nori as an External Intelligence. ChatGPT supplies reasoning; Nori Core owns SessionGroups, Sessions, Understanding, context, permissions, tool execution, persistence and audit.',
-  'Do not call a Nori model for the external root itself. ChatGPT-MCP is Main-only: use its scoped Session tools directly or delegate via nori_start_subagent to an actual native Subagent provider. This bridge never invokes ChatGPT web as a child model. Read current Understanding and relevant Session context before acting.',
+  'Do not call a Nori model for the external root itself. ChatGPT-MCP is Main-only: use its scoped Session tools directly or delegate via nori_start_subagent to an actual native Subagent provider. This bridge never invokes ChatGPT web as a child model. Read nori_read_continuity when resuming work; inspect current Understanding and exact Session evidence before acting. Use LocalComputer workspace_info, workspace_write_script, workspace_run_script, workspace_read_file, workspace_publish_file and workspace_list_runs through the same scoped Core broker as native providers. Relative paths default to Session scratch; explicit group scope is shared. Check exact SHA256 and actual process exit/output before reporting completion.',
   'Use exact IDs and live tool schemas. Tool execution must follow discover → prepare → inspect ticket → execute. Nori permission and single-use ticket checks are authoritative. Read lifecycle with nori_read_lifecycle; review only an exact Effect ID through nori_review_effect and Nori Core.',
   'Read and acknowledge human messages via nori_read_external_inbox and nori_ack_external_input for the external-selected Session. Publish the visible reply with nori_publish_external_response and the exact input IDs; acknowledge is not completion.',
   'Record only observable goals, plans, status, tool calls/results, feedback and checkpoints. Never send or store hidden chain-of-thought, secrets or credentials.'
@@ -195,7 +201,7 @@ function resultText(value) {
 }
 
 export function createChatGPTMcpProvider({
-  store, memory, brokerFor, prepareTool, executeTool, reviewEffect, scopedEnabled=()=>false, memoryForSession=async()=>memory, saveScopedUnderstanding=null, controlSubagent=null, externalInbox=null, appVersion = '0.0.0', enabled = () => false
+  store, memory, brokerFor, prepareTool, executeTool, reviewEffect, readContinuity=null, scopedEnabled=()=>false, memoryForSession=async()=>memory, saveScopedUnderstanding=null, controlSubagent=null, externalInbox=null, appVersion = '0.0.0', enabled = () => false
 }) {
   if (!store || !memory || typeof brokerFor !== 'function' ||
       typeof prepareTool !== 'function' || typeof executeTool !== 'function' || typeof reviewEffect !== 'function')
@@ -319,6 +325,11 @@ export function createChatGPTMcpProvider({
         };
       }
 
+      case 'nori_read_continuity': {
+        const selected=group(args.groupId);session(selected.id,args.sessionId);
+        if(!readContinuity)throw error('Core continuity view is unavailable',503);
+        return await readContinuity(selected.id,args.sessionId);
+      }
       case 'nori_read_understanding': {
         const selected = group(args.groupId);
         if (!memory.enabled(selected.id)) throw error('OngoingUnderstanding is disabled for this SessionGroup.', 403);

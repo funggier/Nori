@@ -94,7 +94,7 @@ try{
  await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent==='NoriCortex');
  await page.locator('#dialogClose').click();
  const baselineA=app.store.getPluginAccess(a.id),baselineB=app.store.getPluginAccess(b.id);
- await page.locator('#pluginsBtn').click();
+ await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Plugin Default',exact:true}).click();
  await page.waitForFunction(()=>!!document.getElementById('pluginDefaultsPermissionPanel'));
  assert.match(await page.locator('#dialogContent').innerText(),/สร้างใหม่เท่านั้น/);
  const templateResponse=page.waitForResponse(r=>r.url().endsWith('/api/plugins/default-access/LocalComputer')&&r.request().method()==='PUT');

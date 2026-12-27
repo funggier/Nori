@@ -36,7 +36,7 @@ New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 $sourceFolders=@('src','web','docs','scripts','tests')
 # Source-owned directories come from the checkout so deleted files cannot
 # survive an upgrade of the base archive.
-$excluded=@('Data','Backups','Manager','Development','Runtime\SearXNG','Runtime\Attachments','third_party\attachments','Plugins\OngoingUnderstanding')+$sourceFolders | ForEach-Object {Join-Path $base $_}
+$excluded=@('Data','Backups','Manager','Development','Runtime\SearXNG','Runtime\Execution','Runtime\Attachments','third_party\attachments','Plugins\OngoingUnderstanding')+$sourceFolders | ForEach-Object {Join-Path $base $_}
 $excluded+=Join-Path (Join-Path $base 'Runtime') 'Browsers'
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS /XD @excluded | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
@@ -269,6 +269,12 @@ foreach($file in $requiredRelease){
   if(-not(Test-Path -LiteralPath (Join-Path $stage $file))){throw "Staged release component missing: $file"}
 }
 & (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\SearXNG')
+& (Join-Path $root 'scripts\Build-Execution-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Execution') -BasePythonDirectory (Join-Path $stage 'Runtime\SearXNG\Python')
+Push-Location $stage
+try {
+  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js
+  if($LASTEXITCODE -ne 0){throw 'Staged Execution Workspace qualification failed'}
+} finally {Pop-Location}
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Attachments') -BuildNode $runtime
 & $runtime (Join-Path $stage 'tests\portable-bundled-browser-smoke.mjs') $stage
 if($LASTEXITCODE -ne 0){throw 'Staged bundled Chromium failed launch smoke test'}
@@ -394,6 +400,16 @@ try {
     'Plugins/SearXNG/plugin.json',
     'Plugins/SearXNG/skill.md',
     'Runtime/SearXNG/Python/python.exe',
+    'Runtime/Execution/NoriJobRunner.exe',
+    'Runtime/Execution/Python/python.exe',
+    'Runtime/Execution/Python/LICENSE.txt',
+    'Runtime/Execution/MANIFEST.json',
+    'src/core/execution-workspace.js',
+    'src/native/NoriJobRunner.cs',
+    'scripts/Build-Execution-Runtime.ps1',
+    'tests/execution-workspace-integration.test.js',
+    'tests/execution-workspace.test.js',
+    'tests/execution-job-runner.test.js',
     'Runtime/SearXNG/serve.py',
     'Runtime/SearXNG/Upstream/LICENSE',
     'Runtime/SearXNG/searxng-upstream-source.zip',

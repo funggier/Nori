@@ -147,7 +147,7 @@ function surfaceNav(mode,scope){
    }
  }else if(scope?.kind==='global'){
    add('Providers',openSettings);add('Model Scheduler',openModelScheduler);
-   add('Plugins',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
+   add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
  }else if(scope?.kind==='group'){
    add('Group Settings',()=>openGroupSettings(scope.gid));add('Plugins & Permissions',()=>openPluginSettings(scope.gid));
    add('Group Status',()=>openWorkspaceStatus(scope.gid));add('Group Files',()=>openGroupFiles(scope.gid));
@@ -2165,7 +2165,7 @@ async function openLocalComputerTools(gid){
         let argumentsObject;
         try{argumentsObject=JSON.parse(args.el.value);}catch{return toast('Arguments ไม่ใช่ JSON ที่ถูกต้อง');}
         try{
-          const a=(await api('/api/groups/'+gid+'/plugins/LocalComputer/prepare','POST',{toolName:t.name,arguments:argumentsObject})).approval;
+          const a=(await api('/api/groups/'+gid+'/plugins/LocalComputer/prepare','POST',{sessionId:state.groupId===gid?state.sessionId:undefined,toolName:t.name,arguments:argumentsObject})).approval;
           if(a.requiresConfirmation)openModal('ยืนยันการเรียกเครื่องมือ',c=>{
             const warning=document.createElement('p');warning.className='hint';
             warning.textContent='เครื่องมือนี้ทำงานบน Windows ด้วยสิทธิ์ของผู้ใช้ที่เปิด Nori · Plugin: '+a.plugin+' · Risk: '+a.risk+' · Ticket จะหมดอายุใน 2 นาที';
@@ -2272,7 +2272,7 @@ async function openPluginSettings(groupId=null){
     let access=template?settings.defaults:settings.access;
     const activeGroup=state.groups.find(g=>g.id===gid);
     const renderPage=template?openGlobalPage:(...args)=>openGroupPage(gid,...args);
-    renderPage(template?'Plugins · ค่าเริ่มต้นสำหรับ SessionGroup ใหม่':'SessionGroup Plugins & Permissions',c=>{
+    renderPage(template?'Plugin Default · ค่าเริ่มต้นสำหรับ SessionGroup ใหม่':'SessionGroup Plugins & Permissions',c=>{
       if(!template)c.append(btn('‹ SessionGroup Settings','secondary compact dialogBack',()=>openGroupSettings(gid).catch(e=>toast(e.message))));
       const note=document.createElement('div');note.className='hint';
       note.textContent=template?'ค่าเริ่มต้นสำหรับ SessionGroup ที่สร้างใหม่เท่านั้น · ไม่เปลี่ยนสิทธิ์ของ Group ที่มีอยู่แล้ว · เลือก SessionGroup Settings เพื่อแก้ค่าจริงของ Group นั้น':
@@ -2489,7 +2489,7 @@ async function openPluginSettings(groupId=null){
     });
   }catch(e){toast(e.message);}
 }
-$('pluginsBtn').onclick=()=>openPluginSettings();
+// Plugin Default lives in Settings only.
 let catalogRequest=0;
 async function refreshModels({refresh=false}={}){
   const request=++catalogRequest;

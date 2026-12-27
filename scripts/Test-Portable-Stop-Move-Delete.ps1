@@ -24,6 +24,56 @@ Remove-Item Env:NORI_LAN_PASSWORD -ErrorAction SilentlyContinue
 Remove-Item Env:NORI_SHUTDOWN_TOKEN -ErrorAction SilentlyContinue
 $record=$null
 $moved=$null
+
+function Invoke-WorkspaceFixtureTool($gid,$sid,$name,$arguments){
+  $base="http://127.0.0.1:$port/api/groups/$gid/plugins/LocalComputer"
+  $prepared=Invoke-RestMethod -Method Post -Uri "$base/prepare" -ContentType 'application/json' -Body (@{sessionId=$sid;toolName=$name;arguments=$arguments}|ConvertTo-Json -Depth 8 -Compress)
+  $response=Invoke-RestMethod -Method Post -Uri "$base/execute" -ContentType 'application/json' -Body (@{ticketId=$prepared.approval.ticketId;confirmed=$true}|ConvertTo-Json -Compress)
+  if(-not $response.execution.success){throw "Workspace tool $name failed: $($response.execution|ConvertTo-Json -Depth 8 -Compress)"}
+  return $response.execution.result.structuredContent
+}
+function Start-WorkspaceFixture{
+  if(-not (Test-Path -LiteralPath (Join-Path $root 'Runtime\Execution\NoriJobRunner.exe'))){return @()}
+  $origin="http://127.0.0.1:$port"
+  $group=(Invoke-RestMethod -Method Post -Uri "$origin/api/groups" -ContentType 'application/json' -Body (@{name=('Stop fixture '+[guid]::NewGuid().ToString('N'))}|ConvertTo-Json -Compress)).group
+  $gid=$group.id;$sid=$group.rootSessionId
+  if(-not $sid){throw 'Workspace acceptance requires scoped Main Session'}
+  $base="$origin/api/groups/$gid"
+  $access=(Invoke-RestMethod -Uri "$base/plugin-access").access
+  $access=(Invoke-RestMethod -Method Put -Uri "$base/plugins/LocalComputer/enable" -ContentType 'application/json' -Body (@{enabled=$true;expectedRevision=$access.revision}|ConvertTo-Json -Compress)).access
+  $null=Invoke-RestMethod -Method Put -Uri "$base/plugins/LocalComputer/permission" -ContentType 'application/json' -Body (@{permission='allow';acknowledgedRisk=$true;expectedRevision=$access.revision}|ConvertTo-Json -Compress)
+  $script=@'
+const fs=require('node:fs'),cp=require('node:child_process');
+if(process.argv[2]==='child'){
+  const ps=require('node:path').join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const grand=cp.spawn(ps,['-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 180'],{cwd:process.env.SystemRoot,detached:true,stdio:'ignore',windowsHide:true});
+  grand.once('error',err=>{fs.writeFileSync('fixture-error.txt',String(err));process.exit(11);});
+  grand.once('spawn',()=>{grand.unref();fs.writeFileSync('owned-pids.json',JSON.stringify({child:process.pid,grandchild:grand.pid}));});
+  setInterval(()=>{},1000);
+}else{
+  const child=cp.spawn(process.execPath,[__filename,'child'],{detached:true,stdio:'ignore',windowsHide:true});
+  child.unref();
+}
+'@
+  $null=Invoke-WorkspaceFixtureTool $gid $sid 'workspace_write_script' @{path='Scripts/owned.cjs';content=$script}
+  $started=Invoke-WorkspaceFixtureTool $gid $sid 'workspace_run_script' @{path='Scripts/owned.cjs';runtime='node'}
+  if(-not $started.session_id){throw 'No managed Workspace process ID returned'}
+  $file=Join-Path $env:NORI_DATA_DIR "SessionGroups\$gid\Sessions\$sid\Exec\owned-pids.json"
+  $deadline=[DateTime]::UtcNow.AddSeconds(15)
+  while(-not (Test-Path -LiteralPath $file) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
+  if(-not (Test-Path -LiteralPath $file)){throw 'Nested fixture did not create exact PID evidence'}
+  $pids=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json
+  $owned=@()
+  foreach($id in @($pids.child,$pids.grandchild)){
+    if(-not $id){throw 'Missing nested process PID'}
+    $proc=Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$id)" -ErrorAction SilentlyContinue
+    if(-not $proc){throw "Nested fixture process $id not alive before Stop"}
+    $owned+=@{process=$proc}
+  }
+  Write-Host "WORKSPACE_NESTED_PROCESSES_READY $($pids.child) $($pids.grandchild)"
+  return $owned
+}
+
 try{
   # Exercise the emergency Process Tree Fallback first by removing only the
   # disposable test instance's shutdown token. The normal authenticated
@@ -32,7 +82,8 @@ try{
   if(-not $?) {throw 'Portable Nori failed to start for forced-fallback acceptance.'}
   $record=Get-NoriRecord
   if(-not $record -or -not(Get-NoriIdentity $record)){throw 'Fallback test Nori process identity was not recorded.'}
-  $owned=@(Get-NoriProcessTree ([int]$record.processId))
+  $workspaceOwned=@(Start-WorkspaceFixture)
+  $owned=@(Get-NoriProcessTree ([int]$record.processId))+@($workspaceOwned)
   if(!$owned.Count){throw 'Could not snapshot the fallback test Nori process tree.'}
   $record.shutdownToken=$null
   [IO.File]::WriteAllText($NoriState,($record|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
@@ -57,7 +108,8 @@ try{
   if(-not $?) {throw 'Portable Nori failed to restart for graceful-stop acceptance.'}
   $record=Get-NoriRecord
   if(-not $record -or -not(Get-NoriIdentity $record)){throw 'Graceful test Nori process identity was not recorded.'}
-  $owned=@(Get-NoriProcessTree ([int]$record.processId))
+  $workspaceOwned=@(Start-WorkspaceFixture)
+  $owned=@(Get-NoriProcessTree ([int]$record.processId))+@($workspaceOwned)
   if(!$owned.Count){throw 'Could not snapshot the graceful test Nori process tree.'}
   & (Join-Path $root 'Stop-Nori.cmd')
   if(-not $?) {throw 'Portable Nori Graceful Stop CMD wrapper reported failure.'}

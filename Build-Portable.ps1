@@ -146,6 +146,12 @@ $tunnelRuntime = Join-Path $runtimeDir 'Tunnel'
 & (Join-Path $root 'scripts\Build-TunnelClient-Runtime.ps1') -Destination $tunnelRuntime | Out-Host
 if (-not (Test-Path -LiteralPath (Join-Path $tunnelRuntime 'tunnel-client.exe') -PathType Leaf)) { throw 'Pinned OpenAI tunnel-client runtime was not built.' }
 & (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $runtimeDir 'SearXNG')
+& (Join-Path $root 'scripts\Build-Execution-Runtime.ps1') -Destination (Join-Path $runtimeDir 'Execution') -BasePythonDirectory (Join-Path $runtimeDir 'SearXNG\Python')
+Push-Location $stage
+try {
+  & (Join-Path $runtimeDir 'node.exe') --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js
+  if($LASTEXITCODE -ne 0){throw 'Staged Execution Workspace qualification failed'}
+} finally {Pop-Location}
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $runtimeDir 'Attachments') -BuildNode (Join-Path $runtimeDir 'node.exe')
 $browserDir = Join-Path $root 'Runtime\Browsers'
 if(-not(Test-Path -LiteralPath $browserDir)){

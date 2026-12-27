@@ -14,7 +14,7 @@ function fileVerification(value){
   return {kind:'file_sha256',...(beforeSha256?{beforeSha256}:{}),...(targetSha256?{targetSha256}:{}),
     ...(observedSha256?{observedSha256}:{}),...(targetSha256&&observedSha256?{matchesTarget:targetSha256===observedSha256}:{})};
 }
-const managedStarts=new Set(['start_process','run_tests','run_build','run_lint','install_dependencies']);
+const managedStarts=new Set(['start_process','workspace_run_script','run_tests','run_build','run_lint','install_dependencies']);
 function managedProcessRecord(result){
   let data=result?.structuredContent;
   if(!data?.session_id&&data?.started!==true){
@@ -27,9 +27,9 @@ function managedProcessRecord(result){
 
 export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false}){
   const success=execution?.success===true;
-  const rawEdit=pluginId==='LocalComputer'&&toolName==='edit_file'
+  const rawEdit=pluginId==='LocalComputer'&&['edit_file','workspace_write_script'].includes(toolName)
     ?object(execution?.result?.content?.[0]?.text):null;
-  const edit=rawEdit?.contract==='edit_file.v1'&&
+  const edit=(toolName==='edit_file'&&rawEdit?.contract==='edit_file.v1'||toolName==='workspace_write_script'&&rawEdit?.contract==='workspace_file.v1')&&
     ['preview','rejected','unchanged','applied','uncertain'].includes(rawEdit.status)?rawEdit:null;
   const rejected=!success&&edit?.status==='rejected'&&edit.writeAttempted===false;
   const noWriteSuccess=success&&['preview','unchanged'].includes(edit?.status)&&edit.writeAttempted===false;

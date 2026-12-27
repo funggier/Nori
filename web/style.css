@@ -162,7 +162,7 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 @media(max-width:780px){#topbar{height:auto;min-height:64px;padding:6px 12px;flex-wrap:wrap}.topActions{flex:1 1 auto;justify-content:flex-end;flex-wrap:wrap;min-width:0}.contextUsage{min-width:205px;max-width:100%;width:auto;flex:1 1 205px;font-size:10px}}
 
 /* Workspace navigation: one dark surface system. */
-:root{--nav-canvas:#17191d;--nav-panel:#202329;--nav-raised:#292d33;--nav-hover:#353a42;--nav-border:#4a515d;--nav-text:#edf0f3;--nav-muted:#b6bdc7;--nav-accent:#a7cfba;--nav-danger:#ffb3ad;--nav-focus:#bac5ed;--nav-sidebar-width:264px}
+:root{--nav-canvas:#17191d;--nav-panel:#202329;--nav-raised:#292d33;--nav-hover:#353a42;--nav-border:#4a515d;--nav-text:#edf0f3;--nav-muted:#b6bdc7;--nav-accent:#a7cfba;--nav-danger:#ffb3ad;--nav-focus:#bac5ed;--nav-sidebar-width:310px}
 #shell{position:relative;isolation:isolate}
 #sidebar{width:var(--nav-sidebar-width);flex-basis:var(--nav-sidebar-width)}
 .groupRow,.sessionRow{align-items:center;min-width:0}
@@ -216,7 +216,9 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 #shell[data-inspector="open"] .chatPanes{grid-template-columns:minmax(0,1fr)}
 #shell[data-inspector="open"] :is(.activityPane,.chatSplit){display:none!important}
 #shell[data-inspector="open"] .chatArea{display:flex!important}
+@media(max-width:1000px) and (min-width:781px){#dialog[open][data-surface="inspector"]:not([data-expanded="true"]){position:absolute;right:0;left:auto;top:0;bottom:0;width:min(450px,calc(100vw - var(--nav-sidebar-width)));height:100%;z-index:6;box-shadow:-12px 0 40px #0008} }
 @media(max-width:780px){
+ :root{--nav-sidebar-width:min(290px,calc(100vw - 50px))}
  #sidebar{z-index:12}
  #dialog[open]:is([data-surface="page"],[data-surface="inspector"]),#dialog[open][data-surface="inspector"]:not([data-expanded="true"]){position:absolute;inset:0;width:100%;height:100%;z-index:5;max-width:none;flex:none}
  #dialog[data-surface="page"] #surfaceBody{flex-direction:column;gap:7px}
