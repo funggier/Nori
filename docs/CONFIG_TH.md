@@ -45,7 +45,8 @@
 | WebAccess | `NORI_BRAVE_SEARCH_API_KEY` | ไม่ตั้ง | คีย์ค้นเว็บ Brave สำหรับ WebAccess |
 | WebAccess | `NORI_WEB_BROWSER_ENGINE` | `chromium`; หรือ `firefox`, `webkit` | บังคับ Engine; ตัวอื่นต้องบรรจุไบนารีเพิ่มไว้ใน Nori |
 | WebAccess | `NORI_WEB_BROWSER_EXECUTABLE` | ไม่ตั้ง = Playwright เลือก Chromium ภายใน Nori | บังคับพาธ Executable; พาธสัมพัทธ์อ้างจาก **Nori root** |
-| WebAccess | `NORI_WEB_BROWSER_HEADLESS` | `1`; `0` เปิดหน้าต่าง | ค่าอื่นนอกจาก `0` ถือว่า Headless |
+| WebAccess | `NORI_WEB_BROWSER_HEADLESS` | ไม่กำหนด: Native Window เมื่อ Windows/Chromium และ helper พร้อม; `1` Headless, `0` headed | บังคับโหมด Browser; headless แสดง viewport preview ไม่ใช่หน้าต่างจริง |
+| WebAccess | `NORI_WEB_BROWSER_WINDOW_FPS` | `12`; 1–30 FPS | จำกัดอัตราเฟรมสูงสุดของ Native Window stream (เฉพาะผู้ชมที่เปิดอยู่) |
 | WebAccess | `NORI_WEB_DOWNLOAD_MAX_MB` | `20`; จำกัด 1–250 MB | บังคับเพดานขนาดไฟล์ดาวน์โหลด |
 | WebAccess | `NORI_WEB_ALLOW_EXECUTABLE_DOWNLOADS` | `0`; `1` อนุญาต | บังคับนโยบายรับไฟล์ Script/Executable; **ไม่สั่งเปิด/รันไฟล์** |
 
@@ -87,7 +88,8 @@ rem set "NORI_BRAVE_SEARCH_API_KEY=REPLACE_WITH_YOUR_OWN_KEY"
 rem === WebAccess browser ===
 set "NORI_WEB_BROWSER_ENGINE=chromium"
 rem set "NORI_WEB_BROWSER_EXECUTABLE=Runtime\Browsers\chromium-1255\chrome-win64\chrome.exe"
-set "NORI_WEB_BROWSER_HEADLESS=1"
+rem set "NORI_WEB_BROWSER_HEADLESS=1"
+rem set "NORI_WEB_BROWSER_WINDOW_FPS=12"
 
 rem === WebAccess downloads ===
 set "NORI_WEB_DOWNLOAD_MAX_MB=20"
@@ -158,7 +160,8 @@ Nori-Portable-Windows-x64/
     LocalComputer/vendor/
     SearXNG/
   Data/
-    SessionGroups/<id>/WebAccess/BrowserProfile/
+    SessionGroups/<id>/B/c/  (new Chromium profile)
+    SessionGroups/<id>/WebAccess/BrowserProfile/  (existing legacy profiles)
     Runtime/BrowserTemp/
     Downloads/WebAccess/
     Plugins/SearXNG/
@@ -182,3 +185,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Assert-BundledChro
 ### เวลารองาน Ollama และ Automatic Memory (v0.43.3)
 
 งาน Understanding ใน Chat ใช้ idle timeout จาก `NORI_OLLAMA_LOAD_TIMEOUT_MS` เช่นเดียวกับ Action ไม่มีเพดาน 120 วินาทีซ้อน หากโมเดลคืน JSON แบบไม่สตรีม อาจยังไม่มีข้อมูลส่งกลับจนกว่าจะสร้างคำตอบเสร็จ ค่าเริ่มต้น 0 หรือใส่ 0 โดยตรงหมายถึงไม่มี timer ภายใน Nori สำหรับการรอข้อมูลของ Ollama; ค่าบวกเดิม เช่น `3600000` (60 นาที) ยังคงทำงานตามเดิม กำหนดใน Config/Local.cmd แล้วเริ่มโปรแกรมใหม่ Automatic Memory ใช้หลักเดียวกัน: 0 หมายถึงไม่จำกัดงบเวลาของการสกัด Memory แต่ Chat ใหม่ การปิด Memory และการหยุด Core ยังคงยกเลิก Worker ได้ ปุ่ม Stop ยกเลิกงาน foreground ได้ตามเดิม ไม่เปลี่ยน Context หรือโมเดลเอง การปฏิเสธการเชื่อมต่อ การตัดการเชื่อมต่อ และข้อผิดพลาด HTTP ยังรายงานจริง ตัวควบคุมการเชื่อมต่อ/ตรวจสอบสถานะและข้อจำกัดของ hosted providers หรือ legacy rollover ยังแยกต่างหาก หาก Ollama ไม่ตอบจริงและไม่มี Error เมื่อเลือก 0 งานอาจรอจนผู้ใช้กด Stop
+
+Profile ใหม่ใช้ `Data/SessionGroups/<id>/B/c` (Chromium); Profile เดิมยังคงใช้พาธเดิม ไม่ย้าย/รวมอัตโนมัติ. Native Window แสดง Ready หรือ Path too long พร้อมความยาวจริงและ safe budget 185 อักขระก่อนเปิด Browser. หากยาวเกิน ระบบใช้ Drive เสมือนชั่วคราว (SUBST) ที่ว่าง เชื่อมถึง Data เดิมโดยไม่ย้าย Profile และแสดง Short alias available / in use พร้อมความยาวพาธใช้งานจริง; หากสร้างไม่ได้จะแจ้งสาเหตุโดยตรง. Nori ลบเฉพาะ Drive ที่ตรวจสอบว่าเป็นของตนหลังปิด Browser ทั้งหมดหรือ Stop-Nori.

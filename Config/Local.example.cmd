@@ -101,7 +101,9 @@ rem to let Playwright choose its correct bundled Chromium automatically.
 rem Do not hardcode a machine-specific T:\ or C:\ location.
 rem set "NORI_WEB_BROWSER_EXECUTABLE=Runtime\Browsers\chromium-1255\chrome-win64\chrome.exe"
 rem Headless: 1 (default); set 0 to display the browser window.
+rem Set 1 to use the explicit headless viewport preview instead of the native Browser Window on Windows.
 rem set "NORI_WEB_BROWSER_HEADLESS=1"
+rem set "NORI_WEB_BROWSER_WINDOW_FPS=12"
 
 rem --- Plugin / WebAccess: downloads and permission-sensitive behavior ---
 rem Maximum size in MB: 20 by default; clamped 1..250.

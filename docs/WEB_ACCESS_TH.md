@@ -31,7 +31,7 @@ AI จะค้นหา Web Access จากคำอธิบาย Plugin →
 | Browser | `web_browser_close` | Read | ปิด Browser/ปล่อยทรัพยากรของ Group |
 | Download | `web_download` | Ask | บันทึกไฟล์ใน Nori Data/Downloads/WebAccess พร้อม SHA-256 |
 
-การดาวน์โหลดเป็นการ **บันทึกไฟล์เท่านั้น ไม่เปิดหรือรันไฟล์เอง** Browser Profile ของแต่ละกลุ่มอยู่ที่ `Data/SessionGroups/<id>/WebAccess/BrowserProfile/` ไม่ปะปนกลุ่มอื่น
+การดาวน์โหลดเป็นการ **บันทึกไฟล์เท่านั้น ไม่เปิดหรือรันไฟล์เอง** Browser Profile ของแต่ละกลุ่มแยกกัน. Profile ใหม่ใช้ `Data/SessionGroups/<id>/B/c` (Chromium); Profile เดิมยังคงใช้พาธเดิม ไม่ย้าย/รวมอัตโนมัติ. Native Window แสดง Ready หรือ Path too long พร้อมความยาวจริงและ safe budget 185 อักขระก่อนเปิด Browser. หากยาวเกิน ระบบใช้ Drive เสมือนชั่วคราว (SUBST) ที่ว่าง เชื่อมถึง Data เดิมโดยไม่ย้าย Profile และแสดง Short alias available / in use พร้อมความยาวพาธใช้งานจริง; หากสร้างไม่ได้จะแจ้งสาเหตุโดยตรง. Nori ลบเฉพาะ Drive ที่ตรวจสอบว่าเป็นของตนหลังปิด Browser ทั้งหมดหรือ Stop-Nori.
 
 ## Search Provider
 
@@ -76,7 +76,7 @@ set "NORI_BRAVE_SEARCH_API_KEY=YOUR_API_KEY"
 - คำสั่งติดตั้ง Chromium: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Install-WebBrowser.ps1`; สำหรับ Firefox ที่ใช้ Playwright: เพิ่ม `-Browser firefox` และตั้ง `NORI_WEB_BROWSER_ENGINE=firefox` (Browser ของ Playwright แยกจาก Firefox Profile หลักของผู้ใช้)
 - ระบบ Build/Release ต้องตรวจครบทั้ง Chromium และ Chromium Headless Shell ก่อนสร้าง ZIP; หากขาดจะ **หยุด Build** ไม่เผยแพร่ชุดที่ไม่สมบูรณ์
 - หรือกำหนด `NORI_WEB_BROWSER_EXECUTABLE` เป็นพาธสัมพัทธ์จาก Nori Root ของ Browser ภายในชุด Portable ได้ (เช่น `Runtime\\Browsers\\chromium-1255\\chrome-win64\\chrome.exe`); การชี้พาธภายนอกเป็นตัวเลือกที่ทำให้การย้ายโฟลเดอร์ไม่ครอบคลุม Browser นั้น
-- `NORI_WEB_BROWSER_HEADLESS=0` เปิดหน้าต่าง Browser แบบเห็นได้
+- Windows ที่มี Native Browser Window helper และ Chromium ใช้ Live Browser Window เป็นค่าเริ่มต้น; `NORI_WEB_BROWSER_HEADLESS=1` ใช้ Headless viewport preview แบบเดิม, `0` เปิดหน้าต่าง Browser. `NORI_WEB_BROWSER_WINDOW_FPS` จำกัดอัตรา stream (ค่าเริ่มต้น 12 FPS, 1–30).
 - การเปิดเว็บไซต์จะไม่ย้าย Firefox Profile จริงของผู้ใช้มาใช้อัตโนมัติ และไม่แก้ไฟล์โปรแกรม Browser ที่ติดตั้งเดิม
 
 **ความปลอดภัย v0.7.1:** Browser ที่ Nori จัดการจะใช้ **Authenticated Local Egress Proxy** แบบแยกต่อ Browser Session ร่วมกับ Request Interception เพื่อตรวจ DNS ว่าเป็น Public IP และเชื่อมต่อ HTTP(S) ไปยัง IP ที่ผ่านการตรวจจริง ไม่ให้ Chromium ค้น DNS ปลายทางซ้ำเอง รองรับการตรวจ Redirect ต่อเนื่อง บล็อก `localhost`, LAN, Metadata IP, Reserved IP และ IPv6 Transition/Documentation บางช่วง การทดสอบจริงยืนยันว่าการเปิดเว็บสาธารณะสำเร็จ แต่การเปิด URL ภายในเครื่องและ JavaScript `fetch` ไปยัง Localhost ไม่ถึงบริการทดสอบ อย่างไรก็ดี **นี่เป็นการป้องกันระดับแอปพลิเคชัน ไม่ใช่ OS Sandbox/Firewall ที่ควบคุมทุกโปรโตคอลได้** ห้ามเปิด Nori ผ่าน LAN/Public Internet ก่อนเพิ่ม Authentication และ OS-level Isolation

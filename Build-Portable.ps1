@@ -147,9 +147,10 @@ $tunnelRuntime = Join-Path $runtimeDir 'Tunnel'
 if (-not (Test-Path -LiteralPath (Join-Path $tunnelRuntime 'tunnel-client.exe') -PathType Leaf)) { throw 'Pinned OpenAI tunnel-client runtime was not built.' }
 & (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $runtimeDir 'SearXNG')
 & (Join-Path $root 'scripts\Build-Execution-Runtime.ps1') -Destination (Join-Path $runtimeDir 'Execution') -BasePythonDirectory (Join-Path $runtimeDir 'SearXNG\Python')
+& (Join-Path $root 'scripts\Build-NoriBrowserWindow.ps1') -Destination (Join-Path $runtimeDir 'Execution')
 Push-Location $stage
 try {
-  & (Join-Path $runtimeDir 'node.exe') --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js
+  & (Join-Path $runtimeDir 'node.exe') --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js
   if($LASTEXITCODE -ne 0){throw 'Staged Execution Workspace qualification failed'}
 } finally {Pop-Location}
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $runtimeDir 'Attachments') -BuildNode (Join-Path $runtimeDir 'node.exe')

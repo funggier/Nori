@@ -35,9 +35,11 @@ function connectAddress(address,port,{timeoutMs=REQUEST_TIMEOUT_MS}={}){
   return new Promise((resolve,reject)=>{
     const sock=net.connect({host:address,port,timeout:timeoutMs});
     const onError=e=>{sock.destroy();reject(e)};
-    sock.once('error',onError);
+    // Keep the guard from socket creation through connection handoff. A reset
+    // between connect and the caller installing its pipe must not terminate Core.
+    sock.on('error',onError);
     sock.once('timeout',()=>onError(fail('Connection timed out',504)));
-    sock.once('connect',()=>{sock.off('error',onError);sock.setTimeout(timeoutMs);resolve(sock)});
+    sock.once('connect',()=>{sock.setTimeout(timeoutMs);resolve(sock)});
   });
 }
 async function verifiedResolve(u,resolve){
@@ -47,11 +49,12 @@ async function verifiedResolve(u,resolve){
     throw fail('DNS resolved to a nonpublic or invalid address',403);
   return addresses;
 }
-async function connectPublicHost(u,{resolve=safeResolve,dial=connectAddress}={}){
+async function connectPublicHost(u,{resolve=safeResolve,dial=connectAddress,isCancelled=()=>false}={}){
   const addresses=await verifiedResolve(u,resolve);
   if(!addresses.length)throw fail('DNS resolution returned no public addresses',403);
   let lastError;
   for(const item of addresses){
+    if(isCancelled())throw fail('Browser disconnected before upstream connection',499);
     try{return await dial(item.address,Number(u.port||443))}
     catch(e){lastError=e}
   }
@@ -132,6 +135,9 @@ export async function createWebEgressProxy({resolve=safeResolve,dial=connectAddr
   });
   server.on('connection',socket=>{
     sockets.add(socket);
+    // CONNECT detaches the HTTP parser while DNS/dial are still asynchronous.
+    // Install an error guard at acceptance, including unauthorized CONNECTs.
+    socket.on('error',()=>socket.destroy());
     socket.on('close',()=>sockets.delete(socket));
     socket.setTimeout(REQUEST_TIMEOUT_MS,()=>socket.destroy());
   });
@@ -144,7 +150,7 @@ export async function createWebEgressProxy({resolve=safeResolve,dial=connectAddr
     }
     (async()=>{
       const u=parseTunnelAuthority(req.url);
-      const remote=await connectPublicHost(u,{resolve,dial});
+      const remote=await connectPublicHost(u,{resolve,dial,isCancelled:()=>client.destroyed});
       if(client.destroyed){remote.destroy();return}
       remote.on('error',()=>client.destroy());
       client.on('error',()=>remote.destroy());

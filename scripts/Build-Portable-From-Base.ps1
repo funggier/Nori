@@ -270,9 +270,10 @@ foreach($file in $requiredRelease){
 }
 & (Join-Path $root 'scripts\Build-SearXNG-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\SearXNG')
 & (Join-Path $root 'scripts\Build-Execution-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Execution') -BasePythonDirectory (Join-Path $stage 'Runtime\SearXNG\Python')
+& (Join-Path $root 'scripts\Build-NoriBrowserWindow.ps1') -Destination (Join-Path $stage 'Runtime\Execution')
 Push-Location $stage
 try {
-  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js
+  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js
   if($LASTEXITCODE -ne 0){throw 'Staged Execution Workspace qualification failed'}
 } finally {Pop-Location}
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Attachments') -BuildNode $runtime
@@ -401,6 +402,8 @@ try {
     'Plugins/SearXNG/skill.md',
     'Runtime/SearXNG/Python/python.exe',
     'Runtime/Execution/NoriJobRunner.exe',
+    'Runtime/Execution/NoriBrowserWindow.exe',
+    'Runtime/Execution/NoriBrowserWindow.manifest.json',
     'Runtime/Execution/Python/python.exe',
     'Runtime/Execution/Python/LICENSE.txt',
     'Runtime/Execution/MANIFEST.json',
@@ -412,6 +415,9 @@ try {
     'tests/nori-computer-mcp.test.js',
     'tests/nori-computer-input.test.js',
     'tests/live-nori-computer-ui-smoke.mjs',
+    'tests/live-native-window-helper-qualification.mjs',
+    'tests/live-nori-computer-native-ui-smoke.mjs',
+    'scripts/Build-NoriBrowserWindow.ps1',
     'docs/NORI_COMPUTER_TH.md',
     'src/native/NoriJobRunner.cs',
     'scripts/Build-Execution-Runtime.ps1',

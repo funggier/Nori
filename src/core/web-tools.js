@@ -121,7 +121,9 @@ export function createWebToolBroker({
         executablePath:env.NORI_WEB_BROWSER_EXECUTABLE
           ?path.resolve(path.resolve(pluginDir,'..'),env.NORI_WEB_BROWSER_EXECUTABLE):undefined,
         engine:env.NORI_WEB_BROWSER_ENGINE||'chromium',
-        headless:env.NORI_WEB_BROWSER_HEADLESS!=='0'
+        nativeWindowHelper:path.join(path.resolve(pluginDir,'..'),'Runtime','Execution','NoriBrowserWindow.exe'),
+        windowFps:Math.max(1,Math.min(30,Number(env.NORI_WEB_BROWSER_WINDOW_FPS)||12)),
+        headless:env.NORI_WEB_BROWSER_HEADLESS!==undefined?env.NORI_WEB_BROWSER_HEADLESS!=='0':!(process.platform==='win32'&&(env.NORI_WEB_BROWSER_ENGINE||'chromium')==='chromium'&&fs.existsSync(path.join(path.resolve(pluginDir,'..'),'Runtime','Execution','NoriBrowserWindow.exe')))
       }));
     }
     return browserLoader;
@@ -129,8 +131,9 @@ export function createWebToolBroker({
   const computer=createNoriComputer({getBrowser});
   const isBrowserAction=name=>name.startsWith('web_browser_');
   const operatorComputer={
-    async status(gid){store.getGroup(gid);return {...await computer.status(gid),enabled:installed()&&access(gid).enabled?.[pluginId]===true}},
+    async status(gid){store.getGroup(gid);if(!installed())return {owner:'agent',open:false,epoch:0,revision:0,busy:false,displayMode:'unavailable',enabled:false};return {...await computer.status(gid),enabled:access(gid).enabled?.[pluginId]===true}},
     async frame(gid){enabled(gid);return computer.frame(gid,()=>enabled(gid))},
+    async stream(gid,listener,onError){enabled(gid);return computer.stream(gid,listener,onError,()=>enabled(gid))},
     async takeover(gid){enabled(gid);return computer.takeover(gid,()=>enabled(gid))},
     async release(gid,lease){store.getGroup(gid);return computer.release(gid,lease)},
     async input(gid,lease,action,frameRevision){enabled(gid);return computer.input(gid,lease,action,()=>enabled(gid),frameRevision)},

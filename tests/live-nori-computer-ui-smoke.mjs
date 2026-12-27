@@ -8,6 +8,8 @@ import {fileURLToPath} from 'node:url';
 import {createApp} from '../src/server.js';
 import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 
+// Explicit legacy headless preview coverage; native window has a separate live gate.
+process.env.NORI_WEB_BROWSER_HEADLESS='1';
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 process.env.PLAYWRIGHT_BROWSERS_PATH=process.env.NORI_TEST_BROWSER_DIR||path.join(repo,'Runtime','Browsers');
 const require=createRequire(path.join(repo,'Plugins','WebAccess','vendor','package.json'));

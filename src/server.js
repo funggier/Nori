@@ -15,6 +15,7 @@ import { createToolBroker } from './core/plugin-tools.js';
 import { createExecutionWorkspace } from './core/execution-workspace.js';
 import { createCreativeToolBroker } from './core/creative-tools.js';
 import { createWebToolBroker } from './core/web-tools.js';
+import {encodeBrowserFrame} from './core/nori-computer.js';
 import {createSearxngSettings} from './core/searxng-settings.js';
 import { createEpiWeaveToolBroker } from './core/epiweave-tools.js';
 import { createKnowledgeIngestion } from './core/knowledge-ingestion.js';
@@ -2160,7 +2161,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         // Operator-only live view of the existing Group WebAccess tab.
         // This route is not exposed as a model/ChatGPT-MCP tool.
-        const computerMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/computer\/(status|frame|takeover|return|input|close)$/i);
+        const computerMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/computer\/(status|frame|stream|takeover|return|input|close)$/i);
         if(computerMatch){
           const gid=computerMatch[1],action=computerMatch[2].toLowerCase();
           store.getGroup(gid);
@@ -2172,6 +2173,20 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             return json(res,200,{state:await computer.status(gid),localClient});
           if(req.method==='GET'&&action==='frame')
             return json(res,200,{frame:await computer.frame(gid)});
+          if(req.method==='GET'&&action==='stream'){
+            let stop=null,closed=false,blocked=false;
+            nativeBrowserStreamResponses.add(res);
+            const headers=()=>{if(!res.headersSent)res.writeHead(200,{'Content-Type':'application/x-nori-browser-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})};
+            const end=()=>{nativeBrowserStreamResponses.delete(res);if(closed)return;closed=true;if(stop)void stop().catch(()=>{})};
+            res.once('close',end);
+            const listener=frame=>{
+              if(closed||res.destroyed||res.writableEnded||blocked)return;
+              headers();if(!res.write(encodeBrowserFrame(frame))){blocked=true;res.once('drain',()=>{blocked=false})}
+            };
+            const onError=e=>{if(closed)return;if(!res.headersSent)json(res,e?.status||503,{error:e?.message||'Native browser stream closed'});else res.end();end()};
+            try{stop=await computer.stream(gid,listener,onError)}catch(e){nativeBrowserStreamResponses.delete(res);res.removeListener('close',end);if(res.headersSent){res.end();return}throw e}
+            if(closed){await stop();return}headers();res.flushHeaders();return;
+          }
           if(req.method==='POST'&&['takeover','return','input','close'].includes(action)){
             const body=await payload(req,20000);
             const required=action==='takeover'?[]:action==='input'?['lease','action']:['lease'];
@@ -3058,8 +3073,10 @@ async function bindChatGPTMcpListener(port=0){
     })();
     return closeRuntimePromise;
   }
+  const nativeBrowserStreamResponses=new Set();
   const nativeServerClose=server.close.bind(server);
   server.close=function(callback){
+    for(const res of nativeBrowserStreamResponses)res.end();nativeBrowserStreamResponses.clear();
     const afterRuntime=error=>{
       void closeRuntime().then(()=>{
         if(typeof callback==='function')callback(error);

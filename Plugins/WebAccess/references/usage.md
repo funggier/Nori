@@ -7,5 +7,5 @@
 - “กรอกข้อมูลในฟอร์มนี้” → web_browser_fill, then web_browser_click only after approval according to Group permission
 - “ดาวน์โหลดคู่มือ PDF นี้” → web_download to Nori Data/Downloads/WebAccess, never auto-opens
 
-Browser profile: `Data/SessionGroups/<gid>/WebAccess/BrowserProfile/`. Browser installation: `Runtime/Browsers/`.
+New Chromium profile: `Data/SessionGroups/<gid>/B/c/`; existing legacy profile stays at `Data/SessionGroups/<gid>/WebAccess/BrowserProfile/`. Native Windows path preflight is checked before launch (conservative maximum 185 characters). When the real profile path is too long, Nori uses a free temporary Windows SUBST drive rooted at Data, shows actual and effective lengths, and releases only its owned mapping when browsers close or Nori stops. If unavailable, the status explains why; existing profile storage is never moved. Browser installation: `Runtime/Browsers/`.
 If the site has a login or paywall, do not bypass or expose credentials through search results.

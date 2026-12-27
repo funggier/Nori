@@ -242,7 +242,16 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .noriComputerFrame{display:block;width:100%;height:auto;max-width:100%;user-select:none;outline:none}
 .noriComputerFrame[data-control="human"]{cursor:crosshair;touch-action:pan-y}
 .noriComputerFrame:focus-visible{outline:2px solid #77a8ff;outline-offset:-2px}
+.noriComputerNativeSurface{position:relative;width:100%;min-width:0;overflow:hidden;line-height:0}
+.noriComputerNativeSurface canvas{display:block;width:100%;height:auto;cursor:default;touch-action:none}
+.noriComputerNativeSurface canvas[data-control="human"]{cursor:default;touch-action:none}
+.noriComputerVirtualCursor{position:absolute;z-index:2;pointer-events:none;line-height:1;filter:drop-shadow(0 1px 2px #000)}
+.noriComputerCursorTip{display:block;width:17px;height:22px;background:#8fd0ff;clip-path:polygon(0 0,100% 68%,53% 70%,37% 100%);transform:translate(-2px,-2px)}
+.noriComputerCursorLabel{position:absolute;left:15px;top:17px;background:#1b4970;color:#e5f5ff;border:1px solid #76c2fa;border-radius:4px;font-size:11px;padding:3px 5px;white-space:nowrap}
+.noriComputerVirtualCursor[data-phase="click"] .noriComputerCursorTip{background:#ffd479}
 .noriComputerEmpty{padding:20px 12px;text-align:center;color:#aab0bb;font-size:13px}
+.noriComputerProfileStatus{font-size:12px;padding:6px 8px;border:1px solid #34584b;border-radius:6px;color:#98d9b8;background:#152b24}
+.noriComputerProfileStatus[data-ready="false"]{border-color:#79434a;background:#342126;color:#ffc4c6;overflow-wrap:anywhere}
 .noriComputerPanel [hidden]{display:none!important}
 .noriComputerMask{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}
 .noriComputerKeys{gap:4px}

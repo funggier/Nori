@@ -1,5 +1,16 @@
 . (Join-Path $PSScriptRoot 'Nori-Lifecycle.ps1')
 
+function Stop-NoriBrowserAlias {
+  $record = Join-Path $NoriRuntime 'browser-profile-drive.json'
+  if (!(Test-Path -LiteralPath $record -PathType Leaf)) { return }
+  $nodes=@((Join-Path $NoriRoot 'Runtime\node.exe'),(Join-Path $NoriRoot 'Runtime\node\node.exe'))
+  $systemNode=Get-Command node.exe -ErrorAction SilentlyContinue
+  if($systemNode -and $systemNode.Source){$nodes+=@($systemNode.Source)}
+  $node=@($nodes|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Select-Object -First 1)
+  if(!$node.Count){throw 'NORI_PROFILE_ALIAS_CLEANUP_FAILED: No verified Node runtime for alias cleanup.'}
+  & $node[0] (Join-Path $PSScriptRoot 'Release-NoriBrowserProfileAlias.mjs') $NoriData
+  if($LASTEXITCODE-ne 0 -or (Test-Path -LiteralPath $record)){throw 'NORI_PROFILE_ALIAS_CLEANUP_FAILED: Refusing to report STOPPED until owned alias is reconciled.'}
+}
 function Clear-NoriStaleRuntimeMarkers([object]$Record) {
   $recordPid = if ($Record -and ($Record.processId -as [int])) { [int]$Record.processId } else { 0 }
   if ($recordPid -gt 0) {
@@ -181,6 +192,7 @@ if(!$status.running){
   }
   Stop-NoriOwnedTunnel
   Stop-NoriBundledOrphans
+  Stop-NoriBrowserAlias
   Clear-NoriStaleRuntimeMarkers -Record $status.record
   Write-Host '[Nori] STOPPED: no running Nori Core process or owned Tunnel remains.'
   exit 0
@@ -268,5 +280,6 @@ if($status.record.url){
 # only after Core shutdown has fenced any automatic reconnect/startup work.
 Stop-NoriOwnedTunnel
 Stop-NoriBundledOrphans
+Stop-NoriBrowserAlias
 Clear-NoriStaleRuntimeMarkers -Record $status.record
 Write-Host "[Nori] STOPPED successfully. Verified shutdown of $stoppedCount Nori process(es) plus this installation's Tunnel ($shutdownMode). External Ollama and unrelated applications were not stopped."
