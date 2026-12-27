@@ -57,12 +57,12 @@ try{
   assert.equal(app.autoMemory.status(g.id).done,1);
   assert.equal((await fetch(host+'/api/memory/auto').then(r=>r.json())).settings.enabled,true);
   await page.locator('#workspaceMenu').click();
-  await page.locator('#workspaceGlobalMemory').click();
+  await page.locator('#groupCortex').click();await page.locator('#workspaceGlobalMemory').click();
   await page.waitForFunction(()=>document.getElementById('dialogContent').textContent.includes('Revision'),null,{timeout:8000});
   assert.match(await page.locator('#dialogContent').innerText(),/Revision/);
   await page.locator('#dialogClose').click();
   await page.locator('#workspaceMenu').click();
-  await page.locator('#groupMemory').click();
+  await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
   await page.waitForFunction(()=>document.getElementById('dialogContent').textContent.includes('Revision'),null,{timeout:8000});
   assert.match(await page.locator('#dialogContent').innerText(),/Revision/);
  await page.setViewportSize({width:390,height:800});
