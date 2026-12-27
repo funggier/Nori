@@ -34,9 +34,9 @@ function append(file,record){
 // and references only. If publication is interrupted before the index is
 // updated, rebuild it from the transcript without replaying a message.
 export function createExternalInbox({sessionPath,getSession,touchGroup}){
- function open(gid,sid){
+ function open(gid,sid,{historical=false}={}){
   const session=getSession(gid,sid);
-  if(session.externalIntelligenceProvider!=='chatgpt-mcp')throw fail('Select external ChatGPT-MCP in this exact Session before using its inbox',409);
+  if(!historical&&session.externalIntelligenceProvider!=='chatgpt-mcp')throw fail('Select external ChatGPT-MCP in the Main Session before using its inbox',409);
   const dir=sessionPath(gid,sid),file=path.join(dir,'messages.jsonl'),index=path.join(dir,'external-inbox.json');
   let old=null;
   if(fs.existsSync(index)){
@@ -90,7 +90,7 @@ export function createExternalInbox({sessionPath,getSession,touchGroup}){
   },
   readExternalAssignment(gid,sid,inputId){
    inputId=uuid(inputId);
-   const {file,state}=open(gid,sid),item=state.items.find(x=>x.inputId===inputId);
+   const {file,state}=open(gid,sid,{historical:true}),item=state.items.find(x=>x.inputId===inputId);
    if(!item)throw fail('External assignment not found in selected Session',404);
    return {inputId,status:item.responseId?'completed':item.acknowledgedAt?'acknowledged':'queued',
     message:exactMessage(file,item.messageId),response:item.responseMessageId?exactMessage(file,item.responseMessageId):null};

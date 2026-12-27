@@ -79,7 +79,7 @@ try{
   const group=app.store.createGroup('Attachments fixture');
   const session=app.store.createSession(group.id,'Attachment session',modelId);
   app.store.createSession(group.id,'Isolated session',modelId);
-  app.store.setAutoRolloverSettings(group.id,session.id,{enabled:false,expectedRevision:0});
+  assert.equal(app.store.autoRolloverSettings(group.id,session.id).enabled,true,'Core continuation always on');
   await listenFetchSafe(app.server);
   browser=await chromium.launch({headless:true});
   const context=await browser.newContext({permissions:['clipboard-read','clipboard-write']});

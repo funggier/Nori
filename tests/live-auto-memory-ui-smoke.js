@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 // Real Chromium smoke: automatic learning persists without review and Workspace Memory panels remain usable.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,7 +46,7 @@ try{
  const page=browser.pages()[0]||await browser.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto(host,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>!document.getElementById('workspaceMenu').disabled,null,{timeout:12000});
+ await page.waitForFunction(()=>!document.getElementById('understandingToggle').disabled,null,{timeout:12000});
   assert.equal((await fetch(host+'/api/memory/auto').then(r=>r.json())).settings.enabled,true);
   const response=await fetch(host+'/api/groups/'+g.id+'/sessions/'+s.id+'/chat',{
    method:'POST',headers:{'content-type':'application/json'},
@@ -56,12 +57,12 @@ try{
   assert.equal(app.store.getGroupMemory(g.id).entries[0].status,'active');
   assert.equal(app.autoMemory.status(g.id).done,1);
   assert.equal((await fetch(host+'/api/memory/auto').then(r=>r.json())).settings.enabled,true);
-  await page.locator('#workspaceMenu').click();
+  await openCurrentGroupMenu(page);
   await page.locator('#groupCortex').click();await page.locator('#workspaceGlobalMemory').click();
   await page.waitForFunction(()=>document.getElementById('dialogContent').textContent.includes('Revision'),null,{timeout:8000});
   assert.match(await page.locator('#dialogContent').innerText(),/Revision/);
   await page.locator('#dialogClose').click();
-  await page.locator('#workspaceMenu').click();
+  await openCurrentGroupMenu(page);
   await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
   await page.waitForFunction(()=>document.getElementById('dialogContent').textContent.includes('Revision'),null,{timeout:8000});
   assert.match(await page.locator('#dialogContent').innerText(),/Revision/);

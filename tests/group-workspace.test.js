@@ -160,12 +160,13 @@ test('Explicit scoped execution snapshots effective settings and isolates root a
   store.updateSession(g.id,root.id,{externalIntelligenceProvider:'chatgpt-mcp'});
   const a=store.createSession(g.id,'Child A','openrouter://example/a');
   const b=store.createSession(g.id,'Child B');
-  store.updateSession(g.id,a.id,{thinkMode:'off',contextWindow:4096,useTools:false,externalIntelligenceProvider:'chatgpt-mcp'});
+  assert.throws(()=>store.updateSession(g.id,a.id,{externalIntelligenceProvider:'chatgpt-mcp'}),/Main\/root|Subagent provider/i);
+  store.updateSession(g.id,a.id,{thinkMode:'off',contextWindow:4096,useTools:false});
   assert.equal(store.getSession(g.id,a.id).model,'openrouter://example/a');
   assert.equal(store.getSession(g.id,a.id).provider,'openrouter');
   assert.equal(store.getSession(g.id,a.id).thinkMode,'off');
   assert.equal(store.getSession(g.id,a.id).contextWindow,4096);
-  assert.equal(store.getSession(g.id,a.id).externalIntelligenceProvider,'chatgpt-mcp');
+  assert.equal(store.getSession(g.id,a.id).externalIntelligenceProvider,'none');
   assert.equal(store.getSession(g.id,b.id).thinkMode,'on');
   assert.equal(store.getSession(g.id,b.id).useTools,true);
   assert.equal(store.getSession(g.id,b.id).externalIntelligenceProvider,'none');

@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 // Browser acceptance: Two-Level Memory UI, history retention, independent OngoingUnderstanding.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,7 +29,7 @@ try{
  const page=browser.pages()[0]||await browser.newPage();
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(host,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>!!document.querySelector('#workspaceMenu')&&!document.querySelector('#workspaceMenu').disabled,null,{timeout:12000});
+ await page.waitForFunction(()=>!!document.querySelector('#understandingToggle')&&!document.querySelector('#understandingToggle').disabled,null,{timeout:12000});
  // Retain historical settings and revisions as they existed before Core-managed mode.
  app.store.updateGlobal({expectedRevision:0,preferences:'Prefers clear Thai explanations',inferences:'May appreciate modular architecture (tentative)',retention:2});
  for(let revision=2;revision<=4;revision++)app.store.updateGlobal({expectedRevision:revision-1,notes:'Global checkpoint '+revision});
@@ -42,7 +43,7 @@ try{
  const history=await page.locator('#dialogContent').innerText();
  assert.match(history,/Revision 4/);assert.match(history,/Revision 3/);assert.match(history,/Revision 2/);assert.doesNotMatch(history,/Revision 1/);
  await page.locator('#dialogClose').click();
- await page.locator('#workspaceMenu').click();await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
+ await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
  await page.getByText('Project-specific concise updates',{exact:true}).waitFor();
  assert.equal(await page.locator('#profile_retention').count(),0);
  assert.equal(await page.locator('#dialogSave').isVisible(),false);

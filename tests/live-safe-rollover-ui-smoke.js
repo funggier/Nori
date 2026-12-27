@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 // Chromium acceptance: real Handoff dialog -> AI draft -> citations -> operator commit.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -37,8 +38,8 @@ try{
  const page=browser.pages()[0]||await browser.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto(host,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>!document.getElementById('workspaceMenu').disabled,null,{timeout:12000});
- await page.locator('#workspaceMenu').click();
+ await page.waitForFunction(()=>!document.getElementById('understandingToggle').disabled,null,{timeout:12000});
+ await openCurrentGroupMenu(page);
  assert.equal(await page.locator('#handoffSession').count(),0,'Workspace must not offer Continue in new Session');
  assert.equal(summarizerCalls,0,'Workspace must not generate a manual Session handoff');
  assert.equal(app.store.listSessions(g.id).length,1,'Opening Workspace must preserve the current Session');

@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,7 +65,7 @@ try{
  await page.locator('#dialogSave').click();
  await page.locator('#dialog').waitFor({state:'hidden'});
  if(app.store.getSession(gid,source.id).contextWindow!==8192)throw Error('Context budget not stored');
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);
  if(await page.locator('#durableTasks').count())throw Error('Task management is still visible');
  if(await page.locator('#handoffSession').count())throw Error('Continue in new Session must not be offered by Workspace');
  await page.keyboard.press('Escape');

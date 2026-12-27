@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -74,7 +75,7 @@ try{
  const page=browser.pages()[0]||await browser.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(url,{waitUntil:'domcontentloaded'});
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();await page.locator('#groupAgentRules').waitFor();
  assert.equal(await page.locator('#durableTasks').count(),0);
  assert.equal(await page.locator('#taskInChat').count(),0);
  await page.locator('#dialogClose').click();
@@ -84,7 +85,7 @@ try{
  await approval.click();
  await page.waitForFunction(()=>document.querySelector('#crumbSession').textContent.includes('ต่อจาก'));
  await approval.click();
- await page.waitForFunction(()=>!document.querySelector('#workspaceMenu').disabled,null,{timeout:45000});
+ await page.waitForFunction(()=>!document.querySelector('#understandingToggle').disabled,null,{timeout:45000});
  const successor=app.store.listSessions(g.id).find(session=>session.id!==source.id);
  const answer=app.store.messages(g.id,successor.id).at(-1);
  assert.match(answer.content,/[\u0e00-\u0e7f]/);

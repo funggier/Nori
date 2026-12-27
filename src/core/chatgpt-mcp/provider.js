@@ -180,7 +180,7 @@ for(const [name,description,properties,required,readOnly] of inboxTools)tools.pu
  annotations:{readOnlyHint:readOnly,destructiveHint:false,idempotentHint:true,openWorldHint:false}});
 const instructions = [
   'You are ChatGPT operating Nori as an External Intelligence. ChatGPT supplies reasoning; Nori Core owns SessionGroups, Sessions, Understanding, context, permissions, tool execution, persistence and audit.',
-  'Do not call a Nori model for the external root itself. In a scoped Group with ChatGPT-MCP selected at the root, explicit child delegation via nori_start_subagent may invoke the child configured provider through Nori Core. Do not treat this bridge as a model adapter. Read current Understanding and relevant Session context before acting.',
+  'Do not call a Nori model for the external root itself. ChatGPT-MCP is Main-only: use its scoped Session tools directly or delegate via nori_start_subagent to an actual native Subagent provider. This bridge never invokes ChatGPT web as a child model. Read current Understanding and relevant Session context before acting.',
   'Use exact IDs and live tool schemas. Tool execution must follow discover → prepare → inspect ticket → execute. Nori permission and single-use ticket checks are authoritative. Read lifecycle with nori_read_lifecycle; review only an exact Effect ID through nori_review_effect and Nori Core.',
   'Read and acknowledge human messages via nori_read_external_inbox and nori_ack_external_input for the external-selected Session. Publish the visible reply with nori_publish_external_response and the exact input IDs; acknowledge is not completion.',
   'Record only observable goals, plans, status, tool calls/results, feedback and checkpoints. Never send or store hidden chain-of-thought, secrets or credentials.'
@@ -211,15 +211,15 @@ export function createChatGPTMcpProvider({
     if(!scopedEnabled())return [];
     const sessions=store.listSessions(group.id);
     const root=sessions.find(item=>item.id===group.rootSessionId);
-    return root?.externalIntelligenceProvider==='chatgpt-mcp'?sessions:sessions.filter(item=>item.externalIntelligenceProvider==='chatgpt-mcp');
+    return root?.externalIntelligenceProvider==='chatgpt-mcp'?sessions:[];
   }
   function group(groupId) {
     const id = text(groupId, 80);
     if (!id) throw error('A SessionGroup ID is required.');
     const value = store.getGroup(id);
     if (!value) throw error('SessionGroup not found.', 404);
-    // Legacy mode grants by Group selection. In scoped mode an external root
-    // can control all children; an external child is not the root controller.
+    // Legacy mode grants by Group selection. Scoped Main-only external control
+    // can inspect and operate all child scopes without setting a child provider.
     const allowed=scoped(value)?eligibleSessions(value).length>0:store.getWorkspace?.(id)?.externalIntelligenceProvider==='chatgpt-mcp';
     if(!allowed)throw error('Select ChatGPT-MCP in the Nori Chat provider selector before using External Intelligence tools for this SessionGroup.',403);
     return value;
@@ -232,7 +232,7 @@ export function createChatGPTMcpProvider({
     const value = store.getSession(groupId, id);
     if (!value) throw error('Session not found in the selected SessionGroup.', 404);
     if(scoped(parent)&&!eligibleSessions(parent).some(item=>item.id===id))
-      throw error('Select ChatGPT-MCP for this Session or its root controller.',403);
+      throw error('Select ChatGPT-MCP in Main to control its Sessions.',403);
     return value;
   }
   async function selectedMemory(parent,sessionId){

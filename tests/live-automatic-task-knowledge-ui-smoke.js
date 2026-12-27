@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -114,7 +115,7 @@ try{
  const chat=(await (await chatResponse).text());
  assert.match(chat,/event: context_compacted/);
  assert.match(chat,/event: done/);
- await page.waitForFunction(()=>!document.querySelector('#workspaceMenu').disabled,null,{timeout:46000});
+ await page.waitForFunction(()=>!document.querySelector('#understandingToggle').disabled,null,{timeout:46000});
  const sessions=app.store.listSessions(group.id);
  const answer=app.store.messages(group.id,source.id).at(-1);
  assert.equal(answer.status,'complete');
@@ -138,7 +139,7 @@ try{
  assert.equal(processEvidence('read_process_events',{session:{session_id:processSession,
   started_at:startedAt,running:false,streams_closed:true,completed_at:new Date().toISOString(),exit_code:0}},
   {session_id:processSession}),true);
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);
  await page.locator('#groupCortex').click();await page.locator('#groupKnowledge').click();
  await page.getByText('หลักฐาน Git / Test / Build ของ Workspace',{exact:true}).waitFor();
  await page.getByText('Test · สิ้นสุด · Exit Code 0',{exact:true}).waitFor();

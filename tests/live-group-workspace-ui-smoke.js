@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 // Chromium integration: SessionGroup owns policies and progress even after all
 // Session chat windows are removed and a fresh one is created.
 import fs from 'node:fs';
@@ -40,12 +41,12 @@ try{
  await page.goto('http://127.0.0.1:'+app.server.address().port,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>document.querySelectorAll('.groupTitle').length===2,null,{timeout:12000});
  await page.locator('.groupTitle').filter({hasText:'Permanent A'}).click();
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);
  await page.locator('#groupSettings').click();
  await page.waitForFunction(()=>!!document.getElementById('groupAgentRules'),null,{timeout:7000});
  await page.locator('#groupAgentRules').fill('Check code and evidence before claiming any task is complete.');
  await page.locator('#groupWorkspaceTools').uncheck();
- await page.locator('#groupWorkspaceAutoRollover').uncheck();
+ assert.equal(await page.locator('#groupWorkspaceAutoRollover').count(),0,'No user rollover toggle');
  await page.locator('#groupWorkspaceThink').selectOption('off');
  await page.locator('#groupWorkspaceModel').fill('mock');
  assert.equal(await page.locator('#groupWorkspaceAgentRoundLimit').inputValue(),'');
@@ -58,7 +59,7 @@ try{
  const policy=app.store.getWorkspace(a.id);
  assert.equal(policy.agentRules,'Check code and evidence before claiming any task is complete.');
  assert.equal(policy.useTools,false);
- assert.equal(policy.autoRollover.enabled,false,'Group-level Rollover toggle persists');
+ assert.equal(policy.autoRollover.enabled,true,'Automatic continuation stays enabled');
  assert.equal(policy.thinkMode,'off');
  assert.equal(policy.model,'mock');
  assert.equal(policy.contextWindow,8192);
@@ -82,7 +83,7 @@ try{
  const fresh=app.store.createSession(a.id,'Fresh after all Session deletion');
  assert.equal(fresh.contextWindow,8192);
  assert.equal(fresh.useTools,false);
- assert.equal(fresh.autoRollover.enabled,false,'New Session inherits Group rollover rule');
+ assert.equal(fresh.autoRollover.enabled,true,'New Session continues automatically');
  assert.equal(fresh.thinkMode,'off');
  assert.equal(app.store.getPluginAccess(a.id).permissions.LocalComputer,'allow');
  assert.equal(app.store.getGroupContinuity(a.id).recent.length,1);
@@ -93,12 +94,12 @@ try{
  await page.waitForFunction(()=>document.getElementById('crumbSession')?.textContent.includes('Fresh after all Session deletion'),null,{timeout:8000});
  assert.equal(await page.locator('#agentTools').isChecked(),false);
  assert.equal(await page.locator('#thinkMode').inputValue(),'off');
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);
  await page.locator('#groupSettings').click();
  assert.match(await page.locator('#groupContinuitySummary').innerText(),/1 ช่วง/);
   await page.waitForFunction(()=>!!document.getElementById('groupAgentRules'),null,{timeout:7000});
  assert.equal(await page.locator('#groupAgentRules').inputValue(),policy.agentRules);
- assert.equal(await page.locator('#groupWorkspaceAutoRollover').isChecked(),false);
+ assert.equal(await page.locator('#groupWorkspaceAutoRollover').count(),0);
  assert.equal(await page.locator('#groupWorkspaceAgentRoundLimit').inputValue(),'10000');
  assert.equal(await page.locator('#groupWorkspaceAgentToolCallLimit').inputValue(),'20000');
  await page.locator('#groupWorkspaceAgentRoundLimit').clear();
@@ -128,7 +129,7 @@ try{
  // Group deletion is directly accessible from its own sidebar row, not the Workspace dialog.
  await page.setViewportSize({width:1280,height:800});
  const groupRow=page.locator('.groupRow').filter({hasText:'Isolated B'});
- await groupRow.locator('.groupDelete').click();
+ await groupRow.locator('.rowOptions').click();await page.locator('#rowMenu #groupDelete').click();
  await page.locator('#deleteConfirmation').fill('wrong name');
  await page.locator('#dialogSave').click();
  assert.ok(app.store.listGroups().some(group=>group.id===b.id));
@@ -137,7 +138,7 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll('.groupTitle').length===1);
  assert.ok(!app.store.listGroups().some(group=>group.id===b.id));
  assert.ok(app.store.listGroups().some(group=>group.id===a.id));
- assert.equal(await page.locator('#workspaceMenu').count(),1);
+ assert.equal(await page.locator('#workspaceMenu').count(),0);
  assert.deepEqual(errors,[]);
  console.log('GROUP_WORKSPACE_UI_PASS '+JSON.stringify({groupPolicyInBothSessions:true,
   allOldSessionsDeleted:true,freshSessionInherited:true,pluginAllowRetained:true,

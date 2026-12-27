@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 // Real Chromium end-to-end of explicit opt-in and Core-driven async handoff.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,7 +31,7 @@ const model={base:'mock://auto-ui',models:async()=>[{id:'mock',name:'Mock'}],
   return 'The response finished.';
  }};
 const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(root,'Plugins'),
- webDir:path.join(root,'web'),modelBackend:model,enableAutomaticMemory:false});
+ webDir:path.join(root,'web'),modelBackend:model,enableAutomaticMemory:false,enableUnderstandingLifecycle:false});
 let browser;
 try{
  const group=app.store.createGroup('Auto Rollover UI Test','Test safe no-tools continuity');
@@ -45,15 +46,11 @@ try{
  page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',d=>d.accept());
  await page.goto('http://127.0.0.1:'+app.server.address().port,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>!document.getElementById('workspaceMenu').disabled,null,{timeout:10000});
- await page.locator('#workspaceMenu').click();
- await page.locator('#contextBudget').click();
- await page.waitForFunction(()=>document.getElementById('autoRolloverStatus')?.textContent.includes('ON'),null,{timeout:12000});
- assert.equal(app.store.autoRolloverSettings(group.id,source.id).enabled,true);
- // User can opt out and back in, but neither is required for automatic mode.
- await page.getByRole('button',{name:'Disable Automatic Rollover'}).click();
- assert.equal(app.store.autoRolloverSettings(group.id,source.id).enabled,false);
- await page.getByRole('button',{name:'Enable Automatic Rollover'}).click();
+ await page.waitForFunction(()=>!document.getElementById('understandingToggle').disabled,null,{timeout:10000});
+ await openCurrentGroupMenu(page);
+ await page.locator('#groupSettings').click();
+ await page.locator('#groupAgentRules').waitFor();
+ assert.equal(await page.locator('#groupWorkspaceAutoRollover').count(),0);
  assert.equal(app.store.autoRolloverSettings(group.id,source.id).enabled,true);
  await page.locator('#dialogClose').click();
  await page.locator('#messageInput').fill('Continue this safe chat without using tools');
@@ -72,7 +69,7 @@ try{
  assert.ok(mobile.width<=mobile.viewport+1,'Mobile page must not overflow');
  assert.deepEqual(errors,[]);
  console.log('AUTO_ROLLOVER_UI_PASS '+JSON.stringify({
-  autoDefaultOn:true,operatorOptOutSupported:true,serverContinuesAfterAnswer:true,autoSwitch:true,
+  autoDefaultOn:true,operatorToggleRemoved:true,serverContinuesAfterAnswer:true,autoSwitch:true,
   sourceMessagesPreserved:true,successorEmpty:true,toolsReplayed:0,mobile:true}));
 }finally{
  if(browser)await browser.close().catch(()=>{});

@@ -41,7 +41,7 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll('.groupTitle').length===2,null,{timeout:15000});
  await page.locator('.groupTitle').filter({hasText:'A Understanding'}).click();
  await page.waitForFunction(()=>!document.getElementById('messageInput').disabled);
- await page.locator('#understandingToggle').click();
+ await page.locator('#understandingToggle').click();await page.getByRole('button',{name:'Live Understanding',exact:true}).click();
  assert.equal(await page.locator('#understandingSidebar').isVisible(),true);
  await page.locator('#agentTools').uncheck();
  await page.locator('#messageInput').fill('รอบแรก');
@@ -59,14 +59,14 @@ try{
  await page.locator('#understandingHistory').click();
  await page.waitForFunction(()=>document.getElementById('dialog').open&&document.querySelector('#dialogContent').textContent.includes('2 revisions'));
  assert.match(await page.locator('#dialogContent').innerText(),/Verified/);
- await page.locator('#dialogClose').click();
+ await page.getByRole('button',{name:'‹ Live Understanding',exact:true}).click();
  await page.locator('.groupTitle').filter({hasText:'B Isolated'}).click();
  await page.waitForFunction(()=>document.querySelector('#understandingCore').textContent.includes('Revision 0'));
  assert.doesNotMatch(await page.locator('#currentAnalysis').innerText(),/รอบแรก|รอบสอง/);
  await page.setViewportSize({width:430,height:800});
  await page.locator('#understandingClose').click();
  assert.equal(await page.locator('#understandingSidebar').isVisible(),false);
- await page.locator('#understandingToggle').click();
+ await page.locator('#understandingToggle').click();await page.getByRole('button',{name:'Live Understanding',exact:true}).click();
  assert.equal(await page.locator('#understandingSidebar').isVisible(),true);
  assert.deepEqual(errors,[]);
  console.log('UNDERSTANDING_UI_PASS',JSON.stringify({analysisBeforeAnswer:true,previous:true,history:true,isolated:true,mobile:true}));

@@ -175,7 +175,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
   ].filter(Boolean).join('\n\n');
 }
 export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, chatgptMcpTunnelSettings, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, coreManagedMemory = enableUnderstandingLifecycle, enableScopedSessions = false, enableChatGPTMcp = process.env.NORI_CHATGPT_MCP_ENABLED === '1', lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
-  const store = createStore(dataDir,{coreManagedMemory});
+  const store = createStore(dataDir,{coreManagedMemory,coreManagedContinuation:enableUnderstandingLifecycle});
   const chatgptMcpSettingsFile=path.join(store.baseDir,'Runtime','ChatGPT-MCP-Tunnel','connection.json');
   const chatgptMcpActive=enableChatGPTMcp||(process.env.NORI_CHATGPT_MCP_ENABLED!=='0'&&fs.existsSync(chatgptMcpSettingsFile));
   const active = new Map();
@@ -652,11 +652,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             }
             let child=store.getSession(gid,args.sessionId);
             if(child.sessionRole!=='child'||child.parentSessionId!==sid)throw requestError('Select an exact child Session',403);
-            if(['nori_wait_subagent','nori_read_subagent'].includes(name)&&child.externalIntelligenceProvider==='chatgpt-mcp'&&args.requestId&&!chatTickets.findRequest(gid,args.requestId)){
+            if(['nori_wait_subagent','nori_read_subagent'].includes(name)&&args.requestId&&!chatTickets.findRequest(gid,args.requestId)){
               const assignment=store.readExternalAssignment(gid,child.id,args.requestId);
               return {session:childView(child),externalAssignment:assignment,ticket:null,
-                status:assignment.status==='completed'?'external_completed':'waiting_external',
-                note:'External assignments require an actual ChatGPT-MCP caller; Core does not invoke a native model.'};
+                status:assignment.status==='completed'?'historical_external_completed':'historical_external_unprocessed',
+                note:'Legacy external assignment retained for inspection only. No automatic replay or external wait; Main may inspect its evidence or explicitly start a native assignment.'};
             }
             if(name==='nori_wait_subagent'){
               noteActivity('subagent_control',{operation:'wait',targetSessionId:child.id,sourceSessionId:sid,childRequestId:args.requestId,status:'waiting'});
@@ -701,13 +701,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             }
             if(name!=='nori_start_subagent')throw requestError('Unknown child control operation');
             if(typeof args.content!=='string'||!args.content.trim()||args.content.length>12000)throw requestError('Provide a concrete child assignment');
-            if(child.externalIntelligenceProvider==='chatgpt-mcp'){
-              const inputId=crypto.randomUUID();
-              const assigned=store.enqueueExternalInput(gid,child.id,{inputId,content:args.content.trim(),delegatedBySessionId:sid});
-              noteActivity('subagent_control',{operation:'start',targetSessionId:child.id,sourceSessionId:sid,childRequestId:inputId,status:'external_queued'});
-              return {status:'external_queued',sessionId:child.id,requestId:inputId,messageId:assigned.message.id,ticketStatus:null,
-                note:'Queued for an external ChatGPT-MCP caller; no native model invoked.'};
-            }
+            if(!child.model)throw requestError('Select a native Subagent model in Group or Session Settings before starting work',409);
             if(active.has(gid+':'+child.id))throw requestError('Child is already working; read its current ticket',409);
             const release=upgradeQuiesce.admitMutation();
             if(!release)throw requestError('Nori is draining; new child work is paused',503);
@@ -2436,7 +2430,22 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
 
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions$/i);
-        if (match && req.method === 'GET') return json(res, 200, { sessions: store.listSessions(match[1]) });
+        if (match && req.method === 'GET') {
+          const gid=match[1];
+          const sessions=store.listSessions(gid).map(session=>{
+            // UI projection only: exact Core runtime owns queue state; a
+            // saved checkpoint describes the last turn, not project completion.
+            const owner=active.get(gid+':'+session.id),chat=activeSessionChat(gid,session.id);
+            let sidebarStatus=session.status;
+            if(session.status==='running'&&chat&&chat.abort===owner&&chat.generationScheduling?.state==='queued')sidebarStatus='queued';
+            else if(session.status==='idle'){
+              const checkpoint=store.getCheckpoint(gid,session.id);
+              if(['complete','completed','paused','error','failed','interrupted','cancelled'].includes(checkpoint?.status))sidebarStatus=checkpoint.status;
+            }
+            return {...session,sidebarStatus};
+          });
+          return json(res,200,{sessions});
+        }
         if (match && req.method === 'POST') {
           const b = await payload(req),gid=match[1];
           scopedExecution(gid);

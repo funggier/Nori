@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -35,20 +36,20 @@ try{
   assert.equal(state.visible,true,JSON.stringify({width,state}));assert.equal(state.within,true,JSON.stringify({width,state}));assert.notEqual(state.ellipsis,'ellipsis');
  }
  await page.setViewportSize({width:1450,height:850});
- await page.locator('#understandingToggle').click();
+ await page.locator('#understandingToggle').click();await page.getByRole('button',{name:'Live Understanding',exact:true}).click();
  await page.locator('#understandingEffects').getByText(/write_file/).first().waitFor();
  assert.equal(await page.locator('#understandingEffects button').count(),0);
  assert.equal(await page.locator('#understandingBackup').count(),0);
  await page.locator('#understandingClose').click();
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);
  for(const id of ['workspacePlugins','handoffSession','renameSession','deleteSession'])assert.equal(await page.locator('#'+id).count(),0);
  await page.locator('#groupDetails').click();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);assert.equal(await page.locator('#dialogContent input,#dialogContent textarea,#dialogContent select').count(),0);
  await page.locator('#dialogClose').click();
- await page.locator('#workspaceMenu').click();await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
+ await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);assert.equal(await page.locator('#dialogContent input,#dialogContent textarea,#dialogContent select').count(),0);
  await page.locator('#dialogClose').click();
- await page.locator('#workspaceMenu').click();await page.locator('#groupCortex').click();await page.locator('#groupUnderstanding').click();
+ await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupUnderstanding').click();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);assert.equal(await page.locator('#dialogContent textarea').count(),0);
  assert.deepEqual(errors,[]);console.log(JSON.stringify({readOnlyWorkspace:true,noManualReview:true,completeCounters:[1450,800,600,390],pageErrors:errors.length}));
 }finally{

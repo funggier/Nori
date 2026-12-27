@@ -44,7 +44,7 @@ const rolloverSettings = s => ({enabled:!Number.isInteger(s.autoRollover?.revisi
   revision:Number.isInteger(s.autoRollover?.revision)?s.autoRollover.revision:0,
   thresholdPercent:85,model:typeof s.autoRollover?.model==='string'?s.autoRollover.model:''});
 
-export function createStore(baseDir,{coreManagedMemory=false}={}) {
+export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinuation=coreManagedMemory}={}) {
   const data = path.resolve(baseDir);
   const groupsDir = path.join(data, 'SessionGroups');
   const globalDir = path.join(data, 'Global');
@@ -68,9 +68,10 @@ export function createStore(baseDir,{coreManagedMemory=false}={}) {
     if (!fs.existsSync(path.join(p, 'session.json'))) throw httpError('Session not found', 404);
     return p;
   };
+  const ownsContinuation=gid=>coreManagedContinuation||readJson(path.join(groupPath(gid),'group.json'))?.sessionExecution==='scoped';
   const policyFor=gid=>{
     const root=groupPath(gid),file=path.join(root,'workspace.json');
-    if(fs.existsSync(file))return ensurePolicy(readJson(file));
+    if(fs.existsSync(file)){const policy=ensurePolicy(readJson(file));return ownsContinuation(gid)?{...policy,autoRollover:{...policy.autoRollover,enabled:true}}:policy;}
     // Non-destructive migration: capture the latest legacy Session settings
     // before old Sessions can be deleted. New Group policy is then durable.
     const directory=path.join(root,'Sessions');
@@ -79,12 +80,13 @@ export function createStore(baseDir,{coreManagedMemory=false}={}) {
         .map(e=>readJson(path.join(directory,e.name,'session.json'))).filter(Boolean)
         .sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))):[];
     const latest=sessions[0];
-    const policy=ensurePolicy(latest?{
+    let policy=ensurePolicy(latest?{
       model:clean(latest.model||'',200),useTools:latest.useTools!==false,
       thinkMode:['auto','on','off'].includes(latest.thinkMode)?latest.thinkMode:'auto',
       reasoningEffort:latest.reasoningEffort,
       contextWindow:latest.contextWindow||null,
       autoRollover:{...rolloverSettings(latest)}}:{});
+    if(ownsContinuation(gid))policy={...policy,autoRollover:{...policy.autoRollover,enabled:true}};
     writeJson(file,policy);
     return policy;
   };
@@ -170,19 +172,18 @@ export function createStore(baseDir,{coreManagedMemory=false}={}) {
     if(!root)throw httpError('Scoped root Session is missing',409);
     return ownPolicy(group,root,defaults);
   };
+  const singleNativeModel=(defaults,root)=>root.externalIntelligenceProvider==='chatgpt-mcp'?(defaults.model||root.model):root.model;
   const effectiveChildPolicy=(defaults,p,root)=>{
     if(!root)return p;
-    if(defaults.executionMode!=='parallel')return {...p,model:root.model,
-      externalIntelligenceProvider:root.externalIntelligenceProvider,
-      reasoningEffort:p.model===root.model?p.reasoningEffort:defaultReasoningEffort};
-    return {...p,model:p.model||defaults.model||root.model,
-      externalIntelligenceProvider:root.externalIntelligenceProvider==='chatgpt-mcp'?p.externalIntelligenceProvider:'none'};
+    if(defaults.executionMode!=='parallel'){const model=singleNativeModel(defaults,root);return {...p,model,
+      externalIntelligenceProvider:'none',reasoningEffort:p.model===model?p.reasoningEffort:defaultReasoningEffort};}
+    return {...p,model:p.model||defaults.model||root.model,externalIntelligenceProvider:'none'};
   };
   const projectSession=(group,session,defaults)=>{
     const own=ownPolicy(group,session,defaults),child=scoped(group)&&session.id!==group.rootSessionId;
     const root=child?rootPolicy(group,defaults):null,p=effectiveChildPolicy(defaults,own,root);
     const inherited=child&&defaults.executionMode!=='parallel';
-    const modelPolicy=child?{inherited,executionMode:defaults.executionMode,externalAllowed:root.externalIntelligenceProvider==='chatgpt-mcp'}:null;
+    const modelPolicy=child?{inherited,executionMode:defaults.executionMode,externalAllowed:false,mainExternal:root.externalIntelligenceProvider==='chatgpt-mcp'}:null;
     return {...session,model:p.model,provider:providerForModel(p.model),useTools:p.useTools,
       externalIntelligenceProvider:p.externalIntelligenceProvider||'none',thinkMode:p.thinkMode,
       reasoningEffort:p.reasoningEffort,contextWindow:p.contextWindow,autoRollover:p.autoRollover,
@@ -192,8 +193,8 @@ export function createStore(baseDir,{coreManagedMemory=false}={}) {
     const policy=policyFor(gid),group=readJson(path.join(groupPath(gid),'group.json'));
     const root=scoped(group)&&id!==group.rootSessionId?rootPolicy(group,policy):null;
     const selected=scoped(group)?clean(model,200)||policy.model||root?.model||'':policy.model||clean(model,200);
-    if(root&&externalIntelligenceProvider==='chatgpt-mcp'&&root.externalIntelligenceProvider!=='chatgpt-mcp')throw httpError('ChatGPT-MCP Child requires an external ChatGPT-MCP root',409);
-    const channel=root&&root.externalIntelligenceProvider!=='chatgpt-mcp'?'none':externalIntelligenceProvider??policy.externalIntelligenceProvider;
+    if(root&&externalIntelligenceProvider==='chatgpt-mcp')throw httpError('ChatGPT-MCP is a Main/root external controller, not a Subagent provider',409);
+    const channel=root?'none':externalIntelligenceProvider??policy.externalIntelligenceProvider;
     fs.mkdirSync(dir,{recursive:true});
     const s={id,groupId:gid,title:clean(title,160)||'New Session',provider:providerForModel(selected),model:selected,
       thinkMode:policy.thinkMode,useTools:policy.useTools,reasoningEffort:policy.reasoningEffort,contextWindow:policy.contextWindow,
@@ -295,20 +296,24 @@ export function createStore(baseDir,{coreManagedMemory=false}={}) {
       writeJson(path.join(groupPath(gid),'continuity.json'),next);touchGroup(gid);
       return next;
     },
-    getWorkspace(gid){return policyFor(gid);},
+    getWorkspace(gid){const policy=policyFor(gid);return scoped(this.getGroup(gid))?{...policy,externalIntelligenceProvider:'none'}:policy;},
     updateWorkspace(gid,{expectedRevision,...changes}={}){
       const before=policyFor(gid);
       if(expectedRevision!==before.revision)throw httpError('SessionGroup policy revision conflict',409);
       const patch=checkPolicyChanges(before,changes);
       const group=this.getGroup(gid);
       if(scoped(group)){
-        if(patch.externalIntelligenceProvider==='chatgpt-mcp'&&rootPolicy(group,before).externalIntelligenceProvider!=='chatgpt-mcp')
-          throw httpError('ChatGPT-MCP Child requires an external ChatGPT-MCP root',409);
+        if(patch.externalIntelligenceProvider==='chatgpt-mcp')throw httpError('ChatGPT-MCP is a Main/root external controller, not a Subagent default',409);
+        const root=rootPolicy(group,before);
+        if(root.externalIntelligenceProvider==='chatgpt-mcp'&&before.executionMode==='single'&&Object.hasOwn(patch,'model')&&patch.model!==before.model&&this.listSessions(gid).some(s=>s.sessionRole==='child'&&['running','pending_approval'].includes(s.status)))
+          throw httpError('Wait for active Child Sessions before changing the shared native model',409);
+        patch.externalIntelligenceProvider='none';
         if(patch.executionMode&&patch.executionMode!==before.executionMode&&this.listSessions(gid).some(s=>['running','pending_approval'].includes(s.status)))
           throw httpError('Change execution mode after current Sessions are idle',409);
       }
       if('autoRollover' in changes)throw httpError('Use autoRolloverEnabled for Group policy');
       if('autoRolloverEnabled' in changes){
+        if(ownsContinuation(gid))throw httpError('Automatic Context continuation is managed by Nori Core and cannot be toggled',403);
         if(typeof changes.autoRolloverEnabled!=='boolean')
           throw httpError('Group Auto Rollover enabled must be boolean');
         patch.autoRollover={...before.autoRollover,
@@ -504,15 +509,15 @@ export function createStore(baseDir,{coreManagedMemory=false}={}) {
         const requested=Object.fromEntries(sessionPolicyFields.filter(k=>Object.hasOwn(changes,k)).map(k=>[k,changes[k]]));
         if(sid!==group.rootSessionId){
           const root=rootPolicy(group,defaults);
+          if(requested.externalIntelligenceProvider==='chatgpt-mcp')throw httpError('ChatGPT-MCP is a Main/root external controller, not a Subagent provider',409);
           if(defaults.executionMode!=='parallel'){
-            if(Object.hasOwn(requested,'model')&&requested.model!==root.model)throw httpError('Single Child inherits the root model',409);
-            if(Object.hasOwn(requested,'externalIntelligenceProvider')&&requested.externalIntelligenceProvider!==root.externalIntelligenceProvider)
-              throw httpError('Single Child inherits the root external channel',409);
-            // Matching effective selections do not overwrite the dormant Parallel choice.
+            const inherited=singleNativeModel(defaults,root);
+            if(Object.hasOwn(requested,'model')&&requested.model!==inherited)throw httpError('Single Child inherits the shared native model',409);
+            // Matching effective selection must not overwrite dormant Parallel model.
             delete requested.model;delete requested.externalIntelligenceProvider;
-            if(Object.hasOwn(requested,'reasoningEffort')&&before.model!==root.model)delete requested.reasoningEffort;
-          }else if(requested.externalIntelligenceProvider==='chatgpt-mcp'&&root.externalIntelligenceProvider!=='chatgpt-mcp')
-            throw httpError('ChatGPT-MCP Child requires an external ChatGPT-MCP root',409);
+            if(Object.hasOwn(requested,'reasoningEffort')&&before.model!==inherited)delete requested.reasoningEffort;
+          }
+          if(before.externalIntelligenceProvider!=='none')requested.externalIntelligenceProvider='none';
         }else if((Object.hasOwn(requested,'model')&&requested.model!==before.model||Object.hasOwn(requested,'externalIntelligenceProvider')&&requested.externalIntelligenceProvider!==before.externalIntelligenceProvider)&&
           (defaults.executionMode!=='parallel'||Object.hasOwn(requested,'externalIntelligenceProvider'))&&
           this.listSessions(gid).some(child=>child.id!==sid&&['running','pending_approval'].includes(child.status)))
@@ -558,6 +563,7 @@ export function createStore(baseDir,{coreManagedMemory=false}={}) {
       return rolloverSettings(policyFor(gid));
     },
     setAutoRolloverSettings(gid,sid,{expectedRevision,enabled,model,acknowledgedUnattended}={}){
+      if(ownsContinuation(gid))throw httpError('Automatic Context continuation is managed by Nori Core and cannot be toggled',403);
       if(typeof enabled!=='boolean')throw httpError('enabled must be boolean');
       if(model!==undefined&&(typeof model!=='string'||model.length>200))
         throw httpError('Invalid rollover model');

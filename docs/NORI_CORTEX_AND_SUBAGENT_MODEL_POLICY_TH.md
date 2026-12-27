@@ -1,5 +1,7 @@
 # NoriCortex และ Subagent Model Policy (หลัง v0.46.1)
 
+> **v0.47.1 supersedes v0.47.0 external Child policy:** ChatGPT-MCP เป็น Main-only external controller; Child ใช้ native model เท่านั้น, historical external assignments read-only/no replay, และ automatic Context continuation เป็น Core-managed. รายละเอียดล่าสุด: [Workspace Navigation & Core policy](NORI_WORKSPACE_NAVIGATION_TH.md).
+
 ## เป้าหมายที่ยืนยันจากผู้ใช้ 27 ธันวาคม 2026
 - Core เป็นเจ้าของ Memory/Understanding/Knowledge; ผู้ใช้ดูสถานะและประวัติได้ ไม่ต้องปรับ model, retention, เปิด/ปิด หรือแก้ record เอง; ใช้ข้อความสนทนาเพื่อแก้ความเข้าใจ
 - **NoriCortex** เป็นระบบความจำเดียวในมุมของผู้ใช้และโมเดล: ความเข้าใจปัจจุบัน (OngoingUnderstanding), ประวัติและหลักฐานต้นทาง, ความรู้ใช้ซ้ำ (EpiWeave), ความจำเชิงทักษะ (Tool Experience). เก็บฐานและ path เดิมเพื่อ migration/recovery; ไม่คัดลอกหรือสังเคราะห์ข้อมูลซ้ำเพื่อรวมฐาน

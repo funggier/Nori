@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 // Headless Chromium acceptance: evidence must be operator-reviewed before use,
 // and promotion across SessionGroups requires a second review in Global.
 import fs from 'node:fs';
@@ -30,14 +31,14 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',async dialog=>{if(dialog.type()==='confirm')await dialog.accept();else await dialog.dismiss();});
  await page.goto(host,{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>!document.getElementById('workspaceMenu').disabled,null,{timeout:12000});
+ await page.waitForFunction(()=>!document.getElementById('understandingToggle').disabled,null,{timeout:12000});
  // Seed retained historical records using Core storage, not operator-facing mutations.
  const pending=app.store.addGroupMemoryEvidence(group.id,{expectedRevision:0,kind:'inferred',text:'May prefer modular tools',sourceRef:'Operator note from multiple interactions',confidence:0.3});
  assert.equal(promptEvidence(pending).length,0);
  app.store.reviewGroupMemoryEvidence(group.id,{expectedRevision:1,id:pending.entries[0].id,status:'active'});
  const g=app.store.promoteGroupMemoryEvidence(group.id,{id:pending.entries[0].id,expectedGroupRevision:2,expectedGlobalRevision:0,acknowledgeGlobalSharing:true});
  assert.equal(g.entries[0].status,'pending');assert.equal(promptEvidence(g).length,0);
- await page.locator('#workspaceMenu').click();await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
+ await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
  await page.getByText(/May prefer modular tools/).waitFor();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);
  assert.equal(await page.locator('#evidence_kind').count(),0);

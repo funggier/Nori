@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,7 +38,7 @@ try{
  async function chat(text){
   await page.locator('#messageInput').fill(text);
   await page.locator('#messageInput').press('Enter');
-  await page.locator('#workspaceMenu:enabled').waitFor();
+  await page.locator('#understandingToggle:enabled').waitFor();
   await page.locator('.message.assistant').getByText('พร้อมทำงาน',{exact:true}).waitFor();
  }
  const composer=page.locator('#messageInput');
@@ -73,7 +74,7 @@ try{
  assert.equal(group.name,'Workspace');
  assert.deepEqual(app.store.messages(group.id,old.id).map(message=>message.content),[first,'พร้อมทำงาน']);
  assert.equal(await page.locator('.sessionItem').count(),0);
- assert.deepEqual(await page.locator('#topbar .topActions button:not(#contextUsage)').evaluateAll(items=>items.map(item=>item.id)),['workspaceMenu','understandingToggle']);
+ assert.deepEqual(await page.locator('#topbar .topActions button:not(#contextUsage)').evaluateAll(items=>items.map(item=>item.id)),['understandingToggle']);
 
  const prep=(data)=>fetch(url+'/api/chat/session',{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -83,7 +84,7 @@ try{
  app.store.updateWorkspace(group.id,{expectedRevision:app.store.getWorkspace(group.id).revision,
   model:'mock',useTools:false,thinkMode:'off',agentRules:'Check files before making claims'});
  await page.reload({waitUntil:'domcontentloaded'});
- await page.locator('#workspaceMenu:enabled').waitFor();
+ await page.locator('#understandingToggle:enabled').waitFor();
  assert.equal(app.store.listSessions(group.id).length,0);
  assert.equal(await page.locator('#agentTools').isChecked(),false);
  assert.equal(await page.locator('#thinkMode').inputValue(),'off');
@@ -107,7 +108,7 @@ try{
  const ticket=await app.epiweaveBroker.prepare(group.id,'epiweave_record',sample);
  assert.equal((await app.epiweaveBroker.execute(group.id,ticket.ticketId,true)).success,true);
  await page.setViewportSize({width:390,height:800});
- await page.locator('#workspaceMenu').click();await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
+ await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
  await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent.includes('Group Memory'));
  assert.equal(await page.locator('#dialogSave').isVisible(),false);
  await page.getByRole('button',{name:'‹ NoriCortex'}).click();

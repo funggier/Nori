@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 // Actual Chromium: root navigation, detachable view, independent active child Chat and settings.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -78,6 +79,7 @@ try{
  await page.locator('#sendBtn').click();
  await wait(()=>app.store.getSession(gid,child.id).status==='running','child admitted while root holds model');
  await page.waitForFunction(()=>document.querySelector('#generationQueueStatus')?.textContent.includes('รอคิวโมเดล'));
+ await page.waitForFunction(id=>document.querySelector('[data-session-row="'+id+'"] .agentStatus')?.textContent==='Queued',child.id);
  await page.waitForFunction(()=>!document.querySelector('#pauseBtn').hidden);
  await page.locator('#messageInput').fill('Child live addition');
  await page.locator('#sendBtn').click();
@@ -100,7 +102,7 @@ try{
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='New Subagent'&&document.querySelector('#messages')?.textContent.includes('CHILD_RESULT_987'),null,{timeout:10000});
  await page.locator('.groupTitle').filter({hasText:'Scoped UI'}).click();
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Main'&&!document.querySelector('#modelProvider').disabled);
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);
  await page.locator('#groupSettings').click();
  assert.equal(await page.locator('#groupDefaultProvider').isDisabled(),true);
  assert.equal(await page.locator('#groupWorkspaceModel').isDisabled(),true);
@@ -116,12 +118,21 @@ try{
  await page.locator('#modelProvider').selectOption('chatgpt-mcp');
  await wait(()=>app.store.getSession(gid,main).externalIntelligenceProvider==='chatgpt-mcp','external root selected');
  assert.equal(app.store.getSession(gid,child.id).externalIntelligenceProvider,'none');
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);
  await page.locator('#groupSettings').click();
  await page.locator('#groupDefaultProvider').waitFor();
- assert.equal(await page.locator('#groupDefaultProvider option[value="chatgpt-mcp"]').count(),1);
+ assert.equal(await page.locator('#groupDefaultProvider option[value="chatgpt-mcp"]').count(),0,'MCP cannot be chosen as Subagent even with external Main');
+ assert.equal(await page.locator('#groupWorkspaceAutoRollover').count(),0);
+ await page.locator('#groupExecutionMode').selectOption('single');
+ assert.equal(await page.locator('#groupWorkspaceModel').isDisabled(),false,'External Main Single shares a configurable native worker model');
+ await page.locator('#groupExecutionMode').selectOption('parallel');
  assert.equal(await page.locator('#groupWorkspaceModel').inputValue(),'mock-child');
  await page.locator('#dialogClose').click();
+ await page.locator('.sessionRow .sessionItem').filter({hasText:'New Subagent'}).click();
+ await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='New Subagent'&&!document.querySelector('#modelProvider').disabled);
+ assert.equal(await page.locator('#modelProvider option[value="chatgpt-mcp"]').count(),0,'No external controller in child composer');
+ await page.locator('.groupTitle').filter({hasText:'Scoped UI'}).click();
+ await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Main'&&document.querySelector('#modelProvider').value==='chatgpt-mcp');
  const beforeExternal=generations;
  await page.locator('#attachmentPicker').setInputFiles({name:'external.txt',mimeType:'text/plain',buffer:Buffer.from('External attachment fixture evidence')});
  for(const text of ['External UI first message','External UI follow-up']){
@@ -176,13 +187,13 @@ try{
  await page.locator('#schedulerCapacity_ollama').fill('2');
  await page.locator('#dialogSave').click();
  await wait(()=>app.store.readModelProviderSettings().scheduler?.capacities.ollama===2,'persist global physical capacity');
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);
  await page.locator('#groupSettings').click();
  await page.locator('#groupExecutionMode').selectOption('parallel');
  await page.locator('#dialogSave').click();
  await wait(()=>app.store.getWorkspace(gid).executionMode==='parallel','persist Group parallel preference');
  assert.equal(app.store.readModelProviderSettings().scheduler.mode,'provider_parallel');
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);
  await page.locator('#groupCortex').click();
  await page.getByText('Nori manages understanding, memory and knowledge itself.',{exact:false}).waitFor();
  await page.getByRole('button',{name:'Current Understanding & Revision History'}).click();

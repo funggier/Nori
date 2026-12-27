@@ -1,3 +1,4 @@
+import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 // Real Chromium acceptance: persisted Plugin modes and permissions, Session inheritance and Group isolation.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -81,7 +82,7 @@ try{
  await page.locator('.groupTitle').filter({hasText:'Group Alpha'}).click();
  await page.waitForFunction(()=>document.querySelector('#crumbGroup')?.textContent.includes('Group Alpha'),null,{timeout:7000});
  const openGroupPlugins=async()=>{
-  await page.locator('#workspaceMenu').click();
+  await openCurrentGroupMenu(page);
   await page.locator('#groupSettings').click();
   try{await page.getByRole('button',{name:'Plugin Settings · SessionGroup'}).click({timeout:7000});}
   catch(error){console.error('GROUP_SETTINGS_DEBUG',await page.locator('#dialogTitle').textContent(),await page.locator('#dialogContent').innerText(),errors);throw error;}
@@ -222,7 +223,7 @@ try{
  }
  await page.locator('#dialogClose').click();
  await page.locator('.groupTitle').filter({hasText:'Group Alpha'}).click();
- await page.locator('#workspaceMenu').click();
+ await openCurrentGroupMenu(page);
  await page.locator('#groupSettings').click();
  await page.getByRole('button',{name:'Plugin Settings · SessionGroup'}).click();
  await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent==='SessionGroup Plugins & Permissions',null,{timeout:8000});

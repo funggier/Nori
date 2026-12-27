@@ -160,3 +160,67 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .contextUsage{min-width:235px;max-width:none;width:max-content;flex-shrink:0}
 #contextUsageText,#understandingUsageText{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 @media(max-width:780px){#topbar{height:auto;min-height:64px;padding:6px 12px;flex-wrap:wrap}.topActions{flex:1 1 auto;justify-content:flex-end;flex-wrap:wrap;min-width:0}.contextUsage{min-width:205px;max-width:100%;width:auto;flex:1 1 205px;font-size:10px}}
+
+/* Workspace navigation: one dark surface system. */
+:root{--nav-canvas:#17191d;--nav-panel:#202329;--nav-raised:#292d33;--nav-hover:#353a42;--nav-border:#4a515d;--nav-text:#edf0f3;--nav-muted:#b6bdc7;--nav-accent:#a7cfba;--nav-danger:#ffb3ad;--nav-focus:#bac5ed;--nav-sidebar-width:264px}
+#shell{position:relative;isolation:isolate}
+#sidebar{width:var(--nav-sidebar-width);flex-basis:var(--nav-sidebar-width)}
+.groupRow,.sessionRow{align-items:center;min-width:0}
+.groupTitle,.sessionItem{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.groupTitle{padding:8px 4px}
+.sessionItem{padding:8px 7px}
+.groupSessions{padding-left:23px;border-left:1px solid #30343c;margin-left:12px}
+.groupRow .rowOptions,.groupRow .addChild,.sessionRow .rowOptions{width:26px;height:30px;font-size:18px;flex:0 0 26px;padding:0}
+.groupRow .addChild{font-size:21px;color:var(--nav-accent)}
+.rowOptions{letter-spacing:1px;color:var(--nav-muted)}
+.rowOptions[aria-expanded="true"]{background:var(--nav-hover);color:var(--nav-text)}
+.agentMeta{display:flex;align-items:center;gap:5px;max-width:100%;min-width:0;font-size:10px;font-weight:400;line-height:1.25;color:var(--nav-muted)}
+.agentStatus{flex:none;display:inline-block;border-radius:4px;padding:2px 5px;background:#333a43;color:#e0e6ed;white-space:nowrap}
+.agentStatus[data-state="running"]{background:#254b3a;color:#c0f3d3}
+.agentStatus[data-state="queued"],.agentStatus[data-state="pending_approval"],.agentStatus[data-state="paused"]{background:#504329;color:#ffdf9e}
+.agentStatus[data-state="completed"],.agentStatus[data-state="complete"]{background:#273e36;color:#bfe3d0}
+.agentStatus[data-state="failed"],.agentStatus[data-state="error"],.agentStatus[data-state="interrupted"]{background:#4b3033;color:#ffd2ce}
+.agentModel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.agentName{display:block;width:100%;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#inspectorResize{position:absolute;left:0;top:0;bottom:0;width:8px;cursor:col-resize;z-index:2;touch-action:none}
+#inspectorResize:hover,#inspectorResize:focus-visible{background:#a7cfba55;outline:1px solid var(--nav-focus)}
+#inspectorResize[hidden],#dialog[data-expanded="true"] #inspectorResize{display:none!important}
+@media(max-width:780px){#inspectorResize{display:none!important}}
+#rowMenu{position:fixed;z-index:30;min-width:184px;max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px);overflow:auto;background:var(--nav-raised);border:1px solid var(--nav-border);border-radius:12px;box-shadow:0 10px 30px #0009;padding:5px}
+#rowMenu[hidden]{display:none!important}
+.rowMenuItem{display:block;text-align:left;color:var(--nav-text);width:100%;padding:10px 12px;border-radius:8px;font-size:13px;min-height:36px}
+.rowMenuItem:hover,.rowMenuItem:focus-visible{background:var(--nav-hover)}
+.rowMenuItem.menuDanger{color:var(--nav-danger);border-top:1px solid var(--nav-border);margin-top:3px}
+#surfaceBody{display:flex;flex:1;min-height:0;min-width:0;gap:18px}
+#surfaceNav[hidden],#surfaceExpand[hidden]{display:none!important}
+#dialogContent{flex:1;min-width:0}
+.surfaceHeaderActions{display:flex;align-items:center;gap:4px}
+#surfaceNav{display:flex;gap:4px;min-width:0}
+.surfaceNavButton{padding:9px 12px;text-align:left;color:var(--nav-muted);border-radius:7px;white-space:normal;font-size:13px}
+.surfaceNavButton:hover,.surfaceNavButton:focus-visible{background:var(--nav-hover);color:var(--nav-text)}
+#dialog[data-surface="modal"] #surfaceBody{display:block}
+#dialog[open]:is([data-surface="page"],[data-surface="inspector"]){padding:0;margin:0;border-radius:0;background:var(--nav-panel);color:var(--nav-text);overflow:hidden;border:none;box-shadow:none;max-width:none;max-height:none}
+#dialog[open][data-surface="page"],#dialog[open][data-surface="inspector"][data-expanded="true"]{position:absolute;z-index:5;left:var(--nav-sidebar-width);right:0;top:0;bottom:0;width:auto;height:100%;border-left:1px solid var(--nav-border)}
+#dialog[open][data-surface="inspector"]:not([data-expanded="true"]){position:relative;inset:auto;flex:0 0 min(var(--inspector-width,420px),calc(100vw - var(--nav-sidebar-width) - 290px));width:min(var(--inspector-width,420px),calc(100vw - var(--nav-sidebar-width) - 290px));height:100%;min-width:0;border-left:1px solid var(--nav-border)}
+#dialog:is([data-surface="page"],[data-surface="inspector"]) #dialogForm{height:100%;min-height:0;padding:16px;gap:14px}
+#dialog:is([data-surface="page"],[data-surface="inspector"]) .modalHead{border-bottom:1px solid var(--nav-border);padding-bottom:8px;flex:none}
+#dialog:is([data-surface="page"],[data-surface="inspector"]) .modalFooter{border-top:1px solid var(--nav-border);padding-top:8px;flex:none}
+#dialog:is([data-surface="page"],[data-surface="inspector"]) #dialogContent{overflow:auto;overscroll-behavior:contain;padding:4px 8px 12px 0;scrollbar-gutter:stable}
+#dialog[data-surface="page"] #surfaceNav{flex:0 0 185px;flex-direction:column;border-right:1px solid var(--nav-border);padding-right:12px;overflow:auto}
+#dialog[data-surface="page"] #dialogContent{max-width:1240px;margin:0 auto;width:100%}
+#dialog[data-surface="inspector"] #surfaceBody{flex-direction:column;gap:10px}
+#dialog[data-surface="inspector"] #surfaceNav{flex-wrap:wrap;flex:none;border-bottom:1px solid var(--nav-border);padding-bottom:6px}
+#dialog[data-surface="inspector"] #surfaceNav .surfaceNavButton{padding:6px 7px;font-size:12px}
+#dialog[data-surface="inspector"] #dialogContent pre{max-height:none}
+#dialog[data-surface="inspector"] .groupFileList{max-height:none}
+#shell[data-inspector="open"] .chatPanes{grid-template-columns:minmax(0,1fr)}
+#shell[data-inspector="open"] :is(.activityPane,.chatSplit){display:none!important}
+#shell[data-inspector="open"] .chatArea{display:flex!important}
+@media(max-width:780px){
+ #sidebar{z-index:12}
+ #dialog[open]:is([data-surface="page"],[data-surface="inspector"]),#dialog[open][data-surface="inspector"]:not([data-expanded="true"]){position:absolute;inset:0;width:100%;height:100%;z-index:5;max-width:none;flex:none}
+ #dialog[data-surface="page"] #surfaceBody{flex-direction:column;gap:7px}
+ #dialog[data-surface="page"] #surfaceNav{flex:0 0 auto;flex-direction:row;flex-wrap:wrap;border-right:none;border-bottom:1px solid var(--nav-border);padding:0 0 7px;max-height:25vh}
+ #dialog :is(.modalHead,.modalFooter){gap:5px}
+ #dialog:is([data-surface="page"],[data-surface="inspector"]) #dialogForm{padding:10px}
+}

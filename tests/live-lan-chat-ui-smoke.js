@@ -64,7 +64,7 @@ try{
   ollamaUrl:'http://127.0.0.1:'+ollama.address().port});
  const group=app.store.createGroup('LAN Chat Test');
  const session=app.store.createSession(group.id,'LAN Chat',model);
- app.store.setAutoRolloverSettings(group.id,session.id,{enabled:false,expectedRevision:0});
+ assert.equal(app.store.autoRolloverSettings(group.id,session.id).enabled,true,'Core continuation always on');
  await listen(app.server,host);
  const url='http://'+host+':'+app.server.address().port;
  browser=await chromium.launchPersistentContext(path.join(dir,'Browser'),{headless:true,
