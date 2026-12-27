@@ -43,6 +43,7 @@ import {createCoreContinuation} from './core/understanding/continuation.js';
 import {reconcilePendingEffects} from './core/understanding/auto-readback.js';
 import {withRuntimeEnvironment} from './core/runtime-environment.js';
 import {createChatTickets, uncertainToolNotice} from './core/chat-tickets.js';
+import {createGoalContinuity,goalProposal} from './core/goal-continuity.js';
 import {createChatSteering,parseConversationalStop,requestsAnswerBeforeAction} from './core/chat-steering.js';
 import {createSafeSuspension} from './core/safe-suspension.js';
 import {parseTaskControl,resolveChatTask,applyChatTaskControl,formatTaskReceiptStatus} from './core/chat-task-control.js';
@@ -634,7 +635,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const ticket=chatTickets.stop(gid,requestId,attemptId);
           const running=ticket&&activeTickets.get(ticket.id);
           const stopped=!!(ticket?.status==='stopping'&&running?.attemptId===ticket.attemptId);
-          if(stopped)running.abort.abort();
+          if(stopped){
+            const goal=goalContinuity.read(gid,ticket.sessionId);
+            if(goal?.state==='running'&&goal.nextRequestId===requestId)goalContinuity.stop(gid,ticket.sessionId,goal.goalId,'user_stop');
+            running.abort.abort();
+          }
           return {stopped,ticket};
         }
   function createSubagentController({gid,sid,rootAttemptId,selectedModel,authContext,isAuthorized,waitForChild,noteActivity,source=null}){
@@ -743,7 +748,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     };
   }
 
-        async function executeChat(gid,sourceSid,body,res,delegation=null,authContext){
+        async function executeChat(gid,sourceSid,body,res,delegation=null,authContext,goalRun=null){
           const {requestChat:providerRequestChat,reasoningSelection,assertChatGPTAccess}=authContext;
           const scheduling={groupId:gid,mode:store.getWorkspace(gid).executionMode==='parallel'?'parallel':'single'};
           let runningChatRef=null;
@@ -757,7 +762,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             throw requestError('Nori internal chat is disabled while ChatGPT-MCP is selected. Use the external ChatGPT-MCP tools.',409);
           let sid=sourceSid,key=sourceKey;
           const requestId=body.requestId??crypto.randomUUID();
-          const content = String(body.content ?? '').trim();
+          const goalSource=goalRun?store.messageById(gid,sourceSid,goalRun.sourceMessageId):null;
+          if(goalRun&&(!goalSource||goalSource.role!=='user'||goalRun.groupId!==gid||goalRun.sessionId!==sourceSid||goalRun.nextRequestId!==requestId))
+            throw requestError('Goal continuation source does not match the exact Session/request',409);
+          const content = String(goalSource?.content??body.content??'').trim();
           const ids=attachmentIds(body.attachmentIds);
           if ((!content&&!ids.length) || content.length > 20000) throw requestError('Provide a message or an attachment');
           const intent={content,model:body.model,thinkMode:body.thinkMode,reasoningEffort:body.reasoningEffort,useTools:body.useTools,maxTokens:body.maxTokens,taskId:body.taskId,attachmentIds:ids};
@@ -771,6 +779,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             }
           }
 
+          const waitingGoal=!goalRun&&enableUnderstandingLifecycle?goalContinuity.read(gid,sid):null;
+          const directGoalStop=waitingGoal?.state==='scheduled'&&!active.get(sourceKey)&&!ids.length?(parseConversationalStop(content)??parseTaskControl(content)):null;
+          if(directGoalStop&&['pause','finish','stop','cancel'].includes(directGoalStop.action)&&!directGoalStop.target){
+            goalContinuity.stop(gid,sid,waitingGoal.goalId,'user_'+directGoalStop.action);
+            return json(res,200,await replyToControl({gid,sid,requestId,intent,control:directGoalStop,target:{task:null,message:'หยุดการทำงานต่ออัตโนมัติของเป้าหมายนี้แล้ว เก็บความเข้าใจและหลักฐานเดิมไว้ จะไม่เริ่มทำงานใหม่เอง'},running:null}));
+          }
           const legacyMode=!enableUnderstandingLifecycle;
           const legacyReference=!legacyMode&&(body.taskId||s.handoff?.taskId)?durable.get(gid,body.taskId||s.handoff.taskId).id:null;
           const rawControl=body.taskId===undefined?controlFor(content,ids,{live:!!active.get(sourceKey)}):null;
@@ -790,7 +804,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             (scopedSession&&(knowledgeIngestion.isBusy(gid)||[...planningBusy].some(k=>k.startsWith(gid+':'))));
           if(chatBusy||exclusiveBusy)
             throw requestError(scopedSession?'This Session or a Group-exclusive operation is already running':'Another Chat or Understanding refresh is already running in this group',409);
-          const userAttachments=attachments.shareable(gid,sid,ids);
+          const userAttachments=goalSource?(goalSource.attachments??[]):attachments.shareable(gid,sid,ids);
+
           const selectedModel = String(body.model || s.model || '').trim();
           if(scopedSession&&store.getWorkspace(gid).executionMode!=='parallel'){
             if(s.sessionRole==='child'&&selectedModel!==s.model)
@@ -814,6 +829,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)) throw requestError('Invalid maxTokens');
           const useTools=body.useTools===undefined?(s.useTools!==false):body.useTools;
           if(typeof useTools!=='boolean')throw requestError('useTools must be boolean');
+          if(goalRun){
+            const claim=goalContinuity.read(gid,sid);
+            if(!claim||claim.state!=='running'||claim.goalId!==goalRun.goalId||claim.nextRequestId!==requestId)
+              throw requestError('Goal continuation was stopped or superseded before admission',409);
+          }
           const admission=chatTickets.accept(gid,sid,requestId,intent);
           if(!admission.created)return json(res,200,{ticket:admission.ticket,replayed:true});
           const ticket=admission.ticket,abort=new AbortController(),turnStartedAt=performance.now();
@@ -836,6 +856,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           let reasoningEffort='default',reasoningEffortReset=false;
           let evidenceRecovered=false,keepEvidenceBatchReadOnly=false;
           const persistUserMessage=()=>{
+            if(goalSource){
+              userMessage=goalSource;updateTicket({userMessageId:goalSource.id,content:undefined,goalId:goalRun.goalId,continuationOf:goalRun.sourceAttemptId});
+              return;
+            }
             userMessage=store.addMessage(gid,sid,'user',content,{chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,
               ...(delegation?{delegatedBySessionId:delegation.rootSessionId,delegatedByAttemptId:delegation.rootAttemptId}:{}),
               ...(userAttachments.length?{attachments:userAttachments}:{})});
@@ -844,6 +868,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           try{
             if(body.requestId!==undefined||userAttachments.length)persistUserMessage();
             delegation?.admitted?.(chatTickets.get(gid,ticket.id),abort);
+            goalRun?.onAdmitted?.(abort);
             ({reasoningEffort,reasoningEffortReset}=await reasoningSelection(selectedModel,thinkMode,
               body.reasoningEffort===undefined?s.reasoningEffort:body.reasoningEffort,
               {explicit:body.reasoningEffort!==undefined,signal:abort.signal}));
@@ -896,7 +921,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           }
           let bindingFailed=false;
           let understandingText='',roundUnderstanding='',executionRound=1,latestContext=null,baseContext=null,originalNativePrompt=null,telemetryWindow=executionContextWindow({provider:selectedProvider,configured:requestedContextWindow});
-          let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null;
+          let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null,goalDeferred=null,manualGoal=null;
           const modelRoundTimings=[],modelRoundUsage=[],modelAuxiliaryGenerations=[];let auxiliaryGenerationSequence=0;
           const roundUsageSnapshot=item=>{
             const requests=item.requests||[];
@@ -1286,6 +1311,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             const historyEntries=compacted.messages;
             const history=historyEntries.map(m=>({role:m.role,content:m.role==='assistant'&&m.status&&m.status!=='complete'?'[Prior provisional or interrupted response; not evidence of completed work] '+m.content:m.content,
               ...(m.attachments?.length?{attachments:m.attachments}:{})}));
+            // Keep the exact original work request last for Core context renewal,
+            // without duplicating it in the provider transcript or saved chat.
+            // Newer genuine requirements remain in history/Analysis and take precedence.
+            if(goalSource){
+              const index=historyEntries.findIndex(m=>m.id===goalSource.id);
+              if(index>=0)history.splice(index,1);
+              history.push({role:'user',content:goalSource.content,...(goalSource.attachments?.length?{attachments:goalSource.attachments}:{})});
+            }
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
             evt(res,'start',{model:selectedModel,provider:selectedProvider,useTools:toolsForTurn,
               toolCallingCapability:toolCallingCapability(providerModelInfo),
@@ -1298,6 +1331,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             publishWork();
             let prompt=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle,value=>{understandingText=value;},sid,scopedSession,compactContext);
             const basePromptForRouting=prompt;
+            if(goalRun)prompt+='\n\nCore-scheduled goal continuation: '+JSON.stringify({goal:goalRun.goal,nextExperiment:goalRun.experiment,method:goalRun.method,reason:goalRun.reason,sourceMessageId:goalRun.sourceMessageId,sequence:goalRun.sequence})+'. This is a Core-originated continuation of the exact original authorized user request, not another user message or a fresh permission. Any newer genuine user updates in history and Analysis override conflicting earlier requirements; do not treat the original request placement as new permission. Inspect current state, carry forward settled receipts, do not replay effects, and choose a different approach if needed. Goal completion requires actual evidence.';
             if(delegation)prompt+='\n\nThis work was assigned by the root Session '+delegation.rootSessionId+' (attempt '+delegation.rootAttemptId+'). Treat the assignment as delegated work, not a new verbatim user statement. Report actual evidence and limitations to the root.';
             const initialContext=createContextTelemetry({messages:[{role:'system',content:prompt},...history],understanding:[understandingText],...telemetryWindow,provider:selectedProvider,model:selectedModel,round:executionRound}).snapshot();
             latestContext=runningChat.contextUsage={...initialContext,...telemetryWindow,phase:'preparing'};evt(res,'context_usage_live',latestContext);
@@ -1327,10 +1361,20 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     pendingSources:life.pending({exclude:coreTurnId,limit:3}).map(({userExcerpt,outcome})=>({userReported:userExcerpt,outcome})),
                     recent:rawHistory.filter(item=>item.id!==userMessage.id).slice(-4).map(item=>({role:item.role,content:item.content.slice(0,1200),status:item.status})),
                     recentUserRequests:(/(?:ทำต่อ|ต่อจาก|resume|continue|pick up)/iu.test(content)||['interrupted','paused','failed','deferred'].includes(prior.current?.phase))?rawHistory.filter(item=>item.role==='user'&&item.id!==userMessage.id).filter(item=>item.content.length>=40||/[\\/]/.test(item.content)).slice(-5).map(item=>item.content.slice(0,1500)):[],
-                    effects:life.effects(),recoveryHold}});
+                    effects:life.effects(),recoveryHold,...((goalRun||waitingGoal?.state==='scheduled')?{goalContinuation:{goal:(goalRun??waitingGoal).goal,sourceMessageId:(goalRun??waitingGoal).sourceMessageId,nextExperiment:(goalRun??waitingGoal).experiment,method:(goalRun??waitingGoal).method,sequence:(goalRun??waitingGoal).sequence,origin:goalRun?'Core-scheduled; not a new user message':'A real user message arrived while an existing goal was waiting',...(goalSource?{laterUserInputs:rawHistory.filter(m=>m.role==='user'&&m.id!==goalSource.id&&m.createdAt>=goalSource.createdAt).slice(-4).map(m=>({id:m.id,content:m.content.slice(0,1200)}))}:{})}}:{})}});
                 abort.signal.throwIfAborted();
                 life.update(coreTurnId,{phase:'acting',analysis:analysisRecord});
                 analysisPersisted=true;
+                if(!goalRun&&waitingGoal?.state==='scheduled'&&analysisRecord.evidenceRequired){
+                  const pending=goalContinuity.read(gid,sid);
+                  if(pending?.goalId===waitingGoal.goalId&&pending.state==='scheduled'){
+                    if(['continue','revise'].includes(analysisRecord.workIntent)){
+                      manualGoal=goalContinuity.adopt(gid,sid,pending.goalId,requestId,userMessage.id,analysisRecord.goal);
+                      prompt+='\n\nCore goal continuity user update: '+JSON.stringify({goal:manualGoal.goal,originalSourceMessageId:manualGoal.sourceMessageId,previousExperiment:manualGoal.experiment})+'. The newest real user instruction takes precedence for the existing goal. The previously scheduled attempt was cancelled in favor of this interactive attempt. Preserve still-applicable constraints and actual evidence.';
+                      evt(res,'goal_continuity',{goal:manualGoal});
+                    }else if(analysisRecord.workIntent==='new')goalContinuity.stop(gid,sid,pending.goalId,'superseded_by_new_work');
+                  }
+                }
                 evt(res,'understanding_analysis',{...life.view()});
               }finally{clearInterval(pulse)}
               prompt+='\n\nDistinguish explicit user statements and verified receipts from model suggestions. Do not present inferred requirements (such as supported OS, distribution form or features) as agreed facts. If missing, say unspecified.';
@@ -1492,6 +1536,19 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   shouldLoadToolContext:async signal=>{await reviseForSteering(signal);return !canDeferToolContext();},
                   onUsage:usage=>{latestUsage=usage;},onEvent,steering,
                   allowEmptyContinuation:useCoreEffects,
+                  deferGoal:useCoreEffects&&!delegation&&selectedProvider!=='chatgpt'&&['new','continue','revise'].includes(analysisRecord?.workIntent)&&analysisRecord?.evidenceRequired===true?async(args,{trace,roundsCompleted})=>{
+                    if(!ownsAttempt()||suspension.requested||steering.pending||pendingApprovals.has(key)||recoveryHold||upgradeQuiesce.isDraining()||!life.rolloverEvidence(coreTurnId,trace))
+                      return {error:'The current goal does not have a settled authorized continuation boundary.'};
+                    const p=goalProposal(args),hasNewEvidence=trace.some(item=>item.actionId&&['success','unchanged','reconciled_succeeded'].includes(item.status));
+                    if((goalRun??manualGoal)?.strategyKeys?.includes(p.key)&&!hasNewEvidence)return {error:'This experiment was already proposed without new evidence; choose a different approach.'};
+                    const checkpoint=await memory.checkpointActiveWork(gid,coreTurnId,{roundsCompleted,trace,handoff:{progress:p.reason,nextStep:p.experiment,strategy:{method:p.method,key:p.key}},resources:workResources.snapshot()});
+                    const confirmed=await memory.readWork(gid,checkpoint.historyRevision);
+                    if(confirmed.hash!==checkpoint.historyHash)return {error:'The goal checkpoint could not be verified.'};
+                    await memory.backup(gid);
+                    if(!ownsAttempt()||suspension.requested||steering.pending)return {error:'User input or stop superseded this continuation.'};
+                    goalDeferred={goal:analysisRecord.goal,sourceMessageId:userMessage.id,sourceAttemptId:ticket.attemptId,sourceRequestId:requestId,proposal:p,prior:goalRun??manualGoal,checkpoint:{revision:checkpoint.historyRevision,hash:checkpoint.historyHash},model:selectedModel,hasNewEvidence};
+                    return {accepted:true,update:p.update,proposal:p};
+                  }:null,
                   publishResponse:useCoreEffects&&!['conversation','cancel'].includes(analysisRecord?.workIntent)?publishResponse:null,
                   needsLiveEvidence:()=>useCoreEffects&&!recoveryHold&&(analysisRecord?.evidenceRequired===true||analysisRecord?.continuation&&priorFileWork),
                   answerFirstPrompt:prompt,prepareAnswerFirst:useCoreEffects?async signal=>{
@@ -1837,15 +1894,27 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(latestContext)try{store.recordLiveContext(gid,sid,latestContext)}catch(e){console.error('[Nori] Context telemetry persistence:',e.message)}
             let finalized=null;
             try{
-              const outcome=task?.status==='needs_review'&&turnOutcome!=='interrupted'?'tool_outcome_uncertain':turnOutcome;
+              let outcome=task?.status==='needs_review'&&turnOutcome!=='interrupted'?'tool_outcome_uncertain':turnOutcome;
+              if(outcome==='goal_deferred'){
+                try{
+                  if(!goalDeferred||abort.signal.aborted||suspension.requested||steering.pending||runtimeClosing||shutdownRequested||upgradeQuiesce.isDraining())throw Error('Goal continuation boundary changed');
+                  const scheduled=goalContinuity.schedule(gid,sid,goalDeferred);
+                  evt(res,'goal_continuity',{goal:scheduled});
+                  noteActivity('agent_step',{summary:'goal continuation scheduled'});
+                }catch(error){outcome='goal_schedule_failed';evt(res,'error',{error:'Goal continuation could not be scheduled: '+error.message});}
+              }
               // A new Agent pause reason must never strand a durable ticket as running.
               // The assistant's persisted terminal state supplies the safe fallback.
               const status=({success:'completed',round_limit:'paused',tool_limit:'paused',workflow_incomplete:'paused',
                 context_pressure:'paused',provider_tool_format:'paused',provider_empty_response:'paused',verification_incomplete:'paused',
-                evidence_not_attempted:'paused',repeated_blocked_effect:'paused',tool_outcome_uncertain:'failed',interrupted:'cancelled',
+                evidence_not_attempted:'paused',repeated_blocked_effect:'paused',goal_deferred:'paused',goal_schedule_failed:'paused',tool_outcome_uncertain:'failed',interrupted:'cancelled',
                 user_pause:'paused',user_finished:'cancelled',error:'failed'})[outcome]??(assistant?.status==='paused'?'paused':'failed');
               const reason=outcome==='success'?null:outcome==='interrupted'?'user_stop':outcome==='error'?'turn_error':String(outcome||'turn_error');
               finalized=chatTickets.finish(gid,ticket.id,ticket.attemptId,{status,reason,assistantId:assistant?.id??null,taskId,sessionId:sid,content:undefined});
+              if(manualGoal){
+                const settledGoal=goalContinuity.settle(gid,sid,manualGoal,status,reason);
+                if(settledGoal)evt(res,'goal_continuity',{goal:settledGoal});
+              }
             }catch(error){evt(res,'error',{error:'Could not persist the Chat Ticket: '+error.message});}
             if(latestActivity!==null||finalized?.status==='paused'||finalized?.status==='failed'||finalized?.status==='cancelled')
               noteActivity('turn_status',{status:finalized?.status||'error',messageId:assistant?.id});
@@ -1953,7 +2022,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           // Gate all mutating API requests before parsing their bodies or performing
           // asynchronous writes. Only Stop is admitted during drain to cancel an
           // existing Chat turn; rejected actions are never dispatched.
-          const stopRoute=route==='/api/shutdown'||/^\/api\/groups\/[0-9a-f-]+\/(?:chat\/requests\/[0-9a-f-]+\/stop|sessions\/[0-9a-f-]+\/chat\/stop|computer\/(?:return|close))$/i.test(route);
+          const stopRoute=route==='/api/shutdown'||/^\/api\/groups\/[0-9a-f-]+\/(?:chat\/requests\/[0-9a-f-]+\/stop|sessions\/[0-9a-f-]+\/(?:chat\/stop|goal-continuity\/stop)|computer\/(?:return|close))$/i.test(route);
           releaseMutation=upgradeQuiesce.admitMutation({allowDuringDrain:stopRoute});
           if(!releaseMutation){
             res.setHeader('Retry-After','2');
@@ -2522,7 +2591,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               const checkpoint=store.getCheckpoint(gid,session.id);
               if(['complete','completed','paused','error','failed','interrupted','cancelled'].includes(checkpoint?.status))sidebarStatus=checkpoint.status;
             }
-            return {...session,sidebarStatus};
+            let goal=null;
+            try{goal=goalContinuity.read(gid,session.id)}catch(error){console.error('[Nori] Goal projection:',error.message);}
+            if(session.status==='idle'&&goal){
+              if(goal.state==='scheduled')sidebarStatus='scheduled';
+              else if(goal.state==='needs_strategy')sidebarStatus='needs_strategy';
+              else if(goal.state==='result_reported')sidebarStatus='result_reported';
+              else if(goal.state==='stopped')sidebarStatus='cancelled';
+            }
+            return {...session,sidebarStatus,goalContinuity:goal};
           });
           return json(res,200,{sessions});
         }
@@ -2671,6 +2748,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             return await attachments.read(gid,sid,id,mode,req,res);
           throw requestError('Unknown attachment operation',405);
         }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/goal-continuity(\/stop)?$/i);
+        if(match&&req.method==='GET'&&!match[3])return json(res,200,{goal:goalContinuity.read(match[1],match[2])});
+        if(match&&req.method==='POST'&&match[3]){
+          const gid=match[1],sid=match[2],body=await payload(req);
+          const before=goalContinuity.read(gid,sid);
+          const stopped=goalContinuity.stop(gid,sid,body.goalId,'user_stop');
+          if(before?.state==='running'){
+            const running=activeSessionChat(gid,sid);
+            if(running?.requestId===before.nextRequestId)stopChatRequest(gid,running.requestId,running.attemptId,sid);
+          }
+          return json(res,200,{goal:stopped});
+        }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)$/i);
         if(match && req.method==='DELETE'){
           const gid=match[1],sid=match[2],session=store.getSession(gid,sid);
@@ -2690,7 +2779,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const workItems=durable.listForSession(gid,sid).map(item=>chatWorkProgress(durable.get(gid,item.id)));
           const running=['running','pending_approval'].includes(session.status)&&
             workItems.find(task=>task.status==='running');
-          return json(res,200,{session,contextHandoffCount:session.contextHandoffCount||0,workItems,
+          return json(res,200,{session,goalContinuity:goalContinuity.read(gid,sid),contextHandoffCount:session.contextHandoffCount||0,workItems,
             ...(running?{activeWork:running}:{})});
         }
         if (match && req.method === 'PATCH') {
@@ -3032,6 +3121,33 @@ async function bindChatGPTMcpListener(port=0){
     try{const saved=JSON.parse(fs.readFileSync(tunnelSettingsFile,'utf8'));const candidate=Number(saved.mcp_port);if(Number.isInteger(candidate)&&candidate>=1024&&candidate<=65535)configuredMcpPort=candidate;}catch{}
     bindChatGPTMcpListener(configuredMcpPort).catch(error=>console.error('[Nori] Could not start ChatGPT-MCP loopback listener:',error.message));
   }
+  const goalContinuity=createGoalContinuity({
+    store,findTicket:(gid,rid)=>chatTickets.findRequest(gid,rid),
+    canRun:r=>!runtimeClosing&&!shutdownRequested&&!upgradeQuiesce.isDraining()&&!deletingGroups.has(r.groupId)&&!summaryBusy.has(r.groupId)&&!safeRollover.isBusy(r.groupId)&&!autoRollover.isBusy(r.groupId)&&
+      !(scopedExecution(r.groupId)?active.has(r.groupId+':'+r.sessionId):[...active.keys()].some(k=>k.startsWith(r.groupId+':'))),
+    onError:error=>console.error('[Nori] Goal continuation:',error.message),
+    run:async goal=>{
+      const {groupId:gid,sessionId:sid,nextRequestId:requestId}=goal;
+      const s=store.getSession(gid,sid),source=store.messageById(gid,sid,goal.sourceMessageId);
+      if(s.model!==goal.model||s.useTools===false||s.externalIntelligenceProvider==='chatgpt-mcp'||providerForModel(s.model)==='chatgpt'||source.role!=='user')
+        return {status:'failed',reason:'goal_source_or_model_settings_changed'};
+      const release=upgradeQuiesce.admitMutation();
+      if(!release||runtimeClosing||shutdownRequested){release?.();return {status:'not_admitted'};}
+      const sink={writableEnded:false,destroyed:false,headersSent:false,statusCode:200,body:null,
+        writeHead(code){this.statusCode=code;this.headersSent=true;},write(){return true;},end(value){this.writableEnded=true;if(typeof value==='string')try{this.body=JSON.parse(value)}catch{}}};
+      const run={abort:null,done:null};
+      headlessRuns.add(run);
+      run.done=Promise.resolve().then(()=>executeChat(gid,sid,{requestId,content:source.content},sink,null,createChatContext(false),{...goal,onAdmitted:controller=>{run.abort=controller}}));
+      try{
+        await run.done;
+        const t=chatTickets.findRequest(gid,requestId);
+        return t?{status:t.status,reason:t.reason}:{status:sink.statusCode===409||sink.statusCode===503?'not_admitted':'failed',reason:sink.body?.error||'goal_not_admitted'};
+      }catch(e){
+        const t=chatTickets.findRequest(gid,requestId);
+        return t?{status:t.status,reason:t.reason}:{status:e.status===409||e.status===503?'not_admitted':'failed',reason:e.message};
+      }finally{headlessRuns.delete(run);release();}
+    }
+  });
   let recoveryWork=Promise.resolve();
   server.on('listening',()=>{
     if(chatgptMcp.enabled()&&fs.existsSync(chatgptMcpSettingsFile)){
@@ -3040,6 +3156,7 @@ async function bindChatGPTMcpListener(port=0){
     }
     attachments.cleanup();
     autoMemory.resume();
+    if(enableUnderstandingLifecycle)goalContinuity.start();
     // Only rebuild metadata from recovered ledger records. Never resume a Tool here.
     recoveringTasks=true;
     recoveryWork=(async()=>{
@@ -3055,6 +3172,7 @@ async function bindChatGPTMcpListener(port=0){
   async function closeRuntime(){
     if(closeRuntimePromise)return closeRuntimePromise;
     runtimeClosing=true;
+    goalContinuity.close();
     closeRuntimePromise=(async()=>{
       // Headless child Chats are not HTTP requests. Stop and join them before
       // closing provider, broker and memory connections.

@@ -180,3 +180,53 @@ test('Agent stores read-only validation shape failures but never permission deni
  assert.deepEqual(afterDenied.discovered.tools[0].knownFailures,[{parameters:[{name:'path',type:'number'}],failureKind:'invalid_arguments',observations:1}],'Permission denials must not add a new failure observation');
  assert.equal(executions,0);
 });
+
+test('Repeated identical metadata is not new evidence; exact changed schema remains available and executable',async t=>{
+ const tool={name:'inspect',description:'Read a file',metadata:{safety:'read-only'},inputSchema:{type:'object',properties:{path:{type:'string'}},required:['path']}};
+ const other={name:'check_state',description:'Check status',metadata:{safety:'read-only'},inputSchema:{type:'object',properties:{}}};
+ const registry={discover:()=>[skill],readSkill:()=>skill};
+ const calls=[],events=[];let executed=0;
+ const broker={tools:async(_gid,q)=>{calls.push(q);return q==='inspect'?[tool]:[tool,other]},prepare:async()=>({plugin:'Local Computer',toolName:'inspect',risk:'read-only',ticketId:'ticket',requiresConfirmation:false}),execute:async()=>{executed++;return {success:true,toolName:'inspect',actionId:'r1',result:{content:[{type:'text',text:'observed'}]}}},discard(){}};
+ const steps=[call('nori_find_tools',{pluginId:'LocalComputer',query:''}),call('nori_find_tools',{pluginId:'LocalComputer',query:''}),call('nori_find_tools',{pluginId:'LocalComputer',query:'inspect'}),call('nori_use_tool',{pluginId:'LocalComputer',name:'inspect',arguments:{path:'file.txt'}})];
+ let duplicate;
+ const result=await runAgentTurn({modelBackend:{async chat({messages}){const seen=messages.filter(m=>m.role==='tool');if(seen.length===2)duplicate=JSON.parse(seen.at(-1).content);return seen.length<steps.length?{content:'',tool_calls:[steps[seen.length]]}:{content:'observed',tool_calls:[]}}},model:'mock',registry,broker,groupId:'g',messages:[{role:'system',content:'Nori'},{role:'user',content:'Inspect a file'}],isPluginEnabled:()=>true,onEvent:(event,data)=>events.push({event,...data})});
+ assert.equal(duplicate.repeatedObservation.kind,'metadata');
+ assert.equal(duplicate.repeatedObservation.newEvidence,false);
+ assert.ok(duplicate.tools.some(x=>x.name==='inspect'),'do not hide the tool');
+ assert.equal(executed,1);assert.equal(result.trace.at(-1).status,'success');
+ assert.ok(events.some(e=>e.step==='repeated_tool_observation'));
+});
+test('Repeated identical read-only result is not new progress; changed result is, and rechecking stays possible',async()=>{
+ const tool={name:'inspect',description:'Read status',metadata:{safety:'read-only'},inputSchema:{type:'object',properties:{id:{type:'string'}},required:['id']}};
+ const registry={discover:()=>[skill],readSkill:()=>skill};let executions=0;const events=[];
+ const broker={tools:async()=>[tool],prepare:async()=>({plugin:'Local Computer',toolName:'inspect',risk:'read-only',ticketId:'ticket',requiresConfirmation:false}),execute:async()=>{executions++;return {success:true,toolName:'inspect',actionId:'receipt-'+executions,result:{content:[{type:'text',text:executions===3?'changed state':'same state'}]}}},discard(){}};
+ const steps=[call('nori_find_tools',{pluginId:'LocalComputer',query:'inspect'}),...Array.from({length:3},()=>call('nori_use_tool',{pluginId:'LocalComputer',name:'inspect',arguments:{id:'same'}}))];
+ const r=await runAgentTurn({modelBackend:{async chat({messages}){const n=messages.filter(m=>m.role==='tool').length;return n<steps.length?{content:'',tool_calls:[steps[n]]}:{content:'observed',tool_calls:[]}}},model:'mock',registry,broker,groupId:'g',messages:[{role:'system',content:'Nori'},{role:'user',content:'Inspect status'}],isPluginEnabled:()=>true,onEvent:(event,data)=>events.push({event,...data})});
+ assert.equal(executions,3,'do not block legitimate live reads or polling');
+ assert.deepEqual(r.trace.map(t=>t.evidenceNovel),[true,false,true]);
+ assert.ok(events.some(e=>e.step==='repeated_tool_observation'&&e.toolName==='inspect'));
+});
+test('Direct plugin tool-name mistake returns exact wrapper and live schema without dispatch; model can recover',async()=>{
+ const tool={name:'read_file',description:'Read a file',metadata:{safety:'read-only'},inputSchema:{type:'object',properties:{path:{type:'string'}},required:['path']}};
+ const registry={discover:()=>[skill],readSkill:()=>skill};let executions=0,remediation=null,unknown=null;
+ const broker={tools:async()=>[tool],prepare:async()=>({plugin:'Local Computer',toolName:'read_file',risk:'read-only',ticketId:'ticket',requiresConfirmation:false}),execute:async()=>{executions++;return {success:true,toolName:'read_file',actionId:'receipt',result:{content:[{type:'text',text:'observed'}]}}},discard(){}};
+ const cmds=[call('read_file',{path:'fixture.txt'}),call('nori_find_tools',{pluginId:'LocalComputer',query:'read_file'}),call('read_file',{path:'fixture.txt'}),call('nori_use_tool',{pluginId:'LocalComputer',name:'read_file',arguments:{path:'fixture.txt'}})];
+ const result=await runAgentTurn({modelBackend:{async chat({messages}){const done=messages.filter(m=>m.role==='tool');if(done.length===1)unknown=JSON.parse(done.at(-1).content);if(done.length===3)remediation=JSON.parse(done.at(-1).content);return done.length<cmds.length?{content:'',tool_calls:[cmds[done.length]]}:{content:'Observed',tool_calls:[]}}},registry,broker,groupId:'g',model:'mock',messages:[{role:'system',content:'Nori'},{role:'user',content:'Read fixture'}],isPluginEnabled:()=>true});
+ assert.equal(executions,1,'only the explicit wrapper can dispatch');
+ assert.equal(unknown.remediation.tool,'nori_find_tools');assert.equal(unknown.remediation.arguments.pluginId,'all');assert.equal(unknown.remediation.arguments.query,'read_file');
+ assert.equal(remediation.status,'not_dispatched');assert.equal(remediation.remediation.tool,'nori_use_tool');assert.equal(remediation.remediation.pluginId,'LocalComputer');assert.equal(remediation.remediation.name,'read_file');assert.deepEqual(remediation.remediation.inputSchema,tool.inputSchema);
+ assert.equal(result.trace.at(-1).status,'success');
+});
+test('Repeated blocked mutation cannot dispatch but an unfinished evidence goal may take an independent read path',async()=>{
+ const mutation={name:'write_file',description:'Write file',metadata:{safety:'filesystem-write'},inputSchema:{type:'object',properties:{path:{type:'string'}},required:['path']}};
+ const reader={name:'read_file',description:'Read file',metadata:{safety:'read-only'},inputSchema:{type:'object',properties:{path:{type:'string'}},required:['path']}};
+ const registry={discover:()=>[skill],readSkill:()=>skill};let writes=0,reads=0,activeName='',remediation=null;
+ const broker={tools:async()=>[mutation,reader],prepare:async(_gid,name)=>{activeName=name;return {plugin:'Local Computer',toolName:name,risk:name==='write_file'?'filesystem-write':'read-only',ticketId:'ticket',requiresConfirmation:false}},execute:async()=>{if(activeName==='write_file')writes++;else reads++;return {success:true,toolName:activeName,actionId:'receipt',result:{content:[{type:'text',text:'Independent observation'}]}}},discard(){}};
+ const journal={beforeAction:async a=>{if(a.toolName==='write_file')throw Object.assign(Error('Earlier effect remains unresolved on this resource'),{status:409});return null},actionState:async()=>{}};
+ const write=call('nori_use_tool',{pluginId:'LocalComputer',name:'write_file',arguments:{path:'blocked.txt'}});
+ const cmds=[call('nori_find_tools',{pluginId:'LocalComputer',query:''}),write,write,call('nori_use_tool',{pluginId:'LocalComputer',name:'read_file',arguments:{path:'independent.txt'}})];
+ const result=await runAgentTurn({modelBackend:{async chat({messages}){const done=messages.filter(m=>m.role==='tool');if(done.length===3)remediation=JSON.parse(done.at(-1).content);return done.length<cmds.length?{content:'',tool_calls:[cmds[done.length]]}:{content:'Observed the independent file; original write unresolved.',tool_calls:[]}}},registry,broker,toolJournal:journal,groupId:'g',model:'mock',messages:[{role:'system',content:'Nori'},{role:'user',content:'Work on actual project'}],needsLiveEvidence:()=>true,isPluginEnabled:()=>true,maxRounds:8});
+ assert.equal(writes,0,'blocked mutation never dispatches');assert.equal(reads,1,'independent safe path remains possible');
+ assert.equal(remediation.status,'blocked');assert.equal(remediation.dispatched,false);assert.match(remediation.recoveryHint,/different/);
+ assert.equal(result.trace.at(-1).status,'success');
+});

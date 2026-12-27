@@ -404,6 +404,10 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       writeJson(path.join(groupPath(gid),'group.json'),next);
       return next;
     },
+    // Operational continuation metadata is separate from chat history and
+    // synthesized Understanding. The Session owns its lifetime and relocation.
+    readGoalContinuity(gid,sid){return readJson(path.join(sessionPath(gid,sid),'goal-continuity.json'));},
+    writeGoalContinuity(gid,sid,record){writeJson(path.join(sessionPath(gid,sid),'goal-continuity.json'),record);return record;},
     getSession(gid, sid) {
       const s=readJson(path.join(sessionPath(gid,sid),'session.json'));
       return projectSession(this.getGroup(gid),s,policyFor(gid));

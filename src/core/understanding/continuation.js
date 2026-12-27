@@ -37,7 +37,8 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
    ?[r.status,r.externalActionId??r.effectId]:[r.status,r.pluginId,r.toolName,r.effectId??null])));
   const proposed=normalizeStrategy(request?.strategyChange);
   const freshStrategy=proposed&&!exploredStrategies.has(proposed.key);
-  const noNewEvidence=trace.length<=lastTraceLength||!!(lastOutcomeKeys&&[...outcomeKeys].every(key=>lastOutcomeKeys.has(key)));
+  const onlyRepeatedReads=lastTraceLength>=0&&trace.length>lastTraceLength&&trace.slice(lastTraceLength).every(t=>t.readOnly===true&&t.evidenceNovel===false);
+  const noNewEvidence=trace.length<=lastTraceLength||onlyRepeatedReads||!!(lastOutcomeKeys&&[...outcomeKeys].every(key=>lastOutcomeKeys.has(key)));
   const adapt=(!freshStrategy&&(noNewEvidence||!!request?.strategyChange));
   // Lack of verified progress is not a goal-level termination condition.
   // In a roomy context, acknowledge redundant control calls without dispatching

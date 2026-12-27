@@ -9,7 +9,7 @@ export function sessionDisplayEvent(event,data={}) {
   switch(event){
     case 'agent_step': {
       const step=boundedText(data.step,100).replaceAll('_',' ');
-      summary=[step,boundedText(data.pluginId,80),boundedText(data.query,180),
+      summary=[step,boundedText(data.pluginId,80),boundedText(data.toolName,100),boundedText(data.query,180),
         Number.isSafeInteger(data.count)?'count '+data.count:''].filter(Boolean).join(' · ');
       break;
     }

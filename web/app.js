@@ -389,6 +389,26 @@ function renderModelTimeline(message,before=null){
   if(!thoughts.length&&typeof message.thinking==='string'&&message.thinking)appendTimelineThinking(message.thinking,{attemptId,provider,model,status,replace:true,before});
   for(const item of aux.filter(x=>x.phase!=='understanding_analysis'))renderTimelinePhase({...item,attemptId},before);
 }
+let goalCardKey='';
+function renderGoalContinuity(gid,sid,goal){
+  if(gid!==state.groupId||sid!==state.sessionId)return;
+  const root=$('activityNotices'),old=$('goalContinuityCard'),key=goal?JSON.stringify([gid,sid,goal.goalId,goal.state,goal.updatedAt]):'';
+  if(!goal){old?.remove();goalCardKey='';return;}
+  if(old&&goalCardKey===key)return;
+  goalCardKey=key;
+  const card=document.createElement('section');card.id='goalContinuityCard';card.className='workProgress';card.dataset.state=goal.state;
+  const names={scheduled:'Scheduled',running:'Running',needs_strategy:'Needs a new strategy',result_reported:'Result reported (not proof of goal completion)',stopped:'Stopped'};
+  const title=document.createElement('strong');title.textContent='Goal Continuity · '+(names[goal.state]||goal.state);
+  const name=document.createElement('p');name.textContent=goal.goal;
+  const next=document.createElement('p');next.textContent='Next experiment: '+goal.experiment;
+  const status=document.createElement('p');status.textContent=goal.state==='scheduled'?'Next run: '+new Date(goal.wakeAt).toLocaleString():'Continuation '+goal.sequence+(goal.terminalReason?' · '+goal.terminalReason:'');
+  card.append(title,name,next,status);
+  if(['scheduled','running'].includes(goal.state))card.append(btn('Stop goal','secondary',async()=>{
+    try{const result=await api('/api/groups/'+gid+'/sessions/'+sid+'/goal-continuity/stop','POST',{goalId:goal.goalId});renderGoalContinuity(gid,sid,result.goal);await refreshGroups({selectFirst:false});}
+    catch(e){toast(e.message);}
+  }));
+  if(old)old.replaceWith(card);else root.prepend(card);
+}
 function renderWorkProgress(container,progress,before=null){
   if(!progress)return;
   const key=String(progress.taskId||'active');
@@ -566,7 +586,7 @@ document.addEventListener('keydown',event=>{
  else if(event.key==='Tab')closeRowMenu();
 });
 window.addEventListener('resize',placeRowMenu);ui.groups.addEventListener('scroll',placeRowMenu,{passive:true});
-const statusNames={running:'Running',queued:'Queued',pending_approval:'Approval needed',complete:'Completed',completed:'Completed',paused:'Paused',error:'Failed',failed:'Failed',interrupted:'Stopped',cancelled:'Stopped',idle:'Idle',handoff:'Continued'};
+const statusNames={running:'Running',queued:'Queued',scheduled:'Scheduled',needs_strategy:'Needs strategy',result_reported:'Result reported',pending_approval:'Approval needed',complete:'Completed',completed:'Completed',paused:'Paused',error:'Failed',failed:'Failed',interrupted:'Stopped',cancelled:'Stopped',idle:'Idle',handoff:'Continued'};
 function renderAgentMeta(session){
  const meta=document.createElement('span');meta.className='agentMeta';
  const status=document.createElement('span');const phase=session?.sidebarStatus||session?.status||'idle';
@@ -886,6 +906,7 @@ function showTranscriptFor(groupId,sessionId){
   clearTranscript();
   followLatestChat=true;
   activity.setScope(groupId,sessionId);
+  $('goalContinuityCard')?.remove();goalCardKey='';
   transcriptView={groupId,sessionId,ready:false,history:[]};
   return transcriptView;
 }
@@ -922,6 +943,7 @@ async function showSession() {
       clearTranscript();
       $('activityNotices').querySelectorAll(':scope > .workProgress').forEach(item=>item.remove());
       $('contextHandoffCount').textContent='Context handoffs: '+(details.contextHandoffCount??details.session.contextHandoffCount??0);
+      renderGoalContinuity(g,s,details.goalContinuity||null);
       for(const work of details.workItems||[])renderWorkProgress($('activityNotices'),work);
       if(continuation?.message)createMessage('user',continuation.message.content,'','',null,continuation.message.attachments);
       for(const m of view.history)renderStoredMessage(m);
@@ -3007,6 +3029,7 @@ async function sendMessage(){
       if(type==='checking_evidence')showAgentEvent('กำลังตรวจหลักฐานของคำสั่งก่อนหน้า');
       if(type==='task_evidence_confirmed')showAgentEvent('ตรวจผลคำสั่งเดิมแล้ว · ทำงานส่วนที่เหลือต่อ');
       if(type==='work_progress')renderWorkProgress($('activityNotices'),item);
+      if(type==='goal_continuity')renderGoalContinuity(gid,sid,item.goal);
       if(type==='workflow_planned')showAgentEvent('แบ่งงานเป็น '+item.stageCount+' ช่วง');
       if(type==='workflow_checkpoint')showAgentEvent('บันทึกความคืบหน้าช่วง '+item.stage+' จาก '+item.stageCount);
       if(type==='context_compacted'){
@@ -3026,7 +3049,8 @@ async function sendMessage(){
         void api('/api/groups/'+gid+'/sessions/'+sid).then(details=>{
           if(state.groupId!==gid||state.sessionId!==sid)return;
           $('activityNotices').querySelectorAll(':scope > .workProgress').forEach(panel=>panel.remove());
-          for(const work of details.workItems||[])renderWorkProgress($('activityNotices'),work);
+          renderGoalContinuity(gid,sid,details.goalContinuity||null);
+      for(const work of details.workItems||[])renderWorkProgress($('activityNotices'),work);
         }).catch(error=>toast(error.message));
       }
       if(type==='token'){
@@ -3125,9 +3149,12 @@ setInterval(async()=>{
     const {groups}=await api('/api/groups');
     const rows=await Promise.all(groups.map(g=>api('/api/groups/'+g.id+'/sessions').then(v=>[g.id,v.sessions])));
     if(state.groups!==snapshot)return;
+    const oldGoal=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId)?.goalContinuity;
     state.groups=groups;state.sessionLists=new Map(rows);renderSidebar();
     const selected=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId);
-    if(scopedGroup(state.groupId)&&state.viewReady&&!state.busy&&selected&&['running','pending_approval'].includes(selected.status))await showSession();
+    if(selected)renderGoalContinuity(state.groupId,state.sessionId,selected.goalContinuity||null);
+    const finishedGoal=selected?.goalContinuity&&['result_reported','needs_strategy','stopped'].includes(selected.goalContinuity.state)&&oldGoal?.updatedAt!==selected.goalContinuity.updatedAt;
+    if(scopedGroup(state.groupId)&&state.viewReady&&!state.busy&&selected&&(['running','pending_approval'].includes(selected.status)||finishedGoal))await showSession();
   }catch{/* The next read can recover status without changing Core. */}
   finally{scopedStatusRefresh=false;}
 },1800);
