@@ -29,7 +29,7 @@ async function fixture(t,candidates=[
  {sourceIndex:1,subject:'RNNoise',predicate:'recommendedSampleRate',object:'48 kHz',confidence:0.92}
 ],{enableUnderstandingLifecycle=false}={}){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-knowledge-import-'));
- const app=createApp({enableUnderstandingLifecycle,dataDir:path.join(dir,'Data'),pluginDir:PLUGINS,modelBackend:backend(candidates)});
+ const app=createApp({enableUnderstandingLifecycle,coreManagedMemory:false,dataDir:path.join(dir,'Data'),pluginDir:PLUGINS,modelBackend:backend(candidates)});
  let reachable=false;
  for(let attempt=0;attempt<8;attempt++){
    await listenFetchSafe(app.server);

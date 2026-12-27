@@ -45,10 +45,10 @@ try{
  await page.locator('#groupDetails').click();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);assert.equal(await page.locator('#dialogContent input,#dialogContent textarea,#dialogContent select').count(),0);
  await page.locator('#dialogClose').click();
- await page.locator('#workspaceMenu').click();await page.locator('#groupMemory').click();
+ await page.locator('#workspaceMenu').click();await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);assert.equal(await page.locator('#dialogContent input,#dialogContent textarea,#dialogContent select').count(),0);
  await page.locator('#dialogClose').click();
- await page.locator('#workspaceMenu').click();await page.locator('#groupUnderstanding').click();
+ await page.locator('#workspaceMenu').click();await page.locator('#groupCortex').click();await page.locator('#groupUnderstanding').click();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);assert.equal(await page.locator('#dialogContent textarea').count(),0);
  assert.deepEqual(errors,[]);console.log(JSON.stringify({readOnlyWorkspace:true,noManualReview:true,completeCounters:[1450,800,600,390],pageErrors:errors.length}));
 }finally{

@@ -6,6 +6,7 @@ import {createExternalInbox} from './external-inbox.js';
 import {storedToolOutcome} from './tool-outcome.js';
 import {searchChatHistory} from './understanding/history.js';
 import {groupToolPluginIds} from './plugins.js';
+import {cortexAccess,assertCortexConfiguration} from './nori-cortex.js';
 import {providerForModel} from './model-providers.js';
 import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 import {tailMessages,pageMessages as readMessagePage,messageById as readMessageById,contextWindow as readContextWindow,reverseMessages,messagesAfter} from './message-pages.js';
@@ -43,7 +44,7 @@ const rolloverSettings = s => ({enabled:!Number.isInteger(s.autoRollover?.revisi
   revision:Number.isInteger(s.autoRollover?.revision)?s.autoRollover.revision:0,
   thresholdPercent:85,model:typeof s.autoRollover?.model==='string'?s.autoRollover.model:''});
 
-export function createStore(baseDir) {
+export function createStore(baseDir,{coreManagedMemory=false}={}) {
   const data = path.resolve(baseDir);
   const groupsDir = path.join(data, 'SessionGroups');
   const globalDir = path.join(data, 'Global');
@@ -164,16 +165,35 @@ export function createStore(baseDir) {
       throw httpError('Scoped Session policy is missing or invalid',409);
     return {...defaults,...own};
   };
+  const rootPolicy=(group,defaults)=>{
+    const root=readJson(path.join(groupPath(group.id),'Sessions',group.rootSessionId,'session.json'));
+    if(!root)throw httpError('Scoped root Session is missing',409);
+    return ownPolicy(group,root,defaults);
+  };
+  const effectiveChildPolicy=(defaults,p,root)=>{
+    if(!root)return p;
+    if(defaults.executionMode!=='parallel')return {...p,model:root.model,
+      externalIntelligenceProvider:root.externalIntelligenceProvider,
+      reasoningEffort:p.model===root.model?p.reasoningEffort:defaultReasoningEffort};
+    return {...p,model:p.model||defaults.model||root.model,
+      externalIntelligenceProvider:root.externalIntelligenceProvider==='chatgpt-mcp'?p.externalIntelligenceProvider:'none'};
+  };
   const projectSession=(group,session,defaults)=>{
-    const p=ownPolicy(group,session,defaults);
+    const own=ownPolicy(group,session,defaults),child=scoped(group)&&session.id!==group.rootSessionId;
+    const root=child?rootPolicy(group,defaults):null,p=effectiveChildPolicy(defaults,own,root);
+    const inherited=child&&defaults.executionMode!=='parallel';
+    const modelPolicy=child?{inherited,executionMode:defaults.executionMode,externalAllowed:root.externalIntelligenceProvider==='chatgpt-mcp'}:null;
     return {...session,model:p.model,provider:providerForModel(p.model),useTools:p.useTools,
       externalIntelligenceProvider:p.externalIntelligenceProvider||'none',thinkMode:p.thinkMode,
       reasoningEffort:p.reasoningEffort,contextWindow:p.contextWindow,autoRollover:p.autoRollover,
-      ...roleFor(group,session.id)};
+      ...(modelPolicy?{modelPolicy}:{}),...roleFor(group,session.id)};
   };
-  const materializeSession=(gid,id,dir,title,model,{handoff,after,status='idle',rootAllocation=null}={})=>{
+  const materializeSession=(gid,id,dir,title,model,{handoff,after,status='idle',rootAllocation=null,externalIntelligenceProvider}={})=>{
     const policy=policyFor(gid),group=readJson(path.join(groupPath(gid),'group.json'));
-    const selected=scoped(group)?clean(model,200)||policy.model:policy.model||clean(model,200);
+    const root=scoped(group)&&id!==group.rootSessionId?rootPolicy(group,policy):null;
+    const selected=scoped(group)?clean(model,200)||policy.model||root?.model||'':policy.model||clean(model,200);
+    if(root&&externalIntelligenceProvider==='chatgpt-mcp'&&root.externalIntelligenceProvider!=='chatgpt-mcp')throw httpError('ChatGPT-MCP Child requires an external ChatGPT-MCP root',409);
+    const channel=root&&root.externalIntelligenceProvider!=='chatgpt-mcp'?'none':externalIntelligenceProvider??policy.externalIntelligenceProvider;
     fs.mkdirSync(dir,{recursive:true});
     const s={id,groupId:gid,title:clean(title,160)||'New Session',provider:providerForModel(selected),model:selected,
       thinkMode:policy.thinkMode,useTools:policy.useTools,reasoningEffort:policy.reasoningEffort,contextWindow:policy.contextWindow,
@@ -181,7 +201,7 @@ export function createStore(baseDir) {
       updatedAt:after?new Date(Math.max(Date.now(),Date.parse(after)+1)).toISOString():now(),
       status,contextHandoffCount:Number.isSafeInteger(handoff?.contextHandoffCount)?handoff.contextHandoffCount:0,
       contextHandoffKeys:Array.isArray(handoff?.contextHandoffKeys)?handoff.contextHandoffKeys:[],
-      ...(scoped(group)?{sessionPolicy:snapshotPolicy({...policy,reasoningEffort:selected!==policy.model?defaultReasoningEffort:policy.reasoningEffort},selected)}:{}),
+      ...(scoped(group)?{sessionPolicy:snapshotPolicy({...policy,externalIntelligenceProvider:channel,reasoningEffort:selected!==policy.model?defaultReasoningEffort:policy.reasoningEffort},selected)}:{}),
       ...(handoff?{handoff}:{}),...(rootAllocation?{rootAllocation}:{})};
     fs.writeFileSync(path.join(dir,'messages.jsonl'),'');
     writeJson(path.join(dir,'checkpoint.json'),{status,updatedAt:now()});
@@ -280,6 +300,13 @@ export function createStore(baseDir) {
       const before=policyFor(gid);
       if(expectedRevision!==before.revision)throw httpError('SessionGroup policy revision conflict',409);
       const patch=checkPolicyChanges(before,changes);
+      const group=this.getGroup(gid);
+      if(scoped(group)){
+        if(patch.externalIntelligenceProvider==='chatgpt-mcp'&&rootPolicy(group,before).externalIntelligenceProvider!=='chatgpt-mcp')
+          throw httpError('ChatGPT-MCP Child requires an external ChatGPT-MCP root',409);
+        if(patch.executionMode&&patch.executionMode!==before.executionMode&&this.listSessions(gid).some(s=>['running','pending_approval'].includes(s.status)))
+          throw httpError('Change execution mode after current Sessions are idle',409);
+      }
       if('autoRollover' in changes)throw httpError('Use autoRolloverEnabled for Group policy');
       if('autoRolloverEnabled' in changes){
         if(typeof changes.autoRolloverEnabled!=='boolean')
@@ -308,9 +335,9 @@ export function createStore(baseDir) {
         .map(s=>projectSession(group,s,policy))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     },
-    createSession(gid, title = 'New Session', model = '', {handoff,after,status='idle'}={}) {
+    createSession(gid, title = 'New Session', model = '', {handoff,after,status='idle',externalIntelligenceProvider}={}) {
       const id=crypto.randomUUID(),root=groupPath(gid);
-      const s=materializeSession(gid,id,path.join(root,'Sessions',id),title,model,{handoff,after,status});
+      const s=materializeSession(gid,id,path.join(root,'Sessions',id),title,model,{handoff,after,status,externalIntelligenceProvider});
       touchGroup(gid);
       return projectSession(readJson(path.join(root,'group.json')),s,policyFor(gid));
     },
@@ -473,8 +500,24 @@ export function createStore(baseDir) {
       const s = readJson(f);
       const group=this.getGroup(gid);
       if(scoped(group)){
-        const before=ownPolicy(group,s,policyFor(gid));
-        const patch=checkPolicyChanges(before,Object.fromEntries(sessionPolicyFields.filter(k=>Object.hasOwn(changes,k)).map(k=>[k,changes[k]])));
+        const defaults=policyFor(gid),before=ownPolicy(group,s,defaults);
+        const requested=Object.fromEntries(sessionPolicyFields.filter(k=>Object.hasOwn(changes,k)).map(k=>[k,changes[k]]));
+        if(sid!==group.rootSessionId){
+          const root=rootPolicy(group,defaults);
+          if(defaults.executionMode!=='parallel'){
+            if(Object.hasOwn(requested,'model')&&requested.model!==root.model)throw httpError('Single Child inherits the root model',409);
+            if(Object.hasOwn(requested,'externalIntelligenceProvider')&&requested.externalIntelligenceProvider!==root.externalIntelligenceProvider)
+              throw httpError('Single Child inherits the root external channel',409);
+            // Matching effective selections do not overwrite the dormant Parallel choice.
+            delete requested.model;delete requested.externalIntelligenceProvider;
+            if(Object.hasOwn(requested,'reasoningEffort')&&before.model!==root.model)delete requested.reasoningEffort;
+          }else if(requested.externalIntelligenceProvider==='chatgpt-mcp'&&root.externalIntelligenceProvider!=='chatgpt-mcp')
+            throw httpError('ChatGPT-MCP Child requires an external ChatGPT-MCP root',409);
+        }else if((Object.hasOwn(requested,'model')&&requested.model!==before.model||Object.hasOwn(requested,'externalIntelligenceProvider')&&requested.externalIntelligenceProvider!==before.externalIntelligenceProvider)&&
+          (defaults.executionMode!=='parallel'||Object.hasOwn(requested,'externalIntelligenceProvider'))&&
+          this.listSessions(gid).some(child=>child.id!==sid&&['running','pending_approval'].includes(child.status)))
+          throw httpError('Wait for active Child Sessions before changing the inherited root model or channel',409);
+        const patch=checkPolicyChanges(before,requested);
         if(Object.keys(patch).some(k=>before[k]!==patch[k])){
           const next={...before,...patch};
           s.sessionPolicy=snapshotPolicy(next,next.model,s.sessionPolicy.revision+1);
@@ -742,14 +785,15 @@ export function createStore(baseDir) {
     // current Group tool call. Runtime brokers still read getPluginAccess.
     getPluginDefaults(){
       const record=readJson(pluginDefaultsPath,null);
-      if(!record)return {revision:0,enabled:{...defaultPluginEnabled},permissions:{...defaultPluginPermissions},updatedAt:null};
+      if(!record)return cortexAccess({revision:0,enabled:{...defaultPluginEnabled},permissions:{...defaultPluginPermissions},updatedAt:null},coreManagedMemory);
       if(!Number.isSafeInteger(record.revision)||record.revision<1||!record.enabled||typeof record.enabled!=='object'||Array.isArray(record.enabled)||!record.permissions||typeof record.permissions!=='object'||Array.isArray(record.permissions)||
         Object.entries(record.enabled).some(([id,value])=>!/^[a-zA-Z0-9_-]{1,96}$/.test(id)||typeof value!=='boolean')||
         Object.entries(record.permissions).some(([id,value])=>!groupToolPluginIds.includes(id)||!['ask','allow'].includes(value)))
         throw httpError('Plugin defaults template cannot be verified',503);
-      return {...record,enabled:{...record.enabled},permissions:{...record.permissions}};
+      return cortexAccess({...record,enabled:{...record.enabled},permissions:{...record.permissions}},coreManagedMemory);
     },
     updatePluginDefaults(pluginId,{enabled,permission,expectedRevision,acknowledgedRisk=false}={}){
+      assertCortexConfiguration(pluginId,coreManagedMemory);
       if(typeof pluginId!=='string'||!/^[a-zA-Z0-9_-]{1,96}$/.test(pluginId))throw httpError('Invalid plugin ID');
       if(enabled===undefined&&permission===undefined)throw httpError('No Plugin default change was supplied');
       if(enabled!==undefined&&typeof enabled!=='boolean')throw httpError('enabled must be boolean');
@@ -768,11 +812,12 @@ export function createStore(baseDir) {
     getPluginAccess(gid) {
       const record=readJson(path.join(groupPath(gid), 'plugins.json'), { revision: 0, enabled: {}, permissions: {}, updatedAt: null });
       if(Number.isSafeInteger(record.templateRevision)&&record.templateRevision>=0)
-        return {...record,enabled:{...(record.enabled||{})},permissions:{...(record.permissions||{})}};
+        return cortexAccess({...record,enabled:{...(record.enabled||{})},permissions:{...(record.permissions||{})}},coreManagedMemory);
       // Legacy Group behavior is preserved, never re-read the editable template.
-      return { ...record, enabled: {...defaultPluginEnabled,...(record.enabled||{})}, permissions: {...defaultPluginPermissions,...(record.permissions||{})} };
+      return cortexAccess({ ...record, enabled: {...defaultPluginEnabled,...(record.enabled||{})}, permissions: {...defaultPluginPermissions,...(record.permissions||{})} },coreManagedMemory);
     },
     setPluginAccess(gid, pluginId, enabled, expectedRevision) {
+      assertCortexConfiguration(pluginId,coreManagedMemory);
       if (typeof pluginId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(pluginId)) throw httpError('Invalid plugin ID');
       if (typeof enabled !== 'boolean') throw httpError('enabled must be boolean');
       const file = path.join(groupPath(gid), 'plugins.json');
@@ -782,6 +827,7 @@ export function createStore(baseDir) {
       writeJson(file, next); touchGroup(gid); return next;
     },
     setPluginPermission(gid, pluginId, permission, expectedRevision, acknowledgedRisk = false) {
+      assertCortexConfiguration(pluginId,coreManagedMemory);
       if (!groupToolPluginIds.includes(pluginId)) throw httpError('Unknown Plugin permission scope', 404);
       if (!['ask', 'allow'].includes(permission)) throw httpError('Permission must be ask or allow');
       if (permission === 'allow' && acknowledgedRisk !== true) throw httpError('Allow All requires risk acknowledgement', 403);
@@ -792,6 +838,7 @@ export function createStore(baseDir) {
       writeJson(file, next); touchGroup(gid); return next;
     },
     setPluginMode(gid, pluginId, mode, expectedRevision, acknowledgedRisk = false) {
+      assertCortexConfiguration(pluginId,coreManagedMemory);
       if (!groupToolPluginIds.includes(pluginId)) throw httpError('Unknown Plugin mode scope', 404);
       if (!['off', 'ask', 'allow'].includes(mode)) throw httpError('Mode must be off, ask or allow');
       if (mode === 'allow' && acknowledgedRisk !== true) throw httpError('Allow All requires risk acknowledgement', 403);

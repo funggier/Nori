@@ -11,6 +11,7 @@ test('External inbox persists ordered inputs, ack and one exact multi-input resp
   let store=createStore(folder);
   const group=store.createGroup('External'),gid=group.id,root=store.ensureRootSession(gid),child=store.createSession(gid,'Child');
   store.activateSessionExecution(gid);
+  store.updateWorkspace(gid,{expectedRevision:store.getWorkspace(gid).revision,executionMode:'parallel'});
   store.updateSession(gid,root.id,{externalIntelligenceProvider:'chatgpt-mcp'});
   const a=randomUUID(),b=randomUUID(),responseId=randomUUID();
   const first=store.enqueueExternalInput(gid,root.id,{inputId:a,content:'First user instruction'});

@@ -53,6 +53,29 @@ test('normal Core consolidation automatically writes a private candidate with no
   assert.equal(knowledge.search(gid,'relative path').length,1);
  }finally{await refiner.close();await memory.close();knowledge.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
 });
+test('NoriCortex scoped consolidation learns once from exact child sources without consuming sibling history',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-cortex-scope-')),store=createStore(dir,{coreManagedMemory:true}),gid=store.createGroup('Cortex Learning').id;
+ const root=store.ensureRootSession(gid),child=store.createSession(gid,'Child');store.activateSessionExecution(gid);
+ const memory=createUnderstandingManager({store,coreRequired:true}),knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});
+ let calls=0;
+ const childTurn={...source,sessionId:child.id,toolActivity:false,outcome:'success'};
+ const sibling={...source,userId:'sibling-u',assistantId:'sibling-a',sessionId:root.id,userExcerpt:'Private sibling context must not be consumed'};
+ knowledge.queueDialogue(gid,[sibling]);
+ const refiner=createGroupContinuityRefiner({store,memory,workspaceKnowledge:knowledge,modelBackend:{chat:async options=>{
+  calls++;
+  assert.ok(options.format.properties.knowledge);
+  assert.doesNotMatch(JSON.stringify(options.messages),/Private sibling context/);
+  return JSON.stringify({summary:'Child learned portable resource locations',nextSteps:[],userQuotes:[],knowledge:[proposal]});
+ }}});
+ try{
+  assert.equal(await refiner.refine(gid,'mock',{turn:childTurn,pending:[childTurn],sessionId:child.id}),true);
+  assert.equal(calls,1);
+  assert.equal((await memory.readSession(gid,child.id)).revision,1);
+  assert.equal((await memory.readSession(gid,root.id)).revision,0);
+  assert.equal(knowledge.search(gid,'relative path').length,1);
+  assert.ok(knowledge.pendingDialogue(gid).some(item=>item.messageId==='sibling-u'));
+ }finally{await refiner.close();await memory.close();knowledge.close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
+});
 test('durable tool evidence inbox survives restart, rejects ungrounded proposals and reviews atomically',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-learning-inbox-')),store=createStore(root),a=store.createGroup('A').id,b=store.createGroup('B').id;
  let knowledge=createWorkspaceKnowledge({store,isInstalled:()=>true});

@@ -68,9 +68,9 @@ export function createGroupContinuityRefiner({store,memory,modelBackend,workspac
       let finishReason=null;
       // Legacy automatic learning selects Group-wide sources. Until that
       // selector is scoped, do not feed sibling dialogue into a scoped model.
-      const learn=!!(!sessionId&&turn&&workspaceKnowledge?.enabled(groupId)&&!deferOptionalLearning({turn,recent,analysis,effects,hasAttachments}));
+      const learn=!!(turn&&workspaceKnowledge?.enabled(groupId)&&!deferOptionalLearning({turn,recent,analysis,effects,hasAttachments}));
       let toolSources=[],historySources=[],knowledgeContext=[],assess=false;
-      if(learn)try{
+      if(learn&&!sessionId)try{
         workspaceKnowledge.queueDialogue(groupId,recent);
         toolSources=workspaceKnowledge.pendingOutcomes(groupId);
         historySources=workspaceKnowledge.pendingDialogue(groupId,recent);

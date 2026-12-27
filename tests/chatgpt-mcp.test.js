@@ -443,6 +443,7 @@ test('Scoped ChatGPT-MCP uses exact child memory and effect scope when root is e
   const port=await listenFetchSafe(app.server,'127.0.0.1');
   const group=app.store.createGroup('Scoped external root'),gid=group.id,main=app.store.ensureRootSession(gid),child=app.store.createSession(gid,'Native child','mock');
   app.store.activateSessionExecution(gid);
+  app.store.updateWorkspace(gid,{expectedRevision:app.store.getWorkspace(gid).revision,executionMode:'parallel'});
   app.store.updateSession(gid,main.id,{externalIntelligenceProvider:'chatgpt-mcp'});
   assert.equal(app.store.getWorkspace(gid).externalIntelligenceProvider,'none');
   assert.equal(app.store.getSession(gid,child.id).externalIntelligenceProvider,'none');
@@ -498,8 +499,25 @@ test('Scoped ChatGPT-MCP uses exact child memory and effect scope when root is e
   assert.equal(generations,3,'Only native child analysis/action/consolidation invoke model');
   assert.equal((await app.memory.readSession(gid,main.id)).revision,0);
   assert.ok(app.store.activityPage(gid,main.id).events.some(e=>e.source==='chatgpt-mcp'&&e.operation==='start'&&e.targetSessionId===created.session.id));
-  app.store.updateSession(gid,main.id,{externalIntelligenceProvider:'none'});
   app.store.updateSession(gid,child.id,{externalIntelligenceProvider:'chatgpt-mcp'});
+  const ext=await call('nori_start_subagent',{...groupScope,sessionId:child.id,content:'Review through external inbox'});
+  assert.equal(ext.status,'external_queued');assert.equal(ext.ticketStatus,null);
+  const pendingReport=await call('nori_wait_subagent',{...groupScope,sessionId:child.id,requestId:ext.requestId});
+  assert.equal(pendingReport.status,'waiting_external');
+  assert.equal(pendingReport.externalAssignment.message.delegatedBySessionId,main.id);
+  const childInbox=await call('nori_read_external_inbox',childScope);
+  assert.ok(childInbox.items.some(i=>i.inputId===ext.requestId));
+  await call('nori_ack_external_input',{...childScope,inputId:ext.requestId});
+  await call('nori_publish_external_response',{...childScope,responseId:crypto.randomUUID(),inputIds:[ext.requestId],content:'External child report'});
+  const extReport=await call('nori_read_subagent',{...groupScope,sessionId:child.id,requestId:ext.requestId});
+  assert.equal(extReport.status,'external_completed');
+  assert.equal(extReport.externalAssignment.response.content,'External child report');
+  assert.equal(generations,3,'External child inbox is not a native invocation');
+  const childControl=await fetch('http://127.0.0.1:'+port+'/mcp/chatgpt',{method:'POST',headers:requestHeaders,body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'nori_create_subagent',arguments:{...childScope,title:'Must be denied'}}})});
+  assert.equal((await childControl.json()).result.isError,true,'An external child cannot control root siblings');
+  app.store.updateSession(gid,main.id,{externalIntelligenceProvider:'none'});
+  assert.equal(app.store.getSession(gid,child.id).externalIntelligenceProvider,'none');
+  assert.throws(()=>app.store.updateSession(gid,child.id,{externalIntelligenceProvider:'chatgpt-mcp'}),/external.*root/i);
   const denied=await fetch('http://127.0.0.1:'+port+'/mcp/chatgpt',{method:'POST',headers:requestHeaders,body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'nori_create_subagent',arguments:{groupId:gid,title:'Must be denied'}}})});
   assert.equal((await denied.json()).result.isError,true,'External child alone is not root controller');
  }finally{

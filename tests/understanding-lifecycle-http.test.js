@@ -11,7 +11,7 @@ import {registerFilesystemTools} from '../Plugins/LocalComputer/vendor/modules/f
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null,coreManagedMemory=true}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -72,7 +72,7 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
    return uncertain?{isError:true,content:[{type:'text',text:'Unknown outcome'}]}:report({repo_root:root,committed:true,commit_sha:'a'.repeat(40),before_sha:'b'.repeat(40)});
   }
  };
- app=createApp({dataDir:path.join(root,'Data'),modelBackend:backend,toolAdapter:adapter,enableAutomaticMemory:false,enableScopedSessions});
+ app=createApp({dataDir:path.join(root,'Data'),modelBackend:backend,toolAdapter:adapter,enableAutomaticMemory:false,enableScopedSessions,coreManagedMemory});
  group=app.store.createGroup('Main');
  const other=app.store.createGroup('Other');
  sid=app.store.createSession(group.id,'First','mock').id;
@@ -249,7 +249,7 @@ test('REST Effect review excludes a SessionGroup while its chat lifecycle is act
 });
 
 test('REST Effect review excludes concurrent OngoingUnderstanding permission changes',async t=>{
- const f=await fixture(t);
+ const f=await fixture(t,{coreManagedMemory:false});
  const life=await f.app.memory.lifecycle(f.group.id);
  life.begin({turnId:'permission-race-effect',sessionId:f.sid,baseRevision:0});
  life.update('permission-race-effect',{phase:'acting',analysis});
@@ -281,7 +281,7 @@ test('REST Effect review excludes concurrent OngoingUnderstanding permission cha
 });
 
 test('REST Effect review enforces OngoingUnderstanding Ask confirmation before Core resolution',async t=>{
- const f=await fixture(t);
+ const f=await fixture(t,{coreManagedMemory:false});
  const life=await f.app.memory.lifecycle(f.group.id);
  life.begin({turnId:'ask-review-effect',sessionId:f.sid,baseRevision:0});
  life.update('ask-review-effect',{phase:'acting',analysis});
@@ -434,7 +434,7 @@ test('Scoped Sessions admit independently, but local physical generation stays s
   await started;
   const current=await f.app.memory.read(gid);
   const forbidden=await fetch(base+'/understanding/versioned',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({expectedRevision:current.revision,understanding:{...current.understanding,current_state:'Do not overwrite active root'}})});
-  assert.equal(forbidden.status,409);
+  assert.equal(forbidden.status,403,'Core-managed Understanding cannot be manually overwritten');
   const patch=await fetch(base+'/sessions/'+child.id,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({contextWindow:4096,thinkMode:'off'})});
   assert.equal(patch.status,200,await patch.text());
   assert.equal(f.app.store.getSession(gid,child.id).contextWindow,4096);

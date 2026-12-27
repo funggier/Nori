@@ -21,7 +21,7 @@ try{
   const health=await (await fetch(endpoint+'/api/health')).json();
   assert.equal(health.version,JSON.parse(fs.readFileSync(path.join(installed,'package.json'),'utf8')).version);
   const registry=await (await fetch(endpoint+'/api/plugins')).json();
-  assert.ok(registry.modePlugins.includes('EpiWeave'));
+  assert.ok(!registry.modePlugins.includes('EpiWeave'));assert.ok(!registry.modePlugins.includes('OngoingUnderstanding'));assert.ok(registry.coreServices.includes('EpiWeave'));
   const a=app.store.createGroup('Portable Source'),b=app.store.createGroup('Portable Destination');
   const s=app.store.createSession(a.id,'Record source');
   for(const group of [a,b]){
@@ -29,8 +29,11 @@ try{
       method:'PUT',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({mode:'ask',expectedRevision:0})
     });
-    assert.equal(response.status,200);
-    assert.equal(app.store.getPluginAccess(group.id).permissions.EpiWeave,'ask');
+    assert.equal(response.status,403);
+    assert.equal(app.store.getPluginAccess(group.id).enabled.EpiWeave,true);
+    assert.equal(app.store.getPluginAccess(group.id).permissions.EpiWeave,'allow');
+    const {cortex}=await (await fetch(endpoint+'/api/groups/'+group.id+'/cortex')).json();
+    assert.equal(cortex.name,'NoriCortex');assert.equal(cortex.owner,'core');
   }
   const record=await app.epiweaveBroker.prepare(a.id,'epiweave_record',{
     subject:'RelocationKnowledge',predicate:'survives',object:'GroupDeletion',

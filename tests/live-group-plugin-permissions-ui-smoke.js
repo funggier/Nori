@@ -48,7 +48,7 @@ const backend={base:'mock://plugins-ui',models:async()=>[{id:'mock',name:'Mock'}
  }
 };
 const app=createApp({dataDir:path.join(folder,'Data'),pluginDir:path.join(root,'Plugins'),
- webDir:path.join(root,'web'),modelBackend:backend,enableAutomaticMemory:false,enableUnderstandingLifecycle:false,
+ webDir:path.join(root,'web'),modelBackend:backend,enableAutomaticMemory:false,enableUnderstandingLifecycle:false,coreManagedMemory:true,
  creativeAdapter:{listCreativeAppsTools:async()=>[]},
  toolAdapter:{
   listLocalComputerTools:async()=>[{name:'test_read',description:'Read test data',inputSchema:{type:'object'}}],
@@ -90,7 +90,7 @@ try{
  assert.equal(await page.locator('#globalMemory').count(),0,'Global Memory not in sidebar');
  await page.locator('#settingsBtn').click();
  await page.locator('#globalMemorySettings').click();
- await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent==='Global Memory');
+ await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent==='NoriCortex');
  await page.locator('#dialogClose').click();
  const baselineA=app.store.getPluginAccess(a.id),baselineB=app.store.getPluginAccess(b.id);
  await page.locator('#pluginsBtn').click();
@@ -174,13 +174,12 @@ try{
 
  const remaining=['EpiWeave','OngoingUnderstanding'];
  for(const pluginId of remaining){
-   await changeMode(pluginId,'off');
-   assert.equal(app.store.getPluginAccess(a.id).enabled[pluginId],false,pluginId);
-   await changeMode(pluginId,'ask');
+   assert.equal(await page.locator('#groupPermission-'+pluginId).count(),0,'Core service must not be a mutable Plugin');
+   const before=await readAccess();
+   const denied=await fetch(groupUrl+'/plugins/'+pluginId+'/mode',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'off',expectedRevision:before.revision})});
+   assert.equal(denied.status,403);
    assert.equal(app.store.getPluginAccess(a.id).enabled[pluginId],true,pluginId);
-   assert.equal(app.store.getPluginAccess(a.id).permissions[pluginId],'ask',pluginId);
-   await changeMode(pluginId,'allow');
-   assert.equal(app.store.getPluginAccess(a.id).permissions[pluginId],'allow',pluginId);
+   assert.deepEqual(await readAccess(),before);
  }
  assert.equal(Object.keys(app.store.getPluginAccess(a.id).permissions).length,5);
  await changeMode('CreativeApps','ask');
@@ -218,8 +217,8 @@ try{
  for(const pluginId of modePlugins)
    assert.equal(await page.locator('#groupPermission-'+pluginId).inputValue(),'off',pluginId+' must remain off in another Group');
  for(const pluginId of remaining){
-   const expected=app.store.getPluginAccess(b.id).permissions[pluginId]||'ask';
-   assert.equal(await page.locator('#groupPermission-'+pluginId).inputValue(),expected);
+   assert.equal(await page.locator('#groupPermission-'+pluginId).count(),0);
+   assert.equal(app.store.getPluginAccess(b.id).enabled[pluginId],true);
  }
  await page.locator('#dialogClose').click();
  await page.locator('.groupTitle').filter({hasText:'Group Alpha'}).click();
@@ -237,7 +236,7 @@ try{
  assert.ok(bounds.width<=bounds.viewport+1,'Mobile should not overflow '+JSON.stringify(bounds));
  assert.deepEqual(errors,[]);
  console.log('GROUP_PLUGIN_PERMISSIONS_UI_PASS '+JSON.stringify({
-  persistedModes:[...modePlugins,...remaining],legacyOff:true,cancelSafe:true,revisionConflict:true,reloadPersists:true,
+  persistedModes:modePlugins,coreMemoryAlwaysOn:remaining,legacyOff:true,cancelSafe:true,revisionConflict:true,reloadPersists:true,
   activeChatMode:true,creativeToolExecution:true,
   brokerFollowsMode:true,groupIsolation:true,sameGroupSessions:2,rolloverInherits:true,
   allSessionScope:true,groupDetailsEntry:true,templateNewGroupsOnly:true,mobile:true}));

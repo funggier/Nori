@@ -276,6 +276,8 @@ export function createChatGPTMcpProvider({
       if(!scoped(selected)||!scopedEnabled()||!controlSubagent||
         store.getSession(selected.id,selected.rootSessionId).externalIntelligenceProvider!=='chatgpt-mcp')
         throw error('Select ChatGPT-MCP for the scoped root Session to manage children.',403);
+      if(['nori_create_subagent','nori_list_subagents'].includes(name)&&args.sessionId&&args.sessionId!==selected.rootSessionId)
+        throw error('Only the scoped root Session can control children.',403);
       return await controlSubagent({groupId:selected.id,operation:name,args,signal});
     }
     switch (name) {

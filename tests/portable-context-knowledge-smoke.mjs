@@ -36,8 +36,8 @@ try{
  const s=app.store.createSession(a.id,'Portable Context Source','mock');
  const msg=app.store.addMessage(a.id,s.id,'user','ContextOriginNori includes KnowledgeReview for opt-in knowledge extraction',{status:'complete'});
  app.store.addMessage(a.id,s.id,'assistant','Assistant invented evidence',{status:'complete'});
- app.store.setPluginAccess(a.id,'EpiWeave',true,0);
- app.store.setPluginAccess(b.id,'EpiWeave',true,0);
+ assert.equal(app.store.getPluginAccess(a.id).enabled.EpiWeave,true);
+ assert.equal(app.store.getPluginAccess(b.id).enabled.EpiWeave,true);
  const route=host+'/api/groups/'+a.id+'/plugins/EpiWeave';
  const preview=await fetchJson(route+'/import-preview','POST',{
   model:'mock',source:'session_context',sessionId:s.id,maxMessages:1,offset:0
@@ -71,7 +71,7 @@ try{
  const aiMessage=app.store.addMessage(aiGroup.id,aiSession.id,'assistant',
   'Synthetic Nori conclusion: ContextOriginNori includes KnowledgeReview. Cited https://example.org/unverified',
   {status:'complete',provider:'ollama',model:'test-synthetic-model'});
- app.store.setPluginAccess(aiGroup.id,'EpiWeave',true,0);
+ assert.equal(app.store.getPluginAccess(aiGroup.id).enabled.EpiWeave,true);
  const aiBase=host+'/api/groups/'+aiGroup.id+'/plugins/EpiWeave';
  const aiPreview=await fetchJson(aiBase+'/import-preview','POST',{
    model:'mock',source:'session_context',sessionId:aiSession.id,maxMessages:1,offset:0,messageRoles:'assistant'

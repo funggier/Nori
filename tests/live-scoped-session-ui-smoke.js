@@ -15,7 +15,7 @@ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-scoped-ui-'));
 let release,enter;
 const gate=new Promise(r=>{release=r}),entered=new Promise(r=>{enter=r});
 let generations=0;
-const backend={base:'mock://scoped-ui',models:async()=>[{id:'mock',name:'Mock'}],chat:async options=>{
+const backend={base:'mock://scoped-ui',models:async()=>[{id:'mock',name:'Mock'},{id:'mock-child',name:'Mock Child'}],chat:async options=>{
  generations++;
  const system=options.messages[0].content;
  if(system.includes('pre-action Understanding Analysis module')){
@@ -59,6 +59,8 @@ try{
  console.log('CHILD_CREATED');
  const child=app.store.listSessions(gid).find(s=>s.sessionRole==='child');
  assert.ok(child);assert.equal(child.model,'mock');assert.equal(child.useTools,false);
+ await page.waitForFunction(()=>document.querySelector('#modelProvider')?.disabled&&document.querySelector('#modelSelect')?.disabled);
+ assert.equal(await page.locator('#modelSelect').inputValue(),'mock');
  await page.locator('.groupTitle').filter({hasText:'Scoped UI'}).click();
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Main'&&document.querySelector('#modelSelect')?.value==='mock'&&!document.querySelector('#messageInput').disabled);
  await page.locator('#messageInput').fill('Root holds gate');
@@ -98,9 +100,28 @@ try{
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='New Subagent'&&document.querySelector('#messages')?.textContent.includes('CHILD_RESULT_987'),null,{timeout:10000});
  await page.locator('.groupTitle').filter({hasText:'Scoped UI'}).click();
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Main'&&!document.querySelector('#modelProvider').disabled);
+ await page.locator('#workspaceMenu').click();
+ await page.locator('#groupSettings').click();
+ assert.equal(await page.locator('#groupDefaultProvider').isDisabled(),true);
+ assert.equal(await page.locator('#groupWorkspaceModel').isDisabled(),true);
+ await page.locator('#groupExecutionMode').selectOption('parallel');
+ assert.equal(await page.locator('#groupDefaultProvider').isDisabled(),false);
+ assert.equal(await page.locator('#groupDefaultProvider option[value="chatgpt-mcp"]').count(),0);
+ assert.ok(await page.locator('#groupDefaultProvider option[value="openrouter"]').count());
+ await page.locator('#groupDefaultProvider').selectOption('ollama');
+ await page.locator('#groupWorkspaceModel').selectOption('mock-child');
+ await page.locator('#dialogSave').click();
+ await wait(()=>app.store.getWorkspace(gid).executionMode==='parallel'&&app.store.getWorkspace(gid).model==='mock-child','parallel catalog model saved');
+ await page.waitForFunction(()=>!document.querySelector('#modelProvider').disabled);
  await page.locator('#modelProvider').selectOption('chatgpt-mcp');
  await wait(()=>app.store.getSession(gid,main).externalIntelligenceProvider==='chatgpt-mcp','external root selected');
  assert.equal(app.store.getSession(gid,child.id).externalIntelligenceProvider,'none');
+ await page.locator('#workspaceMenu').click();
+ await page.locator('#groupSettings').click();
+ await page.locator('#groupDefaultProvider').waitFor();
+ assert.equal(await page.locator('#groupDefaultProvider option[value="chatgpt-mcp"]').count(),1);
+ assert.equal(await page.locator('#groupWorkspaceModel').inputValue(),'mock-child');
+ await page.locator('#dialogClose').click();
  const beforeExternal=generations;
  await page.locator('#attachmentPicker').setInputFiles({name:'external.txt',mimeType:'text/plain',buffer:Buffer.from('External attachment fixture evidence')});
  for(const text of ['External UI first message','External UI follow-up']){
@@ -161,6 +182,13 @@ try{
  await page.locator('#dialogSave').click();
  await wait(()=>app.store.getWorkspace(gid).executionMode==='parallel','persist Group parallel preference');
  assert.equal(app.store.readModelProviderSettings().scheduler.mode,'provider_parallel');
+ await page.locator('#workspaceMenu').click();
+ await page.locator('#groupCortex').click();
+ await page.getByText('Nori manages understanding, memory and knowledge itself.',{exact:false}).waitFor();
+ await page.getByRole('button',{name:'Current Understanding & Revision History'}).click();
+ await page.getByText('NoriCortex · Current Understanding',{exact:true}).waitFor();
+ assert.equal(await page.locator('#dialogSave').isVisible(),false);
+ await page.locator('#dialogClose').click();
  await page.locator('.sessionRow .sessionItem').filter({hasText:'New Subagent'}).click();
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='New Subagent'&&!document.querySelector('#messageInput').disabled);
  for(const [content,action,expected] of [['UI safe pause fixture','#pauseBtn','paused'],['UI force stop fixture','#sendBtn','cancelled']]){

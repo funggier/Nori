@@ -156,6 +156,8 @@ test('Explicit scoped execution snapshots effective settings and isolates root a
   assert.equal(store.activateSessionExecution(g.id).sessionExecution,'scoped');
   assert.equal(store.getSession(g.id,legacy.id).model,'qwen3.5:9b');
   assert.equal(store.getSession(g.id,root.id).contextWindow,8192);
+  store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,executionMode:'parallel'});
+  store.updateSession(g.id,root.id,{externalIntelligenceProvider:'chatgpt-mcp'});
   const a=store.createSession(g.id,'Child A','openrouter://example/a');
   const b=store.createSession(g.id,'Child B');
   store.updateSession(g.id,a.id,{thinkMode:'off',contextWindow:4096,useTools:false,externalIntelligenceProvider:'chatgpt-mcp'});

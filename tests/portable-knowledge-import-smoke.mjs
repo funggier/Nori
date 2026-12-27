@@ -29,8 +29,8 @@ try{
  assert.equal(health.data.version,JSON.parse(fs.readFileSync(path.join(installed,'package.json'),'utf8')).version);
  const a=app.store.createGroup('Packaged Knowledge A');
  const b=app.store.createGroup('Packaged Knowledge B');
- app.store.setPluginAccess(a.id,'EpiWeave',true,0);
- app.store.setPluginAccess(b.id,'EpiWeave',true,0);
+ assert.equal(app.store.getPluginAccess(a.id).enabled.EpiWeave,true);
+ assert.equal(app.store.getPluginAccess(b.id).enabled.EpiWeave,true);
  await app.memory.save(a.id,{expectedRevision:0,understanding:{
   goal:'Proof of packaged import',requirements:[],decisions:[],current_state:'',
   open_questions:[],next_steps:[],evidence:[{claim:'PackagedNori supports ReviewedImport',

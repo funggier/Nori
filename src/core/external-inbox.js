@@ -88,7 +88,14 @@ export function createExternalInbox({sessionPath,getSession,touchGroup}){
    if(!item)throw fail('External input not found in selected Session',404);
    return exactMessage(file,item.messageId);
   },
-  enqueueExternalInput(gid,sid,{inputId,content,attachments=[]}={}){
+  readExternalAssignment(gid,sid,inputId){
+   inputId=uuid(inputId);
+   const {file,state}=open(gid,sid),item=state.items.find(x=>x.inputId===inputId);
+   if(!item)throw fail('External assignment not found in selected Session',404);
+   return {inputId,status:item.responseId?'completed':item.acknowledgedAt?'acknowledged':'queued',
+    message:exactMessage(file,item.messageId),response:item.responseMessageId?exactMessage(file,item.responseMessageId):null};
+  },
+  enqueueExternalInput(gid,sid,{inputId,content,attachments=[],delegatedBySessionId=null}={}){
    inputId=uuid(inputId);
    if(typeof content!=='string'||content.length>20000||!Array.isArray(attachments)||(!content.trim()&&!attachments.length))throw fail('Provide a message or attachment');
    content=content.trim();
@@ -97,7 +104,8 @@ export function createExternalInbox({sessionPath,getSession,touchGroup}){
     if(prior.digest!==inputDigest(content,attachments))throw fail('External input ID already belongs to a different message',409);
     return {message:exactMessage(file,prior.messageId),replayed:true,inputId};
    }
-   const message={id:crypto.randomUUID(),role:'user',content,createdAt:stamp(),source:'user',externalInputId:inputId,
+   const message={id:crypto.randomUUID(),role:'user',content,createdAt:stamp(),source:delegatedBySessionId?'root-agent':'user',externalInputId:inputId,
+    ...(delegatedBySessionId?{delegatedBySessionId:uuid(delegatedBySessionId)}:{}),
     ...(attachments.length?{attachments}:{})};
    append(file,message);open(gid,sid);touchGroup(gid);
    return {message,replayed:false,inputId};

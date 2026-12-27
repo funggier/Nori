@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createStore,workspacePolicyFields } from './core/storage.js';
+import {createNoriCortex,isCortexService,cortexServiceIds} from './core/nori-cortex.js';
 import {createModelProviders,providerForModel,providerLabel,foregroundModelSignal,toolCallingCapability,shouldDisableToolCalling} from './core/model-providers.js';
 import {createChatGPTMcpProvider} from './core/chatgpt-mcp/provider.js';
 import {createChatGPTMcpTunnelSettings,observedTunnelSettings} from './core/chatgpt-mcp/tunnel-settings.js';
@@ -18,7 +19,7 @@ import { createEpiWeaveToolBroker } from './core/epiweave-tools.js';
 import { createKnowledgeIngestion } from './core/knowledge-ingestion.js';
 import { runAgentTurn } from './core/agent.js';
 import {measureModelInput} from './core/model-input-metrics.js';
-import { createUnderstandingManager } from './core/understanding.js';
+// Understanding is initialized and drained by NoriCortex.
 import {coreChatContext} from './core/understanding/context.js';
 import {analyzeUnderstanding} from './core/understanding/analysis.js';
 import {createWorkResources} from './core/understanding/work-history.js';
@@ -27,10 +28,10 @@ import {inspectToolOutcome} from './core/tool-outcome.js';
 import { summarizeContext,rolloverAdvice,executionContextWindow } from './core/context-budget.js';
 import {createContextTelemetry,createContextPublisher,createContextPersister} from './core/context-telemetry.js';
 import {promptEvidence} from './core/profile-evidence.js';
-import {createAutoMemory} from './core/auto-profile-memory.js';
+
 import {createSafeRollover} from './core/safe-rollover.js';
 import {createAutoRollover,nativeContextUsage} from './core/auto-rollover.js';
-import {createGroupContinuityRefiner} from './core/group-continuity.js';
+
 import {thinkingGuidance} from './core/understanding/thinking-policy.js';
 import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/work-checkpoints.js';
 import {chatWorkProgress,planStages,readyWorkStages} from './core/work-plan.js';
@@ -45,8 +46,8 @@ import {parseTaskControl,resolveChatTask,applyChatTaskControl,formatTaskReceiptS
 import {parseLocalScopeCommand} from './core/local-scope.js';
 import {createChatAttachments,attachmentIds} from './core/chat-attachments.js';
 import {automaticTaskGoal,taskForChat,taskOriginalRequest,tracksWorkEffect} from './core/automatic-chat-task.js';
-import {createWorkspaceKnowledge} from './core/workspace-knowledge.js';
-import {createToolExperience} from './core/tool-experience.js';
+
+
 import {createProcessKnowledgeObserver} from './core/process-knowledge-observer.js';
 import {checkServerAccess,isLoopbackHost,validateBindHost} from './core/lan-access.js';
 import {sessionDisplayEvent} from './core/session-display-events.js';
@@ -173,11 +174,12 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
     !memory?.available()&&legacy.nextSteps.length?'Legacy next steps: '+legacy.nextSteps.join('; '):''
   ].filter(Boolean).join('\n\n');
 }
-export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, chatgptMcpTunnelSettings, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, enableScopedSessions = false, enableChatGPTMcp = process.env.NORI_CHATGPT_MCP_ENABLED === '1', lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
-  const store = createStore(dataDir);
+export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, chatgptMcpTunnelSettings, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, coreManagedMemory = enableUnderstandingLifecycle, enableScopedSessions = false, enableChatGPTMcp = process.env.NORI_CHATGPT_MCP_ENABLED === '1', lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
+  const store = createStore(dataDir,{coreManagedMemory});
   const chatgptMcpSettingsFile=path.join(store.baseDir,'Runtime','ChatGPT-MCP-Tunnel','connection.json');
   const chatgptMcpActive=enableChatGPTMcp||(process.env.NORI_CHATGPT_MCP_ENABLED!=='0'&&fs.existsSync(chatgptMcpSettingsFile));
-  const toolExperience=createToolExperience({dataDir:store.baseDir});
+  const active = new Map();
+  let upgradeQuiesce;
   const attachments=createChatAttachments({store,runtimeDir:attachmentRuntimeDir,maxBytes:attachmentMaxBytes});
   const canChangeChatGPT=()=>!active.size&&!summaryBusy.size&&!planningBusy.size&&!upgradeQuiesce.isDraining();
   const chatGPTAuth=createChatGPTAuth({dataDir,fetchImpl:chatGPTFetch,canChange:canChangeChatGPT});
@@ -196,13 +198,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const searxngTools=createWebToolBroker({pluginDir,store,pluginId:'SearXNG',searxngSettings,env:webEnv||process.env,
     ...(webSearchImpl?{searchImpl:webSearchImpl}:{}),...(webFetchImpl?{fetchImpl:webFetchImpl}:{})});
 
-  const workspaceKnowledge=createWorkspaceKnowledge({store,isInstalled:()=>
-    fs.existsSync(path.join(pluginDir,'EpiWeave','plugin.json'))});
+  const durable=createDurableTasks({store});
+  const cortex=createNoriCortex({store,registry:plugins,pluginDir,modelBackend:models,coreRequired:enableUnderstandingLifecycle,
+    legacyTasks:gid=>durable.exportForUnderstanding(gid),managed:coreManagedMemory,
+    isPaused:()=>upgradeQuiesce?.isDraining()===true,isChatBusy:()=>active.size>0||upgradeQuiesce?.isDraining()===true});
+  const {memory,knowledge:workspaceKnowledge,continuity:groupContinuity,autoMemory,toolExperience}=cortex;
   const epiweaveBroker=createEpiWeaveToolBroker({pluginDir,store,workspaceKnowledge});
   const processObserver=createProcessKnowledgeObserver({store,tools,knowledge:workspaceKnowledge});
   const brokerFor=id=>id==='EpiWeave'?epiweaveBroker:id==='WebAccess'?webTools:id==='CreativeApps'?creativeTools:id==='SearXNG'?searxngTools:tools;
-  const durable=createDurableTasks({store});
-  const memory=createUnderstandingManager({store,coreRequired:enableUnderstandingLifecycle,legacyTasks:gid=>durable.exportForUnderstanding(gid)});
+  // Memory and knowledge are constructed together by NoriCortex.
   const scopedExecution=gid=>{
     const active=store.getGroup(gid).sessionExecution==='scoped';
     if(active&&(!enableScopedSessions||!enableUnderstandingLifecycle))
@@ -215,11 +219,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const activeTickets=new Map();
   const headlessRuns=new Set();
   const mcpRequests=new Set();
-  const groupContinuity=createGroupContinuityRefiner({store,memory,modelBackend:models,workspaceKnowledge,isPaused:()=>upgradeQuiesce.isDraining()});
-  const active = new Map();
+  // NoriCortex owns the continuity refiner and automatic learning worker.
   let recoveringTasks=false;
   // Core-only primitive. No production self-upgrade HTTP endpoint is exposed.
-  const upgradeQuiesce=createUpgradeQuiesce({getBusy:()=>({
+  upgradeQuiesce=createUpgradeQuiesce({getBusy:()=>({
     chatTurns:activeTickets.size,groupReservations:active.size,
     chatGPTAuthorization:chatGPTAuth.isCompleting()?1:0,
     approvalWaiters:pendingApprovals.size,summaries:summaryBusy.size,
@@ -229,7 +232,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     continuity:groupContinuity.isBusy()?1:0,
     processObservers:processObserver.activeCount(),startupTaskCheckpoints:recoveringTasks?1:0
   }),checkReceipts:async()=>enableUnderstandingLifecycle?await memory.countUnresolved():durable.countUnresolvedToolReceipts()});
-  const autoMemory=createAutoMemory({store,modelBackend:models,isChatBusy:()=>active.size>0||upgradeQuiesce.isDraining()});
+  // NoriCortex mode and state are available through cortex.status().
   const pendingApprovals = new Map();
   const directApprovals=new Map();
   function purgeDirectApprovals(){const now=Date.now();for(const [id,item] of directApprovals)if(item.expires<=now)directApprovals.delete(id);}
@@ -642,13 +645,19 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               if(typeof args.title!=='string'||!args.title.trim()||args.title.length>160||
                 (args.model!==undefined&&(typeof args.model!=='string'||args.model.length>200))||
                 (args.useTools!==undefined&&typeof args.useTools!=='boolean'))throw requestError('Invalid child configuration');
-              const child=store.createSession(gid,args.title,args.model||store.getWorkspace(gid).model||selectedModel);
+              const child=store.createSession(gid,args.title,args.model||store.getWorkspace(gid).model||selectedModel,{...(args.model?{externalIntelligenceProvider:'none'}:{})});
               const actual=args.useTools===undefined?child:store.updateSession(gid,child.id,{useTools:args.useTools});
               noteActivity('subagent_control',{operation:'create',targetSessionId:child.id,sourceSessionId:sid,status:'created'});
               return {status:'created',session:childView(actual)};
             }
             let child=store.getSession(gid,args.sessionId);
             if(child.sessionRole!=='child'||child.parentSessionId!==sid)throw requestError('Select an exact child Session',403);
+            if(['nori_wait_subagent','nori_read_subagent'].includes(name)&&child.externalIntelligenceProvider==='chatgpt-mcp'&&args.requestId&&!chatTickets.findRequest(gid,args.requestId)){
+              const assignment=store.readExternalAssignment(gid,child.id,args.requestId);
+              return {session:childView(child),externalAssignment:assignment,ticket:null,
+                status:assignment.status==='completed'?'external_completed':'waiting_external',
+                note:'External assignments require an actual ChatGPT-MCP caller; Core does not invoke a native model.'};
+            }
             if(name==='nori_wait_subagent'){
               noteActivity('subagent_control',{operation:'wait',targetSessionId:child.id,sourceSessionId:sid,childRequestId:args.requestId,status:'waiting'});
               const waited=await waitForChild(child.id,args.requestId);
@@ -692,6 +701,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             }
             if(name!=='nori_start_subagent')throw requestError('Unknown child control operation');
             if(typeof args.content!=='string'||!args.content.trim()||args.content.length>12000)throw requestError('Provide a concrete child assignment');
+            if(child.externalIntelligenceProvider==='chatgpt-mcp'){
+              const inputId=crypto.randomUUID();
+              const assigned=store.enqueueExternalInput(gid,child.id,{inputId,content:args.content.trim(),delegatedBySessionId:sid});
+              noteActivity('subagent_control',{operation:'start',targetSessionId:child.id,sourceSessionId:sid,childRequestId:inputId,status:'external_queued'});
+              return {status:'external_queued',sessionId:child.id,requestId:inputId,messageId:assigned.message.id,ticketStatus:null,
+                note:'Queued for an external ChatGPT-MCP caller; no native model invoked.'};
+            }
             if(active.has(gid+':'+child.id))throw requestError('Child is already working; read its current ticket',409);
             const release=upgradeQuiesce.admitMutation();
             if(!release)throw requestError('Nori is draining; new child work is paused',503);
@@ -771,6 +787,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             throw requestError(scopedSession?'This Session or a Group-exclusive operation is already running':'Another Chat or Understanding refresh is already running in this group',409);
           const userAttachments=attachments.shareable(gid,sid,ids);
           const selectedModel = String(body.model || s.model || '').trim();
+          if(scopedSession&&store.getWorkspace(gid).executionMode!=='parallel'){
+            if(s.sessionRole==='child'&&selectedModel!==s.model)
+              throw requestError('Single Child inherits the current root model',409);
+            if(s.sessionRole==='root'&&selectedModel!==s.model&&store.listSessions(gid).some(child=>child.sessionRole==='child'&&active.has(gid+':'+child.id)))
+              throw requestError('Wait for active Child Sessions before changing the inherited root model',409);
+          }
           if(!selectedModel&&control?.action==='resume'){
             target.message+='\nเลือกโมเดลเพื่อทำงานต่อ';
             return json(res,200,await replyToControl({gid,sid,requestId,intent,control,target,running}));
@@ -2018,6 +2040,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const updated=store.activateSessionExecution(gid);
           return json(res,200,{group:updated,root:store.getSession(gid,updated.rootSessionId)});
         }
+        if(req.method==='GET'&&route==='/api/cortex')return json(res,200,{cortex:cortex.status()});
+        const cortexMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/cortex$/i);
+        if(req.method==='GET'&&cortexMatch)return json(res,200,{cortex:cortex.status(cortexMatch[1])});
+        if(coreManagedMemory&&['PUT','POST','PATCH','DELETE'].includes(req.method)&&
+          (/^\/api\/memory\//i.test(route)||/^\/api\/groups\/[0-9a-f-]+\/memory(?:\/|$)/i.test(route)))
+          throw requestError('NoriCortex memory is read-only for operator settings. Use conversation to correct understanding.',403);
+        if(coreManagedMemory&&req.method==='PUT'&&/^\/api\/groups\/[0-9a-f-]+(?:\/sessions\/[0-9a-f-]+)?\/understanding(?:\/versioned)?$/i.test(route))
+          throw requestError('NoriCortex understanding is managed by Core. Use conversation to correct understanding.',403);
         if(req.method==='GET'&&route==='/api/memory/auto')
           return json(res,200,{settings:autoMemory.getSettings()});
         if(req.method==='PUT'&&route==='/api/memory/auto'){
@@ -2068,7 +2098,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         memoryRevisionMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/memory\/revisions\/(\d+)$/i);
         if(memoryRevisionMatch&&req.method==='GET')
           return json(res,200,{memory:store.groupMemoryRevision(memoryRevisionMatch[1],Number(memoryRevisionMatch[2]))});
-        if (req.method === 'GET' && route === '/api/plugins') return json(res, 200, { plugins: plugins.discover(url.searchParams.get('q') || ''), modePlugins: groupToolPluginIds });
+        if (req.method === 'GET' && route === '/api/plugins') return json(res, 200, { plugins: plugins.discover(url.searchParams.get('q') || '').map(p=>coreManagedMemory&&isCortexService(p.id)?{...p,coreOwned:true}:p), modePlugins:coreManagedMemory?groupToolPluginIds.filter(id=>!isCortexService(id)):groupToolPluginIds,coreServices:coreManagedMemory?cortexServiceIds:[] });
         // Installation-level template: future Groups only. This endpoint
         // cannot alter the actual access revision of an existing Group.
         if(req.method==='GET'&&route==='/api/plugins/default-access')
@@ -2948,24 +2978,24 @@ async function bindChatGPTMcpListener(port=0){
       try{const record=JSON.parse(fs.readFileSync(mcpEndpointFile,'utf8'));if(record.processId===process.pid)fs.rmSync(mcpEndpointFile,{force:true});}catch{}
 
 
+      await cortex.drain();
       const settled=await Promise.allSettled([
         Promise.resolve().then(()=>chatGPTAuth['close']()),
         Promise.resolve().then(()=>processObserver.close()),
-        Promise.resolve().then(()=>autoMemory.close()),
+        // NoriCortex is drained after provider/broker activity settles.
         Promise.resolve().then(()=>tools.close()),
         Promise.resolve().then(()=>creativeTools.close()),
         Promise.resolve().then(()=>webTools.close()),
         Promise.resolve().then(()=>searxngSettings.close()),
         Promise.resolve().then(()=>epiweaveBroker.close()),
         Promise.resolve().then(()=>autoRollover.close()),
-        Promise.resolve().then(()=>groupContinuity.close()),
-        Promise.resolve().then(()=>workspaceKnowledge.close()),
+        // NoriCortex owns knowledge and continuity shutdown.
         Promise.resolve().then(()=>chatTickets.close())
       ]);
 
 
       await Promise.allSettled([recoveryWork]);
-      await memory.close();
+      await cortex.close();
       const failures=settled.filter(item=>item.status==='rejected');
       if(failures.length)throw new Error('Runtime shutdown had '+failures.length+' resource close failure(s)');
     })();
@@ -2984,7 +3014,7 @@ async function bindChatGPTMcpListener(port=0){
     return nativeServerClose(afterRuntime);
   };
   server.on('close',()=>{void closeRuntime().catch(error=>console.error('[Nori] Runtime cleanup:',error.message));});
-  return { server, get mcpServer(){return mcpServer;}, store, ollama:models, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity, upgradeControl };
+  return { server, get mcpServer(){return mcpServer;}, store, ollama:models, tools, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, cortex, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity, upgradeControl };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const host = process.env.NORI_HOST || '127.0.0.1';

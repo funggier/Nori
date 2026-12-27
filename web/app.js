@@ -194,9 +194,14 @@ function enableControls() {
   ui.input.disabled=!ready||(externalMode&&!state.sessionId);
   ui.input.placeholder=externalMode?'ส่งข้อความไปยัง ChatGPT-MCP · รอ External Intelligence อ่าน':'Message Nori...';
   skillPicker.syncScope();
-  $('modelProvider').disabled=!ready||state.busy||!state.providers.length;
+  const inherited=state.modelPolicy?.inherited===true;
+  const externalOption=Array.from($('modelProvider').options).find(o=>o.value==='chatgpt-mcp');
+  if(externalOption)externalOption.disabled=state.modelPolicy?.externalAllowed===false||!state.providers.find(p=>p.id==='chatgpt-mcp')?.available;
+  $('modelProvider').disabled=!ready||state.busy||inherited||!state.providers.length;
   const canBrowseModels=state.models.some(model=>model.provider===state.modelBackendProvider);
-  ui.select.disabled=!ready||externalMode||state.busy||!canBrowseModels;
+  ui.select.disabled=!ready||externalMode||state.busy||inherited||!canBrowseModels;
+  $('modelProvider').title=inherited?'Single: inherits Main Chat provider and model':'';
+  ui.select.title=inherited?(state.preferredModel?'Single: inherits Main Chat model':'Single: choose the model in Main Chat first'):'';
   $('thinkMode').disabled=!ready||externalMode||state.busy||selected?.reasoningAvailable===false;
   effortBox.disabled=!ready||externalMode||state.busy||effortLoading||!supportedEfforts.length||$('thinkMode').value==='off';
   const tools=$('agentTools');
@@ -617,7 +622,7 @@ $('understandingHistory').onclick=async()=>{
         try{
           const {record}=await api(understandingBase(gid,sid)+'revisions/'+item.revision);
           openModal('Understanding Core · R'+item.revision,c=>{
-            const pre=document.createElement('pre');pre.textContent=JSON.stringify(record.understanding,null,2);c.append(pre);
+            const pre=document.createElement('pre');pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';pre.textContent=JSON.stringify(record.understanding,null,2);c.append(pre);
           });
         }catch(e){toast(e.message)}
       }));
@@ -683,7 +688,7 @@ function setComposerModel(preferred='',provider='ollama'){
   for(const model of (externalMode?[]:available)){const option=document.createElement('option');option.value=model.id;option.textContent=model.name;ui.select.append(option);}
   const hiddenPreferred=state.unavailableModelIds.has(preferred);
   if(!externalMode&&preferred&&!known&&!hiddenPreferred){const option=document.createElement('option');option.value=preferred;option.textContent=preferred.replace(/^[a-z]+:\/\//,'')+' · ใช้งานไม่ได้';option.disabled=true;ui.select.append(option);}
-  ui.select.value=externalMode?'':hiddenPreferred?'':preferred||(state.modelBackendProvider==='ollama'?available[0]?.id||'':'');
+  ui.select.value=externalMode?'':hiddenPreferred?'':preferred||(state.modelPolicy?.inherited?'':state.modelBackendProvider==='ollama'?available[0]?.id||'':'');
   if(externalMode){$('thinkMode').selectedIndex=-1;$('agentTools').checked=true;}
   else $('thinkMode').value=state.preferredThinkMode||'auto';
   const connection=state.providers.find(item=>item.id===state.modelProvider),name=providerName(state.modelProvider);
@@ -698,6 +703,7 @@ function setComposerModel(preferred='',provider='ollama'){
   void refreshEfforts();
 }
 function applyComposerPolicy(policy={}){
+  state.modelPolicy=policy.modelPolicy||null;
   selectedEffort=policy.reasoningEffort||'default';
   state.preferredThinkMode=policy.thinkMode||'auto';
   $('thinkMode').value=state.preferredThinkMode;
@@ -953,12 +959,7 @@ function openGroupWorkspace(){
   if(!group)return;
   openModal('Workspace · '+group.name,c=>{
     const sections=[
-      ['ความจำและความรู้',[
-        ['Group Memory','groupMemory',()=>openWorkspaceMemory('group',gid)],
-        ['Global Memory','workspaceGlobalMemory',()=>openWorkspaceMemory('global')],
-        ['OngoingUnderstanding','groupUnderstanding',()=>openGroupUnderstanding(gid)],
-        ['Knowledge','groupKnowledge',()=>openGroupKnowledge(gid)]
-      ]],
+      ['NoriCortex',[['NoriCortex','groupCortex',()=>openNoriCortex(gid)]]],
       ['Workspace',[
         ['Workspace settings','groupSettings',()=>openGroupSettings(gid)],
         ['Workspace status','groupDetails',()=>openWorkspaceStatus(gid)]
@@ -978,12 +979,52 @@ function openGroupWorkspace(){
   });
 }
 $('workspaceMenu').onclick=openGroupWorkspace;
+async function openNoriCortex(gid=null){
+  const url=gid?'/api/groups/'+gid+'/cortex':'/api/cortex';
+  const {cortex}=await api(url);
+  openModal('NoriCortex',c=>{
+    if(gid)workspaceBack(c);
+    else c.append(btn('‹ Settings','secondary compact dialogBack',()=>openSettings().catch(e=>toast(e.message))));
+    const hint=document.createElement('p');hint.className='hint';
+    hint.textContent='Nori manages understanding, memory and knowledge itself. Inspect records and sources here; correct understanding by talking to Nori.';
+    c.append(hint);
+    for(const service of cortex.services){
+      panelLine(c,service.id,(service.enabled?'Active':'Unavailable')+' · '+service.role+(service.installed===false?' · component not found':''));
+    }
+    const action=(label,callback,id)=>{const item=btn(label,'secondary',()=>callback().catch(e=>toast(e.message)));if(id)item.id=id;c.append(item);};
+    if(gid){
+      action('Current Understanding & Revision History',()=>openCortexUnderstanding(gid,state.sessionId),'groupUnderstanding');
+      action('Knowledge & Evidence',()=>openGroupKnowledge(gid),'groupKnowledge');
+      action('SessionGroup Memory records',()=>openWorkspaceMemory('group',gid),'groupMemory');
+      if(cortex.profileQueue)panelLine(c,'Profile memory queue','Pending '+cortex.profileQueue.queued+' · Completed '+cortex.profileQueue.done+' · Failed '+cortex.profileQueue.failed);
+    }
+    action('Global Memory records',()=>openWorkspaceMemory('global',gid),'workspaceGlobalMemory');
+  });
+}
+async function openCortexUnderstanding(gid,sid){
+  const base='/api/groups/'+gid+(scopedGroup(gid)&&sid?'/sessions/'+sid:'')+'/understanding';
+  const [{record},{history},{verification},{record:work}]=await Promise.all([
+    api(base+'/versioned'),api(base+'/revisions?limit=50'),api(base+'/verify'),api(base+'/work-checkpoints')
+  ]);
+  openModal('NoriCortex · Current Understanding',c=>{
+    c.append(btn('‹ NoriCortex','secondary compact dialogBack',()=>openNoriCortex(gid).catch(e=>toast(e.message))));
+    panelLine(c,'Revision',String(record.revision)+' · Integrity '+(verification.valid?'verified':'unverified'));
+    const pre=document.createElement('pre');pre.textContent=JSON.stringify(record.understanding,null,2);c.append(pre);
+    const workBox=document.createElement('details'),title=document.createElement('summary');title.textContent='Work checkpoint (read-only)';workBox.append(title);
+    const workPre=document.createElement('pre');workPre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';workPre.textContent=JSON.stringify(work?.understanding||{},null,2);workBox.append(workPre);c.append(workBox);
+    c.append(btn('Research & Work History','secondary compact',()=>openResearchHistory(gid,null,sid).catch(e=>toast(e.message))));
+    for(const entry of history.revisions||[])c.append(btn('Revision '+entry.revision+' · '+(entry.change_reason||'Saved'),'secondary',async()=>{
+      try{const detail=(await api(base+'/revisions/'+entry.revision)).record;openModal('NoriCortex · Revision '+entry.revision,body=>{const item=document.createElement('pre');item.textContent=JSON.stringify(detail.understanding,null,2);body.append(item);});}catch(e){toast(e.message);}
+    }));
+  });
+}
 async function openWorkspaceMemory(scope,gid=null){
   const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
   const {memory:m}=await api(url);
-  openModal(scope==='global'?'Global Memory':'Group Memory',c=>{
-    workspaceBack(c);
+  openModal(scope==='global'?'NoriCortex · Global Memory':'NoriCortex · Group Memory',c=>{
+    c.append(btn('‹ NoriCortex','secondary compact dialogBack',()=>openNoriCortex(gid).catch(e=>toast(e.message))));
     panelLine(c,'Revision',String(m.revision));
+    for(const e of (m.entries||[]).slice().reverse()){const card=document.createElement('pre');card.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';card.textContent=JSON.stringify(e,null,2);c.append(card);}
     for(const [key,label] of [['preferences','ความชอบ'],['notes','บริบท'],['observations','สิ่งที่สังเกต'],['inferences','ข้ออนุมาน']])panelLine(c,label,m[key]);
     c.append(btn('Revision History','secondary',async()=>{
       try{
@@ -1014,8 +1055,8 @@ async function openGroupKnowledge(gid,view='history',kind='all',repo='',beforeGi
     api('/api/groups/'+gid+'/plugin-access'),api('/api/plugins'),
     api('/api/groups/'+gid+'/knowledge/observations?'+new URLSearchParams({view,kind,repo,...(beforeGit!==null?{beforeGit}:{}),...(beforeProcess!==null?{beforeProcess}:{})}).toString()).catch(error=>({error:error.message}))
   ]);
-  openModal('Knowledge · EpiWeave',content=>{
-    workspaceBack(content);
+  openModal('NoriCortex · Knowledge & Evidence',content=>{
+    content.append(btn('‹ NoriCortex','secondary compact dialogBack',()=>openNoriCortex(gid).catch(e=>toast(e.message))));
     const workspace=document.createElement('details');workspace.className='knowledgeImport';
     workspace.open=!!(privateFacts.observations?.length||privateFacts.processes?.length);
     const title=document.createElement('summary');title.textContent='หลักฐาน Git / Test / Build ของ Workspace';
@@ -1339,6 +1380,7 @@ async function openGroupSettings(gid){
   const [{group},{workspace:policy,continuity:progress}]=await Promise.all([
     api('/api/groups/'+gid),api('/api/groups/'+gid+'/workspace')
   ]);
+  const main=group.sessionExecution==='scoped'?(await api('/api/groups/'+gid+'/sessions/'+group.rootSessionId)).session:null;
   openModal('ตั้งค่า Workspace · '+group.name,c=>{
       workspaceBack(c);
       const name=input('ชื่อกลุ่ม',group.name);name.el.id='editGroupName';
@@ -1346,8 +1388,40 @@ async function openGroupSettings(gid){
       const groupRules=input('Group Agent Rules · กฎของพื้นที่ทำงาน',policy.agentRules||'',true);
       groupRules.el.id='groupAgentRules';groupRules.el.maxLength=4000;
       const scoped=group.sessionExecution==='scoped';
-      const modelPolicy=input(scoped?'Default Subagent Model (ว่าง = ให้ Root เลือกโมเดล)':'Group Model (ว่าง = ใช้โมเดลที่เลือกครั้งแรก)',policy.model||'');
-      modelPolicy.el.id='groupWorkspaceModel';modelPolicy.el.maxLength=200;
+      let modelPolicy,defaultProvider=null;
+      if(!scoped){modelPolicy=input('Group Model (ว่าง = ใช้โมเดลที่เลือกครั้งแรก)',policy.model||'');}
+      else {
+        const wrapper=document.createElement('label');wrapper.textContent='Default Subagent Provider / Model';
+        defaultProvider=document.createElement('select');defaultProvider.id='groupDefaultProvider';
+        const modelSelect=document.createElement('select');modelSelect.id='groupWorkspaceModel';
+        const nativeProviders=state.providers.filter(p=>p.id!=='chatgpt-mcp');
+        const externalAllowed=main?.externalIntelligenceProvider==='chatgpt-mcp';
+        for(const provider of nativeProviders){const o=document.createElement('option');o.value=provider.id;o.textContent=provider.label;defaultProvider.append(o);}
+        if(externalAllowed){const o=document.createElement('option');o.value='chatgpt-mcp';o.textContent='ChatGPT-MCP (External inbox)';defaultProvider.append(o);}
+        const configured=state.models.find(m=>m.id===policy.model);
+        const inferred=nativeProviders.find(p=>(policy.model||'').startsWith(p.id+'://'))?.id;
+        defaultProvider.value=externalAllowed&&policy.externalIntelligenceProvider==='chatgpt-mcp'?'chatgpt-mcp':configured?.provider||inferred||'ollama';
+        let nativeChoice=policy.model||'';
+        const populate=(preferred='')=>{
+          const external=defaultProvider.value==='chatgpt-mcp';
+          modelSelect.replaceChildren();
+          const blank=document.createElement('option');blank.value='';blank.textContent=external?'External inbox (no native invocation)':'Inherit Main native model';modelSelect.append(blank);
+          if(!external){
+            const list=state.models.filter(m=>m.provider===defaultProvider.value);
+            for(const model of list){const o=document.createElement('option');o.value=model.id;o.textContent=model.name;modelSelect.append(o);}
+            if(preferred&&!list.some(m=>m.id===preferred)){const o=document.createElement('option');o.value=preferred;o.textContent=preferred+' · unavailable';o.disabled=true;modelSelect.append(o);}
+            modelSelect.value=preferred;
+          }
+        };
+        populate(nativeChoice);
+        defaultProvider.onchange=()=>{nativeChoice='';populate();syncSubagentMode();};
+        modelSelect.onchange=()=>{nativeChoice=modelSelect.value;};
+        const hint=document.createElement('p');hint.className='hint';hint.textContent='Single inherits the Main provider/model; Parallel uses this default for new Subagents.';
+        wrapper.append(defaultProvider,modelSelect,hint);
+        modelPolicy={wrapper,el:modelSelect,sync:()=>{const single=executionMode.value!=='parallel';defaultProvider.disabled=single;modelSelect.disabled=single||defaultProvider.value==='chatgpt-mcp';}};
+      }
+      modelPolicy.el.id='groupWorkspaceModel';
+      const syncSubagentMode=()=>modelPolicy.sync?.();
       const rolloverPolicy=document.createElement('label');
       const rolloverCheck=document.createElement('input');rolloverCheck.type='checkbox';
       rolloverCheck.id='groupWorkspaceAutoRollover';
@@ -1371,10 +1445,10 @@ async function openGroupSettings(gid){
         thinkSelect.append(entry);
       }
       thinkSelect.value=policy.thinkMode||'auto';thinkPolicy.append(thinkSelect);
-      const defaultChannel=document.createElement('label');defaultChannel.textContent='Default Subagent Provider Channel';
-      const channelSelect=document.createElement('select');channelSelect.id='groupDefaultExternal';
-      for(const [value,label] of [['none','Native model provider (model ID above)'],['chatgpt-mcp','ChatGPT-MCP external']]){const option=document.createElement('option');option.value=value;option.textContent=label;channelSelect.append(option);}
-      channelSelect.value=policy.externalIntelligenceProvider||'none';defaultChannel.append(channelSelect);defaultChannel.hidden=!scoped;
+      const channelSelect=document.createElement('input');channelSelect.type='hidden';channelSelect.id='groupDefaultExternal';channelSelect.value=policy.externalIntelligenceProvider||'none';
+      const defaultChannel=document.createElement('label');defaultChannel.hidden=true;defaultChannel.append(channelSelect);
+      executionMode.onchange=syncSubagentMode;
+      if(scoped){syncSubagentMode();defaultProvider.addEventListener('change',()=>{channelSelect.value=defaultProvider.value==='chatgpt-mcp'?'chatgpt-mcp':'none';});channelSelect.value=defaultProvider.value==='chatgpt-mcp'?'chatgpt-mcp':'none';}
       const windowPolicy=input(scoped?'Default Subagent Context Window (ว่าง = Runtime)':'Context Window (เว้นว่างเพื่อใช้ Ollama Runtime)',policy.contextWindow===null?'':String(policy.contextWindow));
       windowPolicy.el.id='groupWorkspaceWindow';windowPolicy.el.inputMode='numeric';
       const roundsPolicy=input('จำนวนรอบ Agent สูงสุดต่อข้อความ',String(policy.agentRoundLimit??''));
@@ -1411,8 +1485,9 @@ async function openGroupSettings(gid){
         }catch(e){toast(e.message);}
       }));
   },async()=>{
+    if(group.sessionExecution==='scoped'&&$('groupExecutionMode').value==='parallel'&&$('groupDefaultProvider').value!=='chatgpt-mcp'&&!$('groupWorkspaceModel').value&&$('groupDefaultProvider').value!==main?.provider)throw new Error('Choose a model for this provider');
     const desired={agentRules:$('groupAgentRules').value,
-      model:$('groupWorkspaceModel').value.trim(),useTools:$('groupWorkspaceTools').checked,
+      model:group.sessionExecution==='scoped'&&$('groupExecutionMode').value==='single'?policy.model:$('groupWorkspaceModel').value.trim(),useTools:$('groupWorkspaceTools').checked,
       ...(group.sessionExecution==='scoped'?{externalIntelligenceProvider:$('groupDefaultExternal').value,executionMode:$('groupExecutionMode').value}:{}),
       thinkMode:$('groupWorkspaceThink').value,
       contextWindow:$('groupWorkspaceWindow').value.trim()?Number($('groupWorkspaceWindow').value):null,
@@ -1472,11 +1547,12 @@ async function openGroupUnderstanding(gid){
       c.append(revisions,btn('ดูบันทึกงานอัตโนมัติ','secondary',()=>openWorkCheckpoints(gid)));
   });
 }
-async function openResearchHistory(gid,before=null){
+async function openResearchHistory(gid,before=null,sid=null){
   const q=new URLSearchParams({history:'1',limit:'12',...(before===null?{}:{before:String(before)})});
-  const {enabled,history}=await api('/api/groups/'+gid+'/understanding/work-checkpoints?'+q);
+  const base='/api/groups/'+gid+(scopedGroup(gid)&&sid?'/sessions/'+sid:'')+'/understanding';
+  const {enabled,history}=await api(base+'/work-checkpoints?'+q);
   openModal('Research & Work History',c=>{
-    c.append(btn('Back to work checkpoints','secondary compact dialogBack',()=>openWorkCheckpoints(gid)));
+    c.append(btn('Back to work checkpoints','secondary compact dialogBack',()=>openCortexUnderstanding(gid,sid).catch(e=>toast(e.message))));
     const hint=document.createElement('p');hint.className='hint';
     hint.textContent='Historical checkpoints, not verified experiment success. Resource totals are per interaction: token counts only include model calls with native usage. Counts refer to the last checkpoint; inspect current receipts for final effects.';
     c.append(hint);
@@ -1491,8 +1567,8 @@ async function openResearchHistory(gid,before=null){
       if(item.resources){const r=item.resources,usage=document.createElement('p');usage.className='hint';usage.textContent='Native usage: '+r.reportedCalls+'/'+r.calls+' calls | '+r.promptTokens+' input + '+r.completionTokens+' output tokens | '+Math.round(r.elapsedMs/1000)+' s model-call time';card.append(usage);}
       c.append(card);
     }
-    if(history?.next!==null&&history?.next!==undefined)c.append(btn('Older checkpoints','secondary compact',()=>openResearchHistory(gid,history.next).catch(e=>toast(e.message))));
-    if(before!==null)c.append(btn('Newest checkpoints','secondary compact',()=>openResearchHistory(gid).catch(e=>toast(e.message))));
+    if(history?.next!==null&&history?.next!==undefined)c.append(btn('Older checkpoints','secondary compact',()=>openResearchHistory(gid,history.next,sid).catch(e=>toast(e.message))));
+    if(before!==null)c.append(btn('Newest checkpoints','secondary compact',()=>openResearchHistory(gid,null,sid).catch(e=>toast(e.message))));
   });
 }
 async function openWorkCheckpoints(gid){
@@ -1532,209 +1608,7 @@ async function openWorkCheckpoints(gid){
     });
   }catch(error){toast(error.message);}
 }
-async function openProfileEvidence(scope,gid=null){
-  const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
-  const {memory:m}=await api(url);
-  openModal((scope==='global'?'Global':'SessionGroup')+' Memory — Records & Corrections',c=>{
-    const hint=document.createElement('p');hint.className='hint';
-    hint.textContent='Nori automatically learns from completed user chats. Auto learned items are usable as context immediately; you can mark errors disputed or rejected. Earlier manually pending records remain pending. No review required.';
-    c.append(btn('‹ กลับไปที่ Memory','secondary compact dialogBack',()=>
-      openProfileMemory(scope,gid,!!state.groupId).catch(e=>toast(e.message))),hint);
-    const entries=m.entries||[];
-    if(!entries.length){
-      const empty=document.createElement('p');empty.className='hint';
-      empty.textContent='ยังไม่มีรายการ Memory ที่มีแหล่งที่มา';c.append(empty);
-    }
-    for(const e of entries.slice().reverse()){
-      const box=document.createElement('div');
-      box.style.cssText='border:1px solid #414651;border-radius:8px;padding:10px;margin-bottom:8px;display:grid;gap:7px';
-      const info=document.createElement('div');info.className='hint';
-      info.textContent=e.kind+' | '+e.status+' | '+escapeTime(e.observedAt)+
-        (e.originGroupId?' | copied from Group':'')+(e.sourceType==='nori_user_message'?' | Auto learned':' | Manual')+
-        (e.confidence==null?'':' | confidence '+e.confidence)+
-        (e.reviewedAt?' | reviewed '+escapeTime(e.reviewedAt):'');
-      const content=document.createElement('div');content.textContent=e.text;
-      const source=document.createElement('div');source.className='hint';source.textContent='Source: '+e.sourceRef+(e.sourceQuote?' | Original: '+e.sourceQuote:'');
-      box.append(info,content,source);
-      for(const [status,label] of [['active','Use as context'],['disputed','Mark incorrect / disputed'],['rejected','Reject']]){
-        if(e.status===status)continue;
-        const action=btn(label,'secondary compact',async()=>{
-          try{
-            await api(url+'/evidence/review','POST',{expectedRevision:m.revision,id:e.id,status});
-            await openProfileEvidence(scope,gid);
-          }catch(err){toast(err.message);}
-        });
-        box.append(action);
-      }
-      if(scope==='group'&&e.status==='active'){
-        box.append(btn('Copy to Global for independent review','secondary compact',async()=>{
-          const warning='Copy this Group Memory item to Global? It may be visible across ALL SessionGroups after separate Global review. No facts are verified. The item is copied as PENDING.';
-          if(!window.confirm(warning))return;
-          try{
-            const global=(await api('/api/memory/global')).memory;
-            await api(url+'/evidence/promote','POST',{
-              id:e.id,expectedGroupRevision:m.revision,
-              expectedGlobalRevision:global.revision,acknowledgeGlobalSharing:true
-            });
-            toast('Copied to Global as pending; review it in Global Memory before use');
-            await openProfileEvidence(scope,gid);
-          }catch(err){toast(err.message);}
-        }));
-      }
-      c.append(box);
-    }
-    if(entries.length>=100)return;
-    const heading=document.createElement('p');heading.className='hint';
-    heading.textContent='Add operator-supplied memory item (max 100 / scope)';c.append(heading);
-    const kind=document.createElement('select');kind.id='evidence_kind';
-    for(const [value,label] of [['explicit','Explicit user report'],['observed','Observation'],['inferred','Tentative inference']]){
-      const option=document.createElement('option');option.value=value;option.textContent=label;kind.append(option);
-    }
-    const kindLabel=document.createElement('label');kindLabel.textContent='Evidence type';
-    kindLabel.append(kind);c.append(kindLabel);
-    const content=input('Memory statement', '', true);content.el.id='evidence_text';content.el.maxLength=800;c.append(content.wrapper);
-    const reference=input('Source reference / who said it and when', '',true);
-    reference.el.id='evidence_source';reference.el.maxLength=500;c.append(reference.wrapper);
-    const confidence=input('Tentative inference confidence 0..1 (leave blank if unknown)');
-    confidence.el.id='evidence_confidence';confidence.el.inputMode='decimal';
-    confidence.el.disabled=true;
-    kind.addEventListener('change',()=>{confidence.el.disabled=kind.value!=='inferred';confidence.el.value='';});
-    c.append(confidence.wrapper);
-  },(m.entries||[]).length>=100?null:async()=>{
-    const value=$('evidence_confidence').value.trim();
-    const result=await api(url+'/evidence','POST',{
-      expectedRevision:m.revision,kind:$('evidence_kind').value,
-      text:$('evidence_text').value,sourceRef:$('evidence_source').value,
-      confidence:value===''?null:Number(value)
-    });
-    toast('Evidence saved as pending at Revision '+result.memory.revision);
-  },'Add as Pending');
-}
-async function openProfileMemory(scope,gid=null,fromWorkspace=scope==='group'){
-  const url=scope==='global'?'/api/memory/global':'/api/groups/'+gid+'/memory';
-  const title=scope==='global'?'Global Memory':'SessionGroup Memory';
-  const [{memory:m},{settings:auto},queueReport]=await Promise.all([
-    api(url),api('/api/memory/auto'),
-    scope==='group'?api('/api/groups/'+gid+'/memory/auto'):Promise.resolve(null)
-  ]);
-  openModal(title,c=>{
-    if(fromWorkspace)workspaceBack(c);
-    const info=document.createElement('div');info.className='hint';
-    info.textContent=(scope==='global'?
-      'มุมมองของ Nori ต่อผู้ใช้และสภาพแวดล้อมที่ใช้งานได้ทุก SessionGroup':
-      'ความชอบและมุมมองเฉพาะกลุ่ม ไม่เขียนทับ Global Memory')+
-      ' · Revision '+m.revision+(m.updatedAt?' · อัปเดต '+escapeTime(m.updatedAt):'')+
-      ' · ประวัติย้อนหลัง '+m.retention+' รุ่น (ฉบับปัจจุบันเก็บเสมอ)';
-    c.append(info);
-    const autoStatus=document.createElement('p');autoStatus.className='hint';
-    autoStatus.textContent='Automatic Memory: '+(auto.enabled?'ON':'OFF')+
-      '. Nori learns from completed user messages without approval. Memory never grants Tool permissions or changes tasks.';
-    c.append(autoStatus,btn('Memory Records & Corrections','secondary',()=>openProfileEvidence(scope,gid).catch(e=>toast(e.message))));
-    if(scope==='group'&&queueReport?.status){
-      const report=queueReport.status;
-      const counts=document.createElement('p');counts.className='hint';
-      counts.textContent='Memory queue · pending '+report.queued+
-        ' · deferred '+(report.deferred||0)+' · processing '+report.running+' · completed '+report.done+
-        ' · failed '+report.failed+' · skipped '+report.skipped+
-        ' · overflow '+(report.queueOverflowCount||0);
-      c.append(counts);
-      if(report.lastError){
-        const error=document.createElement('p');error.className='hint';
-        error.textContent='Latest extraction error: '+report.lastError;
-        c.append(error);
-      }
-      if(report.failed>0){
-        c.append(btn('Retry failed Memory jobs','secondary',async()=>{
-          try{
-            const result=await api('/api/groups/'+gid+'/memory/auto/retry','POST',{});
-            toast('Requeued '+result.retried+' Memory jobs');
-            await openProfileMemory(scope,gid,fromWorkspace);
-          }catch(e){toast(e.message)}
-        }));
-      }
-    }
-    c.append(btn(auto.enabled?'Pause Automatic Memory':'Enable Automatic Memory','secondary',async()=>{
-      try{
-        await api('/api/memory/auto','PUT',{expectedRevision:auto.revision,enabled:!auto.enabled});
-        await openProfileMemory(scope,gid,fromWorkspace);
-      }catch(e){toast(e.message)}
-    }));
-    const autoModelLabel=document.createElement('label');
-    autoModelLabel.textContent='Automatic Memory extraction model (optional)';
-    const autoModel=document.createElement('select');autoModel.id='auto_memory_model';
-    const choices=[{id:'',name:'Use the Ollama model chosen in Chat'},...state.models.filter(model=>model.provider!=='chatgpt')];
-    if(auto.model&&!choices.some(x=>x.id===auto.model))choices.push({id:auto.model,name:auto.model+' (configured)'});
-    for(const choice of choices){
-      const option=document.createElement('option');option.value=choice.id;option.textContent=choice.name;
-      autoModel.append(option);
-    }
-    autoModel.value=auto.model||'';
-    autoModelLabel.append(autoModel);c.append(autoModelLabel);
-    c.append(btn('Save Auto Memory model','secondary',async()=>{
-      try{
-        await api('/api/memory/auto','PUT',{expectedRevision:auto.revision,
-          enabled:auto.enabled,model:autoModel.value});
-        await openProfileMemory(scope,gid,fromWorkspace);
-      }catch(e){toast(e.message)}
-    }));
-    for(const [key,label] of [
-      ['preferences','ความชอบ / รูปแบบการสนทนา'],
-      ['notes','บริบท / สิ่งแวดล้อม / หมายเหตุ'],
-      ['observations','สิ่งที่สังเกต (อาจไม่ถูกต้อง)'],
-      ['inferences','ข้ออนุมานของ AI (สมมติฐาน ไม่ใช่ข้อเท็จจริง)']
-    ]){
-      const field=input(label,m[key]||'',true);field.el.id='profile_'+key;
-      field.el.rows=2;field.el.maxLength=20000;c.append(field.wrapper);
-    }
-    const keep=document.createElement('label');
-    keep.textContent='เก็บ Revision ก่อนหน้า (0–50) · เกินจำนวนแล้วลบรุ่นเก่าที่สุดอัตโนมัติ';
-    const select=document.createElement('select');
-    select.id='profile_retention';select.style.maxWidth='100%';
-    for(const n of [0,1,2,3,5,10,20,30,50]){
-      const option=document.createElement('option');option.value=String(n);option.textContent=String(n)+' รุ่นก่อนหน้า';
-      select.append(option);
-    }
-    select.value=String(m.retention??5);
-    keep.append(select);c.append(keep);
-    const history=btn('ดูประวัติ Revision','secondary',async()=>{
-      try{
-        const report=(await api(url+'/revisions')).history;
-        openModal(title+' · Revision History',container=>{
-          const status=document.createElement('div');status.className='hint';
-          status.textContent='เก็บฉบับปัจจุบันเสมอ + ย้อนหลัง '+report.retention+' รุ่น · มี '+report.previousCount+
-            ' รุ่นก่อนหน้า · Integrity: '+(report.verification.valid?'ผ่าน':'ผิดพลาด')+
-            ' · เป็นประวัติของ Memory เท่านั้น ไม่จำกัดหรือทำลาย OngoingUnderstanding';
-          container.append(status);
-          for(const entry of report.revisions){
-            const label='Revision '+entry.revision+(entry.revision===report.currentRevision?' (ปัจจุบัน)':'')+
-              ' · '+escapeTime(entry.updatedAt);
-            const view=btn(label,'secondary',async()=>{
-              try{
-                const selected=(await api(url+'/revisions/'+entry.revision)).memory;
-                openModal(title+' · Revision '+entry.revision,c=>{
-                  const p=document.createElement('pre');p.textContent=JSON.stringify(selected,null,2);c.append(p);
-                });
-              }catch(e){toast(e.message)}
-            });
-            container.append(view);
-          }
-        });
-      }catch(e){toast(e.message)}
-    });
-    c.append(history);
-  },async()=>{
-    const updated=await api(url,'PUT',{
-      expectedRevision:m.revision,
-      preferences:$('profile_preferences').value,
-      notes:$('profile_notes').value,
-      observations:$('profile_observations').value,
-      inferences:$('profile_inferences').value,
-      retention:Number($('profile_retention').value)
-    });
-    toast('บันทึก '+title+' Revision '+updated.memory.revision+
-      ' · เก็บย้อนหลัง '+updated.memory.retention+' รุ่น');
-  });
-}
+// Profile records are inspected through NoriCortex; Core owns all updates.
 
 async function openSettings(){
   const {settings}=await api('/api/providers/settings');
@@ -1745,7 +1619,7 @@ async function openSettings(){
     }
     choices.append(btn('Model Scheduler','secondary',()=>openModelScheduler().catch(e=>toast(e.message))));
     choices.append(btn('ChatGPT-MCP Tunnel','secondary',()=>openChatGPTMcpTunnelSettings().catch(e=>toast(e.message))));
-    const memorySettings=btn('Global Memory','secondary',()=>openProfileMemory('global').catch(e=>toast(e.message)));
+    const memorySettings=btn('NoriCortex','secondary',()=>openNoriCortex().catch(e=>toast(e.message)));
     memorySettings.id='globalMemorySettings';choices.append(memorySettings);
     content.append(choices);
   });
@@ -2312,7 +2186,7 @@ async function openPluginSettings(groupId=null){
         c.append(section);
       }
       if(!plugins.length){const none=document.createElement('div');none.textContent='ยังไม่มี Plugin';c.append(none);}
-      for(const p of plugins){
+      for(const p of plugins.filter(p=>!p.coreOwned)){
         const box=document.createElement('div');box.className='pluginItem';
         const title=document.createElement('strong');title.textContent=p.name+' · '+p.version;
         const desc=document.createElement('div');desc.textContent=p.description;
@@ -2488,7 +2362,7 @@ async function saveExternalIntelligenceProvider(value){
   await api('/api/groups/'+gid+'/workspace','PUT',{expectedRevision:workspace.revision,externalIntelligenceProvider:value});
 }
 $('modelProvider').onchange=async()=>{
-  if(providerChangePending)return;
+  if(providerChangePending||state.modelPolicy?.inherited)return;
   const gid=state.groupId,sid=state.sessionId;
   const selected=$('modelProvider').value;
   const previous={provider:state.modelProvider,external:state.externalIntelligenceProvider,model:state.preferredModel,backend:state.modelBackendProvider,think:state.preferredThinkMode,useTools:state.preferredUseTools};

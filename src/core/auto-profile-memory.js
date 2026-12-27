@@ -47,7 +47,7 @@ Rules:
 - Thai input example: "ผมชอบให้ตอบภาษาไทยแบบกระชับทุกโปรเจกต์ และเฉพาะกลุ่ม Nori ให้แสดงผลการทดสอบแบบละเอียดด้วย". Output TWO items, one Global with sourceQuote "ผมชอบให้ตอบภาษาไทยแบบกระชับทุกโปรเจกต์", text "User prefers concise Thai responses in all projects", topic "response-language"; and one Group with sourceQuote "เฉพาะกลุ่ม Nori ให้แสดงผลการทดสอบแบบละเอียดด้วย", text "User prefers detailed test results in the Nori group", topic "test-results-detail". Never combine their scopes or quotes.
 - If an item cannot be separated without ambiguity, store it as Group-only or omit it; never widen source scope by guessing. Never invent quotes.`;
 
-export function createAutoMemory({store,modelBackend,isChatBusy=()=>false}){
+export function createAutoMemory({store,modelBackend,isChatBusy=()=>false,managed=false}){
  const root=store.baseDir;
  const settingsFile=path.join(root,'Global','auto-memory-settings.json');
  const queueFile=gid=>{
@@ -56,7 +56,7 @@ export function createAutoMemory({store,modelBackend,isChatBusy=()=>false}){
   if(!fs.existsSync(path.join(home,'group.json')))throw problem('SessionGroup not found',404);
   return path.join(home,'profile-auto-queue.json');
  };
- const getSettings=()=>({...settingsDefault(),...read(settingsFile,settingsDefault())});
+ const getSettings=()=>({...settingsDefault(),...read(settingsFile,settingsDefault()),...(managed?{enabled:true,model:'',owner:'NoriCortex'}:{})});
  const getQueue=gid=>read(queueFile(gid),{jobs:[]});
  let closed=false,worker=null,currentAbort=null,scheduled=false,wakeRequested=false;
  function status(gid){
@@ -71,6 +71,7 @@ export function createAutoMemory({store,modelBackend,isChatBusy=()=>false}){
    lastError:jobs.filter(j=>j.state==='failed').at(-1)?.error||null};
  }
  function updateSettings(payload){
+  if(managed)throw problem('NoriCortex manages Memory settings',403);
   const previous=getSettings();
   if(payload?.expectedRevision!==previous.revision)throw problem('Auto Memory settings revision conflict',409);
   if(typeof payload.enabled!=='boolean')throw problem('enabled must be boolean');

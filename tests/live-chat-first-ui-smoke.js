@@ -22,7 +22,7 @@ const backend={
   return 'พร้อมทำงาน';
  }
 };
-const app=createApp({dataDir:path.join(temp,'Data'),modelBackend:backend,enableAutomaticMemory:false});
+const app=createApp({dataDir:path.join(temp,'Data'),modelBackend:backend,enableAutomaticMemory:false,enableUnderstandingLifecycle:false,coreManagedMemory:true});
 let browser;
 try{
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
@@ -73,7 +73,7 @@ try{
  assert.equal(group.name,'Workspace');
  assert.deepEqual(app.store.messages(group.id,old.id).map(message=>message.content),[first,'พร้อมทำงาน']);
  assert.equal(await page.locator('.sessionItem').count(),0);
- assert.equal(await page.locator('#topbar .topActions button:not(#contextUsage)').count(),1);
+ assert.deepEqual(await page.locator('#topbar .topActions button:not(#contextUsage)').evaluateAll(items=>items.map(item=>item.id)),['workspaceMenu','understandingToggle']);
 
  const prep=(data)=>fetch(url+'/api/chat/session',{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -101,42 +101,32 @@ try{
  assert.equal(app.store.listSessions(group.id).length,1);
 
  const access=app.store.getPluginAccess(group.id);
- app.store.setPluginAccess(group.id,'EpiWeave',true,access.revision);
+ assert.equal(access.enabled.EpiWeave,true,'NoriCortex is always on');
  const sample={subject:{name:'Workspace Example',kind:'software'},predicate:'uses',object:'Portable Node',
   verification:'observed',source:{kind:'context',ref:'fixture:checked'},dedupeKey:'workspace-ui'};
  const ticket=await app.epiweaveBroker.prepare(group.id,'epiweave_record',sample);
  assert.equal((await app.epiweaveBroker.execute(group.id,ticket.ticketId,true)).success,true);
  await page.setViewportSize({width:390,height:800});
- await page.locator('#workspaceMenu').click();
- await page.locator('#groupMemory').click();
- await page.getByRole('button',{name:'Memory Records & Corrections'}).click();
- await page.getByText('ยังไม่มีรายการ Memory ที่มีแหล่งที่มา',{exact:true}).waitFor();
- await page.getByRole('button',{name:'‹ กลับไปที่ Memory'}).click();
- await page.getByRole('button',{name:'‹ Workspace'}).click();
+ await page.locator('#workspaceMenu').click();await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
+ await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent.includes('Group Memory'));
+ assert.equal(await page.locator('#dialogSave').isVisible(),false);
+ await page.getByRole('button',{name:'‹ NoriCortex'}).click();
  await page.locator('#workspaceGlobalMemory').click();
- await page.getByRole('heading',{name:'Global Memory',exact:true}).waitFor();
- await page.getByRole('button',{name:'‹ Workspace'}).click();
+ await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent.includes('Global Memory'));
+ assert.equal(await page.locator('#dialogSave').isVisible(),false);
+ await page.getByRole('button',{name:'‹ NoriCortex'}).click();
  await page.locator('#groupUnderstanding').click();
- await page.locator('#editSummary').waitFor();
- const taskResponse=await page.request.post(url+'/api/groups/'+group.id+'/tasks',{
-  data:{goal:'Workspace test task',sessionId:app.store.listSessions(group.id)[0].id,steps:['Inspect the result']}});
- assert.equal(taskResponse.status(),201);
- await page.getByRole('button',{name:'ดูบันทึกงานอัตโนมัติ'}).click();
- await page.getByText(/planned.*open step/).waitFor();
- assert.match(await page.locator('#dialogContent').innerText(),/Revision 1/);
- await page.getByRole('button',{name:'‹ OngoingUnderstanding'}).click();
- await page.getByRole('button',{name:'‹ Workspace'}).click();
+ await page.getByRole('button',{name:'Research & Work History'}).waitFor();
+ assert.equal(await page.locator('#dialogSave').isVisible(),false);
+ await page.getByRole('button',{name:'‹ NoriCortex'}).click();
  await page.locator('#groupKnowledge').click();
  await page.locator('#knowledgeQuery').fill('Workspace Example');
- page.once('dialog',dialog=>dialog.accept());
  await page.locator('#knowledgeQuery').press('Enter');
  await page.locator('#knowledgeResults').getByText('Workspace Example · uses · Portable Node',{exact:true}).waitFor();
  assert.match(await page.locator('#knowledgeResults').innerText(),/fixture:checked/);
- await page.getByText('วิเคราะห์และอัปเดตคลังความรู้',{exact:true}).click();
- await page.getByRole('button',{name:'วิเคราะห์ความรู้จาก OngoingUnderstanding',exact:true}).waitFor();
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  assert.deepEqual(errors,[]);
- console.log('CHAT_FIRST_UI_PASS Skill picker, first-message workspace, deleted Sessions, retained Group rules, scoped Memory, OU, EpiWeave read and import, mobile');
+ console.log('CHAT_FIRST_UI_PASS Skill picker, first-message workspace, deleted Sessions, retained Group rules, NoriCortex read-only, EpiWeave read, mobile');
 }finally{
  if(browser)await browser.close().catch(()=>{});
  if(app.server.listening)await new Promise(resolve=>app.server.close(resolve));
