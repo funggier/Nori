@@ -95,7 +95,7 @@ async function listDirectory({ path: inputPath, max_entries = 2000 }, resolveAll
   const shown = entries.slice(0, max_entries);
   const lines = shown.map((e) => `[${e.isDirectory() ? "DIR" : "FILE"}] ${e.name}`);
   if (entries.length > shown.length) lines.push(`...[truncated: ${shown.length}/${entries.length} entries]`);
-  return textResult(lines.join("\n"));
+  return {...textResult(lines.join("\n")),structuredContent:{contract:'nori.directory-list.v1',path:path.resolve(inputPath),entries:shown.map(e=>({name:e.name,kind:e.isDirectory()?'directory':e.isFile()?'file':e.isSymbolicLink()?'link':'other'})),total:entries.length,complete:shown.length===entries.length}};
 }
 
 async function getFileInfo({ path: inputPath }, resolveAllowed) {

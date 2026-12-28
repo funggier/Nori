@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import {createWorkspaceResourceMap} from './workspace-resource-map.js';
 import {classifyLocalBlocker,createLocalPathGrants,localBlocker,scopedReadTools,absoluteScopePath} from './local-scope.js';
 import {isExecutionWorkspaceTool,isWorkspaceProcessTool,isWorkspaceProcessId,executionProcessTools} from './execution-workspace.js';
 
@@ -98,6 +99,7 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
   const root=path.resolve(pluginDir);
   const tickets=new Map();
   const grants=createLocalPathGrants(store.baseDir);
+  const workspaceMap=createWorkspaceResourceMap({store});
   let adapterPromise=null,closePromise=null;
   async function adapter(){
     if(injectedAdapter)return injectedAdapter;
@@ -141,6 +143,8 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
     fs.appendFileSync(path.join(base,'audit.jsonl'),JSON.stringify(entry)+'\n','utf8');
   }
   return {
+    readWorkspaceMap(groupId,options={}){ensureEnabled(groupId);return workspaceMap.query(groupId,options);},
+    workspaceMapSummary(groupId,options={}){ensureEnabled(groupId);return workspaceMap.summary(groupId,options);},
     // The HTTP Chat entrypoint may call these only for an explicit operator command.
     async grantPath(groupId,root){
       ensureEnabled(groupId);
@@ -264,6 +268,9 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
         blocker=success||ticket.workspaceRoute?null:classifyLocalBlocker(result,{scopeSupported:scopeSupported&&!grant,requestedPath});
         message=success?'completed':blocker?.kind||'tool returned isError';
         if(blocker)result={isError:true,content:[{type:'text',text:blocker.message}]};
+        if(success&&!ticket.workspaceRoute)try{workspaceMap.observe(groupId,{toolName:route.toolName,args:route.args,result,actionId});}catch(error){console.warn('[Nori] Workspace map observation failed:',error.code||'unknown');}
+        // Keep the human-readable list once in provider payload; the structured directory metadata is captured by Core.
+        if(result.structuredContent?.contract==='nori.directory-list.v1'){result={...result};delete result.structuredContent;}
         const body=JSON.stringify(result);
         if(body.length>150000)result={isError:!!result.isError,content:[{type:'text',text:body.slice(0,130000)+'\n[RESULT_TRUNCATED]'}]};
         return {actionId,toolName:ticket.toolName,success,result,...(blocker?{blocker}:{})};

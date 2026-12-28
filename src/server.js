@@ -923,7 +923,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             throw error;
           }
           let bindingFailed=false;
-          let understandingText='',roundUnderstanding='',executionRound=1,latestContext=null,lastNativeContext=null,baseContext=null,originalNativePrompt=null,telemetryWindow=executionContextWindow({provider:selectedProvider,configured:requestedContextWindow});
+          let understandingText='',roundUnderstanding='',executionRound=1,latestContext=null,lastNativeContext=null,renewalDecision=null,baseContext=null,originalNativePrompt=null,telemetryWindow=executionContextWindow({provider:selectedProvider,configured:requestedContextWindow});
           let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null,goalDeferred=null,manualGoal=null;
           const modelRoundTimings=[],modelRoundUsage=[],modelAuxiliaryGenerations=[];let auxiliaryGenerationSequence=0;
           const roundUsageSnapshot=item=>{
@@ -1135,8 +1135,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               const publish=(force=false)=>{
                 if(options.signal?.aborted||!ownsAttempt())return;
                 const snapshot={...telemetry.snapshot(),...telemetryWindow,phase:'execution',modelRound:options.modelRound??null,renewalThresholdPercent:store.autoRolloverSettings(gid,sid).thresholdPercent};
-                if(!snapshot.estimated)lastNativeContext={lastNativeContextTokens:snapshot.contextTokens,lastNativePromptTokens:snapshot.promptTokens,lastNativeModelRound:options.modelRound??null,lastNativeWindowTokens:snapshot.windowTokens};
+                if(!snapshot.estimated)lastNativeContext={lastNativeContextTokens:snapshot.contextTokens,lastNativePromptTokens:snapshot.promptTokens,lastNativeModelRound:options.modelRound??null,lastNativeWindowTokens:snapshot.windowTokens,lastNativeExecutionRound:executionRound};
                 if(lastNativeContext)Object.assign(snapshot,lastNativeContext);
+                if(renewalDecision) snapshot.renewalDecision=renewalDecision;
                 if(isBase)baseContext={tokens:snapshot.promptTokens,estimated:snapshot.estimated};
                 if(compactContext&&!originalNativePrompt&&executionRound===1&&!snapshot.estimated&&
                   Number.isInteger(snapshot.windowTokens)&&options.messages[0]?.content?.includes(compactExecutionGuidance))
@@ -1483,14 +1484,24 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               }}):null;
             const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),provider:selectedProvider,configuredWindowTokens:requestedContextWindow,
               publishedMessages:()=>recentResponses,resourceUsage:()=>workResources.snapshot(),compactContext,basePromptUsage:()=>originalNativePrompt,
+              workspaceMap:({windowTokens})=>tools.workspaceMapSummary(gid,{maxChars:windowTokens<=12288?1000:3200}),
               synthesizeHandoff:async details=>{
                 const draft=await steering.watch(abort.signal,liveSignal=>suspension.watchGeneration(abort.signal,signal=>synthesizeContextHandoff({...details,model:selectedModel,sessionId:sid,signal:AbortSignal.any([signal,liveSignal]),chat:options=>trackedChat({...options,afterModelRound:details.roundsCompleted},'context_handoff')})),{interruptQueued:false});
                 return draft.changed?null:draft.value;
               },
               canMove:()=>!suspension.requested&&ownsAttempt()&&!steering.pending&&!pendingApprovals.has(key)&&!deletingGroups.has(gid)&&!recoveryHold&&!upgradeQuiesce.isDraining()&&store.getSession(gid,sid).status==='running',
               onPressure:details=>evt(res,'context_pressure',details),
+              onDecision:details=>{
+                renewalDecision={...details,round:executionRound};
+                if(!latestContext)return;
+                latestContext=runningChat.contextUsage={...latestContext,renewalDecision};
+                try{store.recordLiveContext(gid,sid,latestContext);}catch(error){console.warn('[Nori] Could not persist Context renewal decision:',error.code||'unknown');}
+                evt(res,'context_usage_live',latestContext);
+              },
               onMove:({sourceSessionId,checkpoint,actualPromptTokens,projectedPromptTokens,thresholdPercent,effectiveThresholdTokens,trigger,windowTokens,windowSource,configuredWindowTokens,reportedWindowTokens,understanding})=>{
-                executionRound++;roundUnderstanding=understanding;baseContext=null;const handoff=store.recordContextHandoff(gid,sid,'core:'+coreTurnId+':'+executionRound);
+                executionRound++;roundUnderstanding=understanding;baseContext=null;renewalDecision=null;
+                if(latestContext){latestContext=runningChat.contextUsage={...latestContext,round:executionRound,phase:'preparing',modelRound:null,promptTokens:null,completionTokens:null,contextTokens:null,estimated:true,renewalDecision:null};try{store.recordLiveContext(gid,sid,latestContext);}catch(error){console.warn('[Nori] Could not persist renewed Context:',error.code||'unknown');}evt(res,'context_usage_live',latestContext);}
+                const handoff=store.recordContextHandoff(gid,sid,'core:'+coreTurnId+':'+executionRound);
                 updateTicket({checkpoint:{reason:'context_pressure',sessionId:sourceSessionId,understandingCheckpoint:checkpoint}});
                 latestUsage=null;
                 store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,understandingCheckpoint:checkpoint,turnId:coreTurnId});
@@ -1521,6 +1532,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   const base=await sysPrompt(store,gid,memory,durable,workspaceKnowledge,plugins,compacted,enableUnderstandingLifecycle,()=>{},sid,scopedSession,true,true);
                   deferredToolPrompt=base+prompt.slice(basePromptForRouting.length)+'\n\nAll Nori tools remain available subject to the current SessionGroup permissions. The detailed tool catalog and schemas are not loaded yet. If at any point you want to read or access tools, call nori_load_tools to obtain the complete set immediately in this same interaction. If the existing understanding and conversation are sufficient, simply answer; you do not need to load tools.';
                 }
+                // Only the full tool-enabled prompt gets this map; deferred conversational prompts remain lightweight.
+                try{const map=tools.workspaceMapSummary(gid,{maxChars:(observedWindow??requestedContextWindow??Infinity)<=12288?600:3200});if(map.entries.length)prompt+='\n\nNori recorded workspace map: '+JSON.stringify(map); }catch{/* Disabled or unavailable LocalComputer map. */}
                 const {agentRoundLimit,agentToolCallLimit}=store.getWorkspace(gid);
                 const attemptedReadbacks=new Set();
                 const fileMutations=new Set(['write_file','edit_file','create_directory','move_file','copy_path','delete_path']);
@@ -1537,7 +1550,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     if(checkingEvidence)return;
                     entire+=data.text||'';
                   }
-                  if(event==='agent_step'&&['search_profile_memory','search_workspace_learning','read_workspace_knowledge','search_chat_history','read_understanding','read_work_checkpoints'].includes(data?.step)){
+                  if(event==='agent_step'&&['search_profile_memory','search_workspace_learning','read_workspace_knowledge','read_workspace_map','search_chat_history','read_understanding','read_work_checkpoints'].includes(data?.step)){
                     const count=Number.isSafeInteger(data.count)?data.count:
                       (Number.isSafeInteger(data.observations)?data.observations:0)+(Number.isSafeInteger(data.processes)?data.processes:0);
                     const scope=data.scope?' scope='+data.scope:'';

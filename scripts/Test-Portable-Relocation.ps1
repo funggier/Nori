@@ -79,6 +79,7 @@ try{
     'tool-discovery-recovery.test.js',
     'goal-continuity-http.test.js',
     'tool-experience.test.js',
+    'workspace-resource-map.test.js',
     'analysis-intent-guard.test.js',
     'agent-loop-changed-args.test.js',
     'agent-loop-no-progress.test.js',

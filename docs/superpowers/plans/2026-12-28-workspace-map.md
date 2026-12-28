@@ -1,0 +1,8 @@
+# Nori workspace resource map & evidence handoff — 2026-12-28
+
+Approved direction: keep a durable scoped map of observed files/directories, make it available without repeated Skill reading, and carry a bounded verified receipt-based inventory across Context renewal. Never scan unauthorized paths automatically or send file contents in the map.
+
+1. Broker/store: capture successful LocalComputer file operations and bounded directory listings at the single execution boundary. Persist metadata only per SessionGroup. Distinguish observed status/time/receipt, mutations and historical observations; no success from failed/previewed actions. Support delete/move and incomplete listing without inferring absence. Query scoped pages, and compact map summaries. Use existing file-read/list tools for live inspection. Prove with broker fixtures and persistence/permission tests.
+2. Agent: expose a narrow read-only nori_read_workspace_map tool (metadata, not authorization) and provide recent resource facts when full tools are enabled or Context renews. No extra model generation; don't enlarge deferred ordinary chat. Use bounded prompt, not entire inventory. Keep user constraints and receipts.
+3. Context handoff: include the same bounded resource facts in semantic synthesis and renewed execution context; distinguish evidence from model narrative. Never treat summary as verified artifact or block deliberate changes. Verify with mocked model and actual execution pipeline tests.
+4. Verify full source suite, Chromium Context UI, real LocalComputer isolated test and release packaging if tests pass. Preserve earlier v0.47.10 and live website; no overwrite or restart of user's existing runtime.

@@ -662,8 +662,17 @@ const contextWindowLabel=source=>({ollama_active_runtime:'ขนาดที่ 
  openrouter_model_catalog:'ขนาดตามรายการโมเดล OpenRouter',
  opencode_model_catalog:'ขนาดตามรายการโมเดล OpenCode',chatgpt_model_catalog:'ขนาดตามรายการโมเดล ChatGPT',operator_requested:'ขนาดที่ตั้งไว้ใน Workspace'})[source];
 function renderContextUsage(usage){
- const control=$('contextUsage'),label=$('contextUsageText'),fill=$('contextUsageFill'),native=$('contextNativeUsageText');
- if(native){native.hidden=!usage?.estimated||!Number.isInteger(usage?.lastNativeContextTokens);native.textContent=native.hidden?'':'Native last: '+contextNumber(usage.lastNativeContextTokens)+(usage.lastNativeModelRound?' · Model '+usage.lastNativeModelRound:'');}
+ const control=$('contextUsage'),label=$('contextUsageText'),fill=$('contextUsageFill'),native=$('contextNativeUsageText'),target=$('contextRenewalTarget'),tick=$('contextRenewalTick');
+ const decision=usage?.renewalDecision?.round===usage?.round&&Number.isInteger(usage?.renewalDecision?.decisionTokens)?usage.renewalDecision:null;
+ const nativeCount=usage?.lastNativeContextTokens??decision?.nativeContextTokens??(!usage?.estimated?usage?.contextTokens??usage?.promptTokens:null);
+ const nativeRound=usage?.lastNativeModelRound??decision?.modelRound??usage?.modelRound;
+ const sameEpoch=usage?.lastNativeExecutionRound==null||usage.lastNativeExecutionRound===usage.round;
+ const nativeCurrent=Number.isInteger(nativeCount)&&(!!decision||sameEpoch);
+ const effectiveWindow=decision?.windowTokens??usage?.windowTokens;
+ const targetPercent=decision&&effectiveWindow?decision.effectiveThresholdTokens/effectiveWindow*100:null;
+ target.textContent=decision?'Renew: '+contextNumber(decision.effectiveThresholdTokens)+' ('+targetPercent.toFixed(1)+'%)':Number.isInteger(usage?.renewalThresholdPercent)?'Set: '+usage.renewalThresholdPercent+'%':'Renew: —';
+ tick.hidden=targetPercent===null;if(targetPercent!==null)tick.style.left=targetPercent+'%';
+ if(native){native.hidden=false;native.textContent=Number.isInteger(nativeCount)?'Native last: '+contextNumber(nativeCount)+(nativeRound?' · Model '+nativeRound:'')+(!sameEpoch&&!decision?' (prior context)':''):'Native last: —';}
  control.classList.remove('near','over');
  const understanding=$('understandingUsageText'),understandingFill=$('understandingUsageFill');
  const u=usage?.understandingTokens,w=usage?.windowTokens;
@@ -675,15 +684,16 @@ function renderContextUsage(usage){
   label.textContent='Context —';fill.style.width='0%';
   control.title='ยังไม่มี Prompt Tokens ที่โมเดลรายงานสำหรับ Session นี้';
  }else{
-  const hasWindow=Number.isInteger(usage.windowTokens)&&usage.windowTokens>=1024;
-  const used=usage.contextTokens??usage.promptTokens;
-  const percent=hasWindow?used/usage.windowTokens*100:null;
+  const hasWindow=Number.isInteger(effectiveWindow)&&effectiveWindow>=1024;
+  const used=decision?.decisionTokens??(nativeCurrent?nativeCount:usage.contextTokens??usage.promptTokens);
+  const estimated=decision?decision.source==='projected_next_prompt':!nativeCurrent&&usage.estimated;
+  const percent=hasWindow?used/effectiveWindow*100:null;
   label.textContent=hasWindow?
-   'Context '+(usage.estimated?'≈':'')+contextNumber(used)+' / '+contextNumber(usage.windowTokens)+' · '+percent.toFixed(1)+'%':
-   'Context '+(usage.estimated?'≈':'')+contextNumber(used)+' tokens';
+   'Context '+(estimated?'≈':'')+contextNumber(used)+' / '+contextNumber(effectiveWindow)+' · '+percent.toFixed(1)+'%':
+   'Context '+(estimated?'≈':'')+contextNumber(used)+' tokens';
   fill.style.width=hasWindow?Math.min(100,Math.max(0,percent))+'%':'0%';
-  if(percent!==null&&percent>=100)control.classList.add('over');
-  else if(percent!==null&&percent>=(usage.renewalThresholdPercent??85))control.classList.add('near');
+  if(percent!==null&&percent>=100&&(decision||!estimated))control.classList.add('over');
+  else if(decision?.thresholdReached)control.classList.add('near');
   control.title=(usage.contextTokens!==undefined?'Execution round '+(usage.round??1)+' · '+(usage.estimated?'Estimated':'Native')+' context including output · ':'')+'Prompt ล่าสุดจาก '+providerName(usage.provider||'ollama')+' · '+contextNumber(usage.promptTokens)+' tokens'+
    (hasWindow?' / Context '+contextNumber(usage.windowTokens)+' ('+
      contextWindowLabel(usage.windowSource)+')':' · ไม่ทราบขนาด Context')+
@@ -692,6 +702,8 @@ function renderContextUsage(usage){
  if(usage?.configuredWindowTokens!=null&&usage?.reportedWindowTokens!=null&&usage.configuredWindowTokens!==usage.reportedWindowTokens)control.title+=' · Workspace '+contextNumber(usage.configuredWindowTokens)+' / Ollama รายงาน '+contextNumber(usage.reportedWindowTokens)+' tokens';
  if(Number.isInteger(usage?.modelRound))control.title+=' · Model round '+usage.modelRound;
  if(Number.isInteger(usage?.lastNativeContextTokens))control.title+=' · Last provider measurement '+contextNumber(usage.lastNativeContextTokens)+' tokens (model round '+(usage.lastNativeModelRound??'-')+')';
+ if(decision)control.title+=' · Last Core renewal decision (Model '+decision.modelRound+'): '+(decision.source==='projected_next_prompt'?'projected next prompt ≈':'native total ')+contextNumber(decision.decisionTokens)+' / '+contextNumber(decision.effectiveThresholdTokens)+' threshold (configured '+decision.thresholdPercent+'%, effective '+targetPercent.toFixed(1)+'%)';
+ else if(usage?.estimated)control.title+=nativeCurrent?' · Displaying latest native measurement; current invocation estimate is not a renewal decision.':' · Current estimate is NOT a Core renewal decision; waiting for native provider usage.';
  if(usage?.freshHeadroomTokens!=null)control.title+=' · Fresh-round headroom '+(usage.baseEstimated?'≈':'')+contextNumber(usage.freshHeadroomTokens)+' tokens (base prompt incl. Understanding, system and tools)';
  control.setAttribute('aria-label',control.title+' · เปิดรายละเอียด Context');
 }
@@ -1123,7 +1135,7 @@ async function openContextBudget(){
       panelLine(c,'Understanding',usage?.understandingTokens!=null?contextNumber(usage.understandingTokens)+' tokens':'—');
       panelLine(c,'Configured window',r.context.configuredWindowTokens?contextNumber(r.context.configuredWindowTokens):'Model default');
       panelLine(c,'Automatic continuation',auto.settings.enabled?'Managed by Nori Core · ON':'Legacy policy · runtime status OFF');
-      panelLine(c,'Execution context',String(usage?.round??1));panelLine(c,'Model round',String(usage?.modelRound??'-'));panelLine(c,'Last native context',Number.isInteger(usage?.lastNativeContextTokens)?contextNumber(usage.lastNativeContextTokens)+' tokens (Model '+(usage.lastNativeModelRound??'-')+')':'-');panelLine(c,'Context renewal threshold',String(auto.settings.thresholdPercent??85)+'%');
+      panelLine(c,'Execution context',String(usage?.round??1));panelLine(c,'Model round',String(usage?.modelRound??'-'));panelLine(c,'Last native context',Number.isInteger(usage?.lastNativeContextTokens)?contextNumber(usage.lastNativeContextTokens)+' tokens (Model '+(usage.lastNativeModelRound??'-')+')':'-');panelLine(c,'Context renewal threshold',String(auto.settings.thresholdPercent??85)+'%');const decision=usage?.renewalDecision;if(decision){panelLine(c,'Last Core renewal decision',(decision.source==='projected_next_prompt'?'Projected ≈':'Native ')+contextNumber(decision.decisionTokens)+' / '+contextNumber(decision.windowTokens)+' tokens · Model '+decision.modelRound);panelLine(c,'Effective renewal threshold',contextNumber(decision.effectiveThresholdTokens)+' tokens ('+(decision.effectiveThresholdTokens/decision.windowTokens*100).toFixed(1)+'%)');panelLine(c,'Native total at decision',contextNumber(decision.nativeContextTokens)+' tokens');}
       if(!state.busy){
         const threshold=input('Context renewal threshold (%)',auto.settings.thresholdPercent??85);threshold.el.id='contextRenewalPercentInput';threshold.el.type='number';threshold.el.min='30';threshold.el.max='85';threshold.el.step='1';c.append(threshold.wrapper);if(r.context.provider==='ollama'){const limit=input('Context window (tokens; ว่าง = ค่าโมเดล)',r.context.configuredWindowTokens??'');limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';c.append(limit.wrapper);}
         for(const [label,key] of [['Agent rounds (ว่าง = ไม่จำกัด)','agentRoundLimit'],['Tool calls (ว่าง = ไม่จำกัด)','agentToolCallLimit']]){

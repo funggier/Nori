@@ -238,7 +238,8 @@ export async function runAgentTurn({
   }
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
   const historicalFileRecoveryTool=definition('nori_resume_inspected_project','After inspecting current project files, set aside an earlier uncheckable write_file/create_directory receipt (missing original readback descriptor). This does NOT verify success or authorize replay. Continue only independently required remaining work, preserving existing files. Only available on continuation, with a successful LocalComputer filesystem observation from this interaction.',{effectId:{type:'string'},receiptId:{type:'string'},reason:{type:'string',maxLength:300}},['effectId','receiptId','reason']);
-  const fullDefinitions=[...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[]),...(deferGoal?[deferGoalTool]:[])];
+  const workspaceMapTool=definition('nori_read_workspace_map','Read recorded files and folders from this SessionGroup, with exact paths, last observed state and receipts. No live scan or file content. Use list_directory/read_text_file for current details. Page with nextOffset; an absent map entry is not proof a file is missing.',{root:{type:'string'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:40}});
+  const fullDefinitions=[...(broker?.readWorkspaceMap?[workspaceMapTool]:[]),...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[]),...(deferGoal?[deferGoalTool]:[])];
   const loadToolContext=definition('nori_load_tools','Load or review the complete available Nori tool definitions now. Tools remain available; call only when you want to inspect or use them. This is read-only metadata, not permission or execution.',{});
   const toolDefinitions=[...(compactContext?compactToolDefinitions(fullDefinitions):fullDefinitions),loadToolContext];
   // Direct native presentation of live schemas is only a convenience. Every
@@ -816,6 +817,9 @@ export async function runAgentTurn({
         if(!workspaceKnowledge?.enabled(groupId))result={error:'Workspace Knowledge is disabled or unavailable for this SessionGroup'};
         else try{result={candidates:workspaceKnowledge.search(groupId,args.query,args.limit??8),note:'Private unverified candidates; inspect sources and current conditions before use. Empty results: switch information source.'};
           onEvent('agent_step',{step:'search_workspace_learning',count:result.candidates.length});}
+        catch(error){result={error:limited(error.message,240),status:error.status||400};}
+      }else if(name==='nori_read_workspace_map'&&broker?.readWorkspaceMap){
+        try{result=broker.readWorkspaceMap(groupId,{root:args.root??'',offset:args.offset??0,limit:args.limit??20});onEvent('agent_step',{step:'read_workspace_map',count:result.entries.length});}
         catch(error){result={error:limited(error.message,240),status:error.status||400};}
       }else if(name==='nori_read_workspace_knowledge'){
         if(!workspaceKnowledge?.enabled(groupId))result={error:'Workspace Knowledge is disabled or unavailable for this SessionGroup'};

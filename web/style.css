@@ -271,7 +271,10 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 /* Context readouts stay in one block; respond to actual chat width, not viewport alone. */
 #topbar{height:auto;min-height:64px;padding-block:7px}
 #topbar .topActions{min-width:0;max-width:100%;flex-wrap:wrap}
-#topbar .contextUsage{min-width:0;max-width:100%;width:235px;flex:0 1 235px;gap:4px}
+#topbar .contextUsage{min-width:0;max-width:100%;width:465px;flex:0 1 465px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:4px 20px;padding:6px 10px}
 #contextUsageText,#contextNativeUsageText,#understandingUsageText,#contextHandoffCount{max-width:100%;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
 .contextHandoffCount{font-size:10px;color:#aeb9c5}
-@container (max-width:700px){#topbar .topActions{flex:1 1 100%;justify-content:flex-end}#topbar .contextUsage{flex:1 1 235px;width:auto}#topbar .breadcrumbs{flex:1 1 0}}
+@container (max-width:700px){#topbar .topActions{flex:1 1 100%;justify-content:flex-end}#topbar .contextUsage{flex:1 1 420px;width:auto}#topbar .breadcrumbs{flex:1 1 0}}
+
+.contextMetric{min-width:0;display:flex;flex-direction:column;gap:4px}.contextMetricFooter{display:flex;flex-wrap:wrap;align-items:center;column-gap:9px;row-gap:2px;font-size:10px;color:#aeb9c5}.contextUsageTrack{position:relative}.contextUsageTrack #contextRenewalTick{position:absolute;top:0;bottom:0;width:2px;background:#e2bd86;transform:translateX(-50%)}#contextRenewalTick[hidden]{display:none}#contextNativeUsageText{font-size:10px}.contextMetricFooter span{max-width:100%;overflow-wrap:anywhere}
+@container (max-width:360px){#topbar .contextUsage{column-gap:8px;padding-inline:5px}}
