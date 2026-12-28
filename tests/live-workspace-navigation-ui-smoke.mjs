@@ -91,7 +91,7 @@ try{
  await wait(()=>app.store.messages(a.id,a.rootSessionId,20).some(m=>m.content==='NAV_RESULT_OK'),'root finishes');
  await page.waitForFunction(()=>document.querySelector('#messages')?.textContent.includes('NAV_RESULT_OK'));
  await page.waitForFunction(id=>document.querySelector('[data-group-row="'+id+'"] .agentStatus')?.textContent.includes('Completed'),a.id);
- await page.locator('#contextUsage').click();await page.getByText('Automatic continuation',{exact:true}).waitFor();assert.equal(await page.locator('#runtimeAutoContext').count(),0);assert.match(await page.locator('#dialogContent').innerText(),/Managed by Nori Core/);await page.locator('#dialogClose').click();
+ await page.locator('#contextUsage').click();await page.getByText('Automatic continuation',{exact:true}).waitFor();assert.equal(await page.locator('#runtimeAutoContext').count(),0);assert.match(await page.locator('#dialogContent').innerText(),/Managed by Nori Core/);const renewal=page.locator('#contextRenewalPercentInput');assert.equal(await renewal.inputValue(),'85');await renewal.fill('60');await page.locator('#dialogSave').click();await wait(()=>app.store.getWorkspace(a.id).autoRollover.thresholdPercent===60,'saved Context renewal percentage');assert.equal(app.store.getWorkspace(b.id).autoRollover.thresholdPercent,85);await page.locator('#contextUsage').click();await renewal.waitFor();assert.equal(await renewal.inputValue(),'60');await page.locator('#dialogClose').click();
  await group(a.id).locator('.addChild').click();
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='New Subagent');
  const child=app.store.listSessions(a.id).find(s=>s.sessionRole==='child');assert.ok(child);
@@ -113,7 +113,7 @@ try{
  await page.locator('#closeSidebar').click();
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no mobile overflow');
  assert.deepEqual(errors,[]);
- console.log('WORKSPACE_NAVIGATION_UI_PASS '+JSON.stringify({exactRename:true,menuPolling:true,settingsPage:true,filesInspector:true,expanded:true,cortexInspector:true,backgroundChat:true,childSettings:true,mobile:true}));
+ console.log('WORKSPACE_NAVIGATION_UI_PASS '+JSON.stringify({exactRename:true,menuPolling:true,settingsPage:true,filesInspector:true,expanded:true,cortexInspector:true,backgroundChat:true,childSettings:true,contextRenewalThreshold:true,mobile:true}));
 }finally{
  release();
  if(browser)await browser.close().catch(()=>{});

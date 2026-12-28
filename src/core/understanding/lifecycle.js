@@ -455,12 +455,12 @@ export function createUnderstandingLifecycle(store,{scope=null,sharedSlots=null}
   return store.transact(()=>{
    const current=slot(1);
    if(current?.turnId!==turnId||!ownsSlot(current)||current.phase!=='acting'||!current.analysis)throw fail('Work checkpoint requires the active Understanding Analysis');
-   if((current.workCheckpoint?.roundsCompleted??0)>=roundsCompleted)return current.workCheckpoint;
+   if((current.workCheckpoint?.roundsCompleted??0)>roundsCompleted||((current.workCheckpoint?.roundsCompleted??0)===roundsCompleted&&(!handoff?.semantic||current.workCheckpoint?.handoff?.semantic)))return current.workCheckpoint;
    const counts={};
    for(const row of db.prepare('SELECT state,count(*) n FROM understanding_effects WHERE turn_id=? GROUP BY state').all(turnId))counts[row.state]=row.n;
    const latest=db.prepare('SELECT * FROM understanding_effects WHERE turn_id=? ORDER BY created_at DESC,rowid DESC LIMIT 8').all(turnId).map(publicEffect);
    const readReceipts=trace.filter(item=>item.readOnly===true&&item.status==='success'&&validId(item.actionId)).slice(-8).map(item=>({id:item.actionId,toolName:clean(item.toolName,160)}));
-   const cleanHandoff=handoff?{progress:safeExcerpt(handoff.progress,1200),nextStep:safeExcerpt(handoff.nextStep,600),...(typeof handoff.strategy?.key==='string'&&/^[a-f0-9]{64}$/.test(handoff.strategy.key)?{strategy:{method:clean(handoff.strategy.method,80),key:handoff.strategy.key}}:{})}:null;
+   const cleanHandoff=handoff?{progress:safeExcerpt(handoff.progress,1200),nextStep:safeExcerpt(handoff.nextStep,600),...(handoff.semantic===true?{semantic:true}:{}),...(typeof handoff.strategy?.key==='string'&&/^[a-f0-9]{64}$/.test(handoff.strategy.key)?{strategy:{method:clean(handoff.strategy.method,80),key:handoff.strategy.key}}:{})}:null;
    const checkpoint={roundsCompleted,recordedAt:now(),resources:normalizeWorkResources(resources)??current.workCheckpoint?.resources??null,counts,effectIds:latest.map(x=>x.id),readReceipts,...(cleanHandoff?.progress||cleanHandoff?.nextStep?{handoff:cleanHandoff}:current.workCheckpoint?.handoff?{handoff:current.workCheckpoint.handoff}:{})};
    appendWorkEvent(db,current,'checkpoint',{checkpoint,resources});
    put(1,{...current,workCheckpoint:checkpoint,updatedAt:now()});

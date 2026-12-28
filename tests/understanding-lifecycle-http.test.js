@@ -11,13 +11,13 @@ import {registerFilesystemTools} from '../Plugins/LocalComputer/vendor/modules/f
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,toolContext=null,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null,coreManagedMemory=true,modelIds=['mock']}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onHandoff=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,toolContext=null,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null,coreManagedMemory=true,modelIds=['mock']}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
  const backend={base:'mock://understanding',activeContextWindow:async()=>typeof activeWindow==='function'?activeWindow():activeWindow,models:async()=>modelIds.map(id=>({id,name:id})),chat:async options=>{
   const system=options.messages[0]?.content??'';
-  const phase=system.includes('pre-action Understanding Analysis module')?'analysis':system.includes('Maintain the CURRENT understanding')?'consolidation':'action';
+  const phase=system.includes('pre-action Understanding Analysis module')?'analysis':system.includes('Maintain the CURRENT understanding')?'consolidation':system.includes('Nori Context handoff synthesis')?'handoff':'action';
   onChatOptions?.(options,phase);
   if(system.includes('pre-action Understanding Analysis module')){
    phases.push('analysis');turn++;
@@ -39,6 +39,7 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
    else assert.equal(latest.role,'user','Draft not published before consolidation');
    return JSON.stringify({summary:'Current understanding: '+source.userReported+'; outcome: '+source.outcome,nextSteps:['Verify current state'],userQuotes:[]});
   }
+  if(phase==='handoff'){phases.push('handoff');const payload=JSON.parse(options.messages[1].content);if(onHandoff)return onHandoff(payload,options);return JSON.stringify({progress:'Settled work recorded; inspect current evidence',nextStep:'Continue remaining authorized work',uncertainties:'No additional verified claim'});}
   if(options.format)return JSON.stringify({summary:'Other memory',facts:[],decisions:[],nextSteps:[]});
   assert.match(system,/Observable pre-action Understanding Analysis/);
   phases.push('action');
@@ -1957,7 +1958,7 @@ test('Model can load full tool context on demand even after deferred Analysis; n
  const result=await f.chat('Could you tell me what is currently in this repository?');
  assert.match(result,/event: done/);assert.equal(inputs.length,4);assert.deepEqual(inputs[0].tools.map(x=>x.function.name),['nori_load_tools']);
  assert.ok(inputs[1].tools.some(x=>x.function.name==='nori_find_tools'));assert.ok(inputs[1].tools.some(x=>x.function.name==='nori_use_tool'));assert.ok(inputs[1].tools.some(x=>x.function.name==='nori_read_continuity'));assert.ok(inputs[1].tools.length>1);
- assert.deepEqual(inputs.slice(1).map(x=>x.tools.map(t=>t.function.name)),Array(3).fill(inputs[1].tools.map(t=>t.function.name)));
+ const baseline=inputs[1].tools.map(t=>t.function.name);for(const input of inputs.slice(1))assert.deepEqual(input.tools.map(t=>t.function.name).filter(name=>baseline.includes(name)),baseline);assert.ok(inputs[2].tools.some(t=>t.function.name==='nori_local_git_status'),'exact live schema becomes directly callable without hiding core tools');
  assert.deepEqual(dispatched,['git_status']);
 });
 test('Explicit live evidence overrides deferred classification without disabling the existing full tool set',async t=>{
@@ -2043,4 +2044,65 @@ test('No-action recovery exposes actual installed discovery metadata, then permi
   return {content:'Verified actual state.',tool_calls:[]};
  }});
  const output=await f.chat('Inspect actual git status now');assert.match(output,/event: done/);assert.match(output,/Verified actual state/);assert.equal(rounds,6);
+});
+
+test('Core action model can use an advertised exact native file schema on its first action round',async t=>{
+ let first=true,rounds=0;const f=await fixture(t,{realFilesystem:true,evidenceRequired:true,activeWindow:32768,onAgentAction:async options=>{
+  rounds++;if(first){first=false;const direct=options.tools.find(t=>t.function.name==='nori_local_read_text_file');assert.ok(direct,'Core must advertise native typed primary tool for evidence work');assert.ok(direct.function.parameters.required.includes('path'));return tool('nori_local_read_text_file',{path:path.join(f.root,'fixture.txt')});}
+  assert.match(options.messages.filter(m=>m.role==='tool').at(-1).content,/NATIVE_TYPED_FIXTURE/);return {content:'NATIVE_TYPED_FIXTURE',tool_calls:[]};
+ }});fs.writeFileSync(path.join(f.root,'fixture.txt'),'NATIVE_TYPED_FIXTURE');const output=await f.chat('Read the exact fixture and report its text');assert.equal(rounds,2);assert.equal(f.invoked,1);assert.match(output,/NATIVE_TYPED_FIXTURE/);assert.match(output,/event: done/);
+});
+
+test('Context renewal percentage is persisted through the existing Workspace API while Core stays automatic',async t=>{
+ const f=await fixture(t,{enableScopedSessions:true});const route=f.base+'/api/groups/'+f.group.id+'/workspace';
+ const initial=(await (await fetch(route)).json()).workspace;assert.equal(initial.autoRollover.thresholdPercent,85);
+ const response=await fetch(route,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({expectedRevision:initial.revision,contextRenewalPercent:60})});
+ assert.equal(response.status,200);const policy=(await response.json()).workspace;assert.equal(policy.autoRollover.thresholdPercent,60);assert.equal(f.app.store.autoRolloverSettings(f.group.id,f.sid).thresholdPercent,60);assert.equal(f.app.store.autoRolloverSettings(f.group.id,f.sid).enabled,true);
+ const bad=await fetch(route,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({expectedRevision:policy.revision,contextRenewalPercent:100})});assert.equal(bad.status,400);
+ const reloaded=(await (await fetch(route)).json()).workspace;assert.equal(reloaded.autoRollover.thresholdPercent,60);
+});
+
+
+test('Predicted next input crosses early threshold after a settled real read, forces semantic handoff before next action',async t=>{
+ let action=0,handoffs=0;const f=await fixture(t,{activeWindow:32768,evidenceRequired:true,realFilesystem:true,onHandoff:async(payload,options)=>{
+  handoffs++;assert.equal(f.invoked,1,'read settled before synthesis');assert.equal(options.tools?.length??0,0);assert.match(JSON.stringify(payload),/Read the long fixture/);
+  return JSON.stringify({progress:'SEMANTIC_CHECKPOINT_TEST: actual "fixture" was read at T:\\Space\\fixture.txt',nextStep:'Report exact observed marker, do not re-read',uncertainties:'No completion claim until result reported'});
+ },onAgentAction:async options=>{
+  action++;options.onUsage?.({promptTokens:action===1?19200:5000,completionTokens:40});
+  if(action===1)return tool('nori_local_read_text_file',{path:path.join(f.root,'fixture.txt')});
+  assert.equal(handoffs,1,'semantic synthesis before next model action');assert.match(options.messages[0].content,/SEMANTIC_CHECKPOINT_TEST/);assert.equal(options.messages.at(-1).content,'Read the long fixture and report the marker');assert.equal(options.messages.filter(m=>m.role==='tool').length,0);
+  return {content:'FIXTURE_MARKER',tool_calls:[]};
+ }});fs.writeFileSync(path.join(f.root,'fixture.txt'),'FIXTURE_MARKER\n'+'x'.repeat(5000));
+ f.app.store.updateWorkspace(f.group.id,{expectedRevision:f.app.store.getWorkspace(f.group.id).revision,contextRenewalPercent:60});
+ const output=await f.chat('Read the long fixture and report the marker');assert.equal(f.invoked,1);assert.equal(handoffs,1);assert.equal(action,2);assert.match(output,/event: round_continued/);assert.match(output,/context_handoff/);assert.match(output,/event: done/);assert.equal(f.app.store.getSession(f.group.id,f.sid).contextHandoffCount,1);const samples=[...output.matchAll(/event: context_usage_live\s+data: (.+)/g)].map(x=>JSON.parse(x[1]));assert.ok(samples.some(x=>x.estimated&&x.lastNativeContextTokens===19240&&x.modelRound===2),'native result remains distinct from estimated next payload');
+});
+
+
+test('Semantic context handoff persists even if periodic checkpoint already recorded the same round',async t=>{
+ const f=await fixture(t);const life=await f.app.memory.lifecycle(f.group.id);life.begin({turnId:'same-round-handoff',sessionId:f.sid,baseRevision:0});life.update('same-round-handoff',{phase:'acting',analysis});
+ const old=await f.app.memory.checkpointActiveWork(f.group.id,'same-round-handoff',{roundsCompleted:12,trace:[]});
+ const next=await f.app.memory.checkpointActiveWork(f.group.id,'same-round-handoff',{roundsCompleted:12,trace:[],handoff:{progress:'SEMANTIC_CONTEXT_RENEWAL',nextStep:'Continue from previous operation',semantic:true}});
+ assert.notEqual(next.historyRevision,old.historyRevision);assert.equal(next.handoff.progress,'SEMANTIC_CONTEXT_RENEWAL');const persisted=await f.app.memory.readWork(f.group.id,next.historyRevision);assert.match(persisted.understanding.current_state,/SEMANTIC_CONTEXT_RENEWAL/);assert.equal(persisted.hash,next.historyHash);assert.match(await f.app.memory.bootstrap(f.group.id),/SEMANTIC_CONTEXT_RENEWAL/,'saved semantic handoff must be automatically useful in a later turn');
+});
+
+
+test('Invalid automatic semantic handoff never starts a fresh model action or replays a settled tool',async t=>{
+ let action=0,handoffs=0;const f=await fixture(t,{activeWindow:32768,evidenceRequired:true,realFilesystem:true,onHandoff:async()=>{handoffs++;return 'invalid JSON'},onAgentAction:async options=>{
+  action++;options.onUsage?.({promptTokens:19200,completionTokens:40});
+  if(action===1)return tool('nori_local_read_text_file',{path:path.join(f.root,'fixture.txt')});
+  assert.fail('a fresh action was admitted without a verified semantic handoff');
+ }});fs.writeFileSync(path.join(f.root,'fixture.txt'),'FIXTURE_MARKER\n'+'x'.repeat(5000));f.app.store.updateWorkspace(f.group.id,{expectedRevision:f.app.store.getWorkspace(f.group.id).revision,contextRenewalPercent:60});
+ const output=await f.chat('Read the long fixture and continue carefully');assert.equal(f.invoked,1);assert.equal(action,1);assert.equal(handoffs,1);assert.match(output,/semantic_handoff_incomplete/);assert.match(output,/event: paused/);assert.doesNotMatch(output,/event: round_continued/);assert.equal(f.app.store.getSession(f.group.id,f.sid).contextHandoffCount,0);const checkpoint=(await f.view()).current.workCheckpoint;assert.ok(checkpoint.readReceipts.length>0);
+});
+
+
+test('Fresh context baseline above the configured efficiency target does not cause immediate redundant renewal',async t=>{
+ let actions=0,handoffs=0;
+ const f=await fixture(t,{activeWindow:32768,evidenceRequired:true,realFilesystem:true,onHandoff:async()=>{handoffs++;return JSON.stringify({progress:'Read first fixture',nextStep:'Read second fixture',uncertainties:'Second fixture not yet observed'})},onAgentAction:async options=>{
+  actions++;options.onUsage?.({promptTokens:actions===1?10000:actions===2?12000:5000,completionTokens:20});
+  if(actions===1)return tool('nori_local_read_text_file',{path:path.join(f.root,'first.txt')});
+  if(actions===2){assert.equal(handoffs,1);return tool('nori_local_read_text_file',{path:path.join(f.root,'second.txt')});}
+  assert.equal(handoffs,1);return {content:'Both verified',tool_calls:[]};
+ }});fs.writeFileSync(path.join(f.root,'first.txt'),'x'.repeat(6500));fs.writeFileSync(path.join(f.root,'second.txt'),'short result');f.app.store.updateWorkspace(f.group.id,{expectedRevision:f.app.store.getWorkspace(f.group.id).revision,contextRenewalPercent:30});
+ const output=await f.chat('Read both fixtures and verify');assert.equal(f.invoked,2);assert.equal(actions,3);assert.equal(handoffs,1);assert.match(output,/event: done/);
 });

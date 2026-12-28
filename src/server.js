@@ -34,6 +34,7 @@ import {promptEvidence} from './core/profile-evidence.js';
 
 import {createSafeRollover} from './core/safe-rollover.js';
 import {createAutoRollover,nativeContextUsage} from './core/auto-rollover.js';
+import {synthesizeContextHandoff} from './core/understanding/context-handoff.js';
 
 import {thinkingGuidance} from './core/understanding/thinking-policy.js';
 import {rolloverCheckpoint,toolCheckpointResult,workCheckpoint} from './core/work-checkpoints.js';
@@ -920,7 +921,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             throw error;
           }
           let bindingFailed=false;
-          let understandingText='',roundUnderstanding='',executionRound=1,latestContext=null,baseContext=null,originalNativePrompt=null,telemetryWindow=executionContextWindow({provider:selectedProvider,configured:requestedContextWindow});
+          let understandingText='',roundUnderstanding='',executionRound=1,latestContext=null,lastNativeContext=null,baseContext=null,originalNativePrompt=null,telemetryWindow=executionContextWindow({provider:selectedProvider,configured:requestedContextWindow});
           let entire='',turnOutcome='error',taskAnswer='',latestUsage=null,assistant=null,goalDeferred=null,manualGoal=null;
           const modelRoundTimings=[],modelRoundUsage=[],modelAuxiliaryGenerations=[];let auxiliaryGenerationSequence=0;
           const roundUsageSnapshot=item=>{
@@ -996,7 +997,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           // Use the allocated (not advertised maximum) window when selecting presentation.
           let observedWindow=null;
           if(useCoreEffects&&selectedProvider==='ollama'&&requestedContextWindow===null)try{observedWindow=await models.activeContextWindow?.(selectedModel);}catch{}
-          const compactContext=useCoreEffects&&toolsForTurn&&compactAgentContext(executionContextWindow({provider:selectedProvider,configured:requestedContextWindow,reported:observedWindow??(selectedProvider!=='ollama'?providerModelInfo?.contextLength:null)}).windowTokens);
+          const compactContext=useCoreEffects&&toolsForTurn&&(selectedProvider==='ollama'&&Number.isInteger(observedWindow??requestedContextWindow)||compactAgentContext(executionContextWindow({provider:selectedProvider,configured:requestedContextWindow,reported:observedWindow??(selectedProvider!=='ollama'?providerModelInfo?.contextLength:null)}).windowTokens));
           const workResources=createWorkResources();
           // Keep an explicit operator allocation for the whole interaction.
           // With no override, preserve provider defaults for the user-facing call,
@@ -1009,7 +1010,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 ?{...options,numCtx:pinnedContextWindow}:options;
             if(phase==='agent')return workResources.chat(requestChat,agentRequestOptions);
             const generation={id:++auxiliaryGenerationSequence,phase,provider:selectedProvider,model:options.model||selectedModel,
-              status:'running',providerRequests:0,providerRetries:null,requestCountSource:'unobserved',retryCountSource:'not_observable',usageReports:0,promptTokens:0,completionTokens:0,cachedPromptTokens:0,cachedPromptReports:0,reasoningTokens:0,reasoningTokensReports:0,providerTimingReports:[],durationMs:0};
+              status:'running',...(phase==='context_handoff'&&Number.isInteger(options.afterModelRound)?{afterModelRound:options.afterModelRound}:{}),providerRequests:0,providerRetries:null,requestCountSource:'unobserved',retryCountSource:'not_observable',usageReports:0,promptTokens:0,completionTokens:0,cachedPromptTokens:0,cachedPromptReports:0,reasoningTokens:0,reasoningTokensReports:0,providerTimingReports:[],durationMs:0};
             const startedAt=performance.now();
             modelAuxiliaryGenerations.push(generation);
             const publish=()=>evt(res,'model_auxiliary_generation',{...generation});
@@ -1117,7 +1118,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               });
               const publish=(force=false)=>{
                 if(options.signal?.aborted||!ownsAttempt())return;
-                const snapshot={...telemetry.snapshot(),...telemetryWindow,phase:'execution'};
+                const snapshot={...telemetry.snapshot(),...telemetryWindow,phase:'execution',modelRound:options.modelRound??null,renewalThresholdPercent:store.autoRolloverSettings(gid,sid).thresholdPercent};
+                if(!snapshot.estimated)lastNativeContext={lastNativeContextTokens:snapshot.contextTokens,lastNativePromptTokens:snapshot.promptTokens,lastNativeModelRound:options.modelRound??null,lastNativeWindowTokens:snapshot.windowTokens};
+                if(lastNativeContext)Object.assign(snapshot,lastNativeContext);
                 if(isBase)baseContext={tokens:snapshot.promptTokens,estimated:snapshot.estimated};
                 if(compactContext&&!originalNativePrompt&&executionRound===1&&!snapshot.estimated&&
                   Number.isInteger(snapshot.windowTokens)&&options.messages[0]?.content?.includes(compactExecutionGuidance))
@@ -1455,15 +1458,16 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               }}):null;
             const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),provider:selectedProvider,configuredWindowTokens:requestedContextWindow,
               publishedMessages:()=>recentResponses,resourceUsage:()=>workResources.snapshot(),compactContext,basePromptUsage:()=>originalNativePrompt,
+              synthesizeHandoff:details=>suspension.watchGeneration(abort.signal,signal=>synthesizeContextHandoff({...details,model:selectedModel,sessionId:sid,signal,chat:options=>trackedChat({...options,afterModelRound:details.roundsCompleted},'context_handoff')})),
               canMove:()=>!suspension.requested&&ownsAttempt()&&!steering.pending&&!pendingApprovals.has(key)&&!deletingGroups.has(gid)&&!recoveryHold&&!upgradeQuiesce.isDraining()&&store.getSession(gid,sid).status==='running',
               onPressure:details=>evt(res,'context_pressure',details),
-              onMove:({sourceSessionId,checkpoint,actualPromptTokens,windowTokens,windowSource,configuredWindowTokens,reportedWindowTokens,understanding})=>{
-                executionRound++;roundUnderstanding=understanding;baseContext=null;
+              onMove:({sourceSessionId,checkpoint,actualPromptTokens,projectedPromptTokens,thresholdPercent,effectiveThresholdTokens,trigger,windowTokens,windowSource,configuredWindowTokens,reportedWindowTokens,understanding})=>{
+                executionRound++;roundUnderstanding=understanding;baseContext=null;const handoff=store.recordContextHandoff(gid,sid,'core:'+coreTurnId+':'+executionRound);
                 updateTicket({checkpoint:{reason:'context_pressure',sessionId:sourceSessionId,understandingCheckpoint:checkpoint}});
                 latestUsage=null;
                 store.setCheckpoint(gid,sid,{status:'running',operation:'chat',model:selectedModel,understandingCheckpoint:checkpoint,turnId:coreTurnId});
                 noteActivity('round_continued',{round:executionRound});
-                evt(res,'round_continued',{sessionId:sid,ticketId:ticket.id,attemptId:ticket.attemptId,actualPromptTokens,windowTokens,windowSource,configuredWindowTokens,reportedWindowTokens});
+                evt(res,'round_continued',{sessionId:sid,ticketId:ticket.id,attemptId:ticket.attemptId,actualPromptTokens,projectedPromptTokens,thresholdPercent,effectiveThresholdTokens,trigger,contextHandoffCount:handoff.count,windowTokens,windowSource,configuredWindowTokens,reportedWindowTokens});
                 evt(res,'understanding_analysis',life.view());
               }}):null;
             let continuation=taskRun&&toolsForTurn?makeContinuation():null;
@@ -1562,7 +1566,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   recoverEffects:useCoreEffects?async()=>{const observations=await reconcilePendingEffects({life,broker:tools,groupId:gid,signal:abort.signal,onEvent,attempted:attemptedReadbacks,canContinue:()=>ownsAttempt()&&!steering.pending&&!recoveryHold});return observations;}:null,
                   verifyWorkCompletion:trace=>useCoreEffects&&(!!analysisRecord?.continuation&&priorFileWork||trace.some(item=>item.readOnly!==true&&item.status==='success'&&(item.pluginId==='LocalComputer'&&fileMutations.has(item.toolName)||analysisRecord?.evidenceRequired===true))),
                   suspension,
-                  beforeToolRound:details=>checkingEvidence?null:useCoreEffects?coreContinuation?.(details):continuation?.(details),
+                  enablePrimaryTools:useCoreEffects&&toolsForTurn,previousToolHints:rawHistory.flatMap(m=>Array.isArray(m.agentTrace)?m.agentTrace.filter(t=>t.status==='success'&&typeof t.pluginId==='string'&&typeof t.toolName==='string').map(t=>({pluginId:t.pluginId,toolName:t.toolName})):[]).reverse().slice(0,30),beforeToolRound:details=>checkingEvidence?null:useCoreEffects?coreContinuation?.(details):continuation?.(details),
                   evidenceOnly:()=>checkingEvidence||keepEvidenceBatchReadOnly,
                   workflow:useCoreEffects?undefined:{
                     current:()=>taskRun?durable.get(gid,taskId).workflow:null,

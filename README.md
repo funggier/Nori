@@ -20,10 +20,11 @@ The experimental **ChatGPT-MCP External Intelligence bridge** exposes a separate
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is public; bundled components retain their own licenses.
 
-## Status — v0.47.8 (Windows x64)
+## Status — v0.47.9 (Windows x64)
 
 Start locally with `Start-Nori.cmd`. For a trusted LAN setup, configure your own address, port and password; the retired `Start-Nori-8898.cmd` is not included. See [Config and LAN Guide (Thai)](docs/CONFIG_TH.md). For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
 
+- **v0.47.9 (Native Tool Knowledge and Early Context Renewal)** Direct live typed tool schemas, learned tool knowledge recalled first, configurable Context threshold, durable semantic handoff, and clear native versus estimated usage. [Thai release notes](docs/RELEASE_NOTES_v0.47.9_TH.md).
 - **v0.47.8 (Goal Continuity and Productive Tool Recovery)** Durable model-directed scheduled continuation, progress-aware tool discovery and repeated-read recovery, paused Ticket reconciliation and independent Group deletion. [Thai release notes](docs/RELEASE_NOTES_v0.47.8_TH.md).
 - **v0.47.7 (NoriWorking and Independent Navigation)** Independently resizable NoriWorking and NoriCortex docks, unconstrained read/navigation during admitted model work, provider/model-aware queueing, unified generation metrics cards, compact response total, and a new silver Nori wordmark. [Thai release notes](docs/RELEASE_NOTES_v0.47.7_TH.md).
 - **v0.47.6 (Adaptive Tool Context and Model Rounds)** The model can request the complete tool schema when needed; ordinary conversation keeps a lightweight tool-context loader. Model Thinking and auxiliary phases are displayed separately by round. [Thai release notes](docs/RELEASE_NOTES_v0.47.6_TH.md).

@@ -8,12 +8,12 @@ import {executionContextWindow,estimateTextTokens} from '../context-budget.js';
 // Full Session history remains durable and is retrieved only when relevant.
 export function createCoreContinuation({store,memory,life,modelBackend,gid,turnId,model,sourceSid,userMessage,ticket,signal,
  currentSession,canMove,onMove,onPressure=()=>{},liveMessages=()=>[],publishedMessages=()=>[],resourceUsage=()=>null,
- provider='ollama',configuredWindowTokens=null,compactContext=false,basePromptUsage=()=>null}){
+ provider='ollama',configuredWindowTokens=null,compactContext=false,basePromptUsage=()=>null,synthesizeHandoff=null}){
  let lastTraceLength=-1,windowTokens=null,controlAcknowledged=false,window={};
- let lastOutcomeKeys=null;
+ let lastOutcomeKeys=null,awaitingFreshUsage=false,freshNativeBase=null;
  const exploredStrategies=new Set();
  const pause=(reason,message,details={})=>{onPressure({reason,message,...window,windowTokens,...details});return {pause:true,reason:'context_pressure',content:message};};
- return async({usage,trace,recentResults,roundsCompleted,baseMessages,tools=[],requested=false,request=null})=>{
+ return async({usage,trace,recentResults,roundsCompleted,baseMessages,tools=[],requested=false,request=null,transcript=[],projectedPromptTokens=null,postTool=false})=>{
   if(signal.aborted||!canMove())return null;
   const hasUsage=Number.isInteger(usage?.promptTokens)&&usage.promptTokens>=0;
   if(!hasUsage&&!requested)return null;
@@ -25,7 +25,12 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
   window=executionContextWindow({provider,configured:configuredWindowTokens,reported});
   windowTokens=window.windowTokens;
   if(!Number.isInteger(windowTokens)||windowTokens<1024)return requested?pause('unknown_context_window','Automatic continuation stopped: the active model context window could not be established. The work evidence remains recorded.'):null;
-  if(!requested&&used/windowTokens<settings.thresholdPercent/100)return null;
+  const threshold=settings.thresholdPercent,prior=basePromptUsage(),thresholdTokens=Math.floor(windowTokens*threshold/100);
+  if(awaitingFreshUsage&&hasUsage){awaitingFreshUsage=false;freshNativeBase={promptTokens:usage.promptTokens,windowTokens};if(!requested&&trace.length===lastTraceLength&&usage.promptTokens>windowTokens*.85)return pause('fresh_native_pressure','Context renewal stopped: even the newly synthesized context reaches the safety reserve. The saved handoff and receipts remain available.',{actualPromptTokens:usage.promptTokens,safePromptTokens:Math.floor(windowTokens*.85)});}
+  // Avoid asking for immediate repeated renewal when a configurable target is smaller than the fresh base.
+  const base=freshNativeBase?.windowTokens===windowTokens?freshNativeBase:prior;const effectiveThreshold=Math.min(Math.floor(windowTokens*.85),Math.max(thresholdTokens,Number.isInteger(base?.promptTokens)&&base.windowTokens===windowTokens?base.promptTokens+Math.min(1024,Math.floor(windowTokens*.05)):0));
+  const projected=Number.isInteger(projectedPromptTokens)&&hasUsage?Math.max(used,projectedPromptTokens):used;
+  if(!requested&&projected<effectiveThreshold)return null;
   if(!canMove()||signal.aborted)return null;
 
   const record=life.view().current;
@@ -54,13 +59,23 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
    store.autoRolloverSettings(gid,sid).enabled;
   const progress=freshStrategy?'Proposed strategy change (not verified progress): '+proposed.method+' — '+proposed.reason:adapt?'No new settled evidence or distinct strategy; this is an adaptation checkpoint, not verified progress.':safeExcerpt(request?.progress,1200);
   const nextStep=freshStrategy?proposed.experiment:adapt?'Reconsider the current hypothesis and choose a feasible untried approach. Seek discriminating evidence or decompose the problem. Do not replay effects. Conclude exhaustion only when no feasible alternative remains.':safeExcerpt(request?.nextStep,600);
-  const handoff=progress||nextStep?{progress,nextStep,...(freshStrategy?{strategy:{method:proposed.method,key:proposed.key}}:{})}:null;
+  let handoff=progress||nextStep?{progress,nextStep,...(freshStrategy?{strategy:{method:proposed.method,key:proposed.key}}:{})}:null;
+  let synthesisFailed=false;
+  if(!requested&&synthesizeHandoff){
+    try{const semantic=await synthesizeHandoff({record,outcomes,recentResults,transcript,baseMessages,roundsCompleted,windowTokens,thresholdPercent:threshold,projectedPromptTokens:projected});
+      if(!stillCurrent())return null;
+      if(!semantic?.progress||!semantic?.nextStep)throw Error('Missing semantic handoff');
+      handoff={progress:semantic.progress,nextStep:semantic.nextStep,semantic:true};
+    }catch(error){if(signal.aborted||!canMove())return null;synthesisFailed=true;}
+  }
   let checkpoint,saved;
   try{checkpoint=await memory.checkpointActiveWork(gid,turnId,{roundsCompleted,trace,handoff,resources:resourceUsage()});}
   catch{return signal.aborted?null:pause('checkpoint_write','Automatic continuation stopped: the Understanding checkpoint write could not be confirmed. Inspect durable state before resuming.');}
   try{saved=await memory.readWork(gid,checkpoint.historyRevision);}
   catch{return signal.aborted?null:pause('checkpoint_integrity','Automatic continuation stopped: the saved Understanding checkpoint could not be read back.');}
   if(!saved||saved.hash!==checkpoint.historyHash||!saved.source_refs?.includes('analysis:'+turnId))return pause('checkpoint_integrity','Automatic continuation stopped: the saved Understanding checkpoint could not be verified.');
+  if(handoff?.semantic){let verified=null;try{const text=saved.understanding?.current_state??'',prefix='Model-reported work handoff (unverified, not authorization): ';if(text.startsWith(prefix))verified=JSON.parse(text.slice(prefix.length));}catch{}if(!checkpoint.handoff?.semantic||verified?.semantic!==true||verified.progress!==checkpoint.handoff.progress||verified.nextStep!==checkpoint.handoff.nextStep)return pause('semantic_handoff_not_persisted','Context renewal stopped: the semantic handoff could not be verified in stored Understanding.');}
+  if(synthesisFailed){try{await memory.backup(gid)}catch{}return pause('semantic_handoff_incomplete','Context renewal paused: the Understanding synthesis was not confirmed. Work receipts and the original goal are retained; no effect is replayed.');}
   const evidenceIds=new Set(outcomes.map(r=>r.externalActionId).filter(Boolean));
   const excerpts=recentResults.filter(x=>evidenceIds.has(x.actionId)).map(x=>({receipt:x.actionId,toolName:x.toolName,untrustedExcerpt:safeExcerpt(x.excerpt,1100)}));
   const system=baseMessages[0];
@@ -80,7 +95,7 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
   const build=(included)=>{
    const omitted=excerpts.length-included.length;
    const compacted=[
-    'Continue the SAME active user interaction and SAME Session. Session history remains durably stored; it is not automatically resent to the model. The current request and synthesized Group Understanding are the working context. If an older detail is needed, retrieve it from persisted chat history or source-linked work checkpoints. The preceding unexecuted tool proposal was discarded. Do not repeat settled effects or declined actions. A blocked action or read-only error is not evidence of success. Review real state if a detail is missing.',
+    'Continue the SAME active user interaction and SAME Session. Session history remains durably stored; it is not automatically resent to the model. The current request and synthesized Group Understanding are the working context. If an older detail is needed, retrieve it from persisted chat history or source-linked work checkpoints. Any preceding unexecuted tool proposal was discarded. Do not repeat settled effects or declined actions. A blocked action or read-only error is not evidence of success. Review real state if a detail is missing.',
     adapt?'No new settled evidence. This fresh context is an opportunity to change strategy, not a successful experiment. Continue if any feasible authorized approach remains. User Stop and actual resource, permission and effect-integrity constraints still apply.':'',
     freshStrategy?'A different strategy was checkpointed, not verified as successful. Investigate the proposed experiment under current permissions. Do not treat an unresolved, denied or already-settled effect as permission to replay.': '',
     requested?('The explicit '+(freshStrategy?'nori_change_strategy':'nori_continue_execution')+' control request has already SUCCEEDED: this is the new execution context. The original request is retained for reference; any instruction to call nori_continue_execution for the previous context has been fulfilled. Do not call it again for the same checkpoint. Continue with the remaining step or provide the final answer if finished.'):'',
@@ -116,8 +131,8 @@ export function createCoreContinuation({store,memory,life,modelBackend,gid,turnI
   try{await memory.backup(gid)}catch{return pause('checkpoint_backup','Automatic continuation stopped: the work checkpoint backup could not be verified.');}
   if(!stillCurrent())return signal.aborted||!canMove()?null:pause('state_changed','Automatic continuation stopped: the active request or permissions changed during checkpointing.');
   const checkpointRef={revision:checkpoint.historyRevision,hash:checkpoint.historyHash};
-  onMove({sourceSessionId:sid,checkpoint:checkpointRef,actualPromptTokens:hasUsage?usage.promptTokens:null,...window,understanding:compacted});
-  lastTraceLength=trace.length;lastOutcomeKeys=outcomeKeys;controlAcknowledged=false;
+  onMove({sourceSessionId:sid,checkpoint:checkpointRef,actualPromptTokens:hasUsage?usage.promptTokens:null,projectedPromptTokens:postTool?projected:null,thresholdPercent:threshold,effectiveThresholdTokens:effectiveThreshold,trigger:requested?'model_requested':postTool?'before_next_generation':'native_threshold',...window,understanding:compacted});
+  lastTraceLength=trace.length;lastOutcomeKeys=outcomeKeys;controlAcknowledged=false;awaitingFreshUsage=true;freshNativeBase=null;
   if(freshStrategy)exploredStrategies.add(proposed.key);
   return {sessionId:sid,messages};
  };

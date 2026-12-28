@@ -1,0 +1,24 @@
+// Actual native provider qualification: general file read/write/re-read, isolated test directory.
+import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';import assert from 'node:assert/strict';import {fileURLToPath} from 'node:url';import {createApp} from '../src/server.js';import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';import {registerFilesystemTools} from '../Plugins/LocalComputer/vendor/modules/filesystem.mjs';
+const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),dir=path.join(repo,'dist','NativeFileQualification-'+crypto.randomUUID());
+fs.mkdirSync(dir,{recursive:true});const source=path.join(dir,'source.txt'),dest=path.join(dir,'nested','result.txt'),marker='NORI_TYPED_COPY_'+crypto.randomBytes(6).toString('hex');fs.writeFileSync(source,marker,'utf8');
+const handlers=new Map();registerFilesystemTools({tool(name,_description,_schema,fn){handlers.set(name,fn)}},{allowedDirectories:[dir],fullMachineAccess:false});
+const tools=[{name:'read_text_file',description:'Read exact UTF-8 text at an absolute file path',inputSchema:{type:'object',properties:{path:{type:'string'}},required:['path'],additionalProperties:false},metadata:{family:'file-read',safety:'read-only'}},{name:'write_file',description:'Create or overwrite a UTF-8 text file. Creates missing parent directories automatically.',inputSchema:{type:'object',properties:{path:{type:'string'},content:{type:'string'}},required:['path','content'],additionalProperties:false},metadata:{family:'filesystem',safety:'file-write'}}];
+const calls=[];const adapter={async listLocalComputerTools(){return tools},async invokeLocalComputer(name,args){const target=path.resolve(args.path);assert.ok(name==='read_text_file'&&[source,dest].includes(target)||name==='write_file'&&target===dest,'only exact disposable files are authorized');calls.push({name,target:target===source?'source':'destination'});return handlers.get(name)(args)}};
+const model=process.argv[2]||'qwen3.5:9b',app=createApp({dataDir:path.join(dir,'Data'),ollamaUrl:'http://127.0.0.1:11434',toolAdapter:adapter,enableScopedSessions:true,enableAutomaticMemory:false});
+let timer;
+try{
+ await listenFetchSafe(app.server);const base='http://127.0.0.1:'+app.server.address().port;const post=(url,body)=>fetch(base+url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ const group=(await (await post('/api/groups',{name:'Isolated native copy qualification'})).json()).group,sid=group.rootSessionId;
+ app.store.updateWorkspace(group.id,{expectedRevision:0,model,useTools:true});app.store.updateSession(group.id,sid,{model,useTools:true});app.store.setPluginAccess(group.id,'LocalComputer',true,0);app.store.setPluginPermission(group.id,'LocalComputer','allow',1,true);
+ const requestId=crypto.randomUUID(),groupPath='/api/groups/'+group.id,turnPath=groupPath+'/chat/requests/'+requestId,begin=Date.now();
+ timer=setInterval(()=>console.log('REAL_NATIVE_COPY_LIVE '+JSON.stringify({elapsedSeconds:Math.round((Date.now()-begin)/1000),calls})),30000);
+ const response=await post(groupPath+'/sessions/'+sid+'/chat',{requestId,content:'Using actual available tools, read the exact text in "'+source+'", write exactly that text without additional characters to "'+dest+'", then read the destination to verify it and report the exact observed text. The destination parent does not exist yet; use the file-writing tool. Complete the operation; do not only describe a plan.',model,useTools:true,thinkMode:'off'});assert.equal(response.status,200);
+ const output=await response.text(),ticket=(await fetch(base+turnPath).then(r=>r.json())).ticket;
+ const discovery=([...output.matchAll(/event: agent_step\s+data: (.+)/g)].map(x=>JSON.parse(x[1]))).filter(x=>x.step==='discover_tools').length;
+ const result={model,status:ticket.status,reason:ticket.reason,calls,discovery,exactMarkerInFinal:ticket.assistant?.content?.includes(marker)===true,rounds:ticket.assistant?.modelRoundTimings,roundUsage:ticket.assistant?.modelRoundUsage,elapsedSeconds:(Date.now()-begin)/1000};
+ fs.writeFileSync(path.join(dir,'result.json'),JSON.stringify(result,null,2));console.log('REAL_NATIVE_COPY_RESULT '+JSON.stringify({...result,rounds:result.rounds?.map(x=>({round:x.round,durationMs:x.durationMs,inputAttempts:x.inputAttempts}))}));
+ assert.equal(ticket.status,'completed');assert.equal(fs.readFileSync(source,'utf8'),marker);assert.equal(fs.readFileSync(dest,'utf8'),marker);
+ assert.ok(calls.some(c=>c.name==='read_text_file'&&c.target==='source'));assert.ok(calls.some(c=>c.name==='write_file'&&c.target==='destination'));assert.ok(calls.some(c=>c.name==='read_text_file'&&c.target==='destination'));assert.ok(result.exactMarkerInFinal);
+ console.log('NORI_REAL_NATIVE_COPY_PASS');
+}finally{clearInterval(timer);if(app.server.listening)await new Promise((resolve,reject)=>app.server.close(e=>e?reject(e):resolve()))}

@@ -13,6 +13,9 @@ const legacyEvidence=values=>(Array.isArray(values)?values:[])
 const dedup=values=>[...new Set(values.filter(Boolean))];
 const workProject='work-checkpoints';
 const retainedWork=24;
+// The most recent semantic work checkpoint is bounded and source linked,
+// not a new authority. Do not carry a superseded handoff into unrelated work.
+const currentSemanticHandoff=record=>{const snapshot=record?.understanding,last=snapshot?.evidence?.at(-1);return last?.source?.includes(':semantic-handoff#')&&typeof snapshot.current_state==='string'&&snapshot.current_state.startsWith('Model-reported work handoff')?'Recent saved semantic handoff (historical, verify against current goal and exact receipts): '+snapshot.current_state.slice(0,1800):'';};
 const emptySnapshot=group=>({
   goal:clamp(group.goal||('Maintain ongoing understanding for SessionGroup '+group.name),12000),
   requirements:[],decisions:[],current_state:'',open_questions:[],next_steps:[],evidence:[]
@@ -265,15 +268,16 @@ export function createUnderstandingManager({store,coreRequired=false,legacyTasks
   function describeWork(turnId,checkpoint){
     const refs=['analysis:'+turnId,...checkpoint.effectIds.map(id=>'effect:'+id),...checkpoint.readReceipts.map(x=>'broker-read:'+x.id)];
     const claim='Interaction '+turnId+' reached '+checkpoint.roundsCompleted+' model rounds. Tool receipt states: '+JSON.stringify(checkpoint.counts)+'. Read-only broker successes in recent trace: '+checkpoint.readReceipts.length+'. This is recorded activity, not proof of project completion.';
-    return {key:'understanding-turn:'+turnId,sequence:checkpoint.roundsCompleted,claim,status:checkpoint.counts.uncertain||checkpoint.counts.dispatching?'unknown':'observed',refs,...(checkpoint.handoff?{summary:'Model-reported work handoff (unverified, not authorization): '+JSON.stringify(checkpoint.handoff)}:{})};
+    return {key:'understanding-turn:'+turnId+(checkpoint.handoff?.semantic?':semantic-handoff':''),sequence:checkpoint.roundsCompleted,claim,status:checkpoint.counts.uncertain||checkpoint.counts.dispatching?'unknown':'observed',refs,...(checkpoint.handoff?{summary:'Model-reported work handoff (unverified, not authorization): '+JSON.stringify(checkpoint.handoff)}:{})};
   }
   async function bootstrap(groupId,loadedRecord=null){
     if(!enabled(groupId))return '';
     const record=loadedRecord??await read(groupId),content=understandingPreview(record);
-    let work='';
+    let work='',semantic='';
     try{
       const checkpoints=await readWork(groupId);
       if(checkpoints.exists){
+        semantic=currentSemanticHandoff(checkpoints);
         const entries=checkpoints.understanding.evidence.slice(-6).map(item=>item.claim+' ['+item.source+']');
         work='Core OngoingUnderstanding work checkpoints R'+checkpoints.revision+
           ' (metadata observed in the Group ledger; a broker receipt does not attest a project outcome or authorize a Tool):\n'+
@@ -282,7 +286,7 @@ export function createUnderstandingManager({store,coreRequired=false,legacyTasks
     }catch(error){console.error('[Nori] Work checkpoint read failed:',error.code||error.status||'unknown');}
     const archived=coreRequired?(await open(groupId),lifecycles.get(connections.get(groupId)).legacyOverview()):[];
     const legacyContext=archived.length?'Migrated legacy work goals and historical plan metadata (not current permission or proof of completion): '+JSON.stringify(archived.slice(0,12)).slice(0,4500):'';
-    return [content,work,legacyContext].filter(Boolean).join('\n\n');
+    return [content,work,semantic,legacyContext].filter(Boolean).join('\n\n');
   }
   async function forSession(groupId,sessionId){
     const selected=sessionScope(groupId,sessionId);
@@ -337,7 +341,7 @@ export function createUnderstandingManager({store,coreRequired=false,legacyTasks
         const entries=work.exists?work.understanding.evidence.slice(-6).map(item=>item.claim+' ['+item.source+']'):[];
         const history=entries.length?'Core Session work checkpoints R'+work.revision+
           ' (actual scoped ledger metadata, not authorization or proof of total completion):\n'+entries.join('\n').slice(0,5000):'';
-        return [understandingPreview(record),history].filter(Boolean).join('\n\n');
+        return [understandingPreview(record),history,currentSemanticHandoff(work)].filter(Boolean).join('\n\n');
       })
     };
   }

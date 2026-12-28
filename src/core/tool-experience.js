@@ -61,6 +61,7 @@ export function createToolExperience({dataDir}){
   try{
    if(!readOnly){
     d.exec('CREATE TABLE IF NOT EXISTS patterns (identity TEXT NOT NULL, shape TEXT NOT NULL, count INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(identity,shape))');
+    d.exec('CREATE TABLE IF NOT EXISTS learned_tools (group_id TEXT NOT NULL, plugin_id TEXT NOT NULL, tool_name TEXT NOT NULL, identity TEXT NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(group_id,plugin_id,tool_name))');
     d.exec('CREATE TABLE IF NOT EXISTS failures (identity TEXT NOT NULL, shape TEXT NOT NULL, failure_kind TEXT NOT NULL, count INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(identity,shape,failure_kind))');
    }
    return d;
@@ -81,6 +82,8 @@ export function createToolExperience({dataDir}){
   const pattern=JSON.stringify({parameters,previousTool:predecessor});
   const d=db();
   try{
+   d.prepare('INSERT INTO learned_tools VALUES(?,?,?,?,?) ON CONFLICT(group_id,plugin_id,tool_name) DO UPDATE SET identity=excluded.identity,last_seen=excluded.last_seen').run(typeof groupId==='string'?groupId:'shared',pluginId,tool.name,id,Date.now());
+   d.prepare('DELETE FROM learned_tools WHERE rowid IN (SELECT rowid FROM learned_tools ORDER BY last_seen DESC,rowid DESC LIMIT -1 OFFSET ?)').run(MAX_RECORDS);
    d.prepare('INSERT INTO patterns VALUES(?,?,1,?) ON CONFLICT(identity,shape) DO UPDATE SET count=count+1,last_seen=excluded.last_seen').run(id,pattern,Date.now());
    d.prepare('DELETE FROM patterns WHERE rowid IN (SELECT rowid FROM patterns ORDER BY last_seen DESC, rowid DESC LIMIT -1 OFFSET ?)').run(MAX_RECORDS);
   }finally{d.close();}
@@ -140,5 +143,22 @@ export function createToolExperience({dataDir}){
    });
   }finally{d.close();}
  }
- return {learn,learnFailure,recall,recallFailures};
+  function recentTools(groupId,limit=6){
+  if(!fs.existsSync(file)||typeof groupId!=='string')return [];
+  const d=db(true);
+  try{
+   // Same Group first; only static non-CreativeApps identities may be
+   // suggested across Groups. Never store argument values or results.
+   const exists=d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='learned_tools'").get();
+   if(!exists)return [];
+   const entries=d.prepare("SELECT plugin_id,tool_name FROM learned_tools WHERE group_id=? OR plugin_id!='CreativeApps' ORDER BY (group_id=?) DESC,last_seen DESC LIMIT 60").all(groupId,groupId);
+   const seen=new Set();
+   return entries.flatMap(r=>{
+    const key=r.plugin_id+':'+r.tool_name;
+    if(seen.has(key)||!supported.has(r.plugin_id)||!safeName(r.tool_name))return [];
+    seen.add(key);return [{pluginId:r.plugin_id,toolName:r.tool_name}];
+   }).slice(0,Math.max(0,Math.min(12,Number(limit)||0)));
+  }finally{d.close();}
+ }
+ return {learn,learnFailure,recall,recallFailures,recentTools};
 }

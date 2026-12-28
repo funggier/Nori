@@ -91,6 +91,10 @@ try{
     if($LASTEXITCODE -ne 0){throw 'Relocated Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
   }finally{Pop-Location}
   if($LASTEXITCODE -ne 0){throw 'Relocated Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
+  & $node --test (Join-Path $relocated 'tests\execution-settings-continuation.test.js')
+  if($LASTEXITCODE -ne 0){throw 'Relocated Context renewal wire settings failed'}
+  & $node --test --test-name-pattern 'Core action model can use|Context renewal percentage|Predicted next input|Semantic context handoff persists|Invalid automatic semantic handoff' (Join-Path $relocated 'tests\understanding-lifecycle-http.test.js')
+  if($LASTEXITCODE -ne 0){throw 'Relocated typed tools and semantic Context handoff failed'}
   $env:NORI_RUN_BROWSER_E2E='1'
   $env:NORI_TEST_CHROME_BINARY=Join-Path (Join-Path (Join-Path $relocated 'Runtime\Browsers') ('chromium_headless_shell-'+$browserCheck.chromiumHeadlessShellRevision)) 'chrome-headless-shell-win64\chrome-headless-shell.exe'
   & $node --test (Join-Path $relocated 'tests\safe-suspension-browser-integration.test.js')

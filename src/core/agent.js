@@ -173,7 +173,7 @@ export async function runAgentTurn({
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
   maxRounds, maxActions, pauseAtActionLimit=false, compactContext=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
   prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false,recoverEffects=null,verifyWorkCompletion=()=>false,supersedeFileEffect=null,suspension=null,
-  deferredToolPrompt=null,shouldLoadToolContext=null,deferGoal=null
+  deferredToolPrompt=null,shouldLoadToolContext=null,deferGoal=null,enablePrimaryTools=false,previousToolHints=[]
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
   function discoverToolPlugin(id){
@@ -214,6 +214,7 @@ export async function runAgentTurn({
     if(localCatalog.groups)tools.forEach(t=>visibleTools.set('LocalComputer:'+t.name,t));
   }
   const transcript=[...messages];
+  let lastNativeBudget=null;
   // Exact repeated metadata and read outcomes are observations, not additional
   // progress merely because a provider generated another round or receipt.
   // Keep only bounded hashes/counts in memory; never store argument or output values.
@@ -226,6 +227,7 @@ export async function runAgentTurn({
     return count;
   }
   function renewTranscript(continuation){
+    lastNativeBudget=null;
     metadataObservations.clear(); // Prior full schemas may no longer be in the transcript.
     transcript.splice(0,transcript.length,...continuation.messages,...(steering?.messages()??[]));
     if(!localCatalog||compactContext)return;
@@ -239,6 +241,55 @@ export async function runAgentTurn({
   const fullDefinitions=[...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[]),...(deferGoal?[deferGoalTool]:[])];
   const loadToolContext=definition('nori_load_tools','Load or review the complete available Nori tool definitions now. Tools remain available; call only when you want to inspect or use them. This is read-only metadata, not permission or execution.',{});
   const toolDefinitions=[...(compactContext?compactToolDefinitions(fullDefinitions):fullDefinitions),loadToolContext];
+  // Direct native presentation of live schemas is only a convenience. Every
+  // call is normalized to the existing broker route below; no bypass of
+  // current validation, scope, permission, effect journaling or receipts.
+  const nativeToolRoutes=new Map(),primaryNames=new Set();
+  const primaryTools={LocalComputer:['read_text_file','write_file','create_directory','list_directory','edit_file'],WebAccess:['web_search','web_read']};
+  const pluginPrefix={LocalComputer:'local',WebAccess:'web',SearXNG:'search',CreativeApps:'creative',EpiWeave:'knowledge'};
+  let primaryLoaded=false;
+  function activateNativeTool(pluginId,tool,{primary=false}={}){
+    if(!enablePrimaryTools||!tool||!pluginPrefix[pluginId]||!tool.inputSchema||tool.inputSchema.type!=='object'||!toolAvailability(pluginId,tool).executionAllowed)return null;
+    let name='nori_'+pluginPrefix[pluginId]+'_'+tool.name;
+    if(!/^[a-zA-Z0-9_-]{1,64}$/.test(name))name='nori_live_'+crypto.createHash('sha256').update(pluginId+':'+tool.name).digest('hex').slice(0,24);
+    if(primary)primaryNames.add(name);
+    nativeToolRoutes.delete(name);
+    const prior=experienceMetadata(pluginId,tool),shape=prior.experience?.[0]?.parameters?.map(p=>p.name+':'+p.type).join(', ');nativeToolRoutes.set(name,{pluginId,tool,definition:{type:'function',function:{name,description:limited(tool.description,1000)+(shape?' Previously successful parameter shape: '+limited(shape,250)+'. Use current values; do not replay old effects.':''),parameters:tool.inputSchema}}});
+    visibleTools.set(pluginId+':'+tool.name,tool);
+    while(nativeToolRoutes.size>12){
+      const retire=[...nativeToolRoutes.keys()].find(key=>!primaryNames.has(key));
+      if(!retire)break;
+      nativeToolRoutes.delete(retire);
+    }
+    return name;
+  }
+  async function loadPrimaryToolSchemas(){
+    if(!enablePrimaryTools||primaryLoaded||!toolContextLoaded)return;
+    primaryLoaded=true;
+    const catalogs=new Map();
+    async function getCatalog(pluginId){
+      if(catalogs.has(pluginId))return catalogs.get(pluginId);
+      const selected=brokers[pluginId],plugin=discoverToolPlugin(pluginId);
+      if(!selected||!plugin||!isPluginEnabled(plugin)){catalogs.set(pluginId,[]);return [];}
+      try{const tools=await selected.tools(groupId,'');catalogs.set(pluginId,tools);return tools;}
+      catch(error){if(signal?.aborted)throw error;catalogs.set(pluginId,[]);return [];}
+    }
+    let learned=[];try{learned=toolExperience?.recentTools?.(groupId,5)??[];}catch{}const known=new Set(learned.map(x=>x.pluginId+':'+x.toolName));for(const hint of previousToolHints){const key=hint.pluginId+':'+hint.toolName;if(!known.has(key)){known.add(key);learned.push(hint);}if(learned.length>=8)break;}for(const entry of learned.slice(0,8)){
+      const tool=(await getCatalog(entry.pluginId)).find(t=>t.name===entry.toolName);
+      // Re-call only a live identical identity. Knowledge about a prior
+      // schema is not authority, availability or evidence of current edits.
+      if(tool&&experienceMetadata(entry.pluginId,tool).experience?.length)
+        activateNativeTool(entry.pluginId,tool,{primary:true});
+    }
+    for(const [pluginId,names] of Object.entries(primaryTools)){
+      for(const name of names){if(primaryNames.size>=8)break;
+        const tool=(await getCatalog(pluginId)).find(t=>t.name===name);
+        if(tool&&[...nativeToolRoutes.values()].some(r=>r.pluginId===pluginId&&r.tool.name===tool.name))continue;
+        activateNativeTool(pluginId,tool,{primary:true});
+      }
+    }
+  }
+  const currentDefinitions=()=>[...toolDefinitions,...[...nativeToolRoutes.values()].filter(({pluginId,tool})=>toolAvailability(pluginId,tool).executionAllowed).map(r=>r.definition)];
   const discoveryOverview=()=>registry.discover('').map(p=>({id:p.id,enabled:!!isPluginEnabled(p),capabilities:p.capabilities}));
   const discoveryProgress=()=>discovered.size+inspected.size+visibleTools.size;
   let toolContextLoaded=typeof deferredToolPrompt!=='string';
@@ -292,6 +343,16 @@ export async function runAgentTurn({
       }
     }
     steering?.appendTo(transcript);
+    // At the next generation boundary, include the just-settled tool batch and newly exposed schemas. A forecast is not a native measurement.
+    if(round>0&&allowEmptyContinuation&&beforeToolRound&&lastNativeBudget&&actionCount<actionLimit){
+      const nextBytes=Buffer.byteLength(JSON.stringify([transcript,toolContextLoaded?currentDefinitions():[loadToolContext]]),'utf8');
+      const budget=lastNativeBudget;lastNativeBudget=null;
+      const projectedPromptTokens=budget.usage.promptTokens+Math.ceil(Math.max(0,nextBytes-budget.bytes)/3);
+      const renewal=await beforeToolRound({usage:budget.usage,trace,recentResults,roundsCompleted:round,baseMessages:messages,tools:currentDefinitions(),transcript,projectedPromptTokens,postTool:true});
+      raiseIfAborted(signal);if(suspension?.requested)return suspendedResult(trace,tooling);
+      if(renewal?.pause)return {content:renewal.content,trace,tooling,reason:renewal.reason};
+      if(renewal&&!renewal.controlAcknowledgment){sessionId=renewal.sessionId;renewedAtTraceLength=trace.length;renewTranscript(renewal);}
+    }
     let usage=null,streamedThinking=false,answerBeforeWork=false,directRead=false;
     // Do not advertise the renewal control again until settled work advances.
     // A model can still ask for it; the Core acknowledgment/no-progress gate
@@ -302,10 +363,10 @@ export async function runAgentTurn({
     let generationAttempt=0;
     const generateOnce=async(modelSignal,messages)=>{
       let input=null;
-      const startedAt=performance.now(),attempt=++generationAttempt;
+      const startedAt=performance.now(),attempt=++generationAttempt,previousBytes=Buffer.byteLength(JSON.stringify([transcript,availableTools]),'utf8');
       try{return await modelBackend.chat({
-      model,messages,sessionId,stream:false,streamToolRounds:true,think,reasoningEffort,numPredict,numCtx,
-      onUsage:reported=>{usage=reported;onEvent('model_generation_usage',{round:round+1,attempt,usage:reported});onUsage(reported);},
+      model,messages,sessionId,modelRound:round+1,stream:false,streamToolRounds:true,think,reasoningEffort,numPredict,numCtx,
+      onUsage:reported=>{usage=reported;if(Number.isInteger(reported?.promptTokens)&&reported.promptTokens>=0)lastNativeBudget={usage:reported,bytes:previousBytes};onEvent('model_generation_usage',{round:round+1,attempt,usage:reported});onUsage(reported);},
       onRequest:()=>onEvent('model_provider_request',{round:round+1,attempt}),
       onInputMetrics:observed=>{input=observed;},
       onThinking:text=>{
@@ -321,7 +382,7 @@ export async function runAgentTurn({
     const generate=async modelSignal=>{
       answerBeforeWork=!!(publishResponse&&!hasPublished&&prepareAnswerFirst&&await prepareAnswerFirst(modelSignal));
       if(!toolContextLoaded&&(needsLiveEvidence()||await shouldLoadToolContext?.(modelSignal)))activateToolContext('updated_understanding');
-      availableTools=toolContextLoaded?toolDefinitions:[loadToolContext];
+      await loadPrimaryToolSchemas();availableTools=toolContextLoaded?currentDefinitions():[loadToolContext];
       raiseIfAborted(modelSignal);
       if(preliminaryText&&!directReadAttempted&&broker){
         const filename=requestedExactFilePath(transcript.findLast(entry=>entry.role==='user')?.content);
@@ -416,7 +477,7 @@ export async function runAgentTurn({
       // A provider-truncated answer is not a completed interaction or an
       // executable tool proposal. Only verified context pressure can renew it.
       const continuation=allowEmptyContinuation&&beforeToolRound&&usage&&round+1<roundLimit&&actionCount<actionLimit
-        ?await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:toolDefinitions}):null;
+        ?await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:currentDefinitions(),transcript}):null;
       raiseIfAborted(signal);
       if(suspension?.requested)return suspendedResult(trace,tooling);
       if(continuation?.pause)return {content:continuation.content,trace,tooling,reason:continuation.reason};
@@ -590,7 +651,7 @@ export async function runAgentTurn({
     }
     const continuationCall=allowEmptyContinuation?response.tool_calls.find(call=>['nori_continue_execution','nori_change_strategy'].includes(call?.function?.name)):null;
     if(beforeToolRound&&(usage||continuationCall)&&(trace.length||allowEmptyContinuation)&&round+1<roundLimit&&actionCount<actionLimit){
-      const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:toolDefinitions,requested:!!continuationCall,request:continuationCall?.function?.name==='nori_change_strategy'?{strategyChange:parseArgs(continuationCall.function.arguments)}:parseArgs(continuationCall?.function?.arguments)});
+      const continuation=await beforeToolRound({usage,trace,recentResults,roundsCompleted:round+1,baseMessages:messages,tools:currentDefinitions(),transcript,requested:!!continuationCall,request:continuationCall?.function?.name==='nori_change_strategy'?{strategyChange:parseArgs(continuationCall.function.arguments)}:parseArgs(continuationCall?.function?.arguments)});
       raiseIfAborted(signal);
       if(suspension?.requested)return suspendedResult(trace,tooling);
       if(continuation?.controlAcknowledgment&&continuationCall){
@@ -626,8 +687,8 @@ export async function runAgentTurn({
       if(suspension?.requested)return suspendedResult(trace,tooling);
       const traceBefore=trace.length;
       const fn=call?.function||{};
-      const name=fn.name;
-      const args=parseArgs(fn.arguments);
+      const wireName=fn.name,route=nativeToolRoutes.get(wireName),wireArgs=parseArgs(fn.arguments);const advertised=route&&availableTools.some(t=>t.function.name===wireName);const name=advertised?"nori_use_tool":wireName;
+      const args=advertised&&wireArgs?{pluginId:route.pluginId,name:route.tool.name,arguments:wireArgs}:wireArgs;
       let result,fileReply=null,readObservationKey=null;
       if(steering?.pending)result={status:'blocked',error:'New user input superseded this tool proposal before dispatch.'};
       else if(!args)result={error:'Invalid tool arguments object'};
@@ -653,7 +714,7 @@ export async function runAgentTurn({
         }catch(error){result={status:'error',error:limited(error.message,300)};}
       }
       else if(name==='nori_load_tools'){
-        result={status:'loaded',plugins:discoveryOverview(),coreTools:toolDefinitions.map(t=>t.function.name),notice:'Complete Core tool schemas remain available. Use nori_find_tools with pluginId "all" or an exact plugin ID to read live callable tool schemas. This metadata read is not external work evidence or permission.'};
+        result={status:'loaded',plugins:discoveryOverview(),coreTools:currentDefinitions().map(t=>t.function.name),notice:'Complete Core tool schemas remain available. Use nori_find_tools with pluginId "all" or an exact plugin ID to read live callable tool schemas. This metadata read is not external work evidence or permission.'};
         onEvent('agent_step',{step:'tool_context_reviewed',count:result.plugins.length});
       }
       else if(name==='nori_find_plugins'){
@@ -877,14 +938,14 @@ export async function runAgentTurn({
         if(pluginId==='all')try{
           const catalogs=await readCanonicalToolCatalog(brokers,groupId);
           const all=catalogs.flatMap(catalog=>catalog.tools.map(tool=>({...tool,pluginId:catalog.pluginId})));
-          const ranked=rankToolMetadata(all,limited(args.query,160));
+          const query=limited(args.query,160).trim(),exact=all.filter(t=>t.name.toLowerCase()===query.toLowerCase()),ranked=exact.length?exact:rankToolMetadata(all,query);
           const allOffset=Number.isInteger(args.offset)?Math.max(0,Math.min(5000,args.offset)):0;
           const subset=ranked.slice(allOffset,allOffset+(compactContext?3:12));
           const tools=subset.map(({pluginId:source,...tool})=>({
             pluginId:source,name:tool.name,description:limited(tool.description,1400),inputSchema:tool.inputSchema,risk:tool.metadata?.safety,availability:toolAvailability(source,tool),...experienceMetadata(source,tool)
           }));
           result={pluginId:'all',catalogs:catalogs.map(({pluginId,available,total,error,remediation})=>({pluginId,available,total,...(error?{error}:{}),...(remediation?{remediation}:{})})),
-            tools,total:ranked.length,searchMode:'canonical_catalog_ranked',page:{offset:allOffset,returned:tools.length,nextOffset:allOffset+tools.length<ranked.length?allOffset+tools.length:null},
+            tools,total:ranked.length,searchMode:exact.length?'exact_name':'canonical_catalog_ranked',page:{offset:allOffset,returned:tools.length,nextOffset:allOffset+tools.length<ranked.length?allOffset+tools.length:null},
             notice:'One canonical live catalog across all Nori brokers. Each result carries its pluginId; execution capability and permission are checked separately at use time.'};
           while(tools.length>1&&reply(result).length>(compactContext?4000:14500))tools.pop();
           if(reply(result).length>14500){
@@ -894,7 +955,7 @@ export async function runAgentTurn({
           else{
             result.page.returned=tools.length;
             result.page.nextOffset=allOffset+tools.length<ranked.length?allOffset+tools.length:null;
-            subset.slice(0,tools.length).forEach(({pluginId:source,...tool})=>visibleTools.set(source+':'+tool.name,tool));
+            subset.slice(0,tools.length).forEach(({pluginId:source,...tool},i)=>{visibleTools.set(source+':'+tool.name,tool);if(exact.length){const native=activateNativeTool(source,tool);if(native)result.tools[i].nativeTool=native;}});
           }
           onEvent('agent_step',{step:'discover_tools',pluginId:'all',query:limited(args.query,160),count:tools.length});
         }catch(error){result={pluginId:'all',error:limited(error.message,350)}}
@@ -915,14 +976,14 @@ export async function runAgentTurn({
           const fallback=!!query&&matched.length===0;
           const tools=fallback?await selected.tools(groupId,''):matched;
           const available=observableTools(pluginId,tools);
-          const ranked=fallback?rankToolMetadata(available,query):available;
-          const focused=compactContext&&query&&ranked.some(t=>t.name.toLowerCase()===query.toLowerCase());
-          const ordered=focused?[...ranked.filter(t=>t.name.toLowerCase()===query.toLowerCase()),...ranked.filter(t=>t.name.toLowerCase()!==query.toLowerCase())]:ranked;
+          const exact=query?available.filter(t=>t.name.toLowerCase()===query.trim().toLowerCase()):[];const ranked=exact.length?exact:fallback?rankToolMetadata(available,query):available;
+          const focused=exact.length>0;
+          const ordered=ranked;
           const subset=ordered.slice(offset,offset+(compactContext?(focused&&offset===0?1:3):12));
           result={pluginId,tools:subset.map(t=>{
             return {name:t.name,description:limited(t.description,1400),inputSchema:t.inputSchema,risk:t.metadata?.safety,availability:toolAvailability(pluginId,t),...experienceMetadata(pluginId,t)};
           }),
-            total:ranked.length,queryFallback:fallback,searchMode:fallback?'catalog_ranked_fallback':'direct',page:{offset,returned:subset.length,nextOffset:offset+subset.length<ranked.length?offset+subset.length:null},
+            total:ranked.length,queryFallback:fallback,searchMode:focused?'exact_name':fallback?'catalog_ranked_fallback':'direct',page:{offset,returned:subset.length,nextOffset:offset+subset.length<ranked.length?offset+subset.length:null},
             ...(firstSearch&&inspectedSkills.get(pluginId)&&!firstLocalSearch&&!compactContext
               ?{guidance:limited(inspectedSkills.get(pluginId).content,1800)}:{}),
             notice:fallback?'No direct match. Candidates are ranked heuristically from the full live catalog, not semantically verified. Inspect schemas, retry with shorter synonyms, or request the next page. Metadata is read-only; execution still requires current Plugin enablement and SessionGroup permission.':'Metadata is read-only. Execution requires Plugin enablement and the SessionGroup tool permission.'};
@@ -934,13 +995,13 @@ export async function runAgentTurn({
           if(reply(result).length>14500){
             result={pluginId,error:'This tool schema exceeds the model metadata budget.',total:available.length};
           }else{
-            for(const t of subset.slice(0,result.tools.length))visibleTools.set(pluginId+':'+t.name,t);
+            for(const [i,t] of subset.slice(0,result.tools.length).entries()){visibleTools.set(pluginId+':'+t.name,t);if(focused){const native=activateNativeTool(pluginId,t);if(native)result.tools[i].nativeTool=native;}}
           }
           if(firstLocalSearch){
             if(result.tools?.length&&reply(result).length>schemaBudget){
               result={pluginId,total:available.length,notice:'The exact schema is available by repeating nori_find_tools with the tool name.'};
             }
-            if(localTools)includeLocalCatalog(result,localTools);
+            if(localTools&&(!focused||!enablePrimaryTools))includeLocalCatalog(result,localTools);
             else if(localCatalogError)result.catalogError=localCatalogError;
           }
           onEvent('agent_step',{step:'discover_tools',pluginId,query,count:result.tools?.length??0});
@@ -1048,7 +1109,8 @@ export async function runAgentTurn({
               const fileText=!range&&execution.success&&pluginId==='LocalComputer'&&['read_text_file','read_file'].includes(args.name)&&
                 Array.isArray(content)&&content.length===1&&content[0]?.type==='text'&&typeof content[0].text==='string'
                 ?content[0].text:null;
-              const output=fileText??JSON.stringify(execution.result);
+              const simpleText=compactContext&&execution.success&&!range&&fileText===null&&Array.isArray(content)&&content.length===1&&content[0]?.type==='text'&&typeof content[0].text==='string'&&!/^\s*[\[{]/.test(content[0].text)&&Object.keys(content[0]).every(k=>['type','text'].includes(k))&&Object.keys(execution.result??{}).every(k=>['content','isError'].includes(k))?content[0].text:null;
+              const output=fileText??simpleText??JSON.stringify(execution.result);
               if(readOnly)readObservationKey=crypto.createHash('sha256')
                 .update(observationKey(pluginId,args.name,args.arguments??{},outcome.status,blocker?.kind??null))
                 .update(String(output??'')).digest('hex');
@@ -1060,7 +1122,7 @@ export async function runAgentTurn({
                 pluginId,toolName:execution.toolName,
                 ...(blocker?{blocker,error:blocker.message}:edit?{output:edit,
                   ...(!execution.success?{error:edit.message||edit.code}:{})}:range?{output:range,outputFormat:'file_range',...(range.truncated||range.modelPreviewTruncated?{outputTruncated:true}:{})}:{output:limited(output,10000),
-                  ...(fileText!==null?{outputFormat:'file_text'}:typeof output==='string'&&output.length>10000?{outputFormat:'json_preview'}:{}),
+                  ...(fileText!==null?{outputFormat:'file_text'}:simpleText!==null?{outputFormat:'text'}:typeof output==='string'&&output.length>10000?{outputFormat:'json_preview'}:{}),
                   ...(typeof output==='string'&&output.length>10000?{outputTruncated:true}:{})})};
               if(!execution.success&&readOnly)result.recoveryHint='This read-only attempt failed. Do not repeat the same parameters unchanged; inspect the error category and current state, correct the parameter or discover an alternative tool. A failed read does not establish that the capability is unavailable.';
               if(toolExperience&&isPluginEnabled(discovered.get(pluginId))){
@@ -1118,7 +1180,7 @@ export async function runAgentTurn({
             result={error:blocker?.message||limited(error.message,350),status,...(blocker?{blocker}:{}),
               ...(schemaRejected?{validation:error.validation,recoveryHint:'Correct the indicated field using the live schema. No tool was dispatched; do not investigate file effects for this rejected proposal.'}:{})};
             onEvent('tool_result',{toolName:limited(args.name,100),success:false,status,readOnly,...(blocker?{blocker}:{})});
-            trace.push({pluginId,toolName:approval?.toolName??limited(args.name,160),status,readOnly,dispatched,
+            trace.push({pluginId,toolName:approval?.toolName??limited(args.name,160),status,readOnly,dispatched,...(schemaRejected?{failureKind:'invalid_arguments',validationField:error.validation.actual==='undeclared field'?'[undeclared field]':limited(error.validation.field,100),expectedType:limited(error.validation.expected,100),actualType:limited(error.validation.actual,50)}:blocker?.kind?{failureKind:limited(blocker.kind,80)}:{failureKind:dispatched?'tool_error':'pre_dispatch_rejected'}),
               ...(rejected&&error.actionId?{actionId:error.actionId}:{}),...journalReference(journalAction)});
           }
         }
@@ -1182,7 +1244,7 @@ export async function runAgentTurn({
         directReadEvidence=limited(reply(result),1800);
         continue;
       }
-      const toolName=typeof name==='string'?name:'invalid';
+      const toolName=typeof wireName==='string'?wireName:'invalid';
       transcript.push({role:'tool',tool_name:toolName,content:boundedReply(result),
         ...(typeof call.id==='string'?{tool_call_id:call.id}:{})});
     }

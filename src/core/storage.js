@@ -42,7 +42,7 @@ const ensurePolicy = p => ({...groupPolicyDefaults(),...p,
 const rolloverSettings = s => ({enabled:!Number.isInteger(s.autoRollover?.revision)||s.autoRollover.revision===0
   ? true:s.autoRollover?.enabled===true,
   revision:Number.isInteger(s.autoRollover?.revision)?s.autoRollover.revision:0,
-  thresholdPercent:85,model:typeof s.autoRollover?.model==='string'?s.autoRollover.model:''});
+  thresholdPercent:Number.isInteger(s.autoRollover?.thresholdPercent)&&s.autoRollover.thresholdPercent>=30&&s.autoRollover.thresholdPercent<=85?s.autoRollover.thresholdPercent:85,model:typeof s.autoRollover?.model==='string'?s.autoRollover.model:''});
 
 export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinuation=coreManagedMemory}={}) {
   const data = path.resolve(baseDir);
@@ -320,7 +320,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
           enabled:changes.autoRolloverEnabled,
           revision:before.autoRollover.revision+1};
       }
-      const next={...before,...patch,revision:before.revision+1,updatedAt:now()};
+      if('contextRenewalPercent' in changes){const percent=changes.contextRenewalPercent;if(!Number.isInteger(percent)||percent<30||percent>85)throw httpError('Context renewal percentage must be an integer 30-85');patch.autoRollover={...(patch.autoRollover??before.autoRollover),thresholdPercent:percent};if(ownsContinuation(gid))patch.autoRollover.enabled=true;patch.autoRollover.revision=before.autoRollover.revision+1;}const next={...before,...patch,revision:before.revision+1,updatedAt:now()};
       writeJson(path.join(groupPath(gid),'workspace.json'),next);touchGroup(gid);
       return next;
     },
@@ -580,7 +580,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
         // cannot roll over. Runtime eligibility enforces Task/Tool safety.
         // v0.23 defaults to automatic, so a new approval modal is unnecessary.
       }
-      const next={...policy,autoRollover:{enabled,revision:previous.revision+1,thresholdPercent:85,
+      const next={...policy,autoRollover:{enabled,revision:previous.revision+1,thresholdPercent:previous.thresholdPercent,
         model:model===undefined?previous.model:model.trim()},revision:policy.revision+1,updatedAt:now()};
       writeJson(path.join(groupPath(gid),'workspace.json'),next);touchGroup(gid);
       return rolloverSettings(next);

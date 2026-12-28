@@ -230,3 +230,53 @@ test('Repeated blocked mutation cannot dispatch but an unfinished evidence goal 
  assert.equal(remediation.status,'blocked');assert.equal(remediation.dispatched,false);assert.match(remediation.recoveryHint,/different/);
  assert.equal(result.trace.at(-1).status,'success');
 });
+
+test('Exact live schema lookup returns only the named tool even in a large context', async()=>{
+ const wanted={name:'write_file',description:'Write text',metadata:{safety:'filesystem-write'},inputSchema:{type:'object',properties:{path:{type:'string'},content:{type:'string'}},required:['path','content']}};
+ const other={name:'read_file',description:'Read a file before write_file',metadata:{safety:'read-only'},inputSchema:{type:'object',properties:{path:{type:'string'}}}};
+ const registry={discover:()=>[skill],readSkill:()=>skill};let seen;
+ const broker={tools:async()=>[other,wanted],prepare:async()=>{throw Error('metadata must not execute')},discard(){}};
+ const result=await runAgentTurn({modelBackend:{async chat({messages}){const m=messages.filter(x=>x.role==='tool');if(!m.length)return {content:'',tool_calls:[call('nori_find_tools',{pluginId:'LocalComputer',query:'write_file'})]};seen=JSON.parse(m.at(-1).content);return {content:'done',tool_calls:[]}}},registry,broker,groupId:'g',model:'mock',messages:[{role:'system',content:'Nori'},{role:'user',content:'Find exact schema'}],isPluginEnabled:()=>true});
+ assert.equal(result.content,'done');assert.deepEqual(seen.tools.map(x=>x.name),['write_file']);assert.deepEqual(seen.tools[0].inputSchema,wanted.inputSchema);assert.equal(seen.searchMode,'exact_name');
+});
+
+test('Primary native write tool uses live typed schema and same broker without discovery generation',async()=>{
+ const wanted={name:'write_file',description:'Write text and create parent directories',metadata:{safety:'filesystem-write'},inputSchema:{type:'object',properties:{path:{type:'string'},content:{type:'string'}},required:['path','content']}};
+ const registry={discover:()=>[skill],readSkill:()=>skill};let executions=0,prepared,rounds=0;const calls=[];
+ const broker={tools:async()=>[wanted],prepare:async(_gid,name,args)=>{prepared={name,args};return {plugin:'Local Computer',toolName:name, risk:'filesystem-write',ticketId:'ticket',requiresConfirmation:false}},execute:async()=>{executions++;return {success:true,toolName:'write_file',actionId:'receipt',result:{content:[{type:'text',text:'written'}]}}},discard(){}};
+ const result=await runAgentTurn({modelBackend:{async chat({messages,tools}){rounds++;if(rounds===1){const direct=tools.find(t=>t.function.name==='nori_local_write_file');assert.ok(direct,'native write tool must be advertised');assert.deepEqual(direct.function.parameters,wanted.inputSchema);return {content:'',tool_calls:[call('nori_local_write_file',{path:'fixture.txt',content:'known'})]};}assert.equal(messages.filter(x=>x.role==='tool').at(-1).tool_name,'nori_local_write_file');return {content:'done',tool_calls:[]}}},registry,broker,groupId:'g',model:'mock',messages:[{role:'system',content:'Nori'},{role:'user',content:'Write fixture'}],isPluginEnabled:()=>true,enablePrimaryTools:true,onEvent:(event,data)=>calls.push({event,...data})});
+ assert.equal(executions,1);assert.equal(rounds,2);assert.deepEqual(prepared,{name:'write_file',args:{path:'fixture.txt',content:'known'}});assert.equal(result.trace.at(-1).status,'success');assert.ok(calls.some(e=>e.event==='tool_result'&&e.toolName==='write_file'));
+});
+
+
+test('Learned tool is recalled first in a later Session from durable evidence and current live schema',async t=>{
+ const root=fixture();t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const first={name:'inspect_asset',description:'Read the project asset',metadata:{safety:'read-only'},inputSchema:{type:'object',properties:{asset:{type:'string'}},required:['asset']}};
+ const fallback={name:'write_file',description:'Write text',metadata:{safety:'filesystem-write'},inputSchema:{type:'object',properties:{path:{type:'string'},content:{type:'string'}},required:['path','content']}};
+ const registry={discover:()=>[skill],readSkill:()=>skill};
+ const original=createToolExperience({dataDir:root});original.learn({pluginId:'LocalComputer',groupId:'g',skill,tool:first,args:{asset:'PRIVATE_ASSET_NAME'},execution:{success:true,toolName:first.name,result:{}}});
+ const reopened=createToolExperience({dataDir:root});let advertised;
+ async function run(live){return runAgentTurn({modelBackend:{async chat({tools}){advertised=tools.map(t=>t.function.name);return {content:'done',tool_calls:[]}}},registry,broker:{tools:async()=>[live,fallback],prepare:async()=>{throw Error('learning lookup is read-only')},discard(){}},groupId:'g',sessionId:'new-session',model:'mock',messages:[{role:'system',content:'Nori'},{role:'user',content:'Inspect project'}],isPluginEnabled:()=>true,enablePrimaryTools:true,toolExperience:reopened});}
+ await run(first);assert.ok(advertised.includes('nori_local_inspect_asset'));assert.ok(advertised.indexOf('nori_local_inspect_asset')<advertised.indexOf('nori_local_write_file'),'learned schema precedes generic primary fallback');
+ assert.doesNotMatch(fs.readFileSync(path.join(root,'Global','ToolExperience','experience.sqlite')).toString('utf8'),/PRIVATE_ASSET_NAME/);
+ await run({...first,inputSchema:{...first.inputSchema,required:[],properties:{newAsset:{type:'string'}}}});assert.ok(!advertised.includes('nori_local_inspect_asset'),'stale learned identity is not carried as live capability');assert.ok(advertised.includes('nori_local_write_file'));
+});
+
+test('Exact previously discovered arbitrary tool becomes directly callable, no native alias for disabled plugin',async()=>{
+ const item={name:'inspect_asset',description:'Inspect asset',metadata:{safety:'read-only'},inputSchema:{type:'object',properties:{asset:{type:'string'}},required:['asset']}};
+ const registry={discover:()=>[skill],readSkill:()=>skill};let executed=0,step=0;
+ const broker={tools:async()=>[item],prepare:async(_gid,name,args)=>{assert.equal(name,'inspect_asset');assert.deepEqual(args,{asset:'a'});return {plugin:'Local Computer',toolName:name,ticketId:'ticket',risk:'read-only',requiresConfirmation:false}},execute:async()=>{executed++;return {success:true,toolName:'inspect_asset',actionId:'receipt',result:{content:[{type:'text',text:'observed'}]}}},discard(){}};
+ const result=await runAgentTurn({modelBackend:{async chat({messages,tools}){step++;if(step===1)return {content:'',tool_calls:[call('nori_find_tools',{pluginId:'LocalComputer',query:'inspect_asset'})]};if(step===2){assert.ok(tools.some(t=>t.function.name==='nori_local_inspect_asset'));assert.equal(JSON.parse(messages.filter(x=>x.role==='tool').at(-1).content).tools[0].nativeTool,'nori_local_inspect_asset');return {content:'',tool_calls:[call('nori_local_inspect_asset',{asset:'a'})]}}return {content:'done',tool_calls:[]}}},registry,broker,groupId:'g',model:'mock',messages:[{role:'system',content:'Nori'},{role:'user',content:'Inspect asset'}],isPluginEnabled:()=>true,enablePrimaryTools:true});
+ assert.equal(executed,1);assert.equal(result.trace.at(-1).status,'success');
+ let disabled;
+ await runAgentTurn({modelBackend:{async chat({messages,tools}){disabled=tools;return {content:'done',tool_calls:[]}}},registry,broker,groupId:'g',model:'mock',messages:[{role:'system',content:'Nori'},{role:'user',content:'Inspect asset'}],isPluginEnabled:()=>false,enablePrimaryTools:true});assert.ok(!disabled.some(t=>t.function.name==='nori_local_inspect_asset'));
+});
+
+
+test('Simple successful text receipt is compact without losing actual text or exact action identity',async()=>{
+ const item={name:'write_file',description:'Write file',metadata:{safety:'filesystem-write'},inputSchema:{type:'object',properties:{path:{type:'string'},content:{type:'string'}}}};
+ const registry={discover:()=>[skill],readSkill:()=>skill};let seen,executions=0;
+ const broker={tools:async()=>[item],prepare:async()=>({plugin:'Local Computer',toolName:'write_file',ticketId:'ticket',risk:'filesystem-write',requiresConfirmation:false}),execute:async()=>{executions++;return {success:true,toolName:'write_file',actionId:'receipt-exact',result:{content:[{type:'text',text:'Successfully wrote 10 characters to fixture.txt'}]}}},discard(){}};
+ const r=await runAgentTurn({modelBackend:{async chat({messages}){const m=messages.filter(x=>x.role==='tool');if(!m.length)return {content:'',tool_calls:[call('nori_local_write_file',{path:'fixture.txt',content:'0123456789'})]};seen=JSON.parse(m.at(-1).content);return {content:'verified',tool_calls:[]}}},registry,broker,groupId:'g',model:'mock',messages:[{role:'system',content:'Nori'},{role:'user',content:'Write fixture'}],isPluginEnabled:()=>true,enablePrimaryTools:true,compactContext:true});
+ assert.equal(executions,1);assert.equal(seen.actionId,'receipt-exact');assert.equal(seen.output,'Successfully wrote 10 characters to fixture.txt');assert.equal(r.trace[0].outcome.effectState,'reported_success');
+});

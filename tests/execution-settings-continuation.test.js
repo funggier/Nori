@@ -60,6 +60,8 @@ for(const reported of [32768,null])test('Ollama wire settings survive two same-S
     phase='analysis';message={role:'assistant',content:JSON.stringify(analysis)};
    }else if(system.includes('Maintain the CURRENT understanding')){
     phase='consolidation';message={role:'assistant',content:JSON.stringify({summary:'Inspected two fixtures; retain observed results only.',nextSteps:[],userQuotes:[]})};
+   }else if(system.includes('Nori Context handoff synthesis')){
+    phase='handoff';message={role:'assistant',content:JSON.stringify({progress:'Observed fixture read, preserve the evidence',nextStep:'Check remaining authorized fixture',uncertainties:'Do not repeat settled reads'})};
    }else if(!body.tools?.length){
     phase='plain';message={role:'assistant',content:'Plain answer'};
    }else{
@@ -125,7 +127,7 @@ for(const reported of [32768,null])test('Ollama wire settings survive two same-S
   assert.equal(entry.windowSource,'operator_requested');
  }
  assert.deepEqual(reads,[path.join(root,'first'),path.join(root,'second')]);
- assert.deepEqual(calls.map(x=>x.phase),['analysis',...Array(6).fill('action'),'consolidation']);
+ assert.deepEqual(calls.map(x=>x.phase),['analysis','action','action','action','handoff','action','action','handoff','action','consolidation']);
  for(const call of calls){
   assert.equal(call.model,model);assert.equal(call.options.num_ctx,16384);
   if(call.phase==='action'){assert.equal(call.think,'high');assert.equal(call.options.num_predict,512);assert.ok(call.tools.includes('nori_find_tools'));}

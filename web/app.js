@@ -354,7 +354,7 @@ function renderTimelinePhase({attemptId=state.chatAttemptId,phase,id,provider=''
   const key=String(attemptId||'active'),phaseKey=String(phase),part=String(id);
   let panel=[...ui.messages.querySelectorAll('.modelRoundPhase')].find(x=>x.dataset.attemptId===key&&x.dataset.phase===phaseKey&&x.dataset.phaseId===part);
   if(!panel){panel=document.createElement('div');panel.className='modelRoundPhase';panel.dataset.attemptId=key;panel.dataset.phase=phaseKey;panel.dataset.phaseId=part;ui.messages.insertBefore(panel,before||null)}
-  const phaseName=phase==='main'?'Model รอบ '+id:phase==='understanding_analysis'?'Understanding Analysis · รอบช่วย '+id:phase==='understanding_consolidation'?'Understanding Consolidation · รอบช่วย '+id:phase+' · '+id;
+  const phaseName=phase==='main'?'Model รอบ '+id:phase==='understanding_analysis'?'Understanding Analysis · รอบช่วย '+id:phase==='context_handoff'?'Context handoff · '+id:phase==='understanding_consolidation'?'Understanding Consolidation · รอบช่วย '+id:phase+' · '+id;
   const label=({running:'กำลังทำงาน',completed:'เสร็จแล้ว',failed:'ไม่สำเร็จ',interrupted:'หยุดแล้ว',partial:'กำลังทำงาน'})[status]||status;
   const time=Number.isFinite(durationMs)&&durationMs>=0?formatDuration(durationMs):'';
   const parts=[];
@@ -385,9 +385,10 @@ function renderModelTimeline(message,before=null){
     const t=timing.find(x=>x.round===round)||{},u=usage.find(x=>x.round===round)||{};
     renderTimelinePhase({...u,...t,attemptId,phase:'main',id:round,provider:u.provider||provider,model:u.model||model,status:t.durationMs!==undefined?'completed':status==='final'?'completed':'interrupted'},before);
     for(const item of thoughts.filter(x=>x.round===round))appendTimelineThinking(item.text,{attemptId,provider,model,round:item.round,sequence:item.sequence,status:item.status||status,replace:true,before});
+    for(const item of aux.filter(x=>x.phase==='context_handoff'&&x.afterModelRound===round))renderTimelinePhase({...item,attemptId},before);
   }
   if(!thoughts.length&&typeof message.thinking==='string'&&message.thinking)appendTimelineThinking(message.thinking,{attemptId,provider,model,status,replace:true,before});
-  for(const item of aux.filter(x=>x.phase!=='understanding_analysis'))renderTimelinePhase({...item,attemptId},before);
+  for(const item of aux.filter(x=>x.phase!=='understanding_analysis'&&!(x.phase==='context_handoff'&&rounds.includes(x.afterModelRound))))renderTimelinePhase({...item,attemptId},before);
 }
 let goalCardKey='';
 function renderGoalContinuity(gid,sid,goal){
@@ -660,7 +661,8 @@ const contextWindowLabel=source=>({ollama_active_runtime:'ขนาดที่ 
  openrouter_model_catalog:'ขนาดตามรายการโมเดล OpenRouter',
  opencode_model_catalog:'ขนาดตามรายการโมเดล OpenCode',chatgpt_model_catalog:'ขนาดตามรายการโมเดล ChatGPT',operator_requested:'ขนาดที่ตั้งไว้ใน Workspace'})[source];
 function renderContextUsage(usage){
- const control=$('contextUsage'),label=$('contextUsageText'),fill=$('contextUsageFill');
+ const control=$('contextUsage'),label=$('contextUsageText'),fill=$('contextUsageFill'),native=$('contextNativeUsageText');
+ if(native){native.hidden=!usage?.estimated||!Number.isInteger(usage?.lastNativeContextTokens);native.textContent=native.hidden?'':'Native last: '+contextNumber(usage.lastNativeContextTokens)+(usage.lastNativeModelRound?' · Model '+usage.lastNativeModelRound:'');}
  control.classList.remove('near','over');
  const understanding=$('understandingUsageText'),understandingFill=$('understandingUsageFill');
  const u=usage?.understandingTokens,w=usage?.windowTokens;
@@ -680,13 +682,15 @@ function renderContextUsage(usage){
    'Context '+(usage.estimated?'≈':'')+contextNumber(used)+' tokens';
   fill.style.width=hasWindow?Math.min(100,Math.max(0,percent))+'%':'0%';
   if(percent!==null&&percent>=100)control.classList.add('over');
-  else if(percent!==null&&percent>=85)control.classList.add('near');
+  else if(percent!==null&&percent>=(usage.renewalThresholdPercent??85))control.classList.add('near');
   control.title=(usage.contextTokens!==undefined?'Execution round '+(usage.round??1)+' · '+(usage.estimated?'Estimated':'Native')+' context including output · ':'')+'Prompt ล่าสุดจาก '+providerName(usage.provider||'ollama')+' · '+contextNumber(usage.promptTokens)+' tokens'+
    (hasWindow?' / Context '+contextNumber(usage.windowTokens)+' ('+
      contextWindowLabel(usage.windowSource)+')':' · ไม่ทราบขนาด Context')+
    ' · ไม่ใช่ยอด Token สะสม';
  }
  if(usage?.configuredWindowTokens!=null&&usage?.reportedWindowTokens!=null&&usage.configuredWindowTokens!==usage.reportedWindowTokens)control.title+=' · Workspace '+contextNumber(usage.configuredWindowTokens)+' / Ollama รายงาน '+contextNumber(usage.reportedWindowTokens)+' tokens';
+ if(Number.isInteger(usage?.modelRound))control.title+=' · Model round '+usage.modelRound;
+ if(Number.isInteger(usage?.lastNativeContextTokens))control.title+=' · Last provider measurement '+contextNumber(usage.lastNativeContextTokens)+' tokens (model round '+(usage.lastNativeModelRound??'-')+')';
  if(usage?.freshHeadroomTokens!=null)control.title+=' · Fresh-round headroom '+(usage.baseEstimated?'≈':'')+contextNumber(usage.freshHeadroomTokens)+' tokens (base prompt incl. Understanding, system and tools)';
  control.setAttribute('aria-label',control.title+' · เปิดรายละเอียด Context');
 }
@@ -1111,16 +1115,16 @@ async function openContextBudget(){
       panelLine(c,'Understanding',usage?.understandingTokens!=null?contextNumber(usage.understandingTokens)+' tokens':'—');
       panelLine(c,'Configured window',r.context.configuredWindowTokens?contextNumber(r.context.configuredWindowTokens):'Model default');
       panelLine(c,'Automatic continuation',auto.settings.enabled?'Managed by Nori Core · ON':'Legacy policy · runtime status OFF');
-      panelLine(c,'Execution round',String(usage?.round??1));
+      panelLine(c,'Execution context',String(usage?.round??1));panelLine(c,'Model round',String(usage?.modelRound??'-'));panelLine(c,'Last native context',Number.isInteger(usage?.lastNativeContextTokens)?contextNumber(usage.lastNativeContextTokens)+' tokens (Model '+(usage.lastNativeModelRound??'-')+')':'-');panelLine(c,'Context renewal threshold',String(auto.settings.thresholdPercent??85)+'%');
       if(!state.busy){
-        if(r.context.provider==='ollama'){const limit=input('Context window (tokens; ว่าง = ค่าโมเดล)',r.context.configuredWindowTokens??'');limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';c.append(limit.wrapper);}
+        const threshold=input('Context renewal threshold (%)',auto.settings.thresholdPercent??85);threshold.el.id='contextRenewalPercentInput';threshold.el.type='number';threshold.el.min='30';threshold.el.max='85';threshold.el.step='1';c.append(threshold.wrapper);if(r.context.provider==='ollama'){const limit=input('Context window (tokens; ว่าง = ค่าโมเดล)',r.context.configuredWindowTokens??'');limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';c.append(limit.wrapper);}
         for(const [label,key] of [['Agent rounds (ว่าง = ไม่จำกัด)','agentRoundLimit'],['Tool calls (ว่าง = ไม่จำกัด)','agentToolCallLimit']]){
           const field=input(label,policy[key]??'');field.el.id='runtime_'+key;field.el.type='number';field.el.min='1';field.el.step='1';c.append(field.wrapper);
         }
       }
     },!state.busy?async()=>{
       const raw=$('contextWindowInput')?.value.trim();
-      const desired={agentRoundLimit:readWorkspaceLimit($('runtime_agentRoundLimit')),agentToolCallLimit:readWorkspaceLimit($('runtime_agentToolCallLimit'))};
+      const desired={agentRoundLimit:readWorkspaceLimit($('runtime_agentRoundLimit')),agentToolCallLimit:readWorkspaceLimit($('runtime_agentToolCallLimit'))};const thresholdValue=Number($('contextRenewalPercentInput').value);if(!Number.isInteger(thresholdValue)||thresholdValue<30||thresholdValue>85)throw Error('Context renewal percentage must be 30-85');if(thresholdValue!==auto.settings.thresholdPercent)desired.contextRenewalPercent=thresholdValue;
       if(raw!==undefined){
         const contextWindow=raw===''?null:Number(raw);
         if(scopedGroup(gid)){if(contextWindow!==details.session.contextWindow)await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{contextWindow});}
@@ -3032,6 +3036,7 @@ async function sendMessage(){
       if(type==='goal_continuity')renderGoalContinuity(gid,sid,item.goal);
       if(type==='workflow_planned')showAgentEvent('แบ่งงานเป็น '+item.stageCount+' ช่วง');
       if(type==='workflow_checkpoint')showAgentEvent('บันทึกความคืบหน้าช่วง '+item.stage+' จาก '+item.stageCount);
+      if(type==='round_continued'&&Number.isInteger(item.contextHandoffCount))$('contextHandoffCount').textContent='Context handoffs: '+item.contextHandoffCount;
       if(type==='context_compacted'){
         $('contextHandoffCount').textContent='Context handoffs: '+(item.contextHandoffCount??0);
         showAgentEvent('จัดบริบทใหม่ใน Session เดิม');

@@ -318,7 +318,7 @@ export function registerFilesystemTools(server, config) {
     }
   });
 
-  server.tool("write_file", "Create or overwrite a text file.", {
+  server.tool("write_file", "Create or overwrite a UTF-8 text file. Creates missing parent directories automatically; separate create_directory is not necessary for a file.", {
     path: z.string().min(1),
     content: z.string(),
   }, async ({ path: inputPath, content }) => {
