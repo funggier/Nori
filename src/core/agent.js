@@ -173,7 +173,7 @@ export async function runAgentTurn({
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,beforeLiveInput=null,allowDiscussionMilestone=()=>false,
   maxRounds, maxActions, pauseAtActionLimit=false, compactContext=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
   prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false,recoverEffects=null,verifyWorkCompletion=()=>false,supersedeFileEffect=null,suspension=null,
-  deferredToolPrompt=null,shouldLoadToolContext=null,deferGoal=null,enablePrimaryTools=false,previousToolHints=[]
+  deferredToolPrompt=null,shouldLoadToolContext=null,deferGoal=null,enablePrimaryTools=false,previousToolHints=[],workingPlan=null
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
   function discoverToolPlugin(id){
@@ -239,8 +239,10 @@ export async function runAgentTurn({
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
   const historicalFileRecoveryTool=definition('nori_resume_inspected_project','After inspecting current project files, set aside an earlier uncheckable write_file/create_directory receipt (missing original readback descriptor). This does NOT verify success or authorize replay. Continue only independently required remaining work, preserving existing files. Only available on continuation, with a successful LocalComputer filesystem observation from this interaction.',{effectId:{type:'string'},receiptId:{type:'string'},reason:{type:'string',maxLength:300}},['effectId','receiptId','reason']);
   const workspaceMapTool=definition('nori_read_workspace_map','Read recorded files and folders from this SessionGroup, with exact paths, last observed state and receipts. No live scan or file content. Use list_directory/read_text_file for current details. Page with nextOffset; an absent map entry is not proof a file is missing.',{root:{type:'string'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:40}});
+  const planTools=[definition('nori_read_working_plan','Read current/revisioned Session Working Plan, history and optional work framework profiles. The plan is not proof or permission.',{revision:{type:'integer'},offset:{type:'integer'},history:{type:'boolean'},frameworks:{type:'array',items:{type:'string'}}}),definition('nori_save_working_plan','Save or revise a flexible Session plan. Use for multi-stage work; include goal, rough structure/dependencies, readiness, checks and next step. Read current revision first if unsure. Do not claim unverified completion or include secrets. Use small, medium, large or research. Optional framework IDs: software, learning, research, organization, creative, data.',{expectedRevision:{type:'integer'},goal:{type:'string'},scale:{type:'string',enum:['small','medium','large','research']},frameworks:{type:'array',items:{type:'string'}},document:{type:'string'},nextStep:{type:'string'}},['expectedRevision','goal','scale','document'])];
+  let planSchemasLoaded=!!workingPlan&&!workingPlan.deferSchemas;
   const fullDefinitions=[...(broker?.readWorkspaceMap?[workspaceMapTool]:[]),...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[]),...(deferGoal?[deferGoalTool]:[])];
-  const loadToolContext=definition('nori_load_tools','Load or review the complete available Nori tool definitions now. Tools remain available; call only when you want to inspect or use them. This is read-only metadata, not permission or execution.',{});
+  const loadToolContext=definition('nori_load_tools',workingPlan?'Load all tool definitions, including Working Plan. Metadata is not permission or execution.':'Load available tools. Metadata is not permission or execution.',{});
   const toolDefinitions=[...(compactContext?compactToolDefinitions(fullDefinitions):fullDefinitions),loadToolContext];
   // Direct native presentation of live schemas is only a convenience. Every
   // call is normalized to the existing broker route below; no bypass of
@@ -290,7 +292,7 @@ export async function runAgentTurn({
       }
     }
   }
-  const currentDefinitions=()=>[...toolDefinitions,...[...nativeToolRoutes.values()].filter(({pluginId,tool})=>toolAvailability(pluginId,tool).executionAllowed).map(r=>r.definition)];
+  const currentDefinitions=()=>[...toolDefinitions,...(planSchemasLoaded?(compactContext?compactToolDefinitions(planTools):planTools):[]),...[...nativeToolRoutes.values()].filter(({pluginId,tool})=>toolAvailability(pluginId,tool).executionAllowed).map(r=>r.definition)];
   const discoveryOverview=()=>registry.discover('').map(p=>({id:p.id,enabled:!!isPluginEnabled(p),capabilities:p.capabilities}));
   const discoveryProgress=()=>discovered.size+inspected.size+visibleTools.size;
   let toolContextLoaded=typeof deferredToolPrompt!=='string';
@@ -513,6 +515,7 @@ export async function runAgentTurn({
       // Deferred exposure is not a permission rule. A request for tool metadata (or an unadvertised action) opens the complete current set; no co-proposed action is dispatched before its schema is presented.
       if(round+1>=roundLimit)return {content:'Tool definitions are available, but another model round is needed to use them under the current round limit.',trace,tooling,reason:'tool_limit'};
       activateToolContext('model_requested');
+      if(workingPlan&&response.tool_calls.some(c=>['nori_load_tools','nori_read_working_plan','nori_save_working_plan'].includes(c?.function?.name)))planSchemasLoaded=true;
       for(const call of response.tool_calls){const name=call?.function?.name;transcript.push({role:'tool',tool_name:typeof name==='string'?name:'invalid',content:reply(name==='nori_load_tools'?{status:'loaded',notice:'The complete available Nori tool definitions are now supplied. Use them only if useful, with existing permissions.'}:{status:'not_dispatched',notice:'Tool definitions are now supplied; re-propose using the live schema if appropriate. No action was executed.'}),...(typeof call?.id==='string'?{tool_call_id:call.id}:{})});}
       continue;
     }
@@ -723,6 +726,7 @@ export async function runAgentTurn({
         }catch(error){result={status:'error',error:limited(error.message,300)};}
       }
       else if(name==='nori_load_tools'){
+        if(workingPlan)planSchemasLoaded=true;
         result={status:'loaded',plugins:discoveryOverview(),coreTools:currentDefinitions().map(t=>t.function.name),notice:'Complete Core tool schemas remain available. Use nori_find_tools with pluginId "all" or an exact plugin ID to read live callable tool schemas. This metadata read is not external work evidence or permission.'};
         onEvent('agent_step',{step:'tool_context_reviewed',count:result.plugins.length});
       }
@@ -758,6 +762,12 @@ export async function runAgentTurn({
         }
       }else if(name==='nori_read_runtime_state'){
         try{result=readRuntimeState()||{error:'Core runtime state is unavailable'};onEvent('agent_step',{step:'read_runtime_state'});}
+        catch(error){result={error:limited(error.message,240),status:error.status||400};}
+      }else if(name==='nori_read_working_plan'&&workingPlan){
+        try{result=workingPlan.read({revision:args.revision??null,offset:args.offset??0,history:args.history??false});if(Array.isArray(args.frameworks)||!result.revision)result={...result,frameworkCatalog:workingPlan.frameworks(args.frameworks??[])};onEvent('agent_step',{step:'read_working_plan',revision:result.revision});}
+        catch(error){result={error:limited(error.message,240),status:error.status||400};}
+      }else if(name==='nori_save_working_plan'&&workingPlan){
+        try{assertCurrentInput();result=workingPlan.save(args);onEvent('agent_step',{step:'save_working_plan',revision:result.revision});}
         catch(error){result={error:limited(error.message,240),status:error.status||400};}
       }else if(name==='nori_read_continuity'){
         try{result=await readContinuity()||{error:'Continuity is unavailable'};onEvent('agent_step',{step:'read_continuity'});}

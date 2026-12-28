@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createStore,workspacePolicyFields } from './core/storage.js';
+import {createWorkingPlans} from './core/adaptive-working-plan.js';
 import {createNoriCortex,isCortexService,cortexServiceIds,continuityView} from './core/nori-cortex.js';
 import {createModelProviders,providerForModel,providerLabel,foregroundModelSignal,toolCallingCapability,shouldDisableToolCalling} from './core/model-providers.js';
 import {createChatGPTMcpProvider} from './core/chatgpt-mcp/provider.js';
@@ -91,7 +92,7 @@ const workspaceRetrievalGuidance=[
 ].join(' ');
 
 const coreWorkflowGuidance=[
- 'For simple requests, respond directly. For complex requests, use the current Understanding Analysis as an adaptable plan, not an independent Task or an authorization.',
+ 'For conversation, respond directly. For all substantive work, use a proportional scientific workflow: understand goal and outcome, outline dependencies, assess tools/knowledge, act or test, verify evidence, revise understanding and plan. For medium/large/research work maintain a revisioned Working Plan via nori_save_working_plan; read current plan, use optional framework profiles as useful. A plan is not a Task, authority or proof; change methods as evidence evolves.',
  'When the user wants an answer before you investigate, your FIRST call must be nori_publish_response with the useful preliminary answer and next check. Then investigate. A plain reply ends the run. You may also publish an early answer during useful ongoing work; final replies need no publication call.',
  'Inspect real state and use the Core effect receipts before repeating a change. Reconcile uncertainty autonomously before mutation. Never ask the user to manually review tool results or edit Understanding. On resume, recover the original goal and user constraints; inventory existing deliverables, inspect files and preserve already working implementation, then complete missing items. Use absolute paths and correct live tool schemas, verify actual files and behavior. If a historical file operation has no verifiable descriptor, inspect the current project, then use nori_resume_inspected_project (when available) to retain the unknown outcome without replay and continue from observed current files. A progress message must never mark planned work as done; a broker success alone does not prove the full goal. Continue dependent steps only when their prerequisites are supported.',
  'For long research or resumed work, read paged checkpoint history on demand with nori_read_work_checkpoints (history=true). Prior proposed experiments are not proof of results; inspect receipts and current state. When a problem occurs, first try to resolve it autonomously within user authority: inspect evidence, generate competing hypotheses, switch approaches, research, decompose or build a needed capability. Do not stop merely because attempts failed or time elapsed; no-progress is a signal to change strategy. If a new context is needed for a materially different approach without newly settled work, call nori_change_strategy with its method, reason and specific new experiment; it is not proof of progress. Do not retry a declined action or replay an uncertain effect. User Stop and actual resource/permission constraints remain binding.',
@@ -185,6 +186,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
 }
 export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, executionRuntimeDir=path.join(projectDir,'Runtime','Execution'), chatgptMcpTunnelSettings, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, coreManagedMemory = enableUnderstandingLifecycle, enableScopedSessions = false, enableChatGPTMcp = process.env.NORI_CHATGPT_MCP_ENABLED === '1', lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
   const store = createStore(dataDir,{coreManagedMemory,coreManagedContinuation:enableUnderstandingLifecycle});
+  const workingPlans=createWorkingPlans({store});
   const chatgptMcpSettingsFile=path.join(store.baseDir,'Runtime','ChatGPT-MCP-Tunnel','connection.json');
   const chatgptMcpActive=enableChatGPTMcp||(process.env.NORI_CHATGPT_MCP_ENABLED!=='0'&&fs.existsSync(chatgptMcpSettingsFile));
   const active = new Map();
@@ -1485,6 +1487,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),provider:selectedProvider,configuredWindowTokens:requestedContextWindow,
               publishedMessages:()=>recentResponses,resourceUsage:()=>workResources.snapshot(),compactContext,basePromptUsage:()=>originalNativePrompt,
               workspaceMap:({windowTokens})=>tools.workspaceMapSummary(gid,{maxChars:windowTokens<=12288?1000:3200}),
+              workingPlan:({windowTokens})=>workingPlans.summary(gid,sid,{maxChars:windowTokens<=12288?520:1400}),
               synthesizeHandoff:async details=>{
                 const draft=await steering.watch(abort.signal,liveSignal=>suspension.watchGeneration(abort.signal,signal=>synthesizeContextHandoff({...details,model:selectedModel,sessionId:sid,signal:AbortSignal.any([signal,liveSignal]),chat:options=>trackedChat({...options,afterModelRound:details.roundsCompleted},'context_handoff')})),{interruptQueued:false});
                 return draft.changed?null:draft.value;
@@ -1534,6 +1537,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 }
                 // Only the full tool-enabled prompt gets this map; deferred conversational prompts remain lightweight.
                 try{const map=tools.workspaceMapSummary(gid,{maxChars:(observedWindow??requestedContextWindow??Infinity)<=12288?600:3200});if(map.entries.length)prompt+='\n\nNori recorded workspace map: '+JSON.stringify(map); }catch{/* Disabled or unavailable LocalComputer map. */}
+                if(useCoreEffects)try{const plan=workingPlans.summary(gid,sid,{maxChars:(observedWindow??requestedContextWindow??Infinity)<=12288?480:1400});if(plan)prompt+='\n\nNori recorded Working Plan (model-authored, not verified): '+JSON.stringify(plan);}catch{/* Preserve work; inspect plan on demand if unavailable. */}
                 const {agentRoundLimit,agentToolCallLimit}=store.getWorkspace(gid);
                 const attemptedReadbacks=new Set();
                 const fileMutations=new Set(['write_file','edit_file','create_directory','move_file','copy_path','delete_path']);
@@ -1550,7 +1554,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     if(checkingEvidence)return;
                     entire+=data.text||'';
                   }
-                  if(event==='agent_step'&&['search_profile_memory','search_workspace_learning','read_workspace_knowledge','read_workspace_map','search_chat_history','read_understanding','read_work_checkpoints'].includes(data?.step)){
+                  if(event==='agent_step'&&['search_profile_memory','search_workspace_learning','read_workspace_knowledge','read_workspace_map','read_working_plan','save_working_plan','search_chat_history','read_understanding','read_work_checkpoints'].includes(data?.step)){
                     const count=Number.isSafeInteger(data.count)?data.count:
                       (Number.isSafeInteger(data.observations)?data.observations:0)+(Number.isSafeInteger(data.processes)?data.processes:0);
                     const scope=data.scope?' scope='+data.scope:'';
@@ -1575,6 +1579,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   registry:plugins,broker:tools,creativeBroker:creativeTools,
                   webBroker:webTools,epiweaveBroker,searxngBroker:searxngTools,
                   groupId:gid,sessionId:sid,signal:abort.signal,suspension,memory:memory.available()?memory:null,workspaceKnowledge,toolExperience,searchHistory:options=>store.searchChatHistory(gid,scopedSession?{...options,sessionId:options.sessionId||sid}:options),searchProfileMemory:(groupId,options)=>store.searchProfileMemory(groupId,options),readRuntimeState:()=>runtimeStateView(gid,sid),readContinuity:()=>continuityView({store,memory,groupId:gid,sessionId:sid}),subagentControl:controlSubagent,
+                  workingPlan:useCoreEffects?{deferSchemas:(observedWindow??requestedContextWindow??Infinity)<=12288,read:options=>workingPlans.read(gid,sid,options),frameworks:ids=>workingPlans.frameworks(ids),save:args=>{
+                    if(!ownsAttempt()||abort.signal.aborted||suspension.requested||steering.pending||!analysisRecord?.evidenceRequired)throw requestError('Working Plan updates require a current substantive work request',409);
+                    const source=steering.appliedEntries().at(-1)??userMessage;const plan=workingPlans.save(gid,sid,args,{turnId:coreTurnId,messageId:source.id});
+                    return {...workingPlans.summary(gid,sid),notice:'Plan saved as a model-authored interpretation. Verify actual outcomes using receipts and current state.'};
+                  }}:null,
                   isPluginEnabled:p=>isPluginEnabled(p,store.getPluginAccess(gid)),
                   think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:requestedContextWindow,
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,compactContext,deferredToolPrompt,
@@ -2792,6 +2801,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(['GET','HEAD'].includes(req.method)&&id&&['raw','download','preview'].includes(mode))
             return await attachments.read(gid,sid,id,mode,req,res);
           throw requestError('Unknown attachment operation',405);
+        }
+        match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/working-plan$/i);
+        if(match&&req.method==='GET'){
+          const query=new URL(req.url,'http://localhost').searchParams;
+          const options={revision:query.has('revision')?Number(query.get('revision')):null,history:query.get('history')==='true',offset:query.has('offset')?Number(query.get('offset')):0,limit:query.has('limit')?Number(query.get('limit')):12000};
+          return json(res,200,{plan:workingPlans.read(match[1],match[2],options)});
         }
         match = route.match(/^\/api\/groups\/([0-9a-f-]+)\/sessions\/([0-9a-f-]+)\/goal-continuity(\/stop)?$/i);
         if(match&&req.method==='GET'&&!match[3])return json(res,200,{goal:goalContinuity.read(match[1],match[2])});

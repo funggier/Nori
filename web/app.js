@@ -152,6 +152,7 @@ function surfaceNav(mode,scope){
      add('Files',()=>openGroupFiles(gid));
      add('NoriComputer',()=>openNoriComputer(gid));
      add('Understanding',()=>gid===state.groupId?openLiveUnderstanding(gid):openCortexUnderstanding(gid,groupMain(gid)));
+     add('Working Plan',()=>openWorkingPlan(gid));
    }
  }else if(scope?.kind==='global'){
    add('Providers',openSettings);add('Model Scheduler',openModelScheduler);
@@ -173,7 +174,7 @@ function openSurface(mode,title,setup,saveAction=null,saveLabel='บันทึ
  parkUnderstanding();
  content.querySelectorAll('.groupFileList').forEach(disposeAttachmentViews);
  content.classList.remove('groupFilesContent');
- content.replaceChildren();d.dataset.surface=mode;d.dataset.expanded=String(wasExpanded);
+ content.replaceChildren();delete content.dataset.workingPlanScope;d.dataset.surface=mode;d.dataset.expanded=String(wasExpanded);
  surfacePageScope=mode==='page'?scope:null;
  $('dialogTitle').textContent=title;$('dialogSave').textContent=saveLabel;
  $('dialogFooter').hidden=!saveAction;$('dialogSave').classList.toggle('hidden',!saveAction);$('dialogSave').disabled=false;
@@ -1227,11 +1228,32 @@ async function openNoriCortex(gid=null){
     const action=(label,callback,id)=>{const item=btn(label,'secondary',()=>callback().catch(e=>toast(e.message)));if(id)item.id=id;c.append(item);};
     if(gid){
       action('Current Understanding & Revision History',()=>openCortexUnderstanding(gid,gid===state.groupId?state.sessionId:groupMain(gid)),'groupUnderstanding');
+      action('Working Plan & Revision History',()=>openWorkingPlan(gid),'groupWorkingPlan');
       action('Knowledge & Evidence',()=>openGroupKnowledge(gid),'groupKnowledge');
       action('SessionGroup Memory records',()=>openWorkspaceMemory('group',gid),'groupMemory');
       if(cortex.profileQueue)panelLine(c,'Profile memory queue','Pending '+cortex.profileQueue.queued+' · Completed '+cortex.profileQueue.done+' · Failed '+cortex.profileQueue.failed);
     }
     action('Global Memory records',()=>openWorkspaceMemory('global',gid),'workspaceGlobalMemory');
+  });
+}
+async function openWorkingPlan(gid,sid=null,revision=null,before=null){
+  sid=sid||(gid===state.groupId?state.sessionId:groupMain(gid))||(state.sessionLists.get(gid)||[])[0]?.id;
+  const epoch=surfaceEpoch;
+  if(!sid){inspectorGroup=gid;openInspector('NoriCortex · Working Plan',c=>panelLine(c,'Working Plan','Select a Session to inspect its plan.'));return;}
+  const base='/api/groups/'+gid+'/sessions/'+sid+'/working-plan';
+  const [current,history]=await Promise.all([api(base+(revision?'?revision='+revision:'')),api(base+'?history=true'+(before?'&revision='+before:''))]);if(epoch!==surfaceEpoch)return;
+  const plan=current.plan,session=(state.sessionLists.get(gid)||[]).find(s=>s.id===sid);
+  inspectorGroup=gid;openInspector('NoriCortex · Working Plan',c=>{
+    if(!revision)c.dataset.workingPlanScope=gid+':'+sid;
+    const panel=document.createElement('section');panel.className='workingPlanPanel';c.append(panel);c=panel;
+    panelLine(c,'Session',session?.title||sid);
+    const hint=document.createElement('p');hint.className='hint';hint.textContent='Model-authored, evolving plan. Not proof of completion or permission. Nori updates it as work and evidence change.';c.append(hint);
+    c.append(btn('Refresh current plan','secondary compact',()=>openWorkingPlan(gid,sid).catch(e=>toast(e.message))));
+    if(!plan.revision)panelLine(c,'Working Plan','No plan saved for this Session. Simple conversation and small work may not need one.');
+    else{panelLine(c,'Revision','R'+plan.revision+' / R'+plan.currentRevision);panelLine(c,'Goal',plan.goal);panelLine(c,'Scale',plan.scale);panelLine(c,'Frameworks',plan.frameworks?.length?plan.frameworks.join(', '):'General scientific work');panelLine(c,'Next step',plan.nextStep);panelLine(c,'Updated',escapeTime(plan.updatedAt));const pre=document.createElement('pre');pre.id='workingPlanDocument';pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';pre.textContent=plan.document;c.append(pre);}
+    panelLine(c,'Revision history',history.plan.history?.length?'Select a recorded version.':'No revisions');
+    for(const entry of history.plan.history||[])c.append(btn('R'+entry.revision+' · '+escapeTime(entry.updatedAt),'secondary compact',()=>openWorkingPlan(gid,sid,entry.revision,before).catch(e=>toast(e.message))));
+    if(history.plan.nextRevision)c.append(btn('Older revisions','secondary compact',()=>openWorkingPlan(gid,sid,revision,history.plan.nextRevision).catch(e=>toast(e.message))));
   });
 }
 async function openCortexUnderstanding(gid,sid){
@@ -3083,7 +3105,7 @@ async function sendMessage(){
         bubble.textContent+=item.text||'';scrollBottom();
       }
       if(type==='thinking'&&item.text)appendTimelineThinking(item.text,{attemptId:state.chatAttemptId,provider:item.provider,model:item.model,round:item.round,sequence:item.sequence,status:'partial',before:bubble.parentElement});
-      if(type==='agent_step'){showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
+      if(type==='agent_step'){if(item.step==='save_working_plan'&&$('dialogContent').dataset.workingPlanScope===state.groupId+':'+state.sessionId)void openWorkingPlan(state.groupId,state.sessionId).catch(e=>toast(e.message));showAgentEvent('ค้นหาความสามารถ: '+(item.step||'')+(item.query?' · '+item.query:''));}
       if(type==='tool_result'){
         const blocker=item.blocker;
         if(blocker){

@@ -1,3 +1,4 @@
+import {createWorkingPlans} from '../src/core/adaptive-working-plan.js';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';import {createApp} from '../src/server.js';import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');process.env.PLAYWRIGHT_BROWSERS_PATH||=path.join(root,'Runtime','Browsers');
 const {chromium}=createRequire(path.join(root,'Plugins','WebAccess','vendor','package.json'))('playwright-core');
@@ -7,6 +8,9 @@ const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend,enableAu
 let browser;
 try{
  const group=app.store.createGroup('Working dock fixture'),session=app.store.createSession(group.id,'Fixture session','mock');
+ const user=app.store.addMessage(group.id,session.id,'user','Review and organize scattered research records');const plans=createWorkingPlans({store:app.store});
+ plans.save(group.id,session.id,{expectedRevision:0,goal:'Organize records',scale:'medium',frameworks:['organization','research'],document:'First outline: inventory records',nextStep:'Inventory'},{turnId:'ui-fixture',messageId:user.id});
+ plans.save(group.id,session.id,{expectedRevision:1,goal:'Organize records',scale:'medium',frameworks:['organization','research'],document:'Revised outline: inventory and verify',nextStep:'Verify records'},{turnId:'ui-fixture',messageId:user.id});
  app.store.recordLiveContext(group.id,session.id,{model:'mock',provider:'ollama',promptTokens:21253,contextTokens:21253,windowTokens:32768,understandingTokens:1034,estimated:true,round:1,modelRound:7,lastNativeContextTokens:11637,lastNativeModelRound:7,renewalDecision:{decisionTokens:19801,nativeContextTokens:11637,projectedPromptTokens:19801,source:'projected_next_prompt',windowTokens:32768,thresholdPercent:60,effectiveThresholdTokens:19660,thresholdReached:true,modelRound:7,round:1}});
  app.store.appendAgentEvent(group.id,session.id,{event:'agent_step',summary:'Persisted dock milestone'});
  await listenFetchSafe(app.server);
@@ -34,6 +38,9 @@ try{
  assert.ok(await page.locator('#surfaceNav').isVisible(),'same inspector navigation remains');
  assert.ok(await page.locator('#activityPane').isVisible(),'Working remains open');
  assert.equal((await boxes()).cortex.width,first.cortex.width);
+ await page.locator('#surfaceNav').getByRole('button',{name:'Working Plan',exact:true}).click();await page.locator('#workingPlanDocument').getByText('Revised outline: inventory and verify').waitFor();assert.ok(await page.locator('#activityPane').isVisible());assert.equal((await boxes()).cortex.width,first.cortex.width);
+ await page.locator('#dialogContent').getByRole('button',{name:/R1 ·/}).click();await page.locator('#workingPlanDocument').getByText('First outline: inventory records').waitFor();
+ await page.locator('#dialogContent').getByRole('button',{name:'Refresh current plan'}).click();await page.locator('#workingPlanDocument').getByText('Revised outline: inventory and verify').waitFor();
  await page.locator('#surfaceNav').getByRole('button',{name:'Cortex home',exact:true}).click();await page.locator('#dialogTitle').getByText('NoriCortex',{exact:true}).waitFor();
  await page.waitForFunction(()=>document.getElementById('contextNativeUsageText').textContent.includes('11,637'));
  assert.match(await page.locator('#contextUsageText').innerText(),/19,801 \/ 32,768/,'show Core decision, not generic byte estimate');

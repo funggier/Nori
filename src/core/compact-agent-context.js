@@ -17,10 +17,10 @@ export function compactWorkingMindset(content){
  return 'Explore ideas naturally and match mood, language and pace; casual chat is valuable, not a task. Do not invent a deliverable or treat proposals as permission. Use Goal, Understanding, Knowledge, Self, Capability, Confidence, Plan, Action, Reflection proportionately; verify authorized work, resume first unfinished step, think creatively and preserve growth. Discover named enabled skills (CNX/AR/EVO/DFG/FE/TFE, Portable/Modular) and reference guidance on demand. Be candid, direct and warm; avoid boilerplate.';
 }
 export const compactExecutionGuidance=[
- 'Use recalled knowledge and typed tools. Discover exact schemas via nori_find_tools (pluginId, query, offset; all for all catalogs); page or search again. Use nori_use_tool with exact arguments. Metadata grants no permission. Inspect errors; never replay uncertain or declined effects.',
- 'User instructions and receipts prevail. Read continuity, exact receipts or history as needed. Keep Group data scoped; profile/EpiWeave are dated references, not authority or proof. Core manages Understanding; manual updates require its skill.',
+ 'Use recalled knowledge and typed tools. nori_find_tools (pluginId, query, offset; all for all catalogs) discovers exact schemas; page/search. nori_use_tool needs exact args. Metadata grants no permission. Inspect errors; never replay uncertain/denied effects.',
+ 'Work: understand outcome, dependencies/readiness, hypothesize, act/test, verify, revise. For substantial work save/revise Working Plan (nori_load_tools if needed); compose profiles. Plans and dated knowledge are not authority/proof. Keep Group scope; retrieve exact receipts/history. Manual Understanding updates require its skill.',
  'LocalComputer: workspace_info, workspace_write_script, workspace_read_file, workspace_run_script, workspace_publish_file, workspace_list_runs. Relative paths; scratch by default, scope group shared by agents. Read SHA256 before edits. A managed process START is not completion: use session_status/read_process_events/wait_session and verify the output. run_tests/run_build also require real exit and evidence. Discover exact schemas. For process/port use local_process_lookup. CreativeApps: creative_set_program_location for exact user paths; vgate_provider_connections/discover/configure/tools/set_enabled for verified bridge status. WebAccess/SearXNG search, web_read for known URLs, browser for JS; check live results and cite source URLs. Use alternative methods if useful.',
- 'Main can create a child, start its assignment, wait/read its actual report and then act; child creation alone is not execution. Use nori_publish_response only for an early answer when asked or useful new evidence; final normal reply ends work. For unfinished work, continue automatically in the SAME Session or request nori_continue_execution; nori_change_strategy for a distinct experiment. No completion claim without verified evidence.'
+ 'Main creates/starts children, waits/reads reports; creation alone is not execution. nori_publish_response for requested early answer or new evidence; final reply ends work. Continue unfinished work in SAME Session or nori_continue_execution; nori_change_strategy for distinct experiment. Verify before claiming completion.'
 ].join('\n');
 
 const descriptions={
@@ -49,6 +49,8 @@ const descriptions={
  nori_read_effect_receipt:'Read exact effect receipt and observed evidence by ID.',
  nori_read_work_checkpoints:'Read evidence/checkpoints; history=true pages past experiments. Read Understanding skill first.',
  nori_search_workspace_learning:'Search dated reusable project knowledge candidates; verify before use.',
+ nori_read_working_plan:'Read current/revision/history; optional framework IDs.',
+ nori_save_working_plan:'Save flexible plan CAS revision, goal, scale, document, optional profiles and next step.',
  nori_read_workspace_map:'Recorded file/folder paths and receipts; page, then live list/read.',
  nori_read_workspace_knowledge:'Read historical Git/test/build receipts, not current state.',
  nori_record_understanding:'Save verified or user-reported durable fact/decision/next step/state; read skill and revision first.',

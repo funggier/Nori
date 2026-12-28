@@ -1942,6 +1942,7 @@ test('Deferred conversational Analysis still exposes an immediate full-tool-cont
  assert.match(inputs[0].messages[0].content,/nori_load_tools/);
  assert.doesNotMatch(inputs[0].messages[0].content,/nori_find_tools|nori_use_tool/);
  assert.deepEqual(phases,['analysis','action','consolidation']);
+ const plan=await (await fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+f.sid+'/working-plan')).json();assert.equal(plan.plan.revision,0,'ordinary conversation must not create a plan');
  const last=f.app.store.messages(f.group.id,f.sid,2).at(-1);assert.equal(last.modelRoundTimings[0].inputAttempts[0].toolCount,1);
  assert.equal(f.app.store.getSession(f.group.id,f.sid).useTools,true,'persistent tool policy is unchanged');
 });
@@ -2183,4 +2184,34 @@ test('Live discussion can publish a conversational reply before new evidence whi
  const chat=fetch(groupPath+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Read the fixture as part of the project',model:'mock',useTools:true})}).then(r=>r.text());
  try{await entered.promise;const reply=await fetch(groupPath+'/chat/requests/'+requestId+'/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'What do you think of the layout idea while you work?',inputId:crypto.randomUUID(),deliveryMode:'interrupt'})});assert.equal(reply.status,202);const output=await chat;assert.match(output,/event: response_milestone/);assert.match(output,/DISCUSSION_FIXTURE/);assert.equal(f.invoked,1);assert.equal((await f.view()).current.phase,'completed');}
  finally{await chat.catch(()=>{});}
+});
+
+test('Adaptive Working Plan persists from medium general work and is carried into semantic renewal without an extra planning model call',async t=>{
+ let action=0,handoffs=0;
+ const f=await fixture(t,{activeWindow:32768,evidenceRequired:true,realFilesystem:true,onHandoff:async(payload,options)=>{
+  handoffs++;assert.equal(f.invoked,1);assert.equal(options.tools?.length??0,0);assert.equal(payload.workingPlan.revision,1);assert.equal(payload.workingPlan.nextStep,'Verify records');assert.match(JSON.stringify(payload.workingPlan),/organization/);
+  return JSON.stringify({progress:'Record inventory inspected',nextStep:'Verify records',uncertainties:'Must compare sources'});
+ },onAgentAction:async options=>{
+  action++;options.onUsage?.({promptTokens:action===3?19200:5000,completionTokens:40});
+  if(action===1){assert(options.tools.some(x=>x.function.name==='nori_save_working_plan'));return tool('nori_save_working_plan',{expectedRevision:0,goal:'Organize records and compare conflicting sources',scale:'medium',frameworks:['organization','research'],document:'1. Inventory records. 2. Compare claims. 3. Test conflicts. 4. Verify result.',nextStep:'Verify records'});}
+  if(action===2){const row=JSON.parse(options.messages.findLast(m=>m.role==='tool').content);assert.equal(row.revision,1);return tool('nori_read_working_plan',{});}
+  if(action===3){const row=JSON.parse(options.messages.findLast(m=>m.role==='tool').content);assert.match(row.document,/Inventory records/);return tool('nori_local_read_text_file',{path:path.join(f.root,'fixture.txt')});}
+  assert.equal(handoffs,1);assert.match(options.messages[0].content,/Working Plan.*revision.*1/);assert.match(options.messages[0].content,/Verify records/);
+  return {content:'Evidence inspected; plan informs next step',tool_calls:[]};
+ }});fs.writeFileSync(path.join(f.root,'fixture.txt'),'RECORDS\n'+'x'.repeat(5000));
+ f.app.store.updateWorkspace(f.group.id,{expectedRevision:f.app.store.getWorkspace(f.group.id).revision,contextRenewalPercent:60});
+ const output=await f.chat('Organize records and investigate conflicting information');assert.equal(action,4);assert.equal(handoffs,1);assert.equal(f.invoked,1);assert.match(output,/event: done/);
+ const result=await fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+f.sid+'/working-plan');assert.equal(result.status,200);const read=await result.json();assert.equal(read.plan.revision,1);assert.match(read.plan.document,/Inventory records/);
+});
+
+test('Small context can load Working Plan schemas on demand for a different medium work type',async t=>{
+ let action=0;
+ const f=await fixture(t,{activeWindow:8192,evidenceRequired:true,realFilesystem:true,onAgentAction:async options=>{
+  action++;if(action===1){assert(!options.tools.some(x=>x.function.name==='nori_save_working_plan'));assert.match(options.messages[0].content,/Working Plan/);return tool('nori_load_tools',{});}
+  if(action===2){assert(options.tools.some(x=>x.function.name==='nori_save_working_plan'));return tool('nori_save_working_plan',{expectedRevision:0,goal:'Prepare learning notes from source records',scale:'medium',frameworks:['learning','data'],document:'Outline prerequisites and source quality; inspect notes; structure concepts; verify examples.',nextStep:'Inspect source notes'});}
+  if(action===3)return tool('nori_local_read_text_file',{path:path.join(f.root,'fixture.txt')});
+  return {content:'Source notes inspected',tool_calls:[]};
+ }});fs.writeFileSync(path.join(f.root,'fixture.txt'),'source data');
+ const output=await f.chat('Prepare a general learning document from the notes');assert.equal(action,4);assert.equal(f.invoked,1);assert.match(output,/event: done/);
+ const result=await (await fetch(f.base+'/api/groups/'+f.group.id+'/sessions/'+f.sid+'/working-plan')).json();assert.deepEqual(result.plan.frameworks,['learning','data']);assert.equal(result.plan.revision,1);
 });

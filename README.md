@@ -20,10 +20,11 @@ The experimental **ChatGPT-MCP External Intelligence bridge** exposes a separate
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is public; bundled components retain their own licenses.
 
-## Status — v0.47.11 (Windows x64)
+## Status — v0.47.12 (Windows x64)
 
 Start locally with `Start-Nori.cmd`. For a trusted LAN setup, configure your own address, port and password; the retired `Start-Nori-8898.cmd` is not included. See [Config and LAN Guide (Thai)](docs/CONFIG_TH.md). For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
 
+- **v0.47.12 (Adaptive Working Plan & Scientific Work Framework)** Proportionate, general evidence-driven work across domains; optional composable profiles, revisioned per-Session plan with a read-only Cortex view, retained across Context handoffs alongside actual receipts. [Thai release notes](docs/RELEASE_NOTES_v0.47.12_TH.md).
 - **v0.47.11 (Workspace Resource Map & Context Renewal Telemetry)** Core retains bounded receipt-linked file and directory observations, supplies them to semantic Context handoff and renewed execution, supports on-demand scoped map lookup, and shows the actual renewal gate and native Context usage in compact horizontal panels. [Thai release notes](docs/RELEASE_NOTES_v0.47.11_TH.md).
 - **v0.47.10 (Live Input Understanding and Unified Inspector)** Semantic live user input interrupts an outdated generation, preserves settled tool receipts, supports discussion and safe pause, and keeps Understanding in the same resizable Cortex inspector with responsive Context readouts. [Thai release notes](docs/RELEASE_NOTES_v0.47.10_TH.md).
 - **v0.47.9 (Native Tool Knowledge and Early Context Renewal)** Direct live typed tool schemas, learned tool knowledge recalled first, configurable Context threshold, durable semantic handoff, and clear native versus estimated usage. [Thai release notes](docs/RELEASE_NOTES_v0.47.9_TH.md).

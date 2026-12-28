@@ -278,3 +278,5 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 
 .contextMetric{min-width:0;display:flex;flex-direction:column;gap:4px}.contextMetricFooter{display:flex;flex-wrap:wrap;align-items:center;column-gap:9px;row-gap:2px;font-size:10px;color:#aeb9c5}.contextUsageTrack{position:relative}.contextUsageTrack #contextRenewalTick{position:absolute;top:0;bottom:0;width:2px;background:#e2bd86;transform:translateX(-50%)}#contextRenewalTick[hidden]{display:none}#contextNativeUsageText{font-size:10px}.contextMetricFooter span{max-width:100%;overflow-wrap:anywhere}
 @container (max-width:360px){#topbar .contextUsage{column-gap:8px;padding-inline:5px}}
+
+.workingPlanPanel{display:flex;flex-direction:column;flex:none;min-width:0;gap:10px}.workingPlanPanel #workingPlanDocument{flex:none;overflow:visible;max-height:none;padding:10px;background:var(--nav-hover);border-radius:7px}.workingPlanPanel button{flex:none}

@@ -80,6 +80,7 @@ try{
     'goal-continuity-http.test.js',
     'tool-experience.test.js',
     'workspace-resource-map.test.js',
+    'adaptive-working-plan.test.js',
     'analysis-intent-guard.test.js',
     'agent-loop-changed-args.test.js',
     'agent-loop-no-progress.test.js',
@@ -94,7 +95,7 @@ try{
   if($LASTEXITCODE -ne 0){throw 'Relocated Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
   & $node --test (Join-Path $relocated 'tests\execution-settings-continuation.test.js')
   if($LASTEXITCODE -ne 0){throw 'Relocated Context renewal wire settings failed'}
-  & $node --test --test-name-pattern 'Core action model can use|Context renewal percentage|Predicted next input|Semantic context handoff persists|Invalid automatic semantic handoff|Semantic live input|Live input interrupts an in-flight|Live semantic pause takes precedence|Live input interrupts a model context-handoff|Live discussion can publish' (Join-Path $relocated 'tests\understanding-lifecycle-http.test.js')
+  & $node --test --test-name-pattern 'Core action model can use|Context renewal percentage|Predicted next input|Semantic context handoff persists|Invalid automatic semantic handoff|Semantic live input|Live input interrupts an in-flight|Live semantic pause takes precedence|Live input interrupts a model context-handoff|Live discussion can publish|Adaptive Working Plan persists|Small context can load Working Plan|Deferred conversational Analysis' (Join-Path $relocated 'tests\understanding-lifecycle-http.test.js')
   if($LASTEXITCODE -ne 0){throw 'Relocated typed tools and semantic Context handoff failed'}
   $env:NORI_RUN_BROWSER_E2E='1'
   $env:NORI_TEST_CHROME_BINARY=Join-Path (Join-Path (Join-Path $relocated 'Runtime\Browsers') ('chromium_headless_shell-'+$browserCheck.chromiumHeadlessShellRevision)) 'chrome-headless-shell-win64\chrome-headless-shell.exe'
