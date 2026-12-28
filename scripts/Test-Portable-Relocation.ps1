@@ -93,7 +93,7 @@ try{
   if($LASTEXITCODE -ne 0){throw 'Relocated Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
   & $node --test (Join-Path $relocated 'tests\execution-settings-continuation.test.js')
   if($LASTEXITCODE -ne 0){throw 'Relocated Context renewal wire settings failed'}
-  & $node --test --test-name-pattern 'Core action model can use|Context renewal percentage|Predicted next input|Semantic context handoff persists|Invalid automatic semantic handoff' (Join-Path $relocated 'tests\understanding-lifecycle-http.test.js')
+  & $node --test --test-name-pattern 'Core action model can use|Context renewal percentage|Predicted next input|Semantic context handoff persists|Invalid automatic semantic handoff|Semantic live input|Live input interrupts an in-flight|Live semantic pause takes precedence|Live input interrupts a model context-handoff|Live discussion can publish' (Join-Path $relocated 'tests\understanding-lifecycle-http.test.js')
   if($LASTEXITCODE -ne 0){throw 'Relocated typed tools and semantic Context handoff failed'}
   $env:NORI_RUN_BROWSER_E2E='1'
   $env:NORI_TEST_CHROME_BINARY=Join-Path (Join-Path (Join-Path $relocated 'Runtime\Browsers') ('chromium_headless_shell-'+$browserCheck.chromiumHeadlessShellRevision)) 'chrome-headless-shell-win64\chrome-headless-shell.exe'
@@ -132,7 +132,7 @@ try{
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium model provider smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-scoped-session-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium scoped Session smoke failed (exit $LASTEXITCODE)"}
-      foreach($cortexSmoke in @('live-auto-memory-ui-smoke.js','live-readonly-autonomy-ui-smoke.mjs','live-research-knowledge-ui-smoke.mjs','live-memory-evidence-ui-smoke.js','live-two-level-memory-ui-smoke.js','live-workspace-navigation-ui-smoke.mjs','live-nori-computer-ui-smoke.mjs','live-native-window-helper-qualification.mjs','live-nori-computer-native-ui-smoke.mjs','live-understanding-ui-smoke.mjs','live-model-rounds-ui-smoke.mjs','live-noriworking-docks-ui-smoke.mjs','live-free-navigation-ui-smoke.mjs','live-paused-ticket-ui-smoke.mjs','live-goal-continuity-ui-smoke.mjs','group-archive-browser-smoke.js')){
+      foreach($cortexSmoke in @('live-auto-memory-ui-smoke.js','live-readonly-autonomy-ui-smoke.mjs','live-research-knowledge-ui-smoke.mjs','live-memory-evidence-ui-smoke.js','live-two-level-memory-ui-smoke.js','live-workspace-navigation-ui-smoke.mjs','live-nori-computer-ui-smoke.mjs','live-native-window-helper-qualification.mjs','live-nori-computer-native-ui-smoke.mjs','live-understanding-ui-smoke.mjs','live-context-status-ui-smoke.js','live-model-rounds-ui-smoke.mjs','live-noriworking-docks-ui-smoke.mjs','live-free-navigation-ui-smoke.mjs','live-paused-ticket-ui-smoke.mjs','live-goal-continuity-ui-smoke.mjs','group-archive-browser-smoke.js')){
         & $node (Join-Path $relocated ('tests\'+$cortexSmoke))
         if($LASTEXITCODE -ne 0){throw "Relocated NoriCortex Chromium smoke $cortexSmoke failed (exit $LASTEXITCODE)"}
         if($cortexSmoke -eq 'live-nori-computer-native-ui-smoke.mjs'){

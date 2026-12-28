@@ -105,10 +105,9 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .chatGPTUsage{display:inline-block;margin-top:10px}
 
 /* Group-scoped Understanding panel. The main chat stays independently scrollable. */
-#understandingSidebar{width:330px;flex:0 0 330px;min-width:0;display:flex;flex-direction:column;background:#15181d;border-left:1px solid #343942;color:#dce0e5}
+#understandingSidebar{width:100%;min-width:0;display:flex;flex-direction:column;color:#dce0e5}
 #understandingSidebar[hidden]{display:none!important}
-.understandingHead{display:flex;align-items:center;justify-content:space-between;height:64px;flex-shrink:0;padding:0 15px;border-bottom:1px solid #343942;font-size:15px}
-.understandingBody{overflow:auto;display:flex;flex-direction:column;gap:14px;padding:12px}
+.understandingBody{display:flex;flex-direction:column;gap:14px;padding:0}
 .understandingSection{min-width:0;display:flex;flex-direction:column;gap:10px;border:1px solid #343942;background:#20242a;border-radius:10px;padding:12px}
 .understandingSection h3{font-size:13px;margin:0;color:#dce7e0}.understandingData{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:12px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}
 .understandingLabel{font-size:11px;font-weight:600;color:#9faea9;margin-top:5px}.understandingStatus{font-size:11px;color:#8fbaa4;font-variant-numeric:tabular-nums}
@@ -116,7 +115,6 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .understandingActions{display:flex;gap:6px;flex-wrap:wrap}.understandingWarn{padding:8px;background:#3a2c27;border:1px solid #6c5140;border-radius:6px;color:#f0c8aa}
 .understandingData ul{margin:0;padding-left:17px}.understandingData p{margin:0}
 #understandingToggle[aria-expanded=true]{background:#3b4c45;color:#d6ebdf}
-@media(max-width:1100px){#understandingSidebar{position:fixed;right:0;top:0;height:100dvh;z-index:11;width:min(370px,100vw);box-shadow:-12px 0 36px #0005}.understandingHead{height:56px}}
 @media(max-width:480px){#understandingToggle{max-width:94px;overflow:hidden;text-overflow:ellipsis;padding:7px 5px;font-size:11px}}
 
 .chatWorkspace{display:flex;flex:1;flex-direction:column;min-height:0;min-width:0}
@@ -269,3 +267,11 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
  .activityHeader{margin:10px 12px 0}
  #activityToggle,#understandingToggle{white-space:nowrap;max-width:none;padding:7px 6px;font-size:11px}
 }
+
+/* Context readouts stay in one block; respond to actual chat width, not viewport alone. */
+#topbar{height:auto;min-height:64px;padding-block:7px}
+#topbar .topActions{min-width:0;max-width:100%;flex-wrap:wrap}
+#topbar .contextUsage{min-width:0;max-width:100%;width:235px;flex:0 1 235px;gap:4px}
+#contextUsageText,#contextNativeUsageText,#understandingUsageText,#contextHandoffCount{max-width:100%;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
+.contextHandoffCount{font-size:10px;color:#aeb9c5}
+@container (max-width:700px){#topbar .topActions{flex:1 1 100%;justify-content:flex-end}#topbar .contextUsage{flex:1 1 235px;width:auto}#topbar .breadcrumbs{flex:1 1 0}}

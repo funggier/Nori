@@ -40,7 +40,7 @@ try{
  await page.locator('#understandingEffects').getByText(/write_file/).first().waitFor();
  assert.equal(await page.locator('#understandingEffects button').count(),0);
  assert.equal(await page.locator('#understandingBackup').count(),0);
- await page.locator('#understandingClose').click();
+ await page.locator('#dialogClose').click();
  await openCurrentGroupMenu(page);
  for(const id of ['workspacePlugins','handoffSession','renameSession','deleteSession'])assert.equal(await page.locator('#'+id).count(),0);
  await page.locator('#groupDetails').click();

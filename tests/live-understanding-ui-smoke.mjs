@@ -61,10 +61,11 @@ try{
  assert.match(await page.locator('#dialogContent').innerText(),/Verified/);
  await page.getByRole('button',{name:'‹ Live Understanding',exact:true}).click();
  await page.locator('.groupTitle').filter({hasText:'B Isolated'}).click();
+ await page.locator('#understandingToggle').click();await page.getByRole('button',{name:'Live Understanding',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('#understandingCore').textContent.includes('Revision 0'));
  assert.doesNotMatch(await page.locator('#currentAnalysis').innerText(),/รอบแรก|รอบสอง/);
  await page.setViewportSize({width:430,height:800});
- await page.locator('#understandingClose').click();
+ await page.locator('#dialogClose').click();
  assert.equal(await page.locator('#understandingSidebar').isVisible(),false);
  await page.locator('#understandingToggle').click();await page.getByRole('button',{name:'Live Understanding',exact:true}).click();
  assert.equal(await page.locator('#understandingSidebar').isVisible(),true);

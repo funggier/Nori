@@ -21,24 +21,31 @@ const code='function answer() {\n  return 42;\n}\n';
 const reply=['Generated document','',String.fromCharCode(96).repeat(3)+'javascript',code+String.fromCharCode(96).repeat(3)].join('\n');
 const modelId='mock-attachments';
 const largeCode='// source\nexport const beta = "ภาษาไทย";\n// '+'z'.repeat(1_005_020)+'\n// final line\n';
-let generating=false,releaseBoundary,liveSignal;
+let generating=false,releaseBoundary,liveSignal,liveReview=false,liveAttachmentSeen=false;
+const interrupted=Promise.withResolvers();
 const app=createApp({dataDir:path.join(temp,'Data'),attachmentRuntimeDir,enableAutomaticMemory:false,modelBackend:{
   base:'mock://attachments-ui',
   models:async()=>[{id:modelId}],
   async chat(options){
     const system=options.messages[0]?.content??'';
-    if(system.includes('pre-action Understanding Analysis module'))
+    if(system.includes('pre-action Understanding Analysis module')){
+      // Attachment preparation may append file text to the structured context.
+      const context=typeof options.messages[1].content==='string'?options.messages[1].content:JSON.stringify(options.messages[1].content);
+      const live=context.includes('"liveInputs"');
+      if(live&&context.includes('"attachmentNames":["add-later.txt"]'))liveReview=true;
       return JSON.stringify({interpretation:'Review the current attachment request',goal:'Handle files in Chat',
-        approach:'Read the attachments and publish the requested output',continuation:false});
+        approach:'Read the attachments and publish the requested output',continuation:false,...(live?{liveInputAction:'revise'}:{})});
+    }
     if(system.includes('Maintain the CURRENT understanding'))
       return JSON.stringify({summary:'The user is testing Chat attachments.',nextSteps:[],userQuotes:[]});
     const lastUser=options.messages.findLast(message=>message.role==='user');
+    if(JSON.stringify(options.messages).includes('steer with the file'))liveAttachmentSeen=true;
     if(String(lastUser?.content).startsWith('Start work')&&!generating){
       generating=true;options.onThinking?.('Waiting for a live attachment');
       return new Promise(resolve=>{
         const finish=()=>resolve({content:'Previous work reached a safe round boundary',tool_calls:[]});releaseBoundary=finish;liveSignal=options.signal;
         if(options.signal.aborted)finish();
-        else options.signal.addEventListener('abort',finish,{once:true});
+        else options.signal.addEventListener('abort',()=>{interrupted.resolve(true);finish();},{once:true});
       });
     }
     const toolResult=options.messages.at(-1)?.role==='tool';
@@ -172,16 +179,19 @@ try{
   assert.equal(await send.getAttribute('aria-label'),'ส่งข้อความระหว่างทำงาน');
   await send.click();
   await page.locator('.message.user').getByText('add-later.txt',{exact:true}).waitFor();
-  assert.equal(liveSignal.aborted,false,'Queue must not cancel the admitted generation');
-  assert.equal(typeof releaseBoundary,'function','The test model must be awaiting the safe round boundary');
-  releaseBoundary();
+  assert.equal(await Promise.race([interrupted.promise,new Promise(resolve=>setTimeout(()=>resolve(false),5000))]),true,'New attachment must interrupt the outdated model generation');
+  assert.equal(liveSignal.aborted,true);
+  assert.equal(typeof releaseBoundary,'function','The prior model had been awaiting a round boundary');
   await page.waitForFunction(()=>document.querySelector('#sendBtn')?.getAttribute('aria-label')==='ส่งข้อความ');
+  assert.equal(liveReview,true,'New attachment name is present in revised Understanding Analysis');
+  assert.equal(liveAttachmentSeen,true,'Revised action generation receives exact new file text');
+  assert.equal(await page.locator('.message.user').getByText('add-later.txt',{exact:true}).count(),1,'Live attachment is persisted once');
   await picker.setInputFiles({name:'unsent.txt',mimeType:'text/plain',buffer:Buffer.from('never upload')});
   await page.locator('.sessionItem').filter({hasText:'Isolated session'}).click();
   await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Isolated session');
   assert.equal(await page.getByText('unsent.txt',{exact:true}).count(),0);
   assert.deepEqual(errors,[]);
-  console.log('CHAT_ATTACHMENTS_UI_PASS picker=true clipboardScreenshot=true dropAudio=true fileOnly=true copyAll=true assistantOutput=true reload=true liveInput=true scopedDraft=true fallbackCopy=true fullLargeFileCopy=true localViewers='+hasViewers);
+  console.log('CHAT_ATTACHMENTS_UI_PASS picker=true clipboardScreenshot=true dropAudio=true fileOnly=true copyAll=true assistantOutput=true reload=true liveInput=true semanticInterrupt=true scopedDraft=true fallbackCopy=true fullLargeFileCopy=true localViewers='+hasViewers);
 }finally{
   if(browser)await browser.close();
   if(app.server.listening){app.server.closeAllConnections();await new Promise(resolve=>app.server.close(resolve));}

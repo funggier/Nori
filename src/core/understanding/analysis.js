@@ -47,11 +47,15 @@ export function applyApprovalLifecycleGuard(analysis,context={}){
 
 export async function analyzeUnderstanding({chat,model,sessionId,signal,context,attachments=[],thinking=''}){
  let finishReason=null;
- const result=await chat({onFinish:reason=>{finishReason=reason;},model,sessionId,signal,stream:false,think:false,format:analysisSchema,numPredict:420,
-  messages:[{role:'system',content:thinking?instruction+'\n\n'+thinking:instruction},{role:'user',content:JSON.stringify(context),...(attachments.length?{attachments}:{})}]});
+ const live=Array.isArray(context.liveInputs)&&context.liveInputs.length>0;
+ const liveInstruction=live?' Interpret the newest live input in the active execution context, not as a separate turn. Return liveInputAction: pause if the user wants active work put on hold or stopped for now (including indirect natural language, not quoted examples or hypotheticals); discuss if asking a question or chatting while work remains authorized; revise if changing requirements, direction or priority; continue for additive facts or encouragement. A discussion alone does not cancel the active authorized goal. A pause must prevent further action; do not infer authorization from discussion.':'';
+ const format=live?{...analysisSchema,required:[...analysisSchema.required,'liveInputAction'],properties:{...analysisSchema.properties,liveInputAction:{type:'string',enum:['continue','revise','discuss','pause']}}}:analysisSchema;
+ const result=await chat({onFinish:reason=>{finishReason=reason;},model,sessionId,signal,stream:false,think:false,format,numPredict:420,
+  messages:[{role:'system',content:instruction+liveInstruction+(thinking?'\n\n'+thinking:'')},{role:'user',content:JSON.stringify(context),...(attachments.length?{attachments}:{})}]});
  if(finishReason==='length'||result?.finishReason==='length')throw Error('Incomplete pre-action Understanding Analysis: model output limit reached');
  if(result?.suspended)throw Object.assign(new Error('Safe suspension requested during Understanding Analysis'),{code:'SAFE_SUSPENSION'});
  const raw=typeof result==='string'?result:result?.content;
  const normalized=normalizeAnalysis(JSON.parse(String(raw??'').replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,'').trim()));
+ if(!live)delete normalized.liveInputAction;
  return applyApprovalLifecycleGuard(normalized,context);
 }

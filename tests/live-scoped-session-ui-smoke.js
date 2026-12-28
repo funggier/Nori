@@ -81,8 +81,10 @@ try{
  await page.waitForFunction(()=>document.querySelector('#generationQueueStatus')?.textContent.includes('รอคิวโมเดล'));
  await page.waitForFunction(id=>document.querySelector('[data-session-row="'+id+'"] .agentStatus')?.textContent==='Queued',child.id);
  await page.waitForFunction(()=>!document.querySelector('#pauseBtn').hidden);
+ const liveInputRequest=page.waitForRequest(req=>req.method()==='POST'&&req.url().endsWith('/input')&&req.postDataJSON()?.content==='Child live addition');
  await page.locator('#messageInput').fill('Child live addition');
  await page.locator('#sendBtn').click();
+ assert.equal((await liveInputRequest).postDataJSON().deliveryMode,'interrupt','ordinary typed input requests immediate model review');
  await wait(()=>app.store.messages(gid,child.id,20).some(m=>m.content==='Child live addition'),'child queued input');
  await page.locator('.groupTitle').filter({hasText:'Scoped UI'}).click();
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Main'&&!document.querySelector('#pauseBtn').hidden);

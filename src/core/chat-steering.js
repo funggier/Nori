@@ -3,6 +3,7 @@ const liveInputGuidance=[
  'Integrate compatible additions into the original goal, its constraints and any remaining work.',
  'Use verified tool results and completed steps from this turn. Repeat a step only when the combined request requires rechecking or changing it.',
  'When a new instruction explicitly changes an earlier requirement, update that part and keep the other requirements.',
+ 'A side discussion does not itself cancel an active authorized goal; reply to it if useful and continue the remaining work. If the user wants to pause, do not propose more actions.',
  'Continue within the original tool permissions.'
 ].join(' ');
 

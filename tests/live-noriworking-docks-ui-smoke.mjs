@@ -7,6 +7,7 @@ const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend,enableAu
 let browser;
 try{
  const group=app.store.createGroup('Working dock fixture'),session=app.store.createSession(group.id,'Fixture session','mock');
+ app.store.recordLiveContext(group.id,session.id,{model:'mock',provider:'ollama',promptTokens:21253,contextTokens:21253,windowTokens:32768,understandingTokens:1034,estimated:true,round:7,lastNativeContextTokens:11637,lastNativeModelRound:7});
  app.store.appendAgentEvent(group.id,session.id,{event:'agent_step',summary:'Persisted dock milestone'});
  await listenFetchSafe(app.server);
  browser=await chromium.launchPersistentContext(path.join(dir,'Browser'),{headless:true,args:['--no-first-run','--disable-extensions'],viewport:{width:2048,height:1070}});
@@ -27,7 +28,16 @@ try{
  await page.locator('#understandingToggle').click();await page.locator('#dialogTitle').getByText('NoriCortex',{exact:true}).waitFor();
  assert.ok(await page.locator('#activityPane').isVisible(),'both docks open');assert.ok(await page.locator('#dialog').isVisible());
  const boxes=async()=>({chat:await page.locator('#main').boundingBox(),working:await page.locator('#activityPane').boundingBox(),cortex:await page.locator('#dialog').boundingBox(),composer:await page.locator('#composer').boundingBox()});
- const first=await boxes();assert.ok(first.working.x>=first.chat.x+first.chat.width-1&&first.cortex.x>=first.working.x+first.working.width-1,'docks are adjacent and nonoverlapping');assert.ok(first.working.height>=1060&&first.cortex.height>=1060,'full-height docks');assert.ok(first.composer.x+first.composer.width<=first.chat.x+first.chat.width+1,'composer stays in Chat');
+ const first=await boxes();
+ await page.locator('#surfaceNav').getByRole('button',{name:'Understanding',exact:true}).click();
+ assert.ok(await page.locator('#dialog #understandingSidebar').isVisible(),'Understanding must remain inside the same resizable inspector');
+ assert.ok(await page.locator('#surfaceNav').isVisible(),'same inspector navigation remains');
+ assert.ok(await page.locator('#activityPane').isVisible(),'Working remains open');
+ assert.equal((await boxes()).cortex.width,first.cortex.width);
+ await page.locator('#surfaceNav').getByRole('button',{name:'Cortex home',exact:true}).click();await page.locator('#dialogTitle').getByText('NoriCortex',{exact:true}).waitFor();
+ await page.waitForFunction(()=>document.getElementById('contextNativeUsageText').textContent.includes('11,637'));
+ for(const width of [1500,1280,1100,1000,390]){await page.setViewportSize({width,height:900});const overflow=await page.evaluate(()=>{const bar=document.querySelector('#topbar').getBoundingClientRect();return ['contextUsage','contextUsageText','contextNativeUsageText','understandingUsageText','contextHandoffCount','activityToggle','understandingToggle'].filter(id=>{const e=document.getElementById(id),r=e.getBoundingClientRect();return r.left<bar.left-1||r.right>bar.right+1||r.top<bar.top-1||r.bottom>bar.bottom+1||e.scrollWidth>e.clientWidth+1;});});assert.deepEqual(overflow,[], 'header bounds at '+width);}
+ await page.setViewportSize({width:2048,height:1070});await page.waitForFunction(expected=>{const pane=document.getElementById('activityPane');return !pane.hidden&&Math.abs(pane.getBoundingClientRect().width-expected)<1;},first.working.width);assert.ok(first.working.x>=first.chat.x+first.chat.width-1&&first.cortex.x>=first.working.x+first.working.width-1,'docks are adjacent and nonoverlapping');assert.ok(first.working.height>=1060&&first.cortex.height>=1060,'full-height docks');assert.ok(first.composer.x+first.composer.width<=first.chat.x+first.chat.width+1,'composer stays in Chat');
  await page.locator('#chatSplit').press('ArrowLeft');const a=await boxes();assert.ok(a.working.width>first.working.width,'working resized');assert.equal(a.cortex.width,first.cortex.width,'cortex remains independent');
  await page.locator('#inspectorResize').press('ArrowLeft');let b=await boxes();assert.ok(b.cortex.width>a.cortex.width,'cortex resized');assert.equal(b.working.width,a.working.width,'working remains independent');
  const drag=async(selector,dx)=>{const r=await page.locator(selector).boundingBox();await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.down();await page.mouse.move(r.x+r.width/2+dx,r.y+r.height/2,{steps:5});await page.mouse.up();};

@@ -31,7 +31,7 @@ function restoreComposerDraft(gid,sid){
   try{ui.input.value=sessionStorage.getItem(composerDraftKey(gid,sid))||'';}catch{ui.input.value='';}
 }
 ui.input.addEventListener('input',persistComposerDraft);
-const activity=createChatActivity({api,notify:toast,onOpen:()=>{if($('shell').dataset.inspector==='open'){closeSurface();panelOpen(false);}}});
+const activity=createChatActivity({api,notify:toast,onOpen:()=>{if($('shell').dataset.inspector==='open'){closeSurface();}}});
 const activityThinking=$('activityThinking');
 const fileDraft=createAttachmentComposer({
   picker:$('attachmentPicker'),trigger:$('attachFiles'),composer:$('composer'),input:ui.input,list:$('composerAttachments'),
@@ -132,11 +132,11 @@ function syncSurface(){
  const d=$('dialog'),mode=d.open?d.dataset.surface:null;
  const full=mode==='page'||mode==='inspector'&&d.dataset.expanded==='true';
  $('main').inert=full;$('shell').dataset.fullSurface=full?'open':'closed';
- $('shell').dataset.inspector=mode==='inspector'||!$('understandingSidebar').hidden?'open':'closed';$('understandingToggle').setAttribute('aria-expanded',String($('shell').dataset.inspector==='open'));
+ $('shell').dataset.inspector=mode==='inspector'?'open':'closed';$('understandingToggle').setAttribute('aria-expanded',String($('shell').dataset.inspector==='open'));
  activity.syncLayout();
 }
 function closeSurface(){
- const d=$('dialog');surfaceEpoch++;disposeComputerPanel();
+ const d=$('dialog');surfaceEpoch++;disposeComputerPanel();parkUnderstanding();
  if(d.open)d.close();
  syncSurface();
 }
@@ -151,7 +151,7 @@ function surfaceNav(mode,scope){
      add('Cortex home',()=>openNoriCortex(gid));
      add('Files',()=>openGroupFiles(gid));
      add('NoriComputer',()=>openNoriComputer(gid));
-     add('Understanding',()=>gid===state.groupId?(closeSurface(),panelOpen(true)):openCortexUnderstanding(gid,groupMain(gid)));
+     add('Understanding',()=>gid===state.groupId?openLiveUnderstanding(gid):openCortexUnderstanding(gid,groupMain(gid)));
    }
  }else if(scope?.kind==='global'){
    add('Providers',openSettings);add('Model Scheduler',openModelScheduler);
@@ -167,17 +167,18 @@ function surfaceNav(mode,scope){
 function openSurface(mode,title,setup,saveAction=null,saveLabel='บันทึก',scope=null){
  const d=$('dialog'), content=$('dialogContent'),epoch=++surfaceEpoch;
  const sameMode=d.open&&d.dataset.surface===mode;
+ const wasExpanded=sameMode&&mode==='inspector'&&d.dataset.expanded==='true';
  disposeComputerPanel();
  if(d.open&&!sameMode)d.close();
- if(mode!=='modal')panelOpen(false);
+ parkUnderstanding();
  content.querySelectorAll('.groupFileList').forEach(disposeAttachmentViews);
  content.classList.remove('groupFilesContent');
- content.replaceChildren();d.dataset.surface=mode;d.dataset.expanded='false';
+ content.replaceChildren();d.dataset.surface=mode;d.dataset.expanded=String(wasExpanded);
  surfacePageScope=mode==='page'?scope:null;
  $('dialogTitle').textContent=title;$('dialogSave').textContent=saveLabel;
  $('dialogFooter').hidden=!saveAction;$('dialogSave').classList.toggle('hidden',!saveAction);$('dialogSave').disabled=false;
  $('surfaceExpand').hidden=mode!=='inspector';resizeInspector.hidden=mode!=='inspector';applyInspectorWidth();
- $('surfaceExpand').textContent='↔';$('surfaceExpand').title='ขยาย Inspector';$('surfaceExpand').setAttribute('aria-pressed','false');
+ $('surfaceExpand').textContent='↔';$('surfaceExpand').title='ขยาย Inspector';$('surfaceExpand').setAttribute('aria-pressed',String(wasExpanded));
  surfaceNav(mode,scope);
  setup(content);
  $('dialogForm').onsubmit=async event=>{
@@ -202,7 +203,7 @@ $('surfaceExpand').onclick=()=>{
 };
 $('dialog').addEventListener('close',()=>{
  if($('dialog').open)return;
- disposeComputerPanel();
+ disposeComputerPanel();parkUnderstanding();
  $('dialogContent').querySelectorAll('.groupFileList').forEach(disposeAttachmentViews);
  surfacePageScope=null;syncSurface();
 });
@@ -704,14 +705,20 @@ async function refreshContextUsage(gid,sid){
 $('contextUsage').onclick=()=>openContextBudget();
 let understandingGroup=null,understandingFetch=0,understandingState=null,understandingRecord=null;
 const understandingBase=(gid,sid=state.sessionId)=>'/api/groups/'+gid+(scopedGroup(gid)&&sid?'/sessions/'+sid:'')+'/understanding/';
-function panelOpen(open){
-  $('understandingSidebar').hidden=!open;
-  $('understandingToggle').setAttribute('aria-expanded',String(open||($('dialog').open&&$('dialog').dataset.surface==='inspector')));
-  syncSurface();if(open&&state.groupId)void refreshUnderstandingSidebar();
+function parkUnderstanding(){
+  const pane=$('understandingSidebar');pane.hidden=true;
+  if(pane.parentNode!==$('understandingParking'))$('understandingParking').append(pane);
 }
-$('understandingToggle').onclick=()=>{if($('shell').dataset.inspector==='open'){closeSurface();panelOpen(false);return;}if(state.groupId){surfaceEpoch++;openNoriCortex(state.groupId).catch(e=>toast(e.message));}};
-$('understandingClose').onclick=()=>panelOpen(false);
-$('understandingBack').onclick=()=>{panelOpen(false);if(state.groupId)openNoriCortex(state.groupId).catch(e=>toast(e.message));};
+function openLiveUnderstanding(gid=state.groupId){
+  if(!gid)return;
+  if(gid!==state.groupId)return openCortexUnderstanding(gid,groupMain(gid));
+  inspectorGroup=gid;openInspector('Understanding',container=>{
+    const pane=$('understandingSidebar');container.append(pane);pane.hidden=false;
+    renderUnderstandingSidebar();
+  });
+  void refreshUnderstandingSidebar();
+}
+$('understandingToggle').onclick=()=>{if($('shell').dataset.inspector==='open'){closeSurface();return;}if(state.groupId){surfaceEpoch++;openNoriCortex(state.groupId).catch(e=>toast(e.message));}};
 function panelLine(container,label,value){
   if(value===null||value===undefined||value===''||Array.isArray(value)&&!value.length)return;
   const title=document.createElement('div');title.className='understandingLabel';title.textContent=label;container.append(title);
@@ -728,6 +735,7 @@ function panelAnalysis(id,entry){
   if(!entry)return;
   for(const [label,key] of [['ความเข้าใจข้อความ','interpretation'],['เป้าหมาย','goal'],['บริบทที่เกี่ยวข้อง','context'],['สิ่งที่ยังไม่แน่ใจ','uncertainty'],['แนวทางดำเนินการ','approach']])panelLine(container,label,entry.analysis?.[key]);
   if(entry.analysis?.workIntent)panelLine(container,'Work intent',entry.analysis.workIntent);
+  if(entry.analysis?.liveInputAction)panelLine(container,'Live input',entry.analysis.liveInputAction);
   if(entry.workCheckpoint)panelLine(container,'Work Checkpoint','Round '+entry.workCheckpoint.roundsCompleted+' · '+escapeTime(entry.workCheckpoint.recordedAt));
   if(entry.notice)panelLine(container,'สถานะ',entry.notice);
 }
@@ -777,7 +785,7 @@ $('understandingHistory').onclick=async()=>{
     const [result,verified]=await Promise.all([api(understandingBase(gid,sid)+'revisions?limit=100'),api(understandingBase(gid,sid)+'verify')]);
     if(state.groupId!==gid||(scopedGroup(gid)&&state.sessionId!==sid))return;
     inspectorGroup=gid;openInspector('Understanding Core · Revision History',container=>{
-      container.append(btn('‹ Live Understanding','secondary compact dialogBack',()=>{closeSurface();panelOpen(true); }));
+      container.append(btn('‹ Live Understanding','secondary compact dialogBack',()=>openLiveUnderstanding(gid)));
       const p=document.createElement('p');p.textContent='Integrity: '+(verified.verification.valid?'Verified':'Unverified')+' · '+result.history.total+' revisions';container.append(p);
       for(const item of result.history.revisions)container.append(btn('R'+item.revision+' · '+item.change_reason+' · '+escapeTime(item.created_at),'secondary',async()=>{
         try{
@@ -1196,7 +1204,7 @@ async function openNoriCortex(gid=null){
   const request=surfaceEpoch;const {cortex}=await api(url);if(request!==surfaceEpoch)return;
   inspectorGroup=gid;
   openInspector('NoriCortex',c=>{
-    if(gid)c.append(btn('Live Understanding','secondary compact',()=>gid===state.groupId?(closeSurface(),panelOpen(true)):openCortexUnderstanding(gid,groupMain(gid)).catch(e=>toast(e.message))));
+    if(gid)c.append(btn('Live Understanding','secondary compact',()=>gid===state.groupId?openLiveUnderstanding(gid):openCortexUnderstanding(gid,groupMain(gid)).catch(e=>toast(e.message))));
     else c.append(btn('‹ Settings','secondary compact dialogBack',()=>openSettings().catch(e=>toast(e.message))));
     const hint=document.createElement('p');hint.className='hint';
     hint.textContent='Nori manages understanding, memory and knowledge itself. Inspect records and sources here; correct understanding by talking to Nori.';
@@ -2825,7 +2833,7 @@ async function sendChatInput(){
     const existing=state.steeringDraft,key=attachmentIds.join(',');
     const inputId=existing?.url===url&&existing.content===content&&existing.key===key?existing.inputId:newChatRequestId();
     state.steeringDraft={inputId,url,content,key};
-    const result=await api(url,'POST',{inputId,content,attemptId:state.chatAttemptId,attachmentIds,deliveryMode:'queue',
+    const result=await api(url,'POST',{inputId,content,attemptId:state.chatAttemptId,attachmentIds,deliveryMode:'interrupt',
       ...(attachmentIds.length?{attachmentSessionId:sid}:{})});
     if(state.busy){
       renderChatInput(result.message);

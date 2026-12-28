@@ -592,7 +592,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(!ticket)throw requestError('Chat Ticket not found',404);
           if(delegation&&ticket.sessionId!==delegation.childSessionId)throw requestError('Chat ticket does not belong to selected child',404);
           const chat=activeTickets.get(ticket.id);
-          const control=controlFor(content,ids,{live:!!chat});
+          let control=controlFor(content,ids,{live:!!chat});
+          // Ordinary UI text is interpreted by the model even when it resembles a legacy control phrase. The dedicated Pause button uses the existing direct control path.
+          if(enableUnderstandingLifecycle&&chat&&chat.acceptingInput!==false&&body.deliveryMode==='interrupt'&&control&&!control.operation&&!control.target&&['pause','finish','status','resume','stop'].includes(control.action))control=null;
           if(control){
             const intent={content,attachmentIds:[]};
             const replay=chatTickets.findRequest(gid,body.inputId,intent);
@@ -1059,6 +1061,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             return inputs.some(input=>input.includes('@'))
               ?mentionedSkillGuidance(plugins,store.getPluginAccess(gid),inputs):'';
           };
+          const applyLiveInputAction=(next,previous)=>{
+            if(next?.liveInputAction==='discuss'&&previous?.evidenceRequired&&['new','continue','revise'].includes(previous.workIntent)){
+              return {...next,goal:previous.goal,workIntent:previous.workIntent,evidenceRequired:true,continuation:previous.continuation};
+            }
+            return next;
+          };
+          const requestSemanticPause=()=>{
+            if(analysisRecord?.liveInputAction!=='pause')return false;
+            const paused=suspension.requestPause('User request interpreted by live Understanding Analysis');
+            if(paused.accepted){runningChat.acceptingInput=false;runningChat.stopReason='user_pause';}
+            return suspension.requested;
+          };
           const reviseForSteering=async signal=>{
             if(analysisBegun){
               const additions=steering.appliedEntries();
@@ -1073,9 +1087,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   context:{newestMessage:latest.content,originalRequest:content,liveInputs:additions.map(x=>({content:x.content,attachmentNames:(x.attachments??[]).map(f=>f.name)})),
                     understanding:await memory.bootstrap(gid),currentAnalysis:prior.current,previousAnalysis:prior.previous,effects:life.effects(),recoveryHold}});
                 signal?.throwIfAborted();abort.signal.throwIfAborted();
-                analysisRecord={...next,continuation:analysisRecord?.continuation||next.continuation};
+                analysisRecord=applyLiveInputAction({...next,continuation:analysisRecord?.continuation||next.continuation},analysisRecord);
                 life.update(coreTurnId,{phase:'acting',analysis:analysisRecord,notice:'Understanding Analysis revised for live input'});
                 analyzedInputs=additions.length;analysisPersisted=true;evt(res,'understanding_analysis',life.view());
+                requestSemanticPause();
               }
             }
           };
@@ -1084,10 +1099,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             async chat(options){
               keepEvidenceBatchReadOnly=false;
               await reviseForSteering(options.signal);
+              if(suspension.requested)return options.returnMessage?{content:'',tool_calls:[]}:'';
               const needsVision=['ollama','chatgpt'].includes(selectedProvider)&&options.messages.some(message=>
                 message.role==='user'&&message.attachments?.some(file=>file.kind==='image'));
               if(needsVision&&vision===undefined)vision=await models.visionAvailable(options.model,options.signal);
-              const guidance=[analysisBegun&&analysisRecord?'Observable pre-action Understanding Analysis for the current request (interpretation, not authority): '+JSON.stringify(analysisRecord):'',skillMentions(),evidenceRecovered
+              const guidance=[analysisBegun&&analysisRecord?'Observable pre-action Understanding Analysis for the current request (interpretation, not authority): '+JSON.stringify(analysisRecord):'',analysisRecord?.liveInputAction==='discuss'?'The latest user input is a side discussion. If you wish to respond now, use nori_publish_response with a conversational reply grounded in available knowledge, without claiming fresh verification. Then continue the unfinished authorized goal.':'',skillMentions(),evidenceRecovered
                 ?'Nori has verified the earlier effect and recorded the outcome. Continue the remaining authorized work using existing receipts. Never replay a settled action.':''
               ].filter(Boolean).join('\n\n');
               const [system,...history]=options.messages;
@@ -1356,7 +1372,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   const generated=await suspension.watchGeneration(abort.signal,signal=>trackedChat({...options,messages:prepared,reasoningEffort:'default',signal:AbortSignal.any([signal,options.signal??abort.signal])},'understanding_analysis'));
                   return generated;
                 };
-                analysisRecord=await analyzeUnderstanding({chat:analysisChat,model:selectedModel,sessionId:sid,
+                const initialAnalysisOptions={chat:analysisChat,model:selectedModel,sessionId:sid,
                   signal:foregroundModelSignal(selectedModel,abort.signal),attachments:userAttachments,
                   thinking:thinkingGuidance(plugins,store.getPluginAccess(gid),{newestMessage:content,hasAttachments:userAttachments.length>0}),
                   context:{newestMessage:content,legacyReference:legacyReference?life.legacyOverview().find(task=>task.id===legacyReference):null,attachmentNames:userAttachments.map(file=>file.name),
@@ -1364,10 +1380,19 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                     pendingSources:life.pending({exclude:coreTurnId,limit:3}).map(({userExcerpt,outcome})=>({userReported:userExcerpt,outcome})),
                     recent:rawHistory.filter(item=>item.id!==userMessage.id).slice(-4).map(item=>({role:item.role,content:item.content.slice(0,1200),status:item.status})),
                     recentUserRequests:(/(?:ทำต่อ|ต่อจาก|resume|continue|pick up)/iu.test(content)||['interrupted','paused','failed','deferred'].includes(prior.current?.phase))?rawHistory.filter(item=>item.role==='user'&&item.id!==userMessage.id).filter(item=>item.content.length>=40||/[\\/]/.test(item.content)).slice(-5).map(item=>item.content.slice(0,1500)):[],
-                    effects:life.effects(),recoveryHold,...((goalRun||waitingGoal?.state==='scheduled')?{goalContinuation:{goal:(goalRun??waitingGoal).goal,sourceMessageId:(goalRun??waitingGoal).sourceMessageId,nextExperiment:(goalRun??waitingGoal).experiment,method:(goalRun??waitingGoal).method,sequence:(goalRun??waitingGoal).sequence,origin:goalRun?'Core-scheduled; not a new user message':'A real user message arrived while an existing goal was waiting',...(goalSource?{laterUserInputs:rawHistory.filter(m=>m.role==='user'&&m.id!==goalSource.id&&m.createdAt>=goalSource.createdAt).slice(-4).map(m=>({id:m.id,content:m.content.slice(0,1200)}))}:{})}}:{})}});
+                    effects:life.effects(),recoveryHold,...((goalRun||waitingGoal?.state==='scheduled')?{goalContinuation:{goal:(goalRun??waitingGoal).goal,sourceMessageId:(goalRun??waitingGoal).sourceMessageId,nextExperiment:(goalRun??waitingGoal).experiment,method:(goalRun??waitingGoal).method,sequence:(goalRun??waitingGoal).sequence,origin:goalRun?'Core-scheduled; not a new user message':'A real user message arrived while an existing goal was waiting',...(goalSource?{laterUserInputs:rawHistory.filter(m=>m.role==='user'&&m.id!==goalSource.id&&m.createdAt>=goalSource.createdAt).slice(-4).map(m=>({id:m.id,content:m.content.slice(0,1200)}))}:{})}}:{})}};
+                for(;;){
+                  steering.appendTo(history);
+                  const additions=steering.appliedEntries(),latest=additions.at(-1);
+                  const liveOptions=latest?{...initialAnalysisOptions,attachments:[...new Map([...userAttachments,...additions.flatMap(x=>x.attachments??[])].map(x=>[x.id,x])).values()],thinking:thinkingGuidance(plugins,store.getPluginAccess(gid),{newestMessage:latest.content,live:true}),context:{...initialAnalysisOptions.context,newestMessage:latest.content,originalRequest:content,liveInputs:additions.map(x=>({content:x.content,attachmentNames:(x.attachments??[]).map(f=>f.name)}))}}:initialAnalysisOptions;
+                  const draft=await steering.watch(abort.signal,signal=>analyzeUnderstanding({...liveOptions,signal:foregroundModelSignal(selectedModel,signal)}),{interruptQueued:false});
+                  if(draft.changed)continue;
+                  analysisRecord=draft.value;analyzedInputs=additions.length;break;
+                }
                 abort.signal.throwIfAborted();
                 life.update(coreTurnId,{phase:'acting',analysis:analysisRecord});
                 analysisPersisted=true;
+                if(requestSemanticPause())throw Object.assign(new Error('Safe suspension requested by live Understanding Analysis'),{code:'SAFE_SUSPENSION'});
                 if(!goalRun&&waitingGoal?.state==='scheduled'&&analysisRecord.evidenceRequired){
                   const pending=goalContinuity.read(gid,sid);
                   if(pending?.goalId===waitingGoal.goalId&&pending.state==='scheduled'){
@@ -1458,7 +1483,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               }}):null;
             const coreContinuation=useCoreEffects&&toolsForTurn?createCoreContinuation({store,memory,life,modelBackend:{activeContextWindow:async model=>selectedProvider==='ollama'?await models.activeContextWindow?.(model):(await models.modelInfo?.(model))?.contextLength},gid,turnId:coreTurnId,model:selectedModel,sourceSid,userMessage,ticket,signal:abort.signal,currentSession:()=>sid,liveMessages:()=>steering.messages(),provider:selectedProvider,configuredWindowTokens:requestedContextWindow,
               publishedMessages:()=>recentResponses,resourceUsage:()=>workResources.snapshot(),compactContext,basePromptUsage:()=>originalNativePrompt,
-              synthesizeHandoff:details=>suspension.watchGeneration(abort.signal,signal=>synthesizeContextHandoff({...details,model:selectedModel,sessionId:sid,signal,chat:options=>trackedChat({...options,afterModelRound:details.roundsCompleted},'context_handoff')})),
+              synthesizeHandoff:async details=>{
+                const draft=await steering.watch(abort.signal,liveSignal=>suspension.watchGeneration(abort.signal,signal=>synthesizeContextHandoff({...details,model:selectedModel,sessionId:sid,signal:AbortSignal.any([signal,liveSignal]),chat:options=>trackedChat({...options,afterModelRound:details.roundsCompleted},'context_handoff')})),{interruptQueued:false});
+                return draft.changed?null:draft.value;
+              },
               canMove:()=>!suspension.requested&&ownsAttempt()&&!steering.pending&&!pendingApprovals.has(key)&&!deletingGroups.has(gid)&&!recoveryHold&&!upgradeQuiesce.isDraining()&&store.getSession(gid,sid).status==='running',
               onPressure:details=>evt(res,'context_pressure',details),
               onMove:({sourceSessionId,checkpoint,actualPromptTokens,projectedPromptTokens,thresholdPercent,effectiveThresholdTokens,trigger,windowTokens,windowSource,configuredWindowTokens,reportedWindowTokens,understanding})=>{
@@ -1538,7 +1566,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   think:thinkMode==='auto'?undefined:thinkMode==='on',reasoningEffort,numPredict:maxTokens,numCtx:requestedContextWindow,
                   maxRounds:agentRoundLimit,maxActions:agentToolCallLimit??Infinity,pauseAtActionLimit:true,compactContext,deferredToolPrompt,
                   shouldLoadToolContext:async signal=>{await reviseForSteering(signal);return !canDeferToolContext();},
-                  onUsage:usage=>{latestUsage=usage;},onEvent,steering,
+                  onUsage:usage=>{latestUsage=usage;},onEvent,steering,beforeLiveInput:analysisBegun?reviseForSteering:null,allowDiscussionMilestone:()=>analysisRecord?.liveInputAction==='discuss',
                   allowEmptyContinuation:useCoreEffects,
                   deferGoal:useCoreEffects&&!delegation&&selectedProvider!=='chatgpt'&&['new','continue','revise'].includes(analysisRecord?.workIntent)&&analysisRecord?.evidenceRequired===true?async(args,{trace,roundsCompleted})=>{
                     if(!ownsAttempt()||suspension.requested||steering.pending||pendingApprovals.has(key)||recoveryHold||upgradeQuiesce.isDraining()||!life.rolloverEvidence(coreTurnId,trace))

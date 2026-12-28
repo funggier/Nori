@@ -11,7 +11,7 @@ import {registerFilesystemTools} from '../Plugins/LocalComputer/vendor/modules/f
 const report=output=>({content:[{type:'text',text:JSON.stringify(output)}]});
 const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
 const analysis={interpretation:'Understand the request',goal:'Work within the group',context:'Use prior understanding',uncertainty:'Check actual state',approach:'Respond or use authorized tools',continuation:false};
-async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onHandoff=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,toolContext=null,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null,coreManagedMemory=true,modelIds=['mock']}={}){
+async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedConsolidation=false,uncertain=false,onAction=null,onConsolidation=null,onHandoff=null,onAnalysis=null,onChatOptions=null,onAgentAction=null,activeWindow=null,experienceSchema=false,expectMilestone=false,managedProcess=null,answerFirst=false,workIntent=null,evidenceRequired=false,toolContext=null,realFilesystem=false,enableScopedSessions=false,onToolDispatch=null,liveInputAction=null,coreManagedMemory=true,modelIds=['mock']}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-understanding-http-'));
  let app,group,sid,turn=0,invoked=0;
  const phases=[],captured=[];
@@ -25,7 +25,7 @@ async function fixture(t,{badAnalysis=false,truncatedAnalysis=false,truncatedCon
    if(onAnalysis)await onAnalysis(options,context);
    if(badAnalysis)return 'bad JSON';
    if(truncatedAnalysis)options.onFinish?.('length');
-   return JSON.stringify({...analysis,interpretation:'Understand: '+context.newestMessage,continuation:context.newestMessage==='ทำต่อ',answerFirst,workIntent:workIntent??(context.newestMessage==='ทำต่อ'?'continue':'new'),evidenceRequired,...(toolContext?{toolContext:typeof toolContext==='function'?toolContext(context):toolContext}:{})});
+   return JSON.stringify({...analysis,interpretation:'Understand: '+context.newestMessage,continuation:context.newestMessage==='ทำต่อ',answerFirst,workIntent:workIntent??(context.newestMessage==='ทำต่อ'?'continue':'new'),evidenceRequired,...(liveInputAction&&context.liveInputs?.length?{liveInputAction:liveInputAction(context)}:{}),...(toolContext?{toolContext:typeof toolContext==='function'?toolContext(context):toolContext}:{})});
   }
   if(system.includes('Maintain the CURRENT understanding')){
    phases.push('consolidation');
@@ -2105,4 +2105,82 @@ test('Fresh context baseline above the configured efficiency target does not cau
   assert.equal(handoffs,1);return {content:'Both verified',tool_calls:[]};
  }});fs.writeFileSync(path.join(f.root,'first.txt'),'x'.repeat(6500));fs.writeFileSync(path.join(f.root,'second.txt'),'short result');f.app.store.updateWorkspace(f.group.id,{expectedRevision:f.app.store.getWorkspace(f.group.id).revision,contextRenewalPercent:30});
  const output=await f.chat('Read both fixtures and verify');assert.equal(f.invoked,2);assert.equal(actions,3);assert.equal(handoffs,1);assert.match(output,/event: done/);
+});
+
+test('Semantic live input can pause an active action immediately without an exact control phrase', {timeout:10000},async t=>{
+ const entered=Promise.withResolvers(),oldAborted=Promise.withResolvers();
+ let actionCount=0;
+ const phrase='I need to use the computer for a while; leave the project where it is, please.';
+ const f=await fixture(t,{evidenceRequired:true,liveInputAction:()=> 'pause',onAgentAction:async options=>{
+  if(++actionCount>1)return {content:'Unexpected continued work',tool_calls:[]};
+  entered.resolve();
+  await new Promise((resolve,reject)=>{const cancelled=()=>{oldAborted.resolve();reject(options.signal.reason);};options.signal.addEventListener('abort',cancelled,{once:true});if(options.signal.aborted)cancelled();});
+ }});
+ const requestId=crypto.randomUUID(),groupPath=f.base+'/api/groups/'+f.group.id;
+ const chatPromise=fetch(groupPath+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Implement fixture project',model:'mock',useTools:true})}).then(r=>r.text());
+ try{
+  await entered.promise;
+  const response=await fetch(groupPath+'/chat/requests/'+requestId+'/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:phrase,inputId:crypto.randomUUID(),deliveryMode:'interrupt'})});
+  assert.equal(response.status,202);
+  await oldAborted.promise;
+  const output=await chatPromise;
+  assert.match(output,/user_pause/);assert.equal(actionCount,1,'no new action generation after model interprets pause');
+  assert.equal(f.invoked,0);assert.equal(f.captured.at(-1).newestMessage,phrase);
+  const view=await f.view();assert.equal(view.current.phase,'paused');assert.equal(view.current.analysis.liveInputAction,'pause');
+ }finally{await fetch(groupPath+'/chat/requests/'+requestId+'/stop',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(()=>{});await chatPromise.catch(()=>{});}
+});
+test('Live input interrupts an in-flight Understanding Analysis and the revised analysis sees the exact update', {timeout:10000},async t=>{
+ const entered=Promise.withResolvers(),oldAborted=Promise.withResolvers(),release=Promise.withResolvers();let count=0,actionCount=0;
+ const f=await fixture(t,{liveInputAction:()=> 'revise',onAnalysis:async(options,ctx)=>{
+  if(++count===1){entered.resolve();await Promise.race([release.promise,new Promise((resolve,reject)=>{const cancel=()=>{oldAborted.resolve(true);reject(options.signal.reason);};options.signal.addEventListener('abort',cancel,{once:true});if(options.signal.aborted)cancel();})]);}
+  else assert.equal(ctx.newestMessage,'Use a different format, thanks.');
+ },onAction:async options=>{actionCount++;assert.equal(options.messages.at(-1).content,'Use a different format, thanks.');return 'Revised result';}});
+ const requestId=crypto.randomUUID(),groupPath=f.base+'/api/groups/'+f.group.id;
+ const chatPromise=fetch(groupPath+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Prepare fixture answer',model:'mock',useTools:false})}).then(r=>r.text());
+ try{
+  await entered.promise;
+  const response=await fetch(groupPath+'/chat/requests/'+requestId+'/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'Use a different format, thanks.',inputId:crypto.randomUUID(),deliveryMode:'interrupt'})});
+  assert.equal(response.status,202);assert.equal(await Promise.race([oldAborted.promise,new Promise(resolve=>setTimeout(()=>resolve(false),1000))]),true,'previous analysis must be interrupted, not queued');
+  const output=await chatPromise;assert.match(output,/Revised result/);assert.equal(actionCount,1);assert.equal(count,2);assert.equal(f.captured[1].originalRequest,'Prepare fixture answer');
+ }finally{release.resolve();await chatPromise.catch(()=>{});}
+});
+
+test('Live semantic pause takes precedence over context synthesis after an admitted tool settles', {timeout:10000},async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();let actions=0,handoffs=0;
+ const f=await fixture(t,{activeWindow:32768,evidenceRequired:true,realFilesystem:true,liveInputAction:()=> 'pause',
+ onToolDispatch:async name=>{if(name==='read_text_file'){entered.resolve();await release.promise;}},
+ onHandoff:async()=>{handoffs++;return JSON.stringify({progress:'read',nextStep:'continue',uncertainties:'none'});},
+ onAgentAction:async options=>{actions++;options.onUsage?.({promptTokens:19200,completionTokens:40});if(actions===1)return tool('nori_local_read_text_file',{path:path.join(f.root,'fixture.txt')});return {content:'unexpected continued action',tool_calls:[]};}});
+ fs.writeFileSync(path.join(f.root,'fixture.txt'),'KEEP_RECEIPT\n'+'x'.repeat(5000));f.app.store.updateWorkspace(f.group.id,{expectedRevision:f.app.store.getWorkspace(f.group.id).revision,contextRenewalPercent:60});
+ const requestId=crypto.randomUUID(),groupPath=f.base+'/api/groups/'+f.group.id;
+ const chat=fetch(groupPath+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Read the long fixture and continue carefully',model:'mock',useTools:true})}).then(r=>r.text());
+ try{await entered.promise;const reply=await fetch(groupPath+'/chat/requests/'+requestId+'/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'Leave the project as it is for the rest of today.',inputId:crypto.randomUUID(),deliveryMode:'interrupt'})});assert.equal(reply.status,202);release.resolve();const output=await chat;assert.match(output,/user_pause/);assert.equal(f.invoked,1);assert.equal(handoffs,0,'review the newer user input before optional synthesis');assert.equal(actions,1);assert.ok((await f.view()).current.workCheckpoint.readReceipts.length>0);}
+ finally{release.resolve();await chat.catch(()=>{});}
+});
+test('Live input interrupts a model context-handoff generation without discarding settled receipts', {timeout:10000},async t=>{
+ const entered=Promise.withResolvers(),oldAborted=Promise.withResolvers(),release=Promise.withResolvers();let actions=0;
+ const f=await fixture(t,{activeWindow:32768,evidenceRequired:true,realFilesystem:true,liveInputAction:()=> 'pause',
+ onHandoff:async(payload,options)=>{entered.resolve();await Promise.race([release.promise,new Promise((resolve,reject)=>{const cancel=()=>{oldAborted.resolve(true);reject(options.signal.reason);};options.signal.addEventListener('abort',cancel,{once:true});if(options.signal.aborted)cancel();})]);return JSON.stringify({progress:'read',nextStep:'continue',uncertainties:'none'});},
+ onAgentAction:async options=>{actions++;options.onUsage?.({promptTokens:19200,completionTokens:40});if(actions===1)return tool('nori_local_read_text_file',{path:path.join(f.root,'fixture.txt')});return {content:'unexpected continued action',tool_calls:[]};}});
+ fs.writeFileSync(path.join(f.root,'fixture.txt'),'KEEP_RECEIPT\n'+'x'.repeat(5000));f.app.store.updateWorkspace(f.group.id,{expectedRevision:f.app.store.getWorkspace(f.group.id).revision,contextRenewalPercent:60});
+ const requestId=crypto.randomUUID(),groupPath=f.base+'/api/groups/'+f.group.id;
+ const chat=fetch(groupPath+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Read the long fixture and continue',model:'mock',useTools:true})}).then(r=>r.text());
+ try{await entered.promise;const reply=await fetch(groupPath+'/chat/requests/'+requestId+'/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'I need this project left alone until later.',inputId:crypto.randomUUID(),deliveryMode:'interrupt'})});assert.equal(reply.status,202);assert.equal(await Promise.race([oldAborted.promise,new Promise(r=>setTimeout(()=>r(false),1000))]),true,'older handoff generation must be interrupted');const output=await chat;assert.match(output,/user_pause/);assert.equal(f.invoked,1);assert.equal(actions,1);assert.equal(f.app.store.getSession(f.group.id,f.sid).contextHandoffCount,0);assert.ok((await f.view()).current.workCheckpoint.readReceipts.length>0);}
+ finally{release.resolve();await chat.catch(()=>{});}
+});
+
+test('Live discussion can publish a conversational reply before new evidence while preserving active project work', {timeout:10000},async t=>{
+ const entered=Promise.withResolvers();let actions=0;
+ const f=await fixture(t,{activeWindow:32768,evidenceRequired:true,realFilesystem:true,liveInputAction:()=> 'discuss',expectMilestone:true,onAgentAction:async options=>{
+  actions++;
+  if(actions===1){entered.resolve();await new Promise((resolve,reject)=>{const cancel=()=>reject(options.signal.reason);options.signal.addEventListener('abort',cancel,{once:true});if(options.signal.aborted)cancel();});}
+  if(actions===2){assert.match(options.messages[0].content,/liveInputAction":"discuss/);return tool('nori_publish_response',{content:'We can discuss the layout; I will keep the project going.'});}
+  if(actions===3){assert.ok(f.app.store.messages(f.group.id,f.sid).some(m=>m.role==='assistant'&&m.status==='milestone'),'discussion reply is visible before executing the next tool');return tool('nori_local_read_text_file',{path:path.join(f.root,'fixture.txt')});}
+  return {content:'Read finished; exact marker DISCUSSION_FIXTURE.',tool_calls:[]};
+ }});
+ fs.writeFileSync(path.join(f.root,'fixture.txt'),'DISCUSSION_FIXTURE');
+ const requestId=crypto.randomUUID(),groupPath=f.base+'/api/groups/'+f.group.id;
+ const chat=fetch(groupPath+'/sessions/'+f.sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId,content:'Read the fixture as part of the project',model:'mock',useTools:true})}).then(r=>r.text());
+ try{await entered.promise;const reply=await fetch(groupPath+'/chat/requests/'+requestId+'/input',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'What do you think of the layout idea while you work?',inputId:crypto.randomUUID(),deliveryMode:'interrupt'})});assert.equal(reply.status,202);const output=await chat;assert.match(output,/event: response_milestone/);assert.match(output,/DISCUSSION_FIXTURE/);assert.equal(f.invoked,1);assert.equal((await f.view()).current.phase,'completed');}
+ finally{await chat.catch(()=>{});}
 });

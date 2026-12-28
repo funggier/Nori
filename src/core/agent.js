@@ -170,7 +170,7 @@ export async function runAgentTurn({
   modelBackend, model, messages, registry, broker, creativeBroker, webBroker, epiweaveBroker, searxngBroker, groupId, sessionId=null, memory, workspaceKnowledge,searchHistory,searchProfileMemory=()=>({results:[]}),readRuntimeState=()=>null,readContinuity=async()=>null,toolExperience,subagentControl=null,
   isPluginEnabled=()=>true,
   think, reasoningEffort, numPredict, numCtx, onUsage=()=>{}, signal, onEvent=()=>{}, requestApproval=async()=>false, toolJournal=null,
-  beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,
+  beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,beforeLiveInput=null,allowDiscussionMilestone=()=>false,
   maxRounds, maxActions, pauseAtActionLimit=false, compactContext=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
   prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false,recoverEffects=null,verifyWorkCompletion=()=>false,supersedeFileEffect=null,suspension=null,
   deferredToolPrompt=null,shouldLoadToolContext=null,deferGoal=null,enablePrimaryTools=false,previousToolHints=[]
@@ -342,7 +342,14 @@ export async function runAgentTurn({
         transcript[0]={...transcript[0],content:transcript[0].content+'\n\nAutomatic independent readback before resuming: '+reply(recovered)+'. Matched IDs are now settled; do not repeat their effects. Inspect current deliverables and continue the remaining work.'};
       }
     }
-    steering?.appendTo(transcript);
+    // The latest durable user input is reviewed before optional Context synthesis or another effect.
+    for(;;){
+      const added=steering?.appendTo(transcript);
+      if(!added?.length||!beforeLiveInput)break;
+      const review=await steering.watch(signal,beforeLiveInput,{interruptQueued:false});
+      if(suspension?.requested)return suspendedResult(trace,tooling);
+      if(!review.changed)break;
+    }
     // At the next generation boundary, include the just-settled tool batch and newly exposed schemas. A forecast is not a native measurement.
     if(round>0&&allowEmptyContinuation&&beforeToolRound&&lastNativeBudget&&actionCount<actionLimit){
       const nextBytes=Buffer.byteLength(JSON.stringify([transcript,toolContextLoaded?currentDefinitions():[loadToolContext]]),'utf8');
@@ -617,7 +624,8 @@ export async function runAgentTurn({
     if(publishResponse&&response.tool_calls.some(call=>call?.function?.name==='nori_publish_response')){
       const [call]=response.tool_calls;
       const value=parseArgs(call?.function?.arguments)?.content;
-      const evidenceGateBlocked=needsLiveEvidence()&&!answerBeforeWork&&observedOutcomes<=publishedOutcomes;
+      const discussionReply=allowDiscussionMilestone()&&(steering?.appliedCount??0)>publishedInputCount;
+      const evidenceGateBlocked=needsLiveEvidence()&&!answerBeforeWork&&!discussionReply&&observedOutcomes<=publishedOutcomes;
       const canPublish=readyToPublish&&!evidenceGateBlocked&&response.tool_calls.length===1&&round+1<roundLimit&&!steering?.pending&&
         typeof value==='string'&&value.trim()&&value.length<=12000;
       const milestone=canPublish?publish(value.trim()):null;
