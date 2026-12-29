@@ -38,3 +38,7 @@ Provider dependencies/programs are **not bundled** into Nori. Setup is local and
 - VGate upstream includes additional tunnel/credential workflows; **not included** in the Nori Plugin. Never copy VGate `local-secrets/`, `vgate.local.json`, `mcp-conf.yaml`, tunnel binary or running processes into Nori.
 
 See `references/natural-language-setup.md`, `references/provider-connections.md`, `references/gateway-architecture.md`, and `references/vgate-upstream-readme.md` for source details. The plugin uses the upstream MIT license retained as `vendor/LICENSE`.
+
+### Unity Editor readiness without Windows input
+
+For an exact Unity project directory, discover creative_unity_editor_install_bridge, creative_unity_editor_status and creative_unity_editor_refresh. Install explicitly once (Editor-only source, no overwrite of different source); wait until Unity imports it and reports a live heartbeat. Refresh returns requested with requestId, not success. Poll that exact request via status until domainReloadObserved and canBuild are true or compiler error/interruption is reported. Do not Build from stale/idle status; no keyboard focus is required after initial import. Pending requests must not be replayed. This bridge complements Unity MCP and does not execute arbitrary code.

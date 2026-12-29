@@ -3,14 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {checkedToolArguments,createToolResultCache} from './tool-result-delivery.js';
+import {unityEditorTools,isUnityEditorTool,invokeUnityEditorTool} from './unity-editor-tools.js';
 
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const readOnly=new Set(['vgate_status','vgate_list_providers','vgate_provider_connections',
-  'vgate_provider_discover','vgate_provider_tools','creative_list_locations']);
+  'vgate_provider_discover','vgate_provider_tools','creative_list_locations','creative_unity_editor_status']);
 const providers=['roblox','blender','unity','godot','monogame','clipstudio'];
 const bounded=(s,max)=>String(s??'').trim().slice(0,max);
-const meta=[
+const meta=[...unityEditorTools,
  {name:'creative_set_program_location',
   description:'When the user tells Nori where Blender, Unity, Godot, Roblox Studio, MonoGame or CLIP STUDIO PAINT is installed OR where a project folder is, validate and save that real local path. For supported paths, also configure the underlying MCP provider. Other executable paths are saved as hints ONLY and do not imply MCP connected. Requires Creative Apps Plugin permission.',
   inputSchema:{type:'object',properties:{
@@ -135,8 +136,8 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
   const catalog=async gid=>{
     access(gid); // validate SessionGroup, but metadata itself requires no execution permission
     if(!pluginInstalled())throw error('Creative Apps Plugin not installed',404);
-    const runtime=await adapter();
-    return[...meta,...await runtime.listCreativeAppsTools()];
+    try{const runtime=await adapter();return[...meta,...await runtime.listCreativeAppsTools()];}
+    catch{/* Project-local Unity tools and setup metadata remain available when VGate is unavailable. */return meta.map(t=>({...t,metadata:{...t.metadata,gatewayCatalogStatus:'unavailable'}}));}
   };
   return{
     async tools(gid,query=''){
@@ -188,7 +189,8 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
       let message='failure',success=false;
       try{
         let result;
-        if(ticket.name==='creative_set_program_location')result=await setProgramLocation(ticket.args);
+        if(isUnityEditorTool(ticket.name))result=invokeUnityEditorTool(ticket.name,ticket.args);
+        else if(ticket.name==='creative_set_program_location')result=await setProgramLocation(ticket.args);
         else if(ticket.name==='creative_list_locations'){
           result={isError:false,content:[{type:'text',text:JSON.stringify(getLocations(),null,2)}],
             structuredContent:getLocations()};

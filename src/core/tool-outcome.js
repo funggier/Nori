@@ -33,18 +33,23 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
     ['preview','rejected','unchanged','applied','uncertain'].includes(rawEdit.status)?rawEdit:null;
   const browserReceipt=pluginId==='WebAccess'&&toolName.startsWith('web_browser_')?object(execution?.result?.structuredContent):null;
   const browserRejected=!success&&browserReceipt?.contract==='nori.browser-dispatch.v1'&&browserReceipt.toolName===toolName&&browserReceipt.status==='blocked'&&browserReceipt.dispatched===false&&['BROWSER_CONTROL_BLOCKED','BROWSER_PERMISSION_BLOCKED'].includes(browserReceipt.code);
-  const rejected=!success&&edit?.status==='rejected'&&edit.writeAttempted===false||browserRejected;
+  const unityReceipt=pluginId==='CreativeApps'&&['creative_unity_editor_install_bridge','creative_unity_editor_refresh','creative_unity_editor_status'].includes(toolName)?object(execution?.result?.structuredContent):null;
+  const unity=unityReceipt?.contract==='nori.unity-editor.v1'?unityReceipt:null;
+  const unityRejected=!success&&unity?.dispatched===false&&['invalid_project','invalid_arguments','bridge_conflict','not_installed','waiting_for_editor','editor_offline','compiling','updating','playing','request_pending','requested','refreshing','awaiting_domain_reload'].includes(unity.status);
+  const unityRunning=success&&unity?.requestId&&['requested','refreshing','compiling','awaiting_domain_reload'].includes(unity.status);
+  const unityFailed=success&&toolName==='creative_unity_editor_status'&&['compile_error','refresh_error','interrupted'].includes(unity?.status);
+  const rejected=!success&&edit?.status==='rejected'&&edit.writeAttempted===false||browserRejected||unityRejected;
   const noWriteSuccess=success&&['preview','unchanged'].includes(edit?.status)&&edit.writeAttempted===false;
   const processRecord=success&&pluginId==='LocalComputer'&&(managedStarts.has(toolName)||toolName==='session_status')
     ?managedProcessRecord(execution.result):null;
-  const operation=edit?.status??(browserRejected?'rejected':processRecord?.session_id
+  const operation=edit?.status??(unityRejected||browserRejected?'rejected':unityRunning?'running':processRecord?.session_id
     ?processRecord.completed===true?'completed':processRecord.running===true?'running':'unknown':null);
   const journalState=success&&!noWriteSuccess?'succeeded':readOnly||rejected||noWriteSuccess?'blocked':'uncertain';
   // blocked is the legacy journal's no-effect settlement, not a claim that
   // a successful preview was denied. Preserve its observed operation separately.
   const effectState=readOnly||rejected?'none':noWriteSuccess?edit.status:
     !success?'unknown':edit?.status==='applied'&&edit.writeAttempted===true?'applied':'reported_success';
-  const executionState=processRecord?.running===true?'running':
+  const executionState=unityFailed?'failed':unityRunning?'running':processRecord?.running===true?'running':
     processRecord?.completed===true&&Number.isSafeInteger(processRecord.exit_code)?
       processRecord.exit_code===0?'completed':'failed':success?'completed':rejected?'rejected':'failed';
   const verification=edit?fileVerification(edit):null;
@@ -59,7 +64,7 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
       'MCP error -32602: Input validation error: Invalid arguments for tool '+toolName+':'
     ].some(prefix=>errorText.startsWith(prefix));
   const blockerKind=execution?.blocker?.kind;
-  const reasonCode=browserRejected?browserReceipt.code:typeof edit?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(edit.code)?edit.code:
+  const reasonCode=unityRejected?'UNITY_EDITOR_'+unity.status.toUpperCase():browserRejected?browserReceipt.code:typeof edit?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(edit.code)?edit.code:
     success?null:pluginId==='CreativeApps'&&execution?.downstreamError===true?'DOWNSTREAM_REPORTED_ERROR':reportedInputError?'MCP_INPUT_VALIDATION_REPORTED':
       pluginId==='LocalComputer'&&typeof blockerKind==='string'&&/^[a-z_]{1,40}$/.test(blockerKind)
         ?'LOCAL_'+blockerKind.toUpperCase():
@@ -70,6 +75,7 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
     ...(processRecord?{sessionId:processRecord.session_id,
       ...(processRecord.completed===true&&Number.isSafeInteger(processRecord.exit_code)?{exitCode:processRecord.exit_code}:{}),
       ...(operation!=='completed'?{observeWith:'session_status'}:{})}:{}),
+    ...(unity&&typeof unity.requestId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(unity.requestId)?{unityRequestId:unity.requestId,...(unityRunning?{observeWith:'creative_unity_editor_status'}:{})}:{}),
     ...(reasonCode?{reasonCode}:{})};
   return {outcome,edit,processRecord,rejected};
 }
@@ -87,5 +93,6 @@ export function storedToolOutcome(value){
     ...(['preview','rejected','unchanged','applied','uncertain','completed','running','unknown'].includes(value.operation)?{operation:value.operation}:{}),
     ...(typeof value.reasonCode==='string'&&/^[A-Z0-9_]{1,80}$/.test(value.reasonCode)?{reasonCode:value.reasonCode}:{}),
     ...(typeof value.sessionId==='string'&&/^proc-\d{1,20}-\d{1,12}$/.test(value.sessionId)?{sessionId:value.sessionId}:{}),
+    ...(typeof value.unityRequestId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value.unityRequestId)?{unityRequestId:value.unityRequestId,...(value.observeWith==='creative_unity_editor_status'?{observeWith:value.observeWith}:{})}:{}),
     ...(Number.isSafeInteger(value.exitCode)?{exitCode:value.exitCode}:{}),...(verification?{verification}:{})};
 }

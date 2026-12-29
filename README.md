@@ -20,10 +20,11 @@ The experimental **ChatGPT-MCP External Intelligence bridge** exposes a separate
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is public; bundled components retain their own licenses.
 
-## Status — v0.47.15 (Windows x64)
+## Status — v0.47.16 (Windows x64)
 
 Start locally with `Start-Nori.cmd`. For a trusted LAN setup, configure your own address, port and password; the retired `Start-Nori-8898.cmd` is not included. See [Config and LAN Guide (Thai)](docs/CONFIG_TH.md). For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
 
+- **v0.47.16 (Unity Editor Readiness)** Project-local editor-only refresh/compilation bridge, exact request receipts with domain reload and compiler diagnostics. [Thai release notes](docs/RELEASE_NOTES_v0.47.16_TH.md).
 - **v0.47.15 (Session Group Notifications)** Durable Core-owned Subagent lifecycle events, typed quota errors, NoriWorking group notifications, bounded Main context and read-only MCP cursor. [Thai release notes](docs/RELEASE_NOTES_v0.47.15_TH.md).
 - **v0.47.14 (Reliable & Efficient Result Transport)** External 24K adaptive result pages with bounded escaped wire size; exact source shell tail/stream evidence and native 6K context protection. [Thai release notes](docs/RELEASE_NOTES_v0.47.14_TH.md).
 - **v0.47.13 (Tool Gateway Reliability)** Explicit downstream failure status, parseable bounded tool results with Session-scoped paging, typed argument size and pre-dispatch busy diagnostics. [Thai release notes](docs/RELEASE_NOTES_v0.47.13_TH.md).
