@@ -114,7 +114,7 @@ const tools = [
   },
   {
     name: 'nori_prepare_tool',
-    description: 'Prepare one exact tool call through the selected Nori Core broker. Nori validates the live schema, plugin enablement and permission, then returns a short-lived single-use ticket. Preparation is not execution.',
+    description: 'Prepare one exact tool call through the selected Nori Core broker. LocalComputer and CreativeApps accept at most 30000 serialized JSON UTF-16 code units. Nori validates schema, enablement and permission, then returns a short-lived single-use ticket. Preparation is not execution.',
     inputSchema: schema({
       groupId: groupIdProperty, sessionId: sessionIdProperty,
       pluginId: { type: 'string', enum: [...pluginIds] },
@@ -133,6 +133,12 @@ const tools = [
       confirmed: { type: 'boolean', description: 'Set true only when the user has explicitly confirmed this operation or the applicable Nori permission is Allow.' }
     }, ['groupId', 'sessionId', 'pluginId', 'ticketId', 'confirmed']),
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
+  },
+  {
+    name: 'nori_read_tool_result',
+    description: 'Read one page of a large tool result retained temporarily in the exact Session. Use the actionId from result.delivery, concatenate chunk strings in order, and parse only after nextOffset is null. Does not execute the tool again. Cache may expire or be evicted. Prefer file-backed media.',
+    inputSchema: schema({groupId:groupIdProperty,sessionId:sessionIdProperty,pluginId:{type:'string',enum:['LocalComputer','CreativeApps']},actionId:string('Exact actionId returned in result.delivery.',80),offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:6000}},['groupId','sessionId','pluginId','actionId']),
+    annotations: {readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}
   },
   {
     name: 'nori_save_understanding',
@@ -297,7 +303,7 @@ export function createChatGPTMcpProvider({
           executionAuthority: 'Nori Core',
           modelInvocation: false,
           delegatedChildModelInvocation:!!scopedEnabled(),
-          capabilities: ['session-groups', 'sessions', 'understanding', 'context', 'tool-discovery', 'prepare-execute', 'lifecycle-inspection', 'effect-review', 'activity-checkpoints']
+          capabilities: ['session-groups', 'sessions', 'understanding', 'context', 'tool-discovery', 'prepare-execute', 'lifecycle-inspection', 'effect-review', 'activity-checkpoints', 'paged-tool-results']
         };
 
       case 'nori_list_session_groups': {
@@ -466,6 +472,14 @@ export function createChatGPTMcpProvider({
         }
       }
 
+      case 'nori_read_tool_result': {
+        session(args.groupId,args.sessionId);
+        const selected=broker(args.pluginId);
+        if(typeof selected.readResult!=='function')throw error('This broker does not retain paged results.',404);
+        const page=selected.readResult(args.groupId,args.sessionId,text(args.actionId,80),{offset:args.offset??0,limit:args.limit??6000});
+        record(args.groupId,args.sessionId,'nori_read_tool_result','succeeded',text(args.actionId,80));
+        return page;
+      }
       case 'nori_save_understanding': {
         session(args.groupId, args.sessionId);
         if (!memory.enabled(args.groupId)) throw error('OngoingUnderstanding is disabled for this SessionGroup.', 403);
@@ -547,7 +561,9 @@ export function createChatGPTMcpProvider({
           try {
             result = resultText(await invoke(name, args, signal));
           } catch (cause) {
-            result = { content: [{ type: 'text', text: text(cause.message, 1600) || 'Nori tool call failed.' }], isError: true };
+            result = { content: [{ type: 'text', text: text(cause.message, 1600) || 'Nori tool call failed.' }], isError: true,
+              ...(cause.code==='TOOL_ARGUMENT_LIMIT'?{structuredContent:{code:cause.code,...cause.argumentBudget}}:{}),
+              ...(cause.code==='GROUP_BUSY'?{structuredContent:{code:cause.code,dispatched:false,retryable:true,ticketRetained:true}}:{}) };
           }
           break;
         }

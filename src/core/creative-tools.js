@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {checkedToolArguments,createToolResultCache} from './tool-result-delivery.js';
 
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -34,6 +35,7 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
   const vendor=path.join(path.resolve(pluginDir),'CreativeApps','vendor');
   let loader=null;
   const tickets=new Map();
+  const resultCache=createToolResultCache();
   const locationsFile=path.join(store.baseDir,'Plugins','CreativeApps','locations.json');
   async function adapter(){
     if(injectedAdapter)return injectedAdapter;
@@ -155,17 +157,18 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
         return terms.every(term=>search.includes(term));
       });
     },
-    async prepare(gid,name,args){
+    readResult(gid,sessionId,actionId,options={}){enabled(gid);store.getSession(gid,sessionId);return resultCache.read(gid,sessionId,actionId,{...options,accessRevision:access(gid).revision});},
+    async prepare(gid,name,args,{sessionId=null}={}){
       enabled(gid);
       if(typeof name!=='string'||!name||name.length>200)throw error('Invalid Creative Apps tool name');
-      if(!object(args)||JSON.stringify(args).length>30000)throw error('Invalid or oversized tool arguments');
+      const serialized=checkedToolArguments(args);
       const list=await catalog(gid);
       const tool=list.find(t=>t.name===name);
       if(!tool)throw error('Unknown Creative Apps tool (refresh catalog after connecting a provider)',404);
       trimTickets();
       if(tickets.size>1000)throw error('Too many pending approvals',429);
       const ticketId=crypto.randomUUID(),created=Date.now();
-      tickets.set(ticketId,{gid,name,args:JSON.parse(JSON.stringify(args)),revision:access(gid).revision,
+      tickets.set(ticketId,{gid,name,args:JSON.parse(serialized),sessionId,revision:access(gid).revision,
         expire:created+120000,risk:readOnly.has(name)?'read-only':'application-change'});
       const mode=permission(gid);
       return{ticketId,plugin:'Creative Apps',toolName:name,arguments:args,description:tool.description||'',
@@ -193,11 +196,18 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
           const runtime=await adapter();
           result=await runtime.invokeCreativeApps(ticket.name,ticket.args,60000);
         }
-        success=result?.isError!==true;
-        message=success?'completed':'MCP tool returned isError';
-        const text=JSON.stringify(result);
-        if(text.length>150000)result={isError:!success,content:[{type:'text',text:text.slice(0,130000)+'\n[RESULT_TRUNCATED]'}]};
-        return{actionId,toolName:ticket.name,success,result};
+        // VGate forwards the downstream application's structured result.
+        // An explicit downstream error is not success merely because the
+        // JSON-RPC/MCP transport returned normally. Partial effects remain unknown.
+        const proxy=ticket.name==='vgate_provider_invoke'||/^[a-z][a-z0-9_-]*__[A-Za-z0-9_-]+$/.test(ticket.name);
+        const downstreamError=proxy&&result?.structuredContent?.status==='error';
+        const transportSucceeded=object(result)&&result.isError!==true;
+        if(!object(result))result={isError:true,content:[{type:'text',text:'Invalid gateway response; actual outcome unknown.'}]};
+        if(downstreamError)result={...result,isError:true};
+        success=result.isError!==true;
+        message=success?'completed':downstreamError?'downstream application reported error':'MCP tool returned isError';
+        result=resultCache.deliver(result,{groupId:gid,sessionId:ticket.sessionId,actionId,accessRevision:ticket.revision});
+        return{actionId,toolName:ticket.name,success,result,...(downstreamError?{downstreamError:true,transportSucceeded}:{})};
       }catch(e){
         message=bounded(e.message||e,380);
         if(e instanceof CreativeLocationRejected)e.actionId=actionId;
@@ -208,6 +218,6 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
         startedAt:start,finishedAt:new Date().toISOString(),success,message})}
     },
     discard(gid,ticketId){if(tickets.get(ticketId)?.gid===gid)tickets.delete(ticketId)},
-    async close(){if(loader){const runtime=await loader;await runtime.closeCreativeApps?.();loader=null}}
+    async close(){resultCache.clear();if(loader){const runtime=await loader;await runtime.closeCreativeApps?.();loader=null}}
   };
 }

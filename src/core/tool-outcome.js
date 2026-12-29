@@ -60,7 +60,7 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
     ].some(prefix=>errorText.startsWith(prefix));
   const blockerKind=execution?.blocker?.kind;
   const reasonCode=browserRejected?browserReceipt.code:typeof edit?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(edit.code)?edit.code:
-    success?null:reportedInputError?'MCP_INPUT_VALIDATION_REPORTED':
+    success?null:pluginId==='CreativeApps'&&execution?.downstreamError===true?'DOWNSTREAM_REPORTED_ERROR':reportedInputError?'MCP_INPUT_VALIDATION_REPORTED':
       pluginId==='LocalComputer'&&typeof blockerKind==='string'&&/^[a-z_]{1,40}$/.test(blockerKind)
         ?'LOCAL_'+blockerKind.toUpperCase():
         execution?.result?.isError===true?'TOOL_REPORTED_ERROR':null;

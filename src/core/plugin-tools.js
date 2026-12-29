@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import {checkedToolArguments,createToolResultCache} from './tool-result-delivery.js';
 import {createWorkspaceResourceMap} from './workspace-resource-map.js';
 import {classifyLocalBlocker,createLocalPathGrants,localBlocker,scopedReadTools,absoluteScopePath} from './local-scope.js';
 import {isExecutionWorkspaceTool,isWorkspaceProcessTool,isWorkspaceProcessId,executionProcessTools} from './execution-workspace.js';
@@ -98,6 +99,7 @@ function processQuery(args){
 export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifiedPermission=false,workspace=null}){
   const root=path.resolve(pluginDir);
   const tickets=new Map();
+  const resultCache=createToolResultCache();
   const grants=createLocalPathGrants(store.baseDir);
   const workspaceMap=createWorkspaceResourceMap({store});
   let adapterPromise=null,closePromise=null;
@@ -143,6 +145,7 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
     fs.appendFileSync(path.join(base,'audit.jsonl'),JSON.stringify(entry)+'\n','utf8');
   }
   return {
+    readResult(groupId,sessionId,actionId,options={}){ensureEnabled(groupId);store.getSession(groupId,sessionId);return resultCache.read(groupId,sessionId,actionId,{...options,accessRevision:store.getPluginAccess(groupId).revision});},
     readWorkspaceMap(groupId,options={}){ensureEnabled(groupId);return workspaceMap.query(groupId,options);},
     workspaceMapSummary(groupId,options={}){ensureEnabled(groupId);return workspaceMap.summary(groupId,options);},
     // The HTTP Chat entrypoint may call these only for an explicit operator command.
@@ -203,8 +206,7 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
       ensureEnabled(groupId);
       if(typeof toolName!=='string'||toolName.length>180)throw err('Invalid tool name');
       if(!isObject(args))throw err('Tool arguments must be a JSON object');
-      const serialized=JSON.stringify(args);
-      if(serialized.length>30000)throw err('Tool arguments too large',413);
+      const serialized=checkedToolArguments(args);
       const ownRoute=workspaceRoute(toolName,args);
       if(ownRoute&&isExecutionWorkspaceTool(toolName)){if(!sessionId)throw err('An exact Session scope is required for Execution Workspace');store.getSession(groupId,sessionId);}
       const tools=ownRoute?[workspaceSpec(toolName)]:await availableTools(groupId);
@@ -271,8 +273,7 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
         if(success&&!ticket.workspaceRoute)try{workspaceMap.observe(groupId,{toolName:route.toolName,args:route.args,result,actionId});}catch(error){console.warn('[Nori] Workspace map observation failed:',error.code||'unknown');}
         // Keep the human-readable list once in provider payload; the structured directory metadata is captured by Core.
         if(result.structuredContent?.contract==='nori.directory-list.v1'){result={...result};delete result.structuredContent;}
-        const body=JSON.stringify(result);
-        if(body.length>150000)result={isError:!!result.isError,content:[{type:'text',text:body.slice(0,130000)+'\n[RESULT_TRUNCATED]'}]};
+        result=resultCache.deliver(result,{groupId,sessionId:ticket.sessionId,actionId,accessRevision:ticket.accessRevision});
         return {actionId,toolName:ticket.toolName,success,result,...(blocker?{blocker}:{})};
       }catch(error){
         blocker=error.blocker||(!ticket.workspaceRoute?classifyLocalBlocker(error,{scopeSupported:scopeSupported&&!grant,requestedPath}):null);
@@ -290,6 +291,7 @@ export function createToolBroker({pluginDir,store,adapter:injectedAdapter,unifie
     async close(){
       // Both injected and lazy runtime adapters are owned by this broker.
       // Server shutdown and explicit teardown can overlap; share the result.
+      resultCache.clear();
       if(!closePromise)closePromise=(async()=>{
         const a=injectedAdapter??(adapterPromise?await adapterPromise:null);
         const settled=await Promise.allSettled([Promise.resolve().then(()=>a?.closeLocalComputer?.()),Promise.resolve().then(()=>workspace?.close())]);

@@ -450,7 +450,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     }
     if(activeGroupChat(groupId)||summaryBusy.has(groupId)||deletingGroups.has(groupId)||
       safeRollover.isBusy(groupId)||autoRollover.isBusy(groupId))
-      throw requestError('SessionGroup is busy',409);
+      throw Object.assign(requestError('GROUP_BUSY: SessionGroup has an active operation or handoff. No tool dispatched; this ticket remains valid until its expiry. Wait for the operation to settle and then try the same unconsumed ticket, or prepare a fresh ticket if expired.',409),{code:'GROUP_BUSY'});
     summaryBusy.add(groupId);directApprovals.delete(ticketId);
     let life,journal,dispatched=false,settled=false;
     const turnId='direct:'+ticketId,readOnly=isReadOnlyAction(approval.risk);

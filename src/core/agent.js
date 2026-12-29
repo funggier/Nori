@@ -82,7 +82,7 @@ export const DISCOVERY_TOOLS=[
   definition('nori_find_tools','Search live callable Tool metadata by purpose or exact name. If no direct match is found, Nori searches the full live catalog and returns heuristic candidates; inspect further pages with offset or use an empty query for an overview. Metadata and prior experience never grant execution permission.',
     {pluginId:{type:'string',description:'Exact Plugin ID: WebAccess, SearXNG, CreativeApps, EpiWeave or LocalComputer; use all to inspect the complete provider-neutral catalog.'},
      query:{type:'string',description:'Natural-language purpose, synonyms or exact tool name. On no match, retry with a shorter concept or empty query.'},offset:{type:'integer',minimum:0,maximum:5000,description:'Catalog page offset; default 0.'}}),
-  definition('nori_use_tool','Invoke a discovered Web Access, Local Computer, Creative Apps or EpiWeave tool with its validated arguments. A user can tell you where a program is installed in normal conversation; for Creative Apps select creative_set_program_location and supply the absolute path the user gave. Requires per-Group Plugin enablement and Ask/Allow permission.',
+  definition('nori_use_tool','Invoke a discovered Web Access, Local Computer, Creative Apps or EpiWeave tool with its validated arguments. A user can tell you where a program is installed in normal conversation; for Creative Apps select creative_set_program_location and supply the absolute path the user gave. Requires per-Group Plugin enablement and Ask/Allow permission. LocalComputer and CreativeApps argument JSON is limited to 30000 UTF-16 units; use smaller edits or file-backed input if needed.',
     {pluginId:{type:'string',description:'Plugin ID: WebAccess, SearXNG, CreativeApps, EpiWeave or LocalComputer; defaults LocalComputer'},
      name:{type:'string',description:'Exact tool name in the live catalog or returned by nori_find_tools'},
      arguments:{type:'object',description:'Tool input arguments matching its schema, e.g. {"path":"T:\\Space"}'}},['name','arguments'])
@@ -239,6 +239,8 @@ export async function runAgentTurn({
   const definitions=workflow?DISCOVERY_TOOLS:DISCOVERY_TOOLS.filter(tool=>!['nori_plan_work','nori_checkpoint_work_stage','nori_reopen_work_stage'].includes(tool.function.name));
   const historicalFileRecoveryTool=definition('nori_resume_inspected_project','After inspecting current project files, set aside an earlier uncheckable write_file/create_directory receipt (missing original readback descriptor). This does NOT verify success or authorize replay. Continue only independently required remaining work, preserving existing files. Only available on continuation, with a successful LocalComputer filesystem observation from this interaction.',{effectId:{type:'string'},receiptId:{type:'string'},reason:{type:'string',maxLength:300}},['effectId','receiptId','reason']);
   const workspaceMapTool=definition('nori_read_workspace_map','Read recorded files and folders from this SessionGroup, with exact paths, last observed state and receipts. No live scan or file content. Use list_directory/read_text_file for current details. Page with nextOffset; an absent map entry is not proof a file is missing.',{root:{type:'string'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:40}});
+  const canPageResults=Object.values(brokers).some(b=>typeof b?.readResult==='function');let pageSchemaLoaded=false;
+  const pageTool=definition('nori_read_tool_result','Read original JSON fragments of a large result from the exact Session using resultDelivery.actionId. Does not dispatch again; cache may expire. Concatenate chunks until nextOffset is null. Prefer file-backed media.',{pluginId:{type:'string',enum:['LocalComputer','CreativeApps']},actionId:{type:'string'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:6000}},['pluginId','actionId']);
   const planTools=[definition('nori_read_working_plan','Read current/revisioned Session Working Plan, history and optional work framework profiles. The plan is not proof or permission.',{revision:{type:'integer'},offset:{type:'integer'},history:{type:'boolean'},frameworks:{type:'array',items:{type:'string'}}}),definition('nori_save_working_plan','Save or revise a flexible Session plan. Use for multi-stage work; include goal, rough structure/dependencies, readiness, checks and next step. Read current revision first if unsure. Do not claim unverified completion or include secrets. Use small, medium, large or research. Optional framework IDs: software, learning, research, organization, creative, data.',{expectedRevision:{type:'integer'},goal:{type:'string'},scale:{type:'string',enum:['small','medium','large','research']},frameworks:{type:'array',items:{type:'string'}},document:{type:'string'},nextStep:{type:'string'}},['expectedRevision','goal','scale','document'])];
   let planSchemasLoaded=!!workingPlan&&!workingPlan.deferSchemas;
   const fullDefinitions=[...(broker?.readWorkspaceMap?[workspaceMapTool]:[]),...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[]),...(deferGoal?[deferGoalTool]:[])];
@@ -292,7 +294,7 @@ export async function runAgentTurn({
       }
     }
   }
-  const currentDefinitions=()=>[...toolDefinitions,...(planSchemasLoaded?(compactContext?compactToolDefinitions(planTools):planTools):[]),...[...nativeToolRoutes.values()].filter(({pluginId,tool})=>toolAvailability(pluginId,tool).executionAllowed).map(r=>r.definition)];
+  const currentDefinitions=()=>[...toolDefinitions,...(pageSchemaLoaded&&canPageResults?(compactContext?compactToolDefinitions([pageTool]):[pageTool]):[]),...(planSchemasLoaded?(compactContext?compactToolDefinitions(planTools):planTools):[]),...[...nativeToolRoutes.values()].filter(({pluginId,tool})=>toolAvailability(pluginId,tool).executionAllowed).map(r=>r.definition)];
   const discoveryOverview=()=>registry.discover('').map(p=>({id:p.id,enabled:!!isPluginEnabled(p),capabilities:p.capabilities}));
   const discoveryProgress=()=>discovered.size+inspected.size+visibleTools.size;
   let toolContextLoaded=typeof deferredToolPrompt!=='string';
@@ -516,6 +518,7 @@ export async function runAgentTurn({
       if(round+1>=roundLimit)return {content:'Tool definitions are available, but another model round is needed to use them under the current round limit.',trace,tooling,reason:'tool_limit'};
       activateToolContext('model_requested');
       if(workingPlan&&response.tool_calls.some(c=>['nori_load_tools','nori_read_working_plan','nori_save_working_plan'].includes(c?.function?.name)))planSchemasLoaded=true;
+      if(response.tool_calls.some(c=>['nori_load_tools','nori_read_tool_result'].includes(c?.function?.name)))pageSchemaLoaded=true;
       for(const call of response.tool_calls){const name=call?.function?.name;transcript.push({role:'tool',tool_name:typeof name==='string'?name:'invalid',content:reply(name==='nori_load_tools'?{status:'loaded',notice:'The complete available Nori tool definitions are now supplied. Use them only if useful, with existing permissions.'}:{status:'not_dispatched',notice:'Tool definitions are now supplied; re-propose using the live schema if appropriate. No action was executed.'}),...(typeof call?.id==='string'?{tool_call_id:call.id}:{})});}
       continue;
     }
@@ -727,6 +730,7 @@ export async function runAgentTurn({
       }
       else if(name==='nori_load_tools'){
         if(workingPlan)planSchemasLoaded=true;
+        pageSchemaLoaded=true;
         result={status:'loaded',plugins:discoveryOverview(),coreTools:currentDefinitions().map(t=>t.function.name),notice:'Complete Core tool schemas remain available. Use nori_find_tools with pluginId "all" or an exact plugin ID to read live callable tool schemas. This metadata read is not external work evidence or permission.'};
         onEvent('agent_step',{step:'tool_context_reviewed',count:result.plugins.length});
       }
@@ -828,6 +832,11 @@ export async function runAgentTurn({
         else try{result={candidates:workspaceKnowledge.search(groupId,args.query,args.limit??8),note:'Private unverified candidates; inspect sources and current conditions before use. Empty results: switch information source.'};
           onEvent('agent_step',{step:'search_workspace_learning',count:result.candidates.length});}
         catch(error){result={error:limited(error.message,240),status:error.status||400};}
+      }else if(name==='nori_read_tool_result'){
+        try{const selected=brokers[args.pluginId];if(typeof selected?.readResult!=='function')throw new Error('Broker does not retain paged results');
+          result=selected.readResult(groupId,sessionId,args.actionId,{offset:args.offset??0,limit:args.limit??6000});
+          onEvent('agent_step',{step:'read_tool_result',actionId:args.actionId,offset:result.offset});
+        }catch(error){result={error:limited(error.message,350),status:error.status||400};}
       }else if(name==='nori_read_workspace_map'&&broker?.readWorkspaceMap){
         try{result=broker.readWorkspaceMap(groupId,{root:args.root??'',offset:args.offset??0,limit:args.limit??20});onEvent('agent_step',{step:'read_workspace_map',count:result.entries.length});}
         catch(error){result={error:limited(error.message,240),status:error.status||400};}
@@ -1127,6 +1136,7 @@ export async function runAgentTurn({
                 {externalActionId:execution.actionId,managedSessionId:startsManagedProcess?processRecord?.session_id:undefined,outcome,
                  note:noWrite?(edit?'Edit rejected before write':'Browser action blocked before dispatch'):outcome.effectState==='preview'||outcome.effectState==='unchanged'?'Edit observation; no file write':execution.success?'Broker reported success':'Broker reported tool error; partial effects may require review'});
               const blocker=execution.blocker,content=execution.result?.content;
+              if(execution.result?.delivery?.available)pageSchemaLoaded=true;
               const range=execution.success&&pluginId==='LocalComputer'&&['read_text_file','read_file'].includes(args.name)&&execution.result?.structuredContent?.contract==='nori.file-range.v1'&&typeof execution.result.structuredContent.text==='string'?boundedRangeView(execution.result.structuredContent):null;
               const fileText=!range&&execution.success&&pluginId==='LocalComputer'&&['read_text_file','read_file'].includes(args.name)&&
                 Array.isArray(content)&&content.length===1&&content[0]?.type==='text'&&typeof content[0].text==='string'
@@ -1142,6 +1152,7 @@ export async function runAgentTurn({
                   ...(operation==="completed"&&Number.isSafeInteger(processRecord.exit_code)?{exitCode:processRecord.exit_code}:{}),
                   ...(operation!=='completed'?{observeWith:'session_status'}:{})}:{}),
                 pluginId,toolName:execution.toolName,
+                ...(execution.result?.delivery?{resultDelivery:execution.result.delivery}:{}),
                 ...(blocker?{blocker,error:blocker.message}:edit?{output:edit,
                   ...(!execution.success?{error:edit.message||edit.code}:{})}:range?{output:range,outputFormat:'file_range',...(range.truncated||range.modelPreviewTruncated?{outputTruncated:true}:{})}:{output:limited(output,10000),
                   ...(fileText!==null?{outputFormat:'file_text'}:simpleText!==null?{outputFormat:'text'}:typeof output==='string'&&output.length>10000?{outputFormat:'json_preview'}:{}),

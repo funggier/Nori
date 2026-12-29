@@ -52,6 +52,7 @@ const descriptions={
  nori_read_working_plan:'Read current/revision/history; optional framework IDs.',
  nori_save_working_plan:'Save flexible plan CAS revision, goal, scale, document, optional profiles and next step.',
  nori_read_workspace_map:'Recorded file/folder paths and receipts; page, then live list/read.',
+ nori_read_tool_result:'Read cached result chunk by plugin/actionId; nextOffset. No replay.',
  nori_read_workspace_knowledge:'Read historical Git/test/build receipts, not current state.',
  nori_record_understanding:'Save verified or user-reported durable fact/decision/next step/state; read skill and revision first.',
  nori_read_skill:'Read discovered skill; LocalComputer catalog is reachable.',
