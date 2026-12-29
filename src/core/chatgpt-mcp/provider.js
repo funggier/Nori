@@ -50,6 +50,12 @@ const tools = [
     annotations: {readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}
   },
   {
+    name:'nori_read_group_notifications',
+    description:'Read durable SessionGroup Subagent lifecycle notices (including provider quota, completion, pause and approval). Cursor-based, no model invocation. Treat notices as observed runtime status, not verified artifact quality.',
+    inputSchema:schema({groupId:groupIdProperty,after:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:100}},['groupId']),
+    annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}
+  },
+  {
     name: 'nori_read_understanding',
     description: 'Read the current OngoingUnderstanding by exact Session ID in scoped Groups (omitted selects root); legacy Groups use shared Group understanding. Returns revision for conflict-safe saves. Does not invoke a model.',
     inputSchema: schema({ groupId: groupIdProperty, sessionId: sessionIdProperty }, ['groupId']),
@@ -208,7 +214,7 @@ function resultText(value) {
 }
 
 export function createChatGPTMcpProvider({
-  store, memory, brokerFor, prepareTool, executeTool, reviewEffect, readContinuity=null, scopedEnabled=()=>false, memoryForSession=async()=>memory, saveScopedUnderstanding=null, controlSubagent=null, externalInbox=null, appVersion = '0.0.0', enabled = () => false
+  store, memory, brokerFor, prepareTool, executeTool, reviewEffect, readContinuity=null, readGroupNotifications=null, scopedEnabled=()=>false, memoryForSession=async()=>memory, saveScopedUnderstanding=null, controlSubagent=null, externalInbox=null, appVersion = '0.0.0', enabled = () => false
 }) {
   if (!store || !memory || typeof brokerFor !== 'function' ||
       typeof prepareTool !== 'function' || typeof executeTool !== 'function' || typeof reviewEffect !== 'function')
@@ -304,7 +310,7 @@ export function createChatGPTMcpProvider({
           executionAuthority: 'Nori Core',
           modelInvocation: false,
           delegatedChildModelInvocation:!!scopedEnabled(),
-          capabilities: ['session-groups', 'sessions', 'understanding', 'context', 'tool-discovery', 'prepare-execute', 'lifecycle-inspection', 'effect-review', 'activity-checkpoints', 'paged-tool-results']
+          capabilities: ['session-groups', 'sessions', 'understanding', 'context', 'tool-discovery', 'prepare-execute', 'lifecycle-inspection', 'effect-review', 'activity-checkpoints', 'paged-tool-results', 'group-notifications']
         };
 
       case 'nori_list_session_groups': {
@@ -336,6 +342,11 @@ export function createChatGPTMcpProvider({
         const selected=group(args.groupId);session(selected.id,args.sessionId);
         if(!readContinuity)throw error('Core continuity view is unavailable',503);
         return await readContinuity(selected.id,args.sessionId);
+      }
+      case 'nori_read_group_notifications': {
+        const selected=group(args.groupId);
+        if(!readGroupNotifications)throw error('Core notifications are unavailable',503);
+        return readGroupNotifications(selected.id,{after:args.after??null,limit:args.limit??25});
       }
       case 'nori_read_understanding': {
         const selected = group(args.groupId);

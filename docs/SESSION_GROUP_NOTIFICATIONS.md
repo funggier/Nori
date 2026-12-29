@@ -1,0 +1,5 @@
+# Session Group Notifications
+
+Goal: root and operator observe actual child lifecycle without model-generated reports. Use existing ChatTickets.sqlite for durable in-transaction terminal notices, exact child/attempt identity and validated typed provider cause. Approval boundaries are Core events; group scoped read projection with cursor, no raw provider payload or secrets. Main's existing provider request gets newest bounded runtime notices; do not interrupt in-flight inference or wake idle model. Browser polls current group's read-only endpoint and presents persistent notices in NoriWorking. MCP uses authorized cursor tool; external chat cannot be pushed without a supported event channel. Preserve permission and previous version, no quota retry, no source/user Data in archives.
+
+Acceptance: RED/GREEN with scoped child and root, approvals dedup, success/fail/pause/interruption, restart, cursor and cross-group isolation; actual HTTP mock quota, Main next existing call; MCP read zero inference and browser refresh. Full source + UI + portable verification, Win shutdown/relocation, exact CI and immutable tag.

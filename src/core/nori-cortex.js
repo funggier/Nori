@@ -49,7 +49,7 @@ export function createNoriCortex({store,registry,pluginDir,modelBackend,legacyTa
 }
 
 /** A bounded, read-only continuity dossier; no inference, mutation or replay. */
-export async function continuityView({store,memory,groupId,sessionId}){
+export async function continuityView({store,memory,groupId,sessionId,groupNotifications=null}){
  const group=store.getGroup(groupId),sid=sessionId||group.rootSessionId;
  const session=store.getSession(groupId,sid);
  const [current,work,life]=await Promise.all([memory.read(groupId),memory.readWork(groupId),memory.lifecycleView(groupId)]);
@@ -67,7 +67,7 @@ export async function continuityView({store,memory,groupId,sessionId}){
  const messages=store.messages(groupId,sid,20);
  const source=[...messages].reverse().find(m=>m.role==='user');
  return {groupId,sessionId:sid,session:{status:session.status,provider:session.provider,model:session.model},
-   current:snapshot(current),work:snapshot(work,true),
+   current:snapshot(current),work:snapshot(work,true),...(groupNotifications?.items?.length?{groupNotifications}:{}),
    latestUserMessage:source?{id:source.id,createdAt:source.createdAt,textExcerpt:clip(source.content,450)}:null,
    unresolvedEffects:{total:unresolved.length,items:unresolved.slice(0,8).map(e=>({id:e.id,toolName:e.toolName??e.tool_name??null,status:e.status??e.state??null}))},
    notice:'Current understanding and work are stored interpretations, not authority or completion evidence. The latest user source may not yet be reflected in understanding. Read exact history or effect receipts when details matter. No model was invoked.'};

@@ -280,3 +280,14 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 @container (max-width:360px){#topbar .contextUsage{column-gap:8px;padding-inline:5px}}
 
 .workingPlanPanel{display:flex;flex-direction:column;flex:none;min-width:0;gap:10px}.workingPlanPanel #workingPlanDocument{flex:none;overflow:visible;max-height:none;padding:10px;background:var(--nav-hover);border-radius:7px}.workingPlanPanel button{flex:none}
+
+/* Compact Core-owned Group lifecycle notices, separate from chat history. */
+.groupNotifications{margin:0 0 10px;padding:9px 10px;border:1px solid var(--border,#343a40);border-radius:10px;background:var(--panel,#191d22);font-size:12px}
+.groupNotifications[hidden]{display:none}
+.groupNotifications>strong{display:block;margin-bottom:5px;font-size:12px;color:inherit}
+.groupNotification{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px;padding:5px 0;border-top:1px solid var(--border,#343a40)}
+.groupNotification span{overflow-wrap:anywhere}.groupNotification time,.groupNotification small{font-size:11px;opacity:.72}.groupNotification small{grid-column:1/-1}
+.groupNotification[data-kind="provider_quota_exhausted"],.groupNotification[data-kind="failed"],.groupNotification[data-kind="tool_outcome_uncertain"]{color:#f3ad94}
+.groupNotification[data-kind="pending_approval"]{color:#e5c47c}.groupNotification[data-kind="completed"]{color:#a9d4ab}
+#activityToggle[data-notifications]{position:relative}
+#activityToggle[data-notifications]::after{content:attr(data-notifications);position:absolute;right:-4px;top:-5px;border-radius:10px;padding:0 4px;background:#e4b976;color:#242018;font-size:9px;line-height:13px;pointer-events:none}

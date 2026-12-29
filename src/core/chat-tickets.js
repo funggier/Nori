@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {providerForModel} from './model-providers.js';
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const error=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -23,10 +24,33 @@ export function createChatTickets({store,durable}){
   const row=db.prepare('SELECT record FROM chat_tickets WHERE '+field+' = ?').get(id.toLowerCase());
   return row?JSON.parse(row.record):null;
  }
- function save(db,ticket){
-  db.prepare('UPDATE chat_tickets SET status=?, record=? WHERE id=?')
-   .run(ticket.status,JSON.stringify(ticket),ticket.id);
-  return ticket;
+ // Runtime notifications share the ticket database: terminal state and its notice commit together.
+ const terminalStates=new Set(['completed','paused','failed','cancelled','interrupted']);
+ const failureKinds=new Set(['provider_quota_exhausted','provider_rate_limited','provider_auth_failed','provider_unavailable']);
+ function writeNotice(gid,db,ticket,kind,detail={}){
+  const group=store.getGroup(gid);
+  if(!ticket.executionModel||group.sessionExecution!=='scoped'||!group.rootSessionId||ticket.sessionId===group.rootSessionId)return null;
+  let child;try{child=store.getSession(gid,ticket.sessionId);}catch(e){if(e.status===404)return null;throw e;}
+  if(child.sessionRole!=='child'||child.parentSessionId!==group.rootSessionId)return null;
+  const key=[ticket.id,ticket.attemptId,kind,detail.approvalId||''].join(':');
+  const record={kind,status:detail.status||ticket.status,reason:typeof ticket.reason==='string'?ticket.reason.slice(0,120):null,
+   createdAt:now(),rootSessionId:group.rootSessionId,childSessionId:child.id,childTitle:String(child.title||'Child').slice(0,160),
+   requestId:ticket.requestId,attemptId:ticket.attemptId,provider:providerForModel(ticket.executionModel),model:ticket.executionModel,
+   ...(ticket.assistantId?{assistantId:ticket.assistantId}:{}),
+   ...(detail.approvalId?{approvalId:detail.approvalId}:{}),...(detail.toolName?{toolName:String(detail.toolName).slice(0,100)}:{})};
+  db.prepare('INSERT OR IGNORE INTO group_notifications(event_key,record) VALUES (?,?)').run(key,JSON.stringify(record));
+ }
+ function save(gid,db,ticket){
+  db.exec('BEGIN IMMEDIATE;');
+  try{
+   db.prepare('UPDATE chat_tickets SET status=?, record=? WHERE id=?').run(ticket.status,JSON.stringify(ticket),ticket.id);
+   if(terminalStates.has(ticket.status)){
+    const kind=failureKinds.has(ticket.providerFailure)&&ticket.status==='failed'?ticket.providerFailure:
+      ticket.status==='failed'&&ticket.reason==='tool_outcome_uncertain'?'tool_outcome_uncertain':ticket.status;
+    writeNotice(gid,db,ticket,kind);
+   }
+   db.exec('COMMIT;');return ticket;
+  }catch(error){db.exec('ROLLBACK;');throw error;}
  }
  function recover(gid,db){
   const unsettled=db.prepare("SELECT record FROM chat_tickets WHERE status IN ('running','stopping')").all();
@@ -61,14 +85,14 @@ export function createChatTickets({store,durable}){
    }else if(answer?.status==='paused'){
     ticket.status='paused';ticket.reason=answer.pauseReason||'round_limit';
    }else if(answer?.status==='error'){
-    ticket.status='failed';ticket.reason='turn_error';
+    ticket.status='failed';ticket.reason='turn_error';if(failureKinds.has(answer.providerFailure))ticket.providerFailure=answer.providerFailure;
    }else{
     ticket.status='interrupted';ticket.reason='core_restarted';
    }
    if(answer)ticket.assistantId=answer.id;
    if(ticket.userMessageId)delete ticket.content;
    ticket.updatedAt=now();
-   save(db,ticket);
+   save(gid,db,ticket);
   }
  }
  function withDatabase(gid,operation){
@@ -80,6 +104,7 @@ export function createChatTickets({store,durable}){
     db.exec(`CREATE TABLE IF NOT EXISTS chat_tickets (
      id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL, record TEXT NOT NULL
     );`);
+    db.exec('CREATE TABLE IF NOT EXISTS group_notifications (seq INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE, record TEXT NOT NULL);');
     recover(gid,db);
     recoveredGroups.add(gid);
    }
@@ -99,7 +124,7 @@ export function createChatTickets({store,durable}){
    const ticket=checked(db,id);
    if(ticket.attemptId!==attemptId||!(ticket.status==='running'||(allowStopping&&ticket.status==='stopping')))
     throw error('Chat attempt no longer owns this Ticket');
-   return save(db,{...ticket,...patch,updatedAt:now()});
+   return save(gid,db,{...ticket,...patch,updatedAt:now()});
   });
  }
  function fingerprint({content,model,thinkMode,useTools,maxTokens,taskId,attachmentIds,reasoningEffort}){
@@ -118,11 +143,11 @@ export function createChatTickets({store,durable}){
   findRequest(gid,requestId,input){
    return withDatabase(gid,db=>findRequest(db,gid,requestId,input));
   },
-  accept(gid,sessionId,requestId,input){
+  accept(gid,sessionId,requestId,input,{executionModel=null}={}){
    return withDatabase(gid,db=>{
     const id=crypto.randomUUID(),ts=now();
     const record={id,requestId:requestId.toLowerCase(),attemptId:crypto.randomUUID(),
-     sourceSessionId:sessionId,sessionId,taskId:null,status:'running',reason:null,executionMode:'direct',
+     sourceSessionId:sessionId,sessionId,taskId:null,status:'running',reason:null,executionMode:'direct',...(executionModel?{executionModel}:{}),
      content:input.content,fingerprint:fingerprint(input),createdAt:ts,updatedAt:ts};
     const inserted=db.prepare('INSERT INTO chat_tickets VALUES (?,?,?,?) ON CONFLICT(request_id) DO NOTHING')
      .run(record.id,record.requestId,record.status,JSON.stringify(record));
@@ -149,7 +174,7 @@ export function createChatTickets({store,durable}){
     if(!answer)return publicTicket(gid,ticket);
     const status={complete:'completed',paused:'paused',interrupted:'cancelled',error:'failed'}[answer.status];
     const reason=status==='completed'?null:answer.pauseReason||(status==='paused'?'round_limit':status==='cancelled'?'user_stop':'turn_error');
-    return publicTicket(gid,save(db,{...ticket,status,reason,assistantId:answer.id,content:undefined,updatedAt:now()}));
+    return publicTicket(gid,save(gid,db,{...ticket,status,reason,...(failureKinds.has(answer.providerFailure)?{providerFailure:answer.providerFailure}:{}),assistantId:answer.id,content:undefined,updatedAt:now()}));
    });
   },
   stop(gid,requestId,attemptId,reason='user_stop'){
@@ -158,9 +183,28 @@ export function createChatTickets({store,durable}){
     if(!ticket)return null;
     if(attemptId&&ticket.attemptId!==attemptId)throw error('Chat attempt changed before Stop');
     if(ticket.status==='running'){
-     ticket.status='stopping';ticket.reason=reason;ticket.updatedAt=now();save(db,ticket);
+     ticket.status='stopping';ticket.reason=reason;ticket.updatedAt=now();save(gid,db,ticket);
     }
     return publicTicket(gid,ticket);
+   });
+  },
+  notifyApproval(gid,id,attemptId,{approvalId,status,toolName}){
+   if(!uuid.test(approvalId||'')||!['pending_approval','approval_resolved'].includes(status))throw error('Invalid approval notification',400);
+   return withDatabase(gid,db=>{
+    const ticket=checked(db,id);
+    if(ticket.attemptId!==attemptId||ticket.status!=='running')return false;
+    writeNotice(gid,db,ticket,status,{approvalId,status,toolName});return true;
+   });
+  },
+  notifications(gid,{after=null,limit=25}={}){
+   if(after!==null&&(!Number.isSafeInteger(after)||after<0))throw error('Invalid notification cursor',400);
+   if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw error('Invalid notification limit',400);
+   return withDatabase(gid,db=>{
+    const rows=after===null?db.prepare('SELECT seq,record FROM group_notifications ORDER BY seq DESC LIMIT ?').all(limit+1):
+      db.prepare('SELECT seq,record FROM group_notifications WHERE seq>? ORDER BY seq ASC LIMIT ?').all(after,limit+1);
+    const hasMore=rows.length>limit,selected=rows.slice(0,limit);if(after===null)selected.reverse();
+    const items=selected.map(row=>({sequence:row.seq,...JSON.parse(row.record)}));
+    return {items,hasMore,nextCursor:items.at(-1)?.sequence??after??0,source:'nori-core',modelInvocation:false};
    });
   },
   closeGroup(gid){recoveredGroups.delete(gid);},

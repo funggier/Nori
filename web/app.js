@@ -920,6 +920,36 @@ function applyComposerPolicy(policy={}){
   setComposerModel(policy.model);
 }
 let transcriptView=null,sessionLoad=0;
+let groupNoticeScope=null,groupNoticeCursor=null,groupNoticeRefresh=false;
+const groupNoticeLabels={provider_quota_exhausted:'ChatGPT quota exhausted',provider_rate_limited:'Provider rate limited',provider_auth_failed:'Provider sign-in required',provider_unavailable:'Provider unavailable',pending_approval:'Waiting for approval',approval_resolved:'Approval resolved',completed:'Completed',paused:'Paused',failed:'Failed',tool_outcome_uncertain:'Tool outcome uncertain',cancelled:'Cancelled',interrupted:'Interrupted'};
+function resetGroupNotifications(gid){
+ if(groupNoticeScope===gid)return;
+ groupNoticeScope=gid;groupNoticeCursor=null;$('groupNotifications').hidden=true;$('groupNotificationItems').replaceChildren();
+ $('activityToggle').removeAttribute('data-notifications');
+}
+async function syncGroupNotifications(){
+ const gid=state.groupId;if(!gid)return;resetGroupNotifications(gid);
+ if(groupNoticeRefresh)return;groupNoticeRefresh=true;
+ try{
+  const result=await api('/api/groups/'+gid+'/notifications?limit=25');
+  if(state.groupId!==gid||groupNoticeScope!==gid)return;
+  const items=result.items||[],previous=groupNoticeCursor;
+  const newest=items.at(-1)?.sequence??0;
+  if(previous===newest)return;
+  groupNoticeCursor=newest;
+  const list=$('groupNotificationItems');list.replaceChildren();
+  for(const item of items.slice(-12).reverse()){
+   const row=document.createElement('div');row.className='groupNotification';row.dataset.kind=item.kind;
+   const label=document.createElement('span');label.textContent=item.childTitle+' · '+(groupNoticeLabels[item.kind]||item.kind);
+   const time=document.createElement('time');time.dateTime=item.createdAt;time.textContent=new Date(item.createdAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+   row.append(label,time);if(item.toolName){const detail=document.createElement('small');detail.textContent=item.toolName;row.append(detail);}list.append(row);
+  }
+  $('groupNotifications').hidden=!items.length;
+  const fresh=previous===null?[]:items.filter(item=>item.sequence>previous);
+  if(fresh.length){const last=fresh.at(-1);toast(last.childTitle+' · '+(groupNoticeLabels[last.kind]||last.kind));}
+  if(items.length)$('activityToggle').dataset.notifications=String(items.length);else $('activityToggle').removeAttribute('data-notifications');
+ }catch{/* Next scoped status refresh recovers the durable notices. */}finally{groupNoticeRefresh=false;}
+}
 function clearTranscript(){
   state.messagePage=null;showOlderButton();
   disposeAttachmentViews(ui.messages);
@@ -930,7 +960,7 @@ function showTranscriptFor(groupId,sessionId){
   if(transcriptView?.groupId===groupId&&transcriptView.sessionId===sessionId)return transcriptView;
   clearTranscript();
   followLatestChat=true;
-  activity.setScope(groupId,sessionId);
+  activity.setScope(groupId,sessionId);resetGroupNotifications(groupId);void syncGroupNotifications();
   $('goalContinuityCard')?.remove();goalCardKey='';
   transcriptView={groupId,sessionId,ready:false,history:[]};
   return transcriptView;
@@ -3197,7 +3227,7 @@ setInterval(async()=>{
     const rows=await Promise.all(groups.map(g=>api('/api/groups/'+g.id+'/sessions').then(v=>[g.id,v.sessions])));
     if(state.groups!==snapshot)return;
     const oldGoal=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId)?.goalContinuity;
-    state.groups=groups;state.sessionLists=new Map(rows);renderSidebar();
+    state.groups=groups;state.sessionLists=new Map(rows);renderSidebar();void syncGroupNotifications();
     const selected=(state.sessionLists.get(state.groupId)||[]).find(s=>s.id===state.sessionId);
     if(selected)renderGoalContinuity(state.groupId,state.sessionId,selected.goalContinuity||null);
     const finishedGoal=selected?.goalContinuity&&['result_reported','needs_strategy','stopped'].includes(selected.goalContinuity.state)&&oldGoal?.updatedAt!==selected.goalContinuity.updatedAt;

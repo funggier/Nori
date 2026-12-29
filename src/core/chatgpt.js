@@ -21,7 +21,7 @@ function chatGPTError(status,detail,requestId){
   const match=typeof detail?.code==='string'&&Object.hasOwn(knownErrors,detail.code)?knownErrors[detail.code]:null;
   const [http,message]=match||[status,messagesByStatus[status]||'ChatGPT ส่งคำตอบไม่สำเร็จ (HTTP '+status+')'];
   const reference=/^[A-Za-z0-9_-]{1,120}$/.test(requestId||'')?' · '+requestId:'';
-  return providerError(message+reference,http);
+  return Object.assign(providerError(message+reference,http),{providerCode:match?detail.code:null});
 }
 
 function modelEntry(item){

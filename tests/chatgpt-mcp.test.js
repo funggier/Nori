@@ -494,6 +494,9 @@ test('Scoped ChatGPT-MCP uses exact child memory and effect scope when root is e
   assert.equal(launched.status,'admitted');
   const report=await call('nori_wait_subagent',{...groupScope,sessionId:created.session.id,requestId:launched.requestId});
   assert.equal(report.ticket.status,'completed');
+  const childNotices=await call('nori_read_group_notifications',{...groupScope,after:0,limit:20});
+  assert.ok(childNotices.items.some(x=>x.kind==='completed'&&x.requestId===launched.requestId&&x.childSessionId===created.session.id));
+  assert.equal(childNotices.modelInvocation,false);
   assert.ok(report.messages.some(m=>m.content==='Native child report from actual Core'));
   assert.equal(report.understanding.revision,1);
   assert.equal(generations,3,'Only native child analysis/action/consolidation invoke model');
