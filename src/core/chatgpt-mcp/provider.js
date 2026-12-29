@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {TOOL_PLUGIN_IDS,readCanonicalToolCatalog} from '../tool-catalog.js';
 import {storedToolOutcome} from '../tool-outcome.js';
+import {MAX_EXTERNAL_TOOL_RESULT_PAGE_CHARS} from '../tool-result-delivery.js';
 import {understandingHistoryView,understandingHistoryDescription,understandingHistoryFields,effectReceiptView,effectReceiptDescription,effectReceiptFields} from '../understanding/projection.js';
 
 const supportedProtocolVersions = new Set(['2025-03-26', '2025-06-18', '2025-11-25']);
@@ -136,8 +137,8 @@ const tools = [
   },
   {
     name: 'nori_read_tool_result',
-    description: 'Read one page of a large tool result retained temporarily in the exact Session. Use the actionId from result.delivery, concatenate chunk strings in order, and parse only after nextOffset is null. Does not execute the tool again. Cache may expire or be evicted. Prefer file-backed media.',
-    inputSchema: schema({groupId:groupIdProperty,sessionId:sessionIdProperty,pluginId:{type:'string',enum:['LocalComputer','CreativeApps']},actionId:string('Exact actionId returned in result.delivery.',80),offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:6000}},['groupId','sessionId','pluginId','actionId']),
+    description: 'Read a bounded page of a large tool result retained temporarily in the exact Session (default up to 24000 UTF-16 code units, automatically reduced to fit the wire budget). Use the actionId from result.delivery, concatenate chunk strings in order, and parse only after nextOffset is null. Does not execute the tool again. Cache may expire or be evicted. Prefer file-backed media.',
+    inputSchema: schema({groupId:groupIdProperty,sessionId:sessionIdProperty,pluginId:{type:'string',enum:['LocalComputer','CreativeApps']},actionId:string('Exact actionId returned in result.delivery.',80),offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:MAX_EXTERNAL_TOOL_RESULT_PAGE_CHARS}},['groupId','sessionId','pluginId','actionId']),
     annotations: {readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}
   },
   {
@@ -476,7 +477,7 @@ export function createChatGPTMcpProvider({
         session(args.groupId,args.sessionId);
         const selected=broker(args.pluginId);
         if(typeof selected.readResult!=='function')throw error('This broker does not retain paged results.',404);
-        const page=selected.readResult(args.groupId,args.sessionId,text(args.actionId,80),{offset:args.offset??0,limit:args.limit??6000});
+        const page=selected.readResult(args.groupId,args.sessionId,text(args.actionId,80),{offset:args.offset??0,limit:args.limit??MAX_EXTERNAL_TOOL_RESULT_PAGE_CHARS});
         record(args.groupId,args.sessionId,'nori_read_tool_result','succeeded',text(args.actionId,80));
         return page;
       }

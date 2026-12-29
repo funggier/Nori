@@ -833,7 +833,8 @@ export async function runAgentTurn({
           onEvent('agent_step',{step:'search_workspace_learning',count:result.candidates.length});}
         catch(error){result={error:limited(error.message,240),status:error.status||400};}
       }else if(name==='nori_read_tool_result'){
-        try{const selected=brokers[args.pluginId];if(typeof selected?.readResult!=='function')throw new Error('Broker does not retain paged results');
+        try{if(args.limit!==undefined&&(!Number.isSafeInteger(args.limit)||args.limit<1||args.limit>6000))throw Object.assign(new Error('Native model page limit must be 1..6000.'),{status:400});
+          const selected=brokers[args.pluginId];if(typeof selected?.readResult!=='function')throw new Error('Broker does not retain paged results');
           result=selected.readResult(groupId,sessionId,args.actionId,{offset:args.offset??0,limit:args.limit??6000});
           onEvent('agent_step',{step:'read_tool_result',actionId:args.actionId,offset:result.offset});
         }catch(error){result={error:limited(error.message,350),status:error.status||400};}

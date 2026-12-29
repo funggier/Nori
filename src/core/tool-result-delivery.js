@@ -4,6 +4,9 @@ import crypto from 'node:crypto';
 // for output). Keep explicit limits, never arbitrarily slice an envelope.
 export const MAX_TOOL_ARGUMENT_CHARS=30000;
 export const MAX_INLINE_TOOL_RESULT_BYTES=48000;
+export const MAX_NATIVE_TOOL_RESULT_PAGE_CHARS=6000;
+export const MAX_EXTERNAL_TOOL_RESULT_PAGE_CHARS=24000;
+export const MAX_TOOL_RESULT_PAGE_WIRE_BYTES=44000;
 const MAX_CACHE_BYTES=24*1024*1024,MAX_ENTRY_BYTES=8*1024*1024,MAX_ENTRIES=16,TTL_MS=15*60*1000;
 const byteLength=s=>Buffer.byteLength(s,'utf8');
 export function checkedToolArguments(args){
@@ -45,9 +48,14 @@ export function createToolResultCache({clock=Date.now}={}){
       const expiresAt=clock()+TTL_MS;
       entries.set(actionId,{groupId,sessionId,accessRevision,serialized,sha256,bytes:size,expiresAt});bytes+=size;
     }
-    const delivery={contract:'nori.tool-result-page.v1',truncated:true,available,actionId,characters:serialized.length,utf8Bytes:size,sha256,
+    const shell=result?.structuredContent?.contract==='nori.shell-output.v1'?result.structuredContent:null;
+    const sourceOutputTruncated=shell?.stdout?.truncated===true||shell?.stderr?.truncated===true;
+    const sourceOutputComplete=!!shell&&shell.complete===true&&!sourceOutputTruncated;
+    const delivery={contract:'nori.tool-result-page.v1',truncated:true,previewOnly:true,available,actionId,characters:serialized.length,utf8Bytes:size,sha256,
+      ...(shell?{sourceOutputComplete,sourceOutputTruncated}:{}),
       ...(available?{readWith:'nori_read_tool_result',nextOffset:0,expiresInMs:TTL_MS}:{}),
       notice:available?'Large result retained temporarily in this Session. Read pages of the original JSON without executing the tool again. Prefer file-backed media for screenshots.':'Full result is not cached (no Session scope or exceeds per-entry limit). Request smaller output or file-backed media; never assume missing output means no effect.'};
+    if(shell&&!sourceOutputComplete)delivery.notice+=' Source shell output was truncated or incomplete before caching; paging cannot recover discarded output. Obtain bounded or file-backed evidence without blindly replaying mutations.';
     const receipt=receiptPreview(result);
     const first=result?.content?.find(item=>item.type==='text')?.text;
     const summary=receipt?JSON.stringify(receipt):JSON.stringify({notice:delivery.notice,
@@ -60,9 +68,23 @@ export function createToolResultCache({clock=Date.now}={}){
     prune();const entry=entries.get(actionId);
     if(!entry||entry.groupId!==groupId||entry.sessionId!==sessionId)throw pageError(404,'Result is not available in this Session (expired, evicted or unknown). Obtain fresh evidence if needed; do not replay mutations.');
     if(entry.accessRevision!==accessRevision)throw pageError(403,'Plugin access changed since this result was captured. Cached result is no longer readable.');
-    if(!Number.isSafeInteger(offset)||offset<0||offset>entry.serialized.length||!Number.isSafeInteger(limit)||limit<1||limit>6000)throw pageError(400,'Offset must be a valid UTF-16 index; limit must be 1..6000.');
-    const chunk=entry.serialized.slice(offset,offset+limit),next=offset+chunk.length;
-    return {contract:'nori.tool-result-page.v1',actionId,offset,characters:entry.serialized.length,utf8Bytes:entry.bytes,sha256:entry.sha256,chunk,nextOffset:next<entry.serialized.length?next:null,notice:'Exact untrusted original JSON text fragment; concatenate chunks in order and parse only when complete.'};
+    if(!Number.isSafeInteger(offset)||offset<0||offset>entry.serialized.length||!Number.isSafeInteger(limit)||limit<1||limit>MAX_EXTERNAL_TOOL_RESULT_PAGE_CHARS)throw pageError(400,'Offset must be a valid UTF-16 index; limit must be 1..'+MAX_EXTERNAL_TOOL_RESULT_PAGE_CHARS+'.');
+    function makePage(length){
+      let next=Math.min(entry.serialized.length,offset+length);
+      if(next<entry.serialized.length&&next>offset+1&&/[\uD800-\uDBFF]/.test(entry.serialized[next-1])&&/[\uDC00-\uDFFF]/.test(entry.serialized[next]))next--;
+      return {contract:'nori.tool-result-page.v1',actionId,offset,characters:entry.serialized.length,utf8Bytes:entry.bytes,sha256:entry.sha256,chunk:entry.serialized.slice(offset,next),nextOffset:next<entry.serialized.length?next:null,notice:'Exact untrusted original JSON text fragment; concatenate chunks in order and parse only when complete.'};
+    }
+    // MCP encloses the page JSON in a text content block. Bound the twice-
+    // escaped wire representation, not merely the raw chunk length.
+    const fits=page=>byteLength(JSON.stringify({content:[{type:'text',text:JSON.stringify(page)}]}))<=MAX_TOOL_RESULT_PAGE_WIRE_BYTES;
+    const maximum=Math.min(limit,entry.serialized.length-offset);
+    const full=makePage(maximum);
+    if(fits(full))return full;
+    let low=1,high=maximum-1,best=makePage(1);
+    while(low<=high){const mid=Math.floor((low+high)/2),candidate=makePage(mid);
+      if(fits(candidate)){best=candidate;low=mid+1;}else high=mid-1;
+    }
+    return best;
   }
   return {deliver,read,clear};
 }

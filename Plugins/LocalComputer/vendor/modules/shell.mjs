@@ -6,6 +6,15 @@ function textResult(text, isError = false) {
   return { content: [{ type: "text", text: String(text) }], ...(isError ? { isError: true } : {}) };
 }
 
+function shellResult(result) {
+  const response=textResult(formatRunResult(result),Boolean(result.error||result.timedOut||result.code));
+  const capture=result.outputCapture;
+  if(capture&&(!capture.complete||capture.stdout.truncated||capture.stderr.truncated)){
+    response.structuredContent={contract:"nori.shell-output.v1",exitCode:result.code??null,timedOut:result.timedOut===true,
+      ...capture,notice:"Captured tail or incomplete streams; process exit and output completeness are separate. Use a file-backed result or process event cursor if full evidence is needed."};
+  }
+  return response;
+}
 export function registerShellTools(server, config) {
   const enabled = config.shell.enabled && process.env.MCP_ENABLE_POWERSHELL !== "false";
   const clampTimeout = (value) =>
@@ -25,7 +34,7 @@ export function registerShellTools(server, config) {
       timeoutSeconds: clampTimeout(timeout_seconds),
       maxOutputChars: config.shell.maxOutputChars,
     });
-    return textResult(formatRunResult(result), Boolean(result.error || result.timedOut || result.code));
+    return shellResult(result);
   });
 
   server.tool("command_run", "Run a short executable command with an argument array. Synchronous execution is capped by the LConnect MCP request budget; use start_process for long-running work. On Windows, launch failures are retried through PowerShell.", {
@@ -68,6 +77,6 @@ export function registerShellTools(server, config) {
       result = await runPowerShell(script, options);
     }
 
-    return textResult(formatRunResult(result), Boolean(result.error || result.timedOut || result.code));
+    return shellResult(result);
   });
 }

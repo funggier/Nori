@@ -94,7 +94,8 @@ test('External MCP pages oversized actual result without replay and exposes pre-
   assert.equal(busy.isError,true);assert.equal(busy.structuredContent.code,'GROUP_BUSY');assert.equal(busy.structuredContent.ticketRetained,true);assert.equal(calls,1);
  }finally{releaseStarted();}
  const result=await work;assert.ok(result.content[0].text.length<100000);const e=JSON.parse(result.content[0].text).execution;
- let raw='',offset=0;while(offset!==null){const r=await call('nori_read_tool_result',{...common,actionId:e.actionId,offset});assert.notEqual(r.isError,true);const p=JSON.parse(r.content[0].text);raw+=p.chunk;offset=p.nextOffset;}
+  let raw='',offset=0,pages=0;while(offset!==null){const r=await call('nori_read_tool_result',{...common,actionId:e.actionId,offset});assert.notEqual(r.isError,true);assert.ok(Buffer.byteLength(JSON.stringify(r),'utf8')<=44000);const p=JSON.parse(r.content[0].text);raw+=p.chunk;offset=p.nextOffset;pages++;}
+ assert.ok(pages<=8,'default external pages must reduce actual HTTP round trips');
  assert.deepEqual(JSON.parse(raw),huge);assert.equal(calls,1,'paging does not dispatch again');
  const second=await call('nori_execute_tool',{...common,ticketId:b.ticketId,confirmed:false});assert.notEqual(second.isError,true);assert.equal(calls,2);
 });
@@ -102,14 +103,15 @@ test('External MCP pages oversized actual result without replay and exposes pre-
 test('Native model sees result reader only after it needs one; pages actual cache without dispatch',async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-gateway-native-'));
  const huge={isError:false,content:[{type:'text',text:'first page marker '+ 'z'.repeat(160000)}]};
- let calls=0,step=0,observed=false,initialLight=false;
+ let calls=0,step=0,observed=false,initialLight=false,globalAction;
  const backend={base:'mock://gateway-native',models:async()=>[{id:'fixture',name:'Fixture'}],chat:async({messages,tools})=>{
   const names=(tools??[]).map(x=>x.function?.name);
   const last=messages.findLast(x=>x.role==='tool');
   switch(step++){
    case 0:initialLight=!names.includes('nori_read_tool_result');return{content:'',tool_calls:[{function:{name:'nori_find_tools',arguments:{pluginId:'LocalComputer',query:'browser_screenshot'}}}]};
    case 1:return{content:'',tool_calls:[{function:{name:'nori_use_tool',arguments:{pluginId:'LocalComputer',name:'browser_screenshot',arguments:{}}}}]};
-   case 2:{const r=JSON.parse(last.content);assert.equal(r.resultDelivery.available,true);assert.ok(names.includes('nori_read_tool_result'));return{content:'',tool_calls:[{function:{name:'nori_read_tool_result',arguments:{pluginId:'LocalComputer',actionId:r.actionId,offset:0,limit:128}}}]};}
+      case 2:{const r=JSON.parse(last.content);assert.equal(r.resultDelivery.available,true);assert.ok(names.includes('nori_read_tool_result'));globalAction=r.actionId;return{content:'',tool_calls:[{function:{name:'nori_read_tool_result',arguments:{pluginId:'LocalComputer',actionId:r.actionId,offset:0,limit:24000}}}]};}
+   case 3:{const r=JSON.parse(last.content);assert.match(r.error,/Native model page limit/);return{content:'',tool_calls:[{function:{name:'nori_read_tool_result',arguments:{pluginId:'LocalComputer',actionId:globalAction,offset:0,limit:128}}}]};}
    default:{const page=JSON.parse(last.content);observed=page.chunk.includes('first page marker');return{content:'Observed first page marker.',tool_calls:[]};}
   }
  }};
