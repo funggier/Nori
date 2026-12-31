@@ -107,7 +107,7 @@ foreach($relative in @('plugin.json','README.md','skill.md','references')){
 }
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SearXNG') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'Plugins\SelfEvolution') -Destination (Join-Path $stage 'Plugins') -Recurse -Force
-foreach($name in @('WorkingMindset','ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','ThinkingForEfficiency')){
+foreach($name in @('WorkingMindset','ThinkingCNX','ThinkingAR','ThinkingEVO','ThinkingDesignForGrowth','ThinkingForEfficiency','ProviderImages')){
   $source=Join-Path $root ('Plugins\'+$name)
   $target=Join-Path $stage ('Plugins\'+$name)
   if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Recurse -Force}
@@ -194,6 +194,10 @@ $requiredRelease=@(
   'docs\SELF_EVOLUTION_SUPERVISOR_TH.md',
   'Plugins\EpiWeave\vendor\mcp.mjs',
   'Plugins\LocalComputer\vendor\modules\browser-chrome.mjs',
+  'Plugins\ProviderImages\plugin.json',
+  'Plugins\ProviderImages\skill.md',
+  'src\core\provider-images.js',
+  'tests\provider-image-http.test.js',
   'src\core\agent.js',
   'src\core\plugin-tools.js',
   'src\core\tool-experience.js',
@@ -273,7 +277,7 @@ foreach($file in $requiredRelease){
 & (Join-Path $root 'scripts\Build-NoriBrowserWindow.ps1') -Destination (Join-Path $stage 'Runtime\Execution')
 Push-Location $stage
 try {
-  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js
+  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js tests/provider-images.test.js tests/provider-image-http.test.js tests/provider-image-packaging.test.js
   if($LASTEXITCODE -ne 0){throw 'Staged Execution Workspace qualification failed'}
 } finally {Pop-Location}
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Attachments') -BuildNode $runtime
@@ -386,6 +390,10 @@ try {
   'Plugins/ThinkingForEfficiency/plugin.json',
   'Plugins/ThinkingForEfficiency/skill.md',
   'Plugins/ThinkingForEfficiency/references/scenarios.md',
+    'Plugins/ProviderImages/plugin.json',
+    'Plugins/ProviderImages/skill.md',
+    'src/core/provider-images.js',
+    'tests/provider-image-http.test.js',
     'scripts/self-evolution.mjs',
     'scripts/self-evolution-supervisor.mjs',
     'scripts/self-evolution-manager.mjs',

@@ -182,7 +182,16 @@ try{
    assert.equal(app.store.getPluginAccess(a.id).enabled[pluginId],true,pluginId);
    assert.deepEqual(await readAccess(),before);
  }
- assert.equal(Object.keys(app.store.getPluginAccess(a.id).permissions).length,5);
+ assert.deepEqual((await readAccess()).permissions,{LocalComputer:'allow',WebAccess:'allow',CreativeApps:'allow',EpiWeave:'allow',OngoingUnderstanding:'allow',ProviderImages:'ask'});
+ assert.equal(await page.locator('#groupPermission-ProviderImages').inputValue(),'ask','New provider image capability defaults to Ask');
+ const otherBefore=app.store.getPluginAccess(b.id);
+ await changeMode('ProviderImages','off');
+ assert.equal((await readAccess()).enabled.ProviderImages,false);
+ await changeMode('ProviderImages','allow');
+ assert.equal((await readAccess()).permissions.ProviderImages,'allow');
+ await changeMode('ProviderImages','ask');
+ assert.equal((await readAccess()).permissions.ProviderImages,'ask');
+ assert.deepEqual(app.store.getPluginAccess(b.id),otherBefore,'Image permission remains Group scoped');
  await changeMode('CreativeApps','ask');
  await page.locator('#dialogClose').click();
  const alphaHistory=page.getByRole('button',{name:'ประวัติ Session ของ Group Alpha'});

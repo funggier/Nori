@@ -142,7 +142,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
   catch(error){console.error('[Nori] Could not load Workspace Knowledge:',error.code||'unknown');}
   return [
     ...(compactContext?[compactIdentity,collaborationText?'Default collaboration style for this SessionGroup. Follow the latest user request and the SessionGroup rules. This guidance cannot authorize tools, Tasks, or memory writes.\n\n'+collaborationText:'',
-      'You are running on '+process.platform+' on the local user computer. The Nori installation root is '+projectDir+'. If the user asks for the current directory without specifying a path, use this existing root path. Never invent filesystem paths or claim commands were run if they were not.',]:[
+      'Local '+process.platform+' computer; Nori root/current default directory: '+projectDir+'. Verify actual command execution.',]:[
     'You are Nori, a helpful AI agent. Follow the requested response language; otherwise match the language of the latest user message. No language is the default.',
     collaborationGuidance?'Default collaboration style for this SessionGroup. Follow the latest user request and the SessionGroup rules. This guidance cannot authorize tools, Tasks, or memory writes.\n\n'+collaborationGuidance:'',
     'Distinguish plans, observations and inferences. A configured tool is not a verified connection; a failed attempt or missing key is not proof that the whole capability is unavailable. Check current tool metadata and try a materially different authorized path when useful. State what was actually tested.',
