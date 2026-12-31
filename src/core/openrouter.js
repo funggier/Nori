@@ -1,3 +1,4 @@
+import {validateImageRequest,readImageJson,singleImageResult} from './provider-images.js';
 import {createChatCompletions,providerError as fail} from './chat-completions.js';
 import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 
@@ -53,7 +54,24 @@ export function createOpenRouter({apiKey,fetchImpl}={}){
     return selected;
   }
 
-  return {base,configured,models,modelInfo,async chat(options){
+  let imageCatalog=null,imageExpires=0;
+  async function imageModels({signal,refresh=false}={}){
+    if(imageCatalog&&Date.now()<imageExpires&&!refresh)return [...imageCatalog];
+    const response=await request('/images/models',{signal});
+    if(!Array.isArray(response?.data))throw fail('Invalid OpenRouter image model catalog',502);
+    imageCatalog=response.data.filter(m=>validModel(m?.id)&&
+      (!Array.isArray(m.architecture?.output_modalities)||m.architecture.output_modalities.includes('image'))&&
+      (!Array.isArray(m.architecture?.input_modalities)||m.architecture.input_modalities.includes('text')))
+      .map(m=>({id:m.id,name:asText(m.name).slice(0,200)||m.id,capability:'image-generation'}));
+    imageExpires=Date.now()+60000;return [...imageCatalog];
+  }
+  async function generateImage({model,prompt,signal,onDispatch}={}){
+    const input=validateImageRequest({prompt});
+    if(!(await imageModels({signal})).some(m=>m.id===model))throw fail('Select an available OpenRouter image model',400);
+    const payload=await request('/images',{body:{model,prompt:input.prompt,response_format:'b64_json'},signal,timeoutMs:300000,onRequest:onDispatch},readImageJson);
+    return singleImageResult(payload);
+  }
+  return {base,configured,models,modelInfo,imageModels,generateImage,async chat(options){
     const {model,signal,think,tools,format}=options;
     const selected=await modelInfo(model,{signal});
     const hasTools=Array.isArray(tools)&&tools.length>0;

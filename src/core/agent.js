@@ -41,6 +41,10 @@ const attachmentTools=[
   definition('nori_read_attachment','Read a bounded slice of a document or code file attached in this conversation.',
     {id:{type:'string'},offset:{type:'integer',minimum:0},query:{type:'string',description:'Find the first occurrence of this text from offset, then return the surrounding text.'}},['id'])
 ];
+const imageTools=[
+ definition('nori_list_image_models','List the exact native image-generation models for the selected configured provider. Read-only. ChatGPT entitlement may be unverified; OpenCode uses Console balance. No automatic provider fallback.',{provider:{type:'string',enum:['chatgpt','openrouter','opencode']}},['provider']),
+ definition('nori_generate_image','Generate exactly one raster image for a user-authorized task using the exact listed provider/model ID. Uses provider quota or charges. Return actual reusable file and attachment receipt; do not retry uncertain requests. Basename without extension.',{provider:{type:'string',enum:['chatgpt','openrouter','opencode']},model:{type:'string'},prompt:{type:'string',maxLength:32000},name:{type:'string',maxLength:160}},['provider','model','prompt','name'])
+];
 export const DISCOVERY_TOOLS=[
   definition('nori_find_plugins','Search installed Plugin summaries by topic or capability. Read-only; does not require permission.',
     {query:{type:'string',description:'Relevant keywords, e.g. file, git, local computer. Empty for an overview.'}}),
@@ -243,7 +247,7 @@ export async function runAgentTurn({
   const pageTool=definition('nori_read_tool_result','Read original JSON fragments of a large result from the exact Session using resultDelivery.actionId. Does not dispatch again; cache may expire. Concatenate chunks until nextOffset is null. Prefer file-backed media.',{pluginId:{type:'string',enum:['LocalComputer','CreativeApps']},actionId:{type:'string'},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:6000}},['pluginId','actionId']);
   const planTools=[definition('nori_read_working_plan','Read current/revisioned Session Working Plan, history and optional work framework profiles. The plan is not proof or permission.',{revision:{type:'integer'},offset:{type:'integer'},history:{type:'boolean'},frameworks:{type:'array',items:{type:'string'}}}),definition('nori_save_working_plan','Save or revise a flexible Session plan. Use for multi-stage work; include goal, rough structure/dependencies, readiness, checks and next step. Read current revision first if unsure. Do not claim unverified completion or include secrets. Use small, medium, large or research. Optional framework IDs: software, learning, research, organization, creative, data.',{expectedRevision:{type:'integer'},goal:{type:'string'},scale:{type:'string',enum:['small','medium','large','research']},frameworks:{type:'array',items:{type:'string'}},document:{type:'string'},nextStep:{type:'string'}},['expectedRevision','goal','scale','document'])];
   let planSchemasLoaded=!!workingPlan&&!workingPlan.deferSchemas;
-  const fullDefinitions=[...(broker?.readWorkspaceMap?[workspaceMapTool]:[]),...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[]),...(deferGoal?[deferGoalTool]:[])];
+  const fullDefinitions=[...(broker?.readWorkspaceMap?[workspaceMapTool]:[]),...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(chatAttachments?.imageModels&&chatAttachments?.generateImage?imageTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[]),...(deferGoal?[deferGoalTool]:[])];
   const loadToolContext=definition('nori_load_tools',workingPlan?'Load all tool definitions, including Working Plan. Metadata is not permission or execution.':'Load available tools. Metadata is not permission or execution.',{});
   const toolDefinitions=[...(compactContext?compactToolDefinitions(fullDefinitions):fullDefinitions),loadToolContext];
   // A supervised execution lane needs immediate effect-oriented tools first.
@@ -251,6 +255,7 @@ export async function runAgentTurn({
   // the limit is only initial prompt transport, never permission or capability.
   const focusedNames=new Set(['nori_load_tools','nori_find_tools','nori_use_tool','nori_find_plugins','nori_read_skill','nori_read_plugin_file','nori_read_runtime_state','nori_read_continuity','nori_read_working_plan','nori_save_working_plan','nori_read_effect_receipt','nori_read_workspace_map','nori_read_tool_result']);
   let expandedWorkerSchemas=!supervisedWorker;
+  let imageSchemasLoaded=!compactContext;const imageNames=new Set(imageTools.map(t=>t.function.name));
   // Direct native presentation of live schemas is only a convenience. Every
   // call is normalized to the existing broker route below; no bypass of
   // current validation, scope, permission, effect journaling or receipts.
@@ -299,7 +304,7 @@ export async function runAgentTurn({
       }
     }
   }
-  const currentDefinitions=()=>[...(expandedWorkerSchemas?toolDefinitions:toolDefinitions.filter(t=>focusedNames.has(t.function.name))),...(pageSchemaLoaded&&canPageResults?(compactContext?compactToolDefinitions([pageTool]):[pageTool]):[]),...(planSchemasLoaded?(compactContext?compactToolDefinitions(planTools):planTools):[]),...[...nativeToolRoutes.values()].filter(({pluginId,tool})=>toolAvailability(pluginId,tool).executionAllowed).map(r=>r.definition)];
+  const currentDefinitions=()=>[...toolDefinitions.filter(t=>(expandedWorkerSchemas||focusedNames.has(t.function.name))&&(imageSchemasLoaded||!imageNames.has(t.function.name))),...(pageSchemaLoaded&&canPageResults?(compactContext?compactToolDefinitions([pageTool]):[pageTool]):[]),...(planSchemasLoaded?(compactContext?compactToolDefinitions(planTools):planTools):[]),...[...nativeToolRoutes.values()].filter(({pluginId,tool})=>toolAvailability(pluginId,tool).executionAllowed).map(r=>r.definition)];
   const discoveryOverview=()=>registry.discover('').map(p=>({id:p.id,enabled:!!isPluginEnabled(p),capabilities:p.capabilities}));
   const discoveryProgress=()=>discovered.size+inspected.size+visibleTools.size;
   let toolContextLoaded=typeof deferredToolPrompt!=='string';
@@ -524,6 +529,7 @@ export async function runAgentTurn({
       activateToolContext('model_requested');
       if(workingPlan&&response.tool_calls.some(c=>['nori_load_tools','nori_read_working_plan','nori_save_working_plan'].includes(c?.function?.name)))planSchemasLoaded=true;
       if(response.tool_calls.some(c=>['nori_load_tools','nori_read_tool_result'].includes(c?.function?.name)))pageSchemaLoaded=true;
+      if(response.tool_calls.some(c=>c?.function?.name==='nori_load_tools'))imageSchemasLoaded=true;
       for(const call of response.tool_calls){const name=call?.function?.name;transcript.push({role:'tool',tool_name:typeof name==='string'?name:'invalid',content:reply(name==='nori_load_tools'?{status:'loaded',notice:'The complete available Nori tool definitions are now supplied. Use them only if useful, with existing permissions.'}:{status:'not_dispatched',notice:'Tool definitions are now supplied; re-propose using the live schema if appropriate. No action was executed.'}),...(typeof call?.id==='string'?{tool_call_id:call.id}:{})});}
       continue;
     }
@@ -734,7 +740,7 @@ export async function runAgentTurn({
         }catch(error){result={status:'error',error:limited(error.message,300)};}
       }
       else if(name==='nori_load_tools'){
-        expandedWorkerSchemas=true;
+        expandedWorkerSchemas=true;imageSchemasLoaded=true;
         if(workingPlan)planSchemasLoaded=true;
         pageSchemaLoaded=true;
         result={status:'loaded',plugins:discoveryOverview(),coreTools:currentDefinitions().map(t=>t.function.name),notice:'Complete Core tool schemas remain available. Use nori_find_tools with pluginId "all" or an exact plugin ID to read live callable tool schemas. This metadata read is not external work evidence or permission.'};
@@ -863,21 +869,24 @@ export async function runAgentTurn({
               observations:history.observations.length,processes:history.processes.length});
           }catch(error){result={error:limited(error.message,240),status:error.status||400};}
         }
-      }else if(chatAttachments&&attachmentTools.some(tool=>tool.function.name===name)){
-        if(evidenceOnly()&&name!=='nori_read_attachment')result={error:'Only read-only tools are available while checking an uncertain outcome'};
+      }else if(chatAttachments&&(attachmentTools.some(tool=>tool.function.name===name)||chatAttachments.imageModels&&imageTools.some(tool=>tool.function.name===name))){
+        if(evidenceOnly()&&!['nori_read_attachment','nori_list_image_models'].includes(name))result={error:'Only read-only tools are available while checking an uncertain outcome'};
         else{
           try{
             if(name==='nori_read_attachment')result=await chatAttachments.read(args,transcript);
+            else if(name==='nori_list_image_models')result=await chatAttachments.imageModels(args);
             else{
               if(actionCount>=actionLimit)return actionLimitResult();
               assertCurrentInput();
               actionCount++;
               if(name==='nori_output_folder')result=chatAttachments.folder();
               else if(name==='nori_publish_attachment')result=await chatAttachments.publish(args.name);
+              else if(name==='nori_generate_image')result=await chatAttachments.generateImage(args,requestApproval);
               else result=await chatAttachments.createText(args.name,args.content);
               if(result.effect){
                 const {effect,...output}=result;
-                trace.push({...effect,status:'success',readOnly:false,journaled:true});
+                trace.push({...effect,status:effect.status??'success',readOnly:false,journaled:true});
+                if(name==='nori_generate_image')onEvent('tool_result',{...effect,success:effect.status==='success',readOnly:false,detail:result.error,providerCode:result.providerCode,httpStatus:result.httpStatus});
                 result=output;
               }
             }
@@ -973,14 +982,23 @@ export async function runAgentTurn({
         }
       }else if(name==='nori_find_tools'){
         const pluginId=typeof args.pluginId==='string'?args.pluginId:'LocalComputer';
-        if(pluginId==='all')try{
+        if(pluginId==='ProviderImages'&&chatAttachments?.imageModels){
+          imageSchemasLoaded=true;
+          const query=limited(args.query,160).trim(),all=imageTools.map(({function:fn})=>({name:fn.name,description:fn.description,inputSchema:fn.parameters,metadata:{safety:fn.name==='nori_list_image_models'?'read-only':'provider-image-generation'}}));
+          const exact=all.filter(t=>t.name.toLowerCase()===query.toLowerCase()),ranked=exact.length?exact:rankToolMetadata(all,query);
+          for(const tool of ranked)focusedNames.add(tool.name);
+          result={pluginId,total:ranked.length,tools:ranked.map(tool=>({name:tool.name,nativeTool:tool.name,description:tool.description,inputSchema:tool.inputSchema,risk:tool.metadata.safety,availability:toolAvailability(pluginId,tool)})),
+            notice:'Call the exact native Core tool shown; this capability uses configured provider credentials and current permission.'};
+          onEvent('agent_step',{step:'discover_tools',pluginId,query,count:result.tools.length,toolNames:result.tools.map(t=>t.name)});
+        }else if(pluginId==='all')try{
           const catalogs=await readCanonicalToolCatalog(brokers,groupId);
+          if(chatAttachments?.imageModels)catalogs.push({pluginId:'ProviderImages',available:true,total:imageTools.length,tools:imageTools.map(({function:fn})=>({name:fn.name,description:fn.description,inputSchema:fn.parameters,metadata:{safety:fn.name==='nori_list_image_models'?'read-only':'provider-image-generation'}}))});
           const all=catalogs.flatMap(catalog=>catalog.tools.map(tool=>({...tool,pluginId:catalog.pluginId})));
           const query=limited(args.query,160).trim(),exact=all.filter(t=>t.name.toLowerCase()===query.toLowerCase()),ranked=exact.length?exact:rankToolMetadata(all,query);
           const allOffset=Number.isInteger(args.offset)?Math.max(0,Math.min(5000,args.offset)):0;
           const subset=ranked.slice(allOffset,allOffset+(compactContext?3:12));
           const tools=subset.map(({pluginId:source,...tool})=>({
-            pluginId:source,name:tool.name,description:limited(tool.description,1400),inputSchema:tool.inputSchema,risk:tool.metadata?.safety,availability:toolAvailability(source,tool),...experienceMetadata(source,tool)
+            pluginId:source,name:tool.name,description:limited(tool.description,1400),inputSchema:tool.inputSchema,risk:tool.metadata?.safety,availability:toolAvailability(source,tool),...experienceMetadata(source,tool),...(source==='ProviderImages'?{nativeTool:tool.name}:{})
           }));
           result={pluginId:'all',catalogs:catalogs.map(({pluginId,available,total,error,remediation})=>({pluginId,available,total,...(error?{error}:{}),...(remediation?{remediation}:{})})),
             tools,total:ranked.length,searchMode:exact.length?'exact_name':'canonical_catalog_ranked',page:{offset:allOffset,returned:tools.length,nextOffset:allOffset+tools.length<ranked.length?allOffset+tools.length:null},
@@ -993,7 +1011,7 @@ export async function runAgentTurn({
           else{
             result.page.returned=tools.length;
             result.page.nextOffset=allOffset+tools.length<ranked.length?allOffset+tools.length:null;
-            subset.slice(0,tools.length).forEach(({pluginId:source,...tool},i)=>{visibleTools.set(source+':'+tool.name,tool);if(exact.length){const native=activateNativeTool(source,tool);if(native)result.tools[i].nativeTool=native;}});
+            subset.slice(0,tools.length).forEach(({pluginId:source,...tool},i)=>{visibleTools.set(source+':'+tool.name,tool);if(source==='ProviderImages'){imageSchemasLoaded=true;focusedNames.add(tool.name);}if(exact.length){const native=activateNativeTool(source,tool);if(native)result.tools[i].nativeTool=native;}});
           }
           onEvent('agent_step',{step:'discover_tools',pluginId:'all',query:limited(args.query,160),count:tools.length,toolNames:tools.slice(0,12).map(t=>t.name)});
         }catch(error){result={pluginId:'all',error:limited(error.message,350)}}

@@ -1,0 +1,10 @@
+{
+  "id": "ProviderImages",
+  "name": "Provider Images",
+  "version": "0.1.0",
+  "description": "Native image generation via authorized ChatGPT, OpenRouter and OpenCode models. Produces reusable SessionGroup image files. Uses provider quota or charges; selectable Ask/Allow/Off.",
+  "keywords": ["image generation","generate image","illustration","image","provider"],
+  "capabilities": {"skill":true,"tools":true},
+  "entrypoints": {"skill":"skill.md","tools":"Nori Core"},
+  "permissions": ["provider-image-generation"]
+}

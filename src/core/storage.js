@@ -29,8 +29,8 @@ const httpError = (message, status = 400) => Object.assign(new Error(message), {
 const trustedAgent=process.env.NORI_TRUSTED_AGENT==='1';
 const trustedTools=trustedAgent?{LocalComputer:true,CreativeApps:true,WebAccess:true}:{};
 const trustedPermissions=trustedAgent?{LocalComputer:'allow',CreativeApps:'allow',WebAccess:'allow'}:{};
-const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true,...trustedTools});
-const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow',...trustedPermissions});
+const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true,ProviderImages:true,...trustedTools});
+const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow',ProviderImages:'ask',...trustedPermissions});
 export const workspacePolicyFields=Object.freeze(['model','thinkMode','reasoningEffort','useTools','externalIntelligenceProvider','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules','executionMode','roleConfiguration']);
 const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,externalIntelligenceProvider:'none',thinkMode:'auto',
   reasoningEffort:defaultReasoningEffort,
@@ -840,7 +840,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
         Object.entries(record.enabled).some(([id,value])=>!/^[a-zA-Z0-9_-]{1,96}$/.test(id)||typeof value!=='boolean')||
         Object.entries(record.permissions).some(([id,value])=>!groupToolPluginIds.includes(id)||!['ask','allow'].includes(value)))
         throw httpError('Plugin defaults template cannot be verified',503);
-      return cortexAccess({...record,enabled:{...record.enabled},permissions:{...record.permissions}},coreManagedMemory);
+      return cortexAccess({...record,enabled:{ProviderImages:true,...record.enabled},permissions:{ProviderImages:'ask',...record.permissions}},coreManagedMemory);
     },
     updatePluginDefaults(pluginId,{enabled,permission,expectedRevision,acknowledgedRisk=false}={}){
       assertCortexConfiguration(pluginId,coreManagedMemory);
@@ -862,7 +862,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
     getPluginAccess(gid) {
       const record=readJson(path.join(groupPath(gid), 'plugins.json'), { revision: 0, enabled: {}, permissions: {}, updatedAt: null });
       if(Number.isSafeInteger(record.templateRevision)&&record.templateRevision>=0)
-        return cortexAccess({...record,enabled:{...(record.enabled||{})},permissions:{...(record.permissions||{})}},coreManagedMemory);
+        return cortexAccess({...record,enabled:{ProviderImages:true,...(record.enabled||{})},permissions:{ProviderImages:'ask',...(record.permissions||{})}},coreManagedMemory);
       // Legacy Group behavior is preserved, never re-read the editable template.
       return cortexAccess({ ...record, enabled: {...defaultPluginEnabled,...(record.enabled||{})}, permissions: {...defaultPluginPermissions,...(record.permissions||{})} },coreManagedMemory);
     },

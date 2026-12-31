@@ -1,4 +1,5 @@
-import {providerError} from './chat-completions.js';
+import {providerError,readServerEvents} from './chat-completions.js';
+import {validateImageRequest,parseImageResult,providerImageUsage,maxImageBytes} from './provider-images.js';
 import {chatGPTResource} from './chatgpt-auth.js';
 import {chatResponses} from './responses.js';
 import {supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
@@ -35,18 +36,36 @@ function modelEntry(item){
     toolsAvailable:typeof item.supports_tools==='boolean'?item.supports_tools:null,
     reasoningAvailable:typeof item.supports_reasoning==='boolean'?item.supports_reasoning:null,
     reasoningEfforts:item.supports_reasoning===false?[]:supportedReasoningEfforts(levels),
-    visionAvailable:Array.isArray(item.input_modalities)?item.input_modalities.includes('image'):true
+    visionAvailable:Array.isArray(item.input_modalities)?item.input_modalities.includes('image'):true,
+    ...(typeof item.supports_image_generation==='boolean'?{imageGeneration:item.supports_image_generation}:{}),
   };
 }
 
+// The public Responses image tool's documented mainline models. ChatGPT plan
+// sharing entitlement is separate: an account-listed candidate without an
+// explicit capability remains unverified, and errors are never bypassed.
+const documentedImageToolModels=new Set(['chat-latest','gpt-5.2','gpt-5.2-pro','gpt-5.4','gpt-5.4-mini','gpt-5.4-pro','gpt-5.5','gpt-5.5-pro','gpt-5.6-cyber','gpt-5.6-luna','gpt-5.6-sol','gpt-5.6-terra','gpt-6-astra','gpt-6-cyber','gpt-6-luna','gpt-6-sol','gpt-6.1-sol','gpt-6.1-terra','gpt-6.2-astra','gpt-6.2-sol','gpt-6.3-astra']);
+function imageCapability(model){
+ return model.imageGeneration===false?null:model.imageGeneration===true?'advertised':documentedImageToolModels.has(model.id)?'unverified':null;
+}
 export function createChatGPT({auth,fetchImpl=fetch}){
   let catalog=null;
-  async function request(route,{credentials,body,signal,timeoutMs=10000},
+  const imageRejections=new Map();
+  const imageRejectionKey=(profileId,model)=>JSON.stringify([profileId,model]);
+  const imageRejection=(profileId,model)=>{
+    const key=imageRejectionKey(profileId,model),expiry=imageRejections.get(key);
+    if(expiry&&expiry>Date.now())return true;
+    if(expiry)imageRejections.delete(key);
+    return false;
+  };
+  const imageRejectionReason='The ChatGPT plan rejected the native image-generation capability for this model/account; no image was returned. Refresh the live catalog later to re-evaluate.';
+  async function request(route,{credentials,body,signal,timeoutMs=10000,onRequest},
     read=response=>response.json()){
     signal?.throwIfAborted();
     const timeout=AbortSignal.timeout(timeoutMs);
     const combined=signal?AbortSignal.any([signal,timeout]):timeout;
     try{
+      onRequest?.();
       const response=await fetchImpl(chatGPTResource+route,{
         method:body?'POST':'GET',redirect:'error',signal:combined,
         headers:{Authorization:'Bearer '+credentials.access,
@@ -84,6 +103,44 @@ export function createChatGPT({auth,fetchImpl=fetch}){
     get configured(){return auth.visible().sharing;},
     async models(options){return list(await auth.credentials(),options);},
     async modelInfo(id,options){return selected(id,await auth.credentials(options?.chatGPTProfileId),options);},
+    async imageModels({signal,refresh=false,chatGPTProfileId}={}){
+      if(typeof chatGPTProfileId!=='string')throw providerError('Select an authorized ChatGPT account for image generation',403);
+      const credentials=await auth.credentials(chatGPTProfileId);
+      if(refresh)imageRejections.clear();
+      return (await list(credentials,{signal,refresh})).flatMap(model=>{
+        if(imageRejection(credentials.profileId,model.id))return [{id:model.id,name:model.name,capability:'unsupported',billing:'chatgpt-plan',reason:imageRejectionReason}];
+        const capability=imageCapability(model);
+        return capability?[{id:model.id,name:model.name,capability,billing:'chatgpt-plan'}]:[];
+      });
+    },
+    async generateImage({model,prompt,signal,chatGPTProfileId,onDispatch}={}){
+      const input=validateImageRequest({prompt});
+      if(typeof chatGPTProfileId!=='string')throw providerError('Select an authorized ChatGPT account for image generation',403);
+      const credentials=await auth.credentials(chatGPTProfileId);
+      const selectedModel=await selected(model,credentials,{signal});
+      if(!imageCapability(selectedModel))throw providerError('Select an available ChatGPT image model',400);
+      if(imageRejection(credentials.profileId,model))throw Object.assign(providerError(imageRejectionReason,400),{providerCode:'subscription_sharing_unsupported_capability'});
+      const body={model,input:[{role:'user',content:input.prompt}],store:false,stream:true,
+        tools:[{type:'image_generation',action:'generate',output_format:'png'}],tool_choice:{type:'image_generation'}};
+      try{return await request('/responses',{credentials,body,signal,timeoutMs:300000,onRequest:onDispatch},async response=>{
+        for await(const data of readServerEvents(response,'ChatGPT image',Math.ceil(maxImageBytes/3)*4+1024*1024)){
+          if(data==='[DONE]')break;
+          let event;try{event=JSON.parse(data);}catch{throw providerError('Invalid ChatGPT image event',502);}
+          if(['response.failed','response.incomplete','error'].includes(event.type))
+            throw chatGPTError(502,event.response?.error||event.error||event,response.headers.get('x-request-id'));
+          if(event.type==='response.completed'){
+            const images=(event.response?.output??[]).filter(item=>item.type==='image_generation_call'&&typeof item.result==='string');
+            if(event.response?.status!=='completed'||images.length!==1)throw providerError('ChatGPT did not return one completed image',502);
+            return {...parseImageResult(images[0].result,{mime:'image/png'}),usage:providerImageUsage(event.response.usage)};
+          }
+        }
+        throw providerError('ChatGPT image stream ended before response.completed',502);
+      });}catch(error){
+        if(error.status===400&&error.providerCode==='subscription_sharing_unsupported_capability')
+          imageRejections.set(imageRejectionKey(credentials.profileId,model),Date.now()+10*60*1000);
+        throw error;
+      }
+    },
     async chat(options){
       options.signal?.throwIfAborted();
       if(typeof options.chatGPTProfileId!=='string')

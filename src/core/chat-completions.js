@@ -46,12 +46,13 @@ function readChoice(payload,{onUsage,onThinking,onFinish,returnMessage,allowTool
     ...(thinking?{thinking}:{})}:asText(message.content);
 }
 
-export async function* readServerEvents(response,label) {
+export async function* readServerEvents(response,label,maxEventChars=Infinity) {
   if(!response.body)throw fail(label+' ไม่ได้ส่งสตรีมคำตอบ');
   const decoder=new TextDecoder();
   let buffer='',lines=[];
   function consume(line){
     if(line.startsWith('data:'))lines.push(line.slice(5).trimStart());
+    if(Number.isFinite(maxEventChars)&&lines.reduce((n,value)=>n+value.length,0)>maxEventChars)throw fail(label+' event exceeds size limit',413);
     if(line||!lines.length)return;
     const payload=lines.join('\n');
     lines=[];
@@ -59,6 +60,7 @@ export async function* readServerEvents(response,label) {
   }
   for await(const chunk of response.body){
     buffer+=decoder.decode(chunk,{stream:true});
+    if(Number.isFinite(maxEventChars)&&buffer.length>maxEventChars&&!buffer.includes('\n'))throw fail(label+' event exceeds size limit',413);
     let end;
     while((end=buffer.indexOf('\n'))!==-1){
       const payload=consume(buffer.slice(0,end).replace(/\r$/,''));

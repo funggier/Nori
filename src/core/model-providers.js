@@ -145,8 +145,26 @@ export function createModelProviders({
     const id=providerForModel(model);
     return {id,adapter:adapters[id],name:providerModel(model,id)};
   }
-
+  function imageAdapter(provider){
+    if(!['openrouter','opencode','chatgpt'].includes(provider))throw error('Provider does not currently support native image generation',400);
+    const adapter=adapters[provider];
+    if(!adapter.configured)throw error(providerLabel(provider)+' is not configured',503);
+    return adapter;
+  }
+  async function imageModels(provider,options={}){
+    const adapter=imageAdapter(provider);
+    return (await adapter.imageModels(options)).map(m=>({...m,id:definitions[provider].prefix+m.id,provider}));
+  }
+  async function generateImage(options){
+    const {provider,model,signal,scheduling,onSchedulingState,...input}=options;
+    if(typeof model!=='string'||!Object.hasOwn(definitions,provider)||!definitions[provider].prefix||!model.startsWith(definitions[provider].prefix))throw error('Image model must belong to the selected provider',400);
+    const adapter=imageAdapter(provider),name=providerModel(model,provider);
+    const groupId=typeof scheduling?.groupId==='string'?scheduling.groupId:null,groupMode=scheduling?.mode==='parallel'?'parallel':'single';
+    return scheduler.generate({provider,model:name,profile:schedulerSettings(settings.scheduler),groupId,groupMode,lane:'image-generation',signal,onState:onSchedulingState,
+      run:()=>adapter.generateImage({...input,model:name,signal})});
+  }
   return {
+    imageModels,generateImage,
     get base(){return adapters.ollama.base;},
     visible,update,definitionsForUi,inspect,catalog,
     async models(){return (await catalog()).models;},

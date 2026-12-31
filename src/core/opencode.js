@@ -1,3 +1,4 @@
+import {validateImageRequest,readImageJson,singleImageResult,parseImageResult,providerImageUsage} from './provider-images.js';
 import {randomUUID} from 'node:crypto';
 import {createChatCompletions,providerError as fail} from './chat-completions.js';
 import {chatResponses} from './responses.js';
@@ -104,6 +105,20 @@ function workspaceCatalog(namespace,provider){
   return result;
 }
 
+// Console's documented native routes. A model must be returned by the
+// authenticated catalog and use one of these explicit image API families.
+// Go is not a billing path for image generation.
+function imageProtocol(model){
+  const id=model?.id;
+  if(typeof id!=='string'||!/^[\w.-]{1,170}$/.test(id)||!['image','image-generation'].includes(model.type)&&!model.modalities?.output?.includes('image'))return null;
+  if(Array.isArray(model.modalities?.input)&&!model.modalities.input.includes('text'))return null;
+  const known={
+    'gpt-image-2.5-sunburst':'openai',
+    'gemini-nano-banana-2.1':'google','gemini-nano-banana-3':'google',
+    'grok-imagine-image-2.0':'xai','minimax-h3-image':'minimax','seedream-5.5':'openrouter'
+  };
+  return Object.hasOwn(known,id)?known[id]:null;
+}
 export function createOpenCode({apiKey,fetchImpl}={}){
   const {configured,request,chat}=createChatCompletions({base,label:'OpenCode',apiKey,fetchImpl,statusMessages});
   let cached=null,expiresAt=0;
@@ -145,7 +160,36 @@ export function createOpenCode({apiKey,fetchImpl}={}){
     return selected;
   }
 
-  return {base,configured,catalog,models:async options=>(await catalog(options)).models,modelInfo,async chat(options){
+  let imageCatalog=null,imageExpires=0;
+  async function imageModels({signal,refresh=false}={}){
+    if(imageCatalog&&Date.now()<imageExpires&&!refresh)return imageCatalog.map(({slug,family,...m})=>m);
+    const payload=await request('/inference/v1/models',{signal});
+    if(!Array.isArray(payload?.data))throw fail('Invalid OpenCode Console image model catalog',502);
+    imageCatalog=payload.data.flatMap(model=>{
+      const family=imageProtocol(model);return family?[{id:'console/'+model.id,slug:model.id,family,
+        name:typeof model.name==='string'?model.name.slice(0,200):model.id,capability:'image-generation',billing:'console-balance'}]:[];
+    });
+    imageExpires=Date.now()+60000;return imageCatalog.map(({slug,family,...m})=>m);
+  }
+  async function generateImage({model,prompt,signal,onDispatch}={}){
+    const input=validateImageRequest({prompt});
+    await imageModels({signal});
+    const selected=imageCatalog.find(m=>m.id===model);
+    if(!selected)throw fail('Select a supported OpenCode Console image model',400);
+    const {family,slug}=selected;
+    const route=family==='google'?'/inference/google/v1beta/models/'+slug+':generateContent':
+      family==='openrouter'?'/inference/openrouter/api/v1/images':'/inference/'+family+'/v1/images/generations';
+    const body=family==='google'?{contents:[{role:'user',parts:[{text:input.prompt}]}],generationConfig:{responseModalities:['IMAGE']}}:
+      {model:slug,prompt:input.prompt,...(['openai','minimax'].includes(family)?{response_format:'b64_json'}:{})};
+    const payload=await request(route,{body,signal,timeoutMs:300000,onRequest:onDispatch},readImageJson);
+    if(family==='google'){
+      const parts=(payload?.candidates??[]).flatMap(c=>c.content?.parts??[]).filter(p=>p.inlineData);
+      if(parts.length!==1)throw fail('OpenCode Gemini did not return exactly one inline image',502);
+      return {...parseImageResult(parts[0].inlineData.data,{mime:parts[0].inlineData.mimeType}),usage:providerImageUsage(payload.usageMetadata)};
+    }
+    return singleImageResult(payload);
+  }
+  return {base,configured,catalog,models:async options=>(await catalog(options)).models,modelInfo,imageModels,generateImage,async chat(options){
     const {model,sessionId,signal,tools}=options;
     const selected=await modelInfo(model,{signal});
     if(tools?.length&&selected.toolsAvailable===false)throw fail('โมเดล OpenCode นี้ไม่รองรับ Tools',400);

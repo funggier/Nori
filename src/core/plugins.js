@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const groupToolPluginIds=Object.freeze(['LocalComputer','OngoingUnderstanding','CreativeApps','WebAccess','EpiWeave','SearXNG']);
+export const groupToolPluginIds=Object.freeze(['LocalComputer','OngoingUnderstanding','CreativeApps','WebAccess','EpiWeave','SearXNG','ProviderImages']);
 
 export function isPluginEnabled(plugin,access){
   const enabled=access.enabled?.[plugin.id];

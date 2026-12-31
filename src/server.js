@@ -1,3 +1,4 @@
+import {validateImageRequest} from './core/provider-images.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1488,7 +1489,83 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             if(journal)evt(res,'understanding_effects',life.effects());
             return {attachment,...(journal?{effect:{pluginId:'ChatAttachments',toolName,actionId:attachment.id}}:{})};
           };
+          // Native provider image creation is one potentially billable external effect.
+          // A single per-turn prompt/model key is independent of the requested basename.
+          const imageAttempts=new Map();
+          const imageAccess=()=>{
+            const access=store.getPluginAccess(gid);
+            return {enabled:access.enabled?.ProviderImages===true,permission:access.permissions?.ProviderImages==='allow'?'allow':'ask',revision:access.revision};
+          };
+          const imageModels=async({provider})=>{
+            if(!imageAccess().enabled)return {provider,status:'disabled',models:[],reason:'Provider Images is disabled in SessionGroup settings'};
+            const chatGPTProfileId=provider==='chatgpt'?assertChatGPTAccess('chatgpt://image-tool'):undefined;
+            return {provider,models:await models.imageModels(provider,{signal:abort.signal,chatGPTProfileId})};
+          };
+          const generateNativeImage=async(args,requestApproval)=>{
+            const {provider,model}=args;
+            const input=validateImageRequest(args);
+            if(!['openrouter','opencode','chatgpt'].includes(provider)||typeof model!=='string'||providerForModel(model)!==provider||!model.startsWith(provider+'://'))throw requestError('Choose an explicitly listed image provider and model',400);
+            const access=imageAccess();
+            if(!access.enabled)return {status:'blocked',error:'Provider Images is disabled in SessionGroup settings'};
+            if(!useCoreEffects||!life||recoveryHold)return {status:'blocked',error:'Image generation requires a settled Understanding effect journal'};
+            const promptHash=crypto.createHash('sha256').update(input.prompt).digest('hex');
+            const identity={sessionId:sid,provider,model,promptHash};
+            const key=JSON.stringify(identity);
+            if(imageAttempts.has(key)){
+              const previous=imageAttempts.get(key);
+              return previous.attachment?{...previous,alreadyGenerated:true}:{...previous,error:(previous.error||'The same image request already settled.')+' Do not retry it automatically.'};
+            }
+            if(outputAttachments.length>=16)throw requestError('A reply can attach up to 16 files',413);
+            const chatGPTProfileId=provider==='chatgpt'?assertChatGPTAccess(model):undefined;
+            const available=await models.imageModels(provider,{signal:abort.signal,chatGPTProfileId});
+            const candidate=available.find(item=>item.id===model);
+            if(!candidate||candidate.capability==='unsupported')throw requestError(candidate?.reason||'Image model is not in the selected provider catalog',400);
+            const folder=attachments.outputFolder(gid,sid,ticket.id);
+            if(!fs.lstatSync(folder).isDirectory()||!fs.lstatSync(path.dirname(folder)).isDirectory())throw requestError('Invalid image output folder',403);
+            if(['png','jpg','jpeg','webp'].some(ext=>fs.existsSync(path.join(folder,input.name+'.'+ext))))throw requestError('Image output basename already exists; choose a different basename',409);
+            let journal,dispatched=false,created=null;
+            const ensure=()=>{
+              if(!ownsAttempt()||steering.pending||abort.signal.aborted)throw requestError('Image proposal was superseded before dispatch',409);
+              const now=imageAccess();
+              if(!now.enabled||now.revision!==access.revision)throw requestError('Image permission changed before dispatch',409);
+            };
+            const toolName='nori_generate_image',pluginId='ProviderImages';
+            try{
+              ensure();
+              journal=life.beforeEffect(coreTurnId,{pluginId,toolName,args:identity,risk:'provider-image-generation'});
+              if(access.permission==='ask'){
+                if(typeof requestApproval!=='function')throw requestError('Image provider approval is unavailable',403);
+                const allowed=await requestApproval({plugin:'Provider Images',ticketId:crypto.randomUUID(),toolName,
+                  risk:'provider-image-generation (provider quota or charges)',permission:'ask',requiresConfirmation:true,
+                  arguments:{provider,model,prompt:input.prompt.slice(0,1400),name:input.name},expiresAt:new Date(Date.now()+110000).toISOString()},abort.signal);
+                ensure();
+                if(!allowed){life.effectState(coreTurnId,journal.id,'denied');const denied={status:'denied',error:'User declined image generation. Do not retry without a new request.'};imageAttempts.set(key,denied);evt(res,'understanding_effects',life.effects());return {...denied,effect:{pluginId,toolName,actionId:journal.id,status:'denied',dispatched:false}};}
+              }
+              const generated=await models.generateImage({provider,model,prompt:input.prompt,signal:abort.signal,chatGPTProfileId,scheduling,
+                onDispatch:()=>{ensure();life.effectState(coreTurnId,journal.id,'dispatching');dispatched=true;evt(res,'understanding_effects',life.effects());}});
+              if(!dispatched)throw requestError('No verified provider dispatch',502);
+              const filename=input.name+'.'+generated.extension;
+              created=await attachments.createGeneratedImage(gid,sid,ticket.id,filename,generated.bytes,()=>{
+                if(!ownsAttempt()||steering.pending)throw requestError('The generated file was superseded before attachment publication',409);
+              });
+              life.effectState(coreTurnId,journal.id,'succeeded',{externalActionId:created.attachment.id});
+              outputAttachments.push(created.attachment);
+              const value={status:'success',provider,model,attachment:created.attachment,path:created.path,sha256:created.sha256,usage:generated.usage};
+              imageAttempts.set(key,value);evt(res,'understanding_effects',life.effects());
+              return {...value,effect:{pluginId,toolName,actionId:created.attachment.id,status:'success',dispatched:true}};
+            }catch(error){
+              const rejected=error.status===400&&error.providerCode==='subscription_sharing_unsupported_capability';
+              const status=dispatched&&!rejected?'uncertain':'blocked';
+              if(journal)try{life.effectState(coreTurnId,journal.id,status,{externalActionId:created?.attachment.id})}catch{}
+              const message=String(error.message??error).slice(0,350);
+              const value={status,error:rejected?'The ChatGPT plan rejected native image generation; no image was returned. Do not automatically retry. '+message:dispatched?'Provider image outcome is uncertain; do not automatically repeat this billed request. '+message:message,
+                ...(error.status?{httpStatus:error.status}:{}),...(error.providerCode?{providerCode:error.providerCode}:{})};
+              imageAttempts.set(key,value);if(journal)evt(res,'understanding_effects',life.effects());
+              return {...value,...(journal?{effect:{pluginId,toolName,actionId:journal.id,status,dispatched}}:{})};
+            }
+          };
           const chatAttachmentTools={
+            imageModels,generateImage:generateNativeImage,
             folder:()=>({folder:attachments.outputFolder(gid,sid,ticket.id)}),
             publish:name=>attachedOutput('nori_publish_attachment',{name},
               beforeCommit=>attachments.publish(gid,sid,ticket.id,name,beforeCommit)),

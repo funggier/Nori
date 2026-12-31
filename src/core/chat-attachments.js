@@ -529,6 +529,22 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
   fs.mkdirSync(directory,{recursive:true});
   return directory;
  }
+ async function createGeneratedImage(gid,sid,ticketId,name,bytes,beforeCommit){
+  fileName(name);
+  if(!Buffer.isBuffer(bytes)||bytes.length<=0||bytes.length>maximum)throw fail('Invalid generated image bytes',413);
+  const classification=classify(name,bytes.subarray(0,64));
+  if(classification.kind!=='image'||!classification.inline||!['image/png','image/jpeg','image/webp'].includes(classification.mime))throw fail('Generated image format does not match its filename',400);
+  const directory=outputFolder(gid,sid,ticketId);
+  requireDirectory(path.dirname(directory));requireDirectory(directory);
+  const file=path.join(directory,name);
+  // Never overwrite any pre-existing output, including symlinks.
+  const handle=await fsp.open(file,'wx');
+  try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
+  const read=await fsp.readFile(file);
+  if(!read.equals(bytes))throw fail('Generated image file readback did not match',502);
+  const attachment=await publish(gid,sid,ticketId,name,beforeCommit);
+  return {attachment,path:file,sha256:crypto.createHash('sha256').update(read).digest('hex')};
+ }
  async function publish(gid,sid,ticketId,name,beforeCommit){
   fileName(name);
   const base=outputDirectory(gid,sid,ticketId),file=path.join(base,name);
@@ -588,5 +604,5 @@ export function createChatAttachments({store,runtimeDir,maxBytes=Number(process.
   }
   return output.map(({attachments,...message})=>message);
  }
- return {attachmentIds,put,shareable,listArchived,listOutputs,readOutput,listStaged,removeStaged,locked,removeScope,cleanup,info,read,outputFolder,publish,createText,prepareMessages};
+ return {attachmentIds,put,shareable,listArchived,listOutputs,readOutput,listStaged,removeStaged,locked,removeScope,cleanup,info,read,outputFolder,publish,createText,createGeneratedImage,prepareMessages};
 }
