@@ -1,4 +1,4 @@
-param([string]$DataDirectory,[ValidateSet('Restart','Stop')][string]$Action='Restart',[ValidateSet('Unchanged','On','Off')][string]$IGpu='Unchanged',[switch]$ParallelOff,[switch]$PrintOnly)
+param([string]$DataDirectory,[ValidateSet('Restart','Stop')][string]$Action='Restart',[ValidateSet('Unchanged','On','Off')][string]$IGpu='Unchanged',[switch]$ParallelOff,[ValidateSet('Unchanged','On','Off')][string]$MaxLoadedModels='Unchanged',[switch]$PrintOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $DataDirectory) { $DataDirectory = $env:NORI_DATA_DIR }
@@ -15,7 +15,7 @@ if ($Action -eq 'Restart' -and -not $ParallelOff -and (Test-Path -LiteralPath $s
     $parallel = $selected
   }
 }
-if ($Action -eq 'Restart') { Write-Host "OLLAMA_NUM_PARALLEL=$parallel"; Write-Host "iGPU=$IGpu" }
+if ($Action -eq 'Restart') { Write-Host "OLLAMA_NUM_PARALLEL=$parallel"; Write-Host "iGPU=$IGpu"; Write-Host "MaxLoadedModels=$MaxLoadedModels" }
 if ($PrintOnly) { Write-Host "Action=$Action"; exit 0 }
 $exe = (Get-Command ollama.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 if (-not $exe) { $candidate = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'; if (Test-Path -LiteralPath $candidate) { $exe=$candidate } }
@@ -58,6 +58,8 @@ if ($owners.Count -eq 1) {
 } else { Write-Host 'No Ollama listener found.' }
 if ($Action -eq 'Stop') { Write-Host 'Verified local Ollama listener is stopped.'; exit 0 }
 $env:OLLAMA_NUM_PARALLEL = [string]$parallel
+if ($MaxLoadedModels -eq 'On') { $env:OLLAMA_MAX_LOADED_MODELS='3'; Write-Host 'OLLAMA_MAX_LOADED_MODELS=3' }
+if ($MaxLoadedModels -eq 'Off') { Remove-Item Env:OLLAMA_MAX_LOADED_MODELS -ErrorAction SilentlyContinue; Write-Host 'OLLAMA_MAX_LOADED_MODELS unset (Ollama default)' }
 if ($IGpu -eq 'On') { $env:OLLAMA_IGPU_ENABLE='1'; $env:OLLAMA_VULKAN='1' }
 if ($IGpu -eq 'Off') { $env:OLLAMA_IGPU_ENABLE='0'; $env:OLLAMA_VULKAN='0' }
 Write-Host 'Existing host, model location and other settings are inherited.'
