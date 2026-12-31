@@ -6,7 +6,9 @@ export function schedulerSettings(value={}){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(capacities).some(id=>!providerIds.includes(id))||
    providerIds.some(id=>!Number.isSafeInteger(capacities[id])||capacities[id]<1||capacities[id]>32))
   throw fail('Each provider capacity must be an integer from 1 to 32');
- return {mode,capacities};
+ const ollamaPerModel=value.ollamaPerModel??1;
+ if(!Number.isSafeInteger(ollamaPerModel)||ollamaPerModel<1||ollamaPerModel>32)throw fail('Ollama per-model parallel limit must be an integer from 1 to 32');
+ return {mode,capacities,ollamaPerModel};
 }
 // Admission is based on actual active generations, not logical Chat count.
 // In single mode preserve the original one physical generation globally.
@@ -17,7 +19,9 @@ export function createModelScheduler(){
  const notify=(entry,state,reason=null)=>{if(entry.lastState===state&&entry.lastReason===reason)return;entry.lastState=state;entry.lastReason=reason;try{entry.onState?.({state,provider:entry.provider,model:entry.model,groupMode:entry.groupMode,pool:entry.profile.mode==='single'?'global':entry.provider,...(reason?{reason}:{})});}catch{/* Metrics must never alter admission. */}};
  const blockedReason=entry=>{
   const same=[...active];
-  if(entry.model&&same.some(item=>item.provider===entry.provider&&item.model===entry.model))return 'model_busy';
+  if(entry.groupId&&entry.lane&&same.some(item=>item.groupId===entry.groupId&&item.lane===entry.lane))return 'role_lane_busy';
+  const modelLimit=entry.provider==='ollama'?entry.profile.ollamaPerModel:1;
+  if(entry.model&&same.filter(item=>item.provider===entry.provider&&item.model===entry.model).length>=modelLimit)return 'model_busy';
   if((entry.profile.mode==='single'&&active.size>0)||same.some(item=>item.profile.mode==='single'))return 'global_slot_busy';
   if(same.filter(item=>item.provider===entry.provider).length>=entry.profile.capacities[entry.provider])return 'provider_pool_busy';
   if(entry.groupId&&same.some(item=>item.groupId===entry.groupId&&(entry.groupMode==='single'||item.groupMode==='single')))return 'group_slot_busy';
@@ -45,10 +49,10 @@ export function createModelScheduler(){
   runtime:()=>({active:active.size,queued:waiting.length,providers:Object.fromEntries(providerIds.map(id=>[id,{
    active:[...active].filter(entry=>entry.provider===id).length,queued:waiting.filter(entry=>entry.provider===id).length
   }]))}),
-  generate({provider,model=null,profile,groupId=null,groupMode='single',signal,run,onState}){
+  generate({provider,model=null,profile,groupId=null,groupMode='single',lane=null,signal,run,onState}){
    return new Promise((resolve,reject)=>{
     signal?.throwIfAborted();
-    const entry={provider,model,profile,groupId,groupMode,signal,run,onState,resolve,reject,cancel(){
+    const entry={provider,model,profile,groupId,groupMode,lane,signal,run,onState,resolve,reject,cancel(){
      const index=waiting.indexOf(entry);
      if(index<0)return;
      waiting.splice(index,1);signal?.removeEventListener('abort',entry.cancel);

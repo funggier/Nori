@@ -8,6 +8,7 @@ import {searchChatHistory} from './understanding/history.js';
 import {groupToolPluginIds} from './plugins.js';
 import {cortexAccess,assertCortexConfiguration} from './nori-cortex.js';
 import {providerForModel} from './model-providers.js';
+import {createRoleJournal,normalizeRoleConfiguration} from './role-journal.js';
 import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 import {tailMessages,pageMessages as readMessagePage,messageById as readMessageById,contextWindow as readContextWindow,reverseMessages,messagesAfter} from './message-pages.js';
 
@@ -30,13 +31,13 @@ const trustedTools=trustedAgent?{LocalComputer:true,CreativeApps:true,WebAccess:
 const trustedPermissions=trustedAgent?{LocalComputer:'allow',CreativeApps:'allow',WebAccess:'allow'}:{};
 const defaultPluginEnabled=Object.freeze({OngoingUnderstanding:true,EpiWeave:true,...trustedTools});
 const defaultPluginPermissions=Object.freeze({OngoingUnderstanding:'allow',EpiWeave:'allow',...trustedPermissions});
-export const workspacePolicyFields=Object.freeze(['model','thinkMode','reasoningEffort','useTools','externalIntelligenceProvider','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules','executionMode']);
+export const workspacePolicyFields=Object.freeze(['model','thinkMode','reasoningEffort','useTools','externalIntelligenceProvider','contextWindow','agentRoundLimit','agentToolCallLimit','agentRules','executionMode','roleConfiguration']);
 const groupPolicyDefaults=()=>({revision:0,model:'',useTools:true,externalIntelligenceProvider:'none',thinkMode:'auto',
   reasoningEffort:defaultReasoningEffort,
-  contextWindow:null,agentRoundLimit:null,agentToolCallLimit:null,agentRules:'',executionMode:'single',
+  contextWindow:null,agentRoundLimit:null,agentToolCallLimit:null,agentRules:'',executionMode:'single',roleConfiguration:{mode:'unified'},
   autoRollover:{enabled:true,revision:0,thresholdPercent:85,model:''},
   updatedAt:now()});
-const ensurePolicy = p => ({...groupPolicyDefaults(),...p,
+const ensurePolicy = p => ({...groupPolicyDefaults(),...p,roleConfiguration:normalizeRoleConfiguration(p?.roleConfiguration),
   reasoningEffort:(p?.thinkMode!=='off'&&supportedReasoningEfforts([p?.reasoningEffort])[0])||defaultReasoningEffort,
   autoRollover:{...groupPolicyDefaults().autoRollover,...p?.autoRollover}});
 const rolloverSettings = s => ({enabled:!Number.isInteger(s.autoRollover?.revision)||s.autoRollover.revision===0
@@ -53,6 +54,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
   const globalPath = path.join(globalDir, 'memory.json');
   const providerSettingsPath = path.join(globalDir, 'model-providers.json');
   const pluginDefaultsPath=path.join(globalDir,'plugin-defaults.json');
+  const roleDefaultsPath=path.join(globalDir,'role-defaults.json'),roleJournals=new Map();
   const searxngSettingsPath=path.join(data,'Plugins','SearXNG','settings.json');
   if (!fs.existsSync(globalPath)) writeJson(globalPath, { revision: 0, preferences: '', notes: '', updatedAt: now() });
   const groupPath = id => {
@@ -120,6 +122,8 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       }else if(key==='executionMode'){
         if(!['single','parallel'].includes(value))throw httpError('Invalid Group execution mode');
         patch.executionMode=value;
+      }else if(key==='roleConfiguration'){
+        patch.roleConfiguration=normalizeRoleConfiguration(value);
       }else if(key==='agentRules'){
         if(typeof value!=='string'||value.length>4000)throw httpError('Group rules must be 0-4000 characters');
         patch.agentRules=value.trim();
@@ -181,15 +185,18 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
   };
   const projectSession=(group,session,defaults)=>{
     const own=ownPolicy(group,session,defaults),child=scoped(group)&&session.id!==group.rootSessionId;
-    const root=child?rootPolicy(group,defaults):null,p=effectiveChildPolicy(defaults,own,root);
-    const inherited=child&&defaults.executionMode!=='parallel';
-    const modelPolicy=child?{inherited,executionMode:defaults.executionMode,externalAllowed:false,mainExternal:root.externalIntelligenceProvider==='chatgpt-mcp'}:null;
+    const root=child?rootPolicy(group,defaults):null,managed=child&&group.roleWorkingSessionId===session.id&&session.coreRole==='working';
+    const p=managed&&defaults.roleConfiguration.mode!=='unified'
+      ?{...own,model:defaults.roleConfiguration.working,externalIntelligenceProvider:'none',reasoningEffort:defaultReasoningEffort}
+      :!child&&scoped(group)&&own.externalIntelligenceProvider!=='chatgpt-mcp'&&defaults.roleConfiguration.mode!=='unified'?{...own,model:defaults.roleConfiguration.conversation,reasoningEffort:defaultReasoningEffort}:effectiveChildPolicy(defaults,own,root);
+    const inherited=child&&!managed&&defaults.executionMode!=='parallel';
+    const modelPolicy=child?{inherited,executionMode:defaults.executionMode,externalAllowed:false,mainExternal:root.externalIntelligenceProvider==='chatgpt-mcp',...(managed?{coreRole:'working'}:{})}:null;
     return {...session,model:p.model,provider:providerForModel(p.model),useTools:p.useTools,
       externalIntelligenceProvider:p.externalIntelligenceProvider||'none',thinkMode:p.thinkMode,
       reasoningEffort:p.reasoningEffort,contextWindow:p.contextWindow,autoRollover:p.autoRollover,
-      ...(modelPolicy?{modelPolicy}:{}),...roleFor(group,session.id)};
+      ...(modelPolicy?{modelPolicy}:{}),...(!child&&scoped(group)?{roleRoutingMode:defaults.roleConfiguration.mode}:{}),...roleFor(group,session.id)};
   };
-  const materializeSession=(gid,id,dir,title,model,{handoff,after,status='idle',rootAllocation=null,externalIntelligenceProvider}={})=>{
+  const materializeSession=(gid,id,dir,title,model,{handoff,after,status='idle',rootAllocation=null,externalIntelligenceProvider,coreRole}={})=>{
     const policy=policyFor(gid),group=readJson(path.join(groupPath(gid),'group.json'));
     const root=scoped(group)&&id!==group.rootSessionId?rootPolicy(group,policy):null;
     const selected=scoped(group)?clean(model,200)||policy.model||root?.model||'':policy.model||clean(model,200);
@@ -203,7 +210,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       status,contextHandoffCount:Number.isSafeInteger(handoff?.contextHandoffCount)?handoff.contextHandoffCount:0,
       contextHandoffKeys:Array.isArray(handoff?.contextHandoffKeys)?handoff.contextHandoffKeys:[],
       ...(scoped(group)?{sessionPolicy:snapshotPolicy({...policy,externalIntelligenceProvider:channel,reasoningEffort:selected!==policy.model?defaultReasoningEffort:policy.reasoningEffort},selected)}:{}),
-      ...(handoff?{handoff}:{}),...(rootAllocation?{rootAllocation}:{})};
+      ...(handoff?{handoff}:{}),...(rootAllocation?{rootAllocation}:{}),...(coreRole?{coreRole}:{})};
     fs.writeFileSync(path.join(dir,'messages.jsonl'),'');
     writeJson(path.join(dir,'checkpoint.json'),{status,updatedAt:now()});
     writeJson(path.join(dir,'session.json'),s);
@@ -212,6 +219,14 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
   const externalInbox=createExternalInbox({sessionPath,getSession:(gid,sid)=>api.getSession(gid,sid),touchGroup});
   const api = {
     baseDir: data,...externalInbox,
+    getRoleDefaults(){const saved=readJson(roleDefaultsPath,{revision:0,roleConfiguration:{mode:'unified'}});return {...saved,roleConfiguration:normalizeRoleConfiguration(saved.roleConfiguration)};},
+    updateRoleDefaults({expectedRevision,roleConfiguration}={}){
+      const before=this.getRoleDefaults();
+      if(expectedRevision!==before.revision)throw httpError('Role defaults revision conflict',409);
+      const next={revision:before.revision+1,roleConfiguration:normalizeRoleConfiguration(roleConfiguration),updatedAt:now()};
+      writeJson(roleDefaultsPath,next);return next;
+    },
+    roleJournal(gid){const directory=groupPath(gid);if(!roleJournals.has(gid))roleJournals.set(gid,createRoleJournal(path.join(directory,'RoleExecution')));return roleJournals.get(gid);},
     readSearxngSettings(){return readJson(searxngSettingsPath,{revision:0});},
     writeSearxngSettings(settings){writeJson(searxngSettingsPath,settings,{encoding:'utf8',mode:0o600,flag:'wx'});},
     readModelProviderSettings(){return readJson(providerSettingsPath,{revision:0});},
@@ -232,7 +247,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       writeJson(path.join(dir, 'group.json'), g);
       writeJson(path.join(dir, 'understanding.json'), { revision: 0, summary: '', decisions: [], facts: [], nextSteps: [], updatedAt: now(), source: 'local' });
       writeJson(path.join(dir, 'plugins.json'), {revision:0,templateRevision:defaults.revision,enabled:{...defaults.enabled},permissions:{...defaults.permissions},updatedAt:now()});
-      writeJson(path.join(dir, 'workspace.json'), groupPolicyDefaults());
+      writeJson(path.join(dir, 'workspace.json'), {...groupPolicyDefaults(),roleConfiguration:this.getRoleDefaults().roleConfiguration});
       writeJson(path.join(dir, 'continuity.json'), {revision:0,summary:'',recent:[],updatedAt:now()});
       return g;
     },
@@ -244,7 +259,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
         ? fs.readdirSync(path.join(directory,'Sessions'),{withFileTypes:true}).filter(e=>e.isDirectory()).length : 0;
       // The Core must close this group's SQLite connection and check that
       // no in-flight work exists before calling this synchronous deletion.
-      fs.rmSync(directory,{recursive:true,force:false,maxRetries:2,retryDelay:100});
+      fs.rmSync(directory,{recursive:true,force:false,maxRetries:2,retryDelay:100});roleJournals.delete(gid);
       return {deleted:true,groupId:gid,groupName:group.name,sessionCount};
     },
     updateGroup(id, data) {
@@ -345,6 +360,24 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       const s=materializeSession(gid,id,path.join(root,'Sessions',id),title,model,{handoff,after,status,externalIntelligenceProvider});
       touchGroup(gid);
       return projectSession(readJson(path.join(root,'group.json')),s,policyFor(gid));
+    },
+    ensureWorkingRoleSession(gid){
+      const root=groupPath(gid),file=path.join(root,'group.json'),group=readJson(file),policy=policyFor(gid);
+      if(!scoped(group)||policy.roleConfiguration.mode==='unified')throw httpError('Working role requires a scoped split SessionGroup',409);
+      if(!group.roleWorkingSessionId){group.roleWorkingSessionId=crypto.randomUUID();group.roleWorkingSessionState='pending';writeJson(file,group);}
+      const id=group.roleWorkingSessionId;
+      if(!validId(id))throw httpError('Invalid Working Core role identity',409);
+      const destination=path.join(root,'Sessions',id),existing=readJson(path.join(destination,'session.json'));
+      if(existing){
+        if(existing.id!==id||existing.groupId!==gid||existing.coreRole!=='working')throw httpError('Working Core role identity mismatch',409);
+      } else {
+        if(group.roleWorkingSessionState==='ready')throw httpError('Working Core role Session record is missing',409);
+        const stage=path.join(root,'.working-role-'+id+'-'+crypto.randomUUID());
+        try{materializeSession(gid,id,stage,'Working',policy.roleConfiguration.working,{coreRole:'working'});fs.renameSync(stage,destination);}
+        finally{if(fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:true});}
+      }
+      group.roleWorkingSessionState='ready';group.updatedAt=now();writeJson(file,group);
+      return this.getSession(gid,id);
     },
     // Reserve a stable ID before creating an empty dedicated root. Never
     // guess an existing primary from its title, modification time or position.
@@ -494,6 +527,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       const directory=sessionPath(gid,sid);
       policyFor(gid); // Migrate legacy Group policy before deleting the last Session.
       const session=readJson(path.join(directory,'session.json'));
+      if(session.coreRole==='working')throw httpError('Working Core role is removed only by deleting its SessionGroup',409);
       fs.rmSync(directory,{recursive:true,force:false,maxRetries:2,retryDelay:100});
       touchGroup(gid);
       return {deleted:true,groupId:gid,sessionId:sid,sessionTitle:session.title};
@@ -514,7 +548,10 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
         if(sid!==group.rootSessionId){
           const root=rootPolicy(group,defaults);
           if(requested.externalIntelligenceProvider==='chatgpt-mcp')throw httpError('ChatGPT-MCP is a Main/root external controller, not a Subagent provider',409);
-          if(defaults.executionMode!=='parallel'){
+          if(s.coreRole==='working'&&group.roleWorkingSessionId===sid){
+            if(Object.hasOwn(requested,'model')&&requested.model!==defaults.roleConfiguration.working)throw httpError('Set the Working model in Role Configuration',409);
+            delete requested.model;delete requested.externalIntelligenceProvider;
+          }else if(defaults.executionMode!=='parallel'){
             const inherited=singleNativeModel(defaults,root);
             if(Object.hasOwn(requested,'model')&&requested.model!==inherited)throw httpError('Single Child inherits the shared native model',409);
             // Matching effective selection must not overwrite dormant Parallel model.

@@ -5,7 +5,7 @@ test('Portable includes both standalone Ollama iGPU launchers and their Thai ins
  assert.ok(fs.existsSync(path.join(utility,'README_TH.md')));
  for(const file of ['Build-Portable.ps1','scripts/Build-Portable-From-Base.ps1'])if(fs.existsSync(path.join(root,file)))assert.match(fs.readFileSync(path.join(root,file),'utf8'),/'UtilityScripts'/);
 });
-test('Standalone Ollama launchers apply isolated flags, preserve other env, pause by default and refuse existing server',{skip:process.platform!=='win32'},()=>{
+test('Standalone Ollama launchers apply isolated flags, preserve other env, pause by default and refuse an unrelated listener',{skip:process.platform!=='win32'},()=>{
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'nori-ollama-launcher-'));
  const script=`
 $ErrorActionPreference='Stop';$temp=$env:NORI_UTILITY_FIXTURE;$util=$env:NORI_UTILITY_DIR
@@ -15,19 +15,20 @@ public static class FakeOllama { public static int Main(string[] args) {
  if(args.Length==0)return 99;
  if(args[0]=="ps")return Environment.GetEnvironmentVariable("NORI_FIXTURE_ACTIVE")=="1"?0:7;
  if(args[0]!="serve")return 98;
- Console.WriteLine("SERVE="+Environment.GetEnvironmentVariable("OLLAMA_IGPU_ENABLE")+","+Environment.GetEnvironmentVariable("OLLAMA_VULKAN")+","+Environment.GetEnvironmentVariable("OLLAMA_KEEP_ALIVE"));
+ Console.WriteLine("SERVE="+Environment.GetEnvironmentVariable("OLLAMA_IGPU_ENABLE")+","+Environment.GetEnvironmentVariable("OLLAMA_VULKAN")+","+Environment.GetEnvironmentVariable("OLLAMA_KEEP_ALIVE")+","+Environment.GetEnvironmentVariable("OLLAMA_NUM_PARALLEL"));
  return 0;}}
 '@
 Add-Type -TypeDefinition $code -OutputAssembly (Join-Path $temp 'ollama.exe') -OutputType ConsoleApplication
-$env:PATH=$temp+';'+$env:PATH;$env:OLLAMA_IGPU_ENABLE='parent';$env:OLLAMA_VULKAN='parent';$env:OLLAMA_KEEP_ALIVE='fixture'
+$env:PATH=$temp+';'+$env:PATH;$env:OLLAMA_IGPU_ENABLE='parent';$env:OLLAMA_VULKAN='parent';$env:OLLAMA_KEEP_ALIVE='fixture';$env:NORI_DATA_DIR=$temp
+New-Item -ItemType Directory (Join-Path $temp 'Global')|Out-Null;'{"scheduler":{"ollamaPerModel":3}}'|Set-Content (Join-Path $temp 'Global/model-providers.json') -Encoding UTF8
+$socket=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0);$socket.Start();$port=$socket.LocalEndpoint.Port;$socket.Stop();$env:OLLAMA_HOST='127.0.0.1:'+$port
 foreach($mode in @('On','Off')){
  $p=Join-Path $util ('Start-Ollama-iGPU-'+$mode+'.cmd');$env:NORI_FIXTURE_ACTIVE='0';$output=@(& $p --no-pause);$exit=$LASTEXITCODE
- $expected=if($mode-eq'On'){'SERVE=1,1,fixture'}else{'SERVE=0,0,fixture'}
+ $expected=if($mode-eq'On'){'SERVE=1,1,fixture,3'}else{'SERVE=0,0,fixture,3'}
  if($exit-ne0 -or $output -notcontains$expected){throw "Mode $mode failed: $($output -join ';')"}
  if($env:OLLAMA_IGPU_ENABLE-ne'parent'-or$env:OLLAMA_VULKAN-ne'parent'){throw 'Environment escaped script'}
- $env:NORI_FIXTURE_ACTIVE='1';$output=@(& $p --no-pause);$exit=$LASTEXITCODE
- if($exit-ne2 -or ($output -join ' ') -match 'SERVE=' -or ($output -join ' ') -notmatch 'already responds'){throw "Existing server guard failed $mode"}
- $raw=[IO.File]::ReadAllText($p);if($raw-notmatch 'echo Ollama exited with code %RESULT%.' -or @([regex]::Matches($raw,'if /I not "%~1"=="--no-pause" pause')).Count-ne3){throw 'Required pause missing'}
+ $socket=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$port);$socket.Start();try{$ErrorActionPreference='Continue';$output=@(& $p --no-pause 2>&1);$exit=$LASTEXITCODE;$ErrorActionPreference='Stop';if($exit-eq0 -or ($output -join ' ') -match 'SERVE=' -or ($output -join ' ') -notmatch 'different or unverified'){throw "Unrelated listener guard failed $mode"}}finally{$socket.Stop()}
+ $raw=[IO.File]::ReadAllText($p);if($raw-notmatch 'echo Ollama launcher exited with code %RESULT%.' -or @([regex]::Matches($raw,'if /I not "%~1"=="--no-pause" pause')).Count-ne1){throw 'Required pause missing'}
  Write-Output "OLLAMA_UTILITY_FIXTURE_PASS $mode"
 }
 `;

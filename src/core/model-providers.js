@@ -66,9 +66,10 @@ export function createModelProviders({
     const {adapter,name,id}=adapterFor(options.model);
     const groupId=typeof scheduling?.groupId==='string'?scheduling.groupId:null;
     const groupMode=scheduling?.mode==='parallel'?'parallel':'single';
+    const lane=typeof scheduling?.lane==='string'?scheduling.lane:null;
     // Pin adapter and scheduler settings on admission; internal routing
     // metadata never becomes part of a provider request.
-    return scheduler.generate({provider:id,model:name,profile:schedulerSettings(settings.scheduler),groupId,groupMode,signal,onState:onSchedulingState,
+    return scheduler.generate({provider:id,model:name,profile:schedulerSettings(settings.scheduler),groupId,groupMode,lane,signal,onState:onSchedulingState,
       run:()=>adapter.chat({...providerOptions,signal,model:name})});
   }
   const definitionsForUi=({allowChatGPT=true}={})=>ids.map(id=>{

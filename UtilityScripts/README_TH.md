@@ -1,15 +1,15 @@
-# UtilityScripts: เปิด Ollama แบบเลือก iGPU
+# UtilityScripts — Ollama Server (Windows)
 
-ใช้กับ Ollama ที่ติดตั้งอยู่บน Windows และไม่ต้องติดตั้งโปรแกรมเพิ่มเติม
+ตั้งค่าที่ **Settings → Generation Process Scheduler** ของ Nori installation ที่ต้องการ: Ollama capacity และ Ollama maximum simultaneous requests per model (ค่าเริ่มต้น 1). สคริปต์อ่าน per-model parallel จาก Data/Global/model-providers.json โดยอัตโนมัติ (รองรับ NORI_DATA_DIR จาก Config/Local.cmd).
 
-1. หยุดงาน Nori ที่กำลังใช้โมเดลให้เรียบร้อย แล้ว Quit Ollama ตัวเดิมจาก System Tray/หน้าต่าง Server.
-2. ดับเบิลคลิกไฟล์ใดไฟล์หนึ่ง:
-   - **Start-Ollama-iGPU-On.cmd** เปิดการใช้ iGPU และ Vulkan ด้วย `OLLAMA_IGPU_ENABLE=1`, `OLLAMA_VULKAN=1`.
-   - **Start-Ollama-iGPU-Off.cmd** ปิด iGPU และ Vulkan ด้วยค่า `0` ทั้งคู่; ไม่ได้เปลี่ยนการตั้งค่า CUDA/ROCm ของการ์ดจออื่น.
-3. Script เปิด Ollama Server ด้วย `ollama serve` ให้ทันที ไม่ต้องเปิด Ollama ซ้ำ. เปิด Nori ตามปกติ. ตัวแปรเดิมของ Ollama เช่นตำแหน่งโมเดล, host/port, keep-alive ยังคงสืบทอดจาก Windows.
-4. ทดสอบใน CMD อีกหน้าต่าง: `ollama run qwen3.5:2b` แล้ว `ollama ps` เพื่อดู PROCESSOR. การเปิด flag ไม่ได้รับประกันว่าการ์ดจอ/driver จะรองรับ หรือจะเร็วกว่า CPU.
-5. เมื่อไม่มีงาน Nori ใช้ Ollama แล้ว สามารถกด Ctrl+C ที่หน้าต่าง Server เพื่อหยุด. เลือกอีก Script ได้ในรอบถัดไป.
+- `Restart-Ollama-Parallel.cmd`: Start หรือ Restart ด้วยค่าจาก Settings; คงค่า iGPU ตาม environment เดิม
+- `Start-Ollama-Parallel-Off.cmd`: Start/Restart โดยบังคับ OLLAMA_NUM_PARALLEL=1 ไม่เปลี่ยน Settings ของ Nori
+- `Start-Ollama-iGPU-On.cmd`: Start/Restart ตั้ง OLLAMA_IGPU_ENABLE=1 และ OLLAMA_VULKAN=1 พร้อมค่า Parallel จาก Settings
+- `Start-Ollama-iGPU-Off.cmd`: Start/Restart ตั้งสองค่านี้เป็น 0 พร้อมค่า Parallel จาก Settings; ไม่ปิด CUDA/ROCm โดยตรง
+- `Stop-Ollama.cmd`: หยุด Ollama Server เฉพาะ local listener ที่ตรวจ executable และ PID ได้จริง
 
-ทั้งสอง Script ตรวจด้วย `ollama ps` ก่อนเปิด Server ถ้าพบว่า endpoint ที่กำหนดตอบอยู่แล้วจะแจ้งและไม่หยุด/เปลี่ยนแปลง Ollama เดิม. มี pause เมื่อจบ/เกิดข้อผิดพลาดให้ผู้ใช้อ่านข้อความได้ (การทดสอบอัตโนมัติใช้ `--no-pause`). ตัวแปรทั้งหมดใช้เฉพาะ Server process ที่เปิดจาก Script นั้น ไม่เขียน Environment Variables ถาวร. หากต้องการให้ Ollama เลือก backend ตามปกติ ให้เริ่มจากโปรแกรม Ollama เดิมตามวิธีปกติ.
+Restart จะยุติคำขอของ Ollama ที่กำลังดำเนินงานจากทุกโปรแกรม จึงควรหยุดงานก่อนกดเอง. หากพอร์ตถูกโปรแกรมอื่นถือครอง หรือไม่สามารถตรวจ identity ได้ จะไม่หยุดโปรเซสใด. สคริปต์ใช้ค่าเฉพาะโปรเซสที่เปิดเอง ไม่แก้ Environment Variables ของ Windows และไม่ตั้ง OLLAMA_MAX_LOADED_MODELS. ค่า Host, โมเดลและตำแหน่งโมเดลเดิมคงอยู่. Stop-Nori.cmd ยังไม่หยุด Ollama ภายนอก
 
-หมายเหตุ: iGPU ใช้ RAM ร่วมกับ CPU; เลือกโมเดลขนาดเล็กเพื่อทดสอบก่อน. จำนวน CPU threads ของการเรียกโมเดลจาก Nori แยกต่างหาก กำหนด `NORI_OLLAMA_NUM_THREAD` ใน Config/Local.cmd ได้.
+เมื่อใช้ Ollama เครื่องอื่น ให้นำวิธีตั้ง OLLAMA_NUM_PARALLEL ไปใช้กับ server เครื่องนั้นเอง. Nori ไม่เปลี่ยนค่า environment ของ remote server.
+
+ใช้ `ollama ps` ดูโมเดลที่โหลดและ PROCESSOR. การเปิด iGPU/Vulkan ไม่รับประกันว่า hardware/backend รองรับ; อาจใช้ RAM ร่วมกับ CPU. สำหรับการจำกัด thread ของ Ollama ที่ Nori ส่งคำขอ ให้ใช้ NORI_OLLAMA_NUM_THREAD ใน Config/Local.cmd เหมือนเดิม.

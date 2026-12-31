@@ -79,7 +79,7 @@ try{
  await page.locator('#groupExecutionMode').waitFor();
  assert.equal(app.store.getSession(a.id,a.rootSessionId).status,'running','settings did not stop Chat');
  await page.locator('#dialogClose').click();
- await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Plugin Default',exact:true}).waitFor();await page.getByRole('button',{name:'Main & Subagent Generation Scheduler',exact:true}).waitFor();
+ await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Plugin Default',exact:true}).waitFor();await page.getByRole('button',{name:'Generation Process Scheduler',exact:true}).waitFor();
  assert.equal(await page.locator('#dialog').getAttribute('data-surface'),'page');
  await page.locator('#dialogClose').click();
  await page.locator('#understandingToggle').click();

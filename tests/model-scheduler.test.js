@@ -70,3 +70,27 @@ test('Provider/model identity queues same model while different models and provi
  assert.equal(states.filter(s=>s.state==='generating').length,1);
  }finally{hold.resolve();different.resolve();}
 });
+
+ test('Ollama explicitly permits three contexts on one model without changing other providers or Single groups',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-ollama-parallel-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const store=createStore(dir),group=store.createGroup('Role parallel'),gates=[gate(),gate(),gate(),gate()];let count=0;
+ const provider=createModelProviders({store,chatGPTAuth:{visible:()=>({sharing:false})},ollama:{async chat(){const index=count++;await gates[index].promise;return String(index);}}});
+ provider.update({expectedRevision:0,provider:'scheduler',scheduler:{mode:'provider_parallel',capacities:{ollama:4},ollamaPerModel:3}});
+ const ask=()=>provider.chat({model:'same',messages:[{role:'user',content:'test'}],stream:false,scheduling:{groupId:group.id,mode:'parallel'}});
+ const requests=[ask(),ask(),ask(),ask()];
+ try{await sleep(20);assert.equal(count,3);assert.equal(provider.visible().scheduler.runtime.queued,1);
+ gates[0].resolve();await requests[0];await sleep(10);assert.equal(count,4);
+ }finally{gates.forEach(g=>g.resolve());await Promise.allSettled(requests);}
+ assert.throws(()=>provider.update({expectedRevision:1,provider:'scheduler',scheduler:{ollamaPerModel:0}}),/parallel|integer/i);
+ });
+
+ test('role lanes serialize combined Understanding and Working even when same-model Ollama parallel is three',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-lanes-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const store=createStore(dir),group=store.createGroup('Role lanes'),a=gate(),b=gate(),c=gate(),entered=[];
+ const provider=createModelProviders({store,chatGPTAuth:{visible:()=>({sharing:false})},ollama:{async chat({messages}){const label=messages[0].content,slot={understand:a,work:b,talk:c}[label];entered.push(label);await slot.promise;return label;}}});
+ const ask=(label,lane)=>provider.chat({model:'same',messages:[{role:'user',content:label}],stream:false,scheduling:{groupId:group.id,mode:'parallel',lane}});
+ provider.update({expectedRevision:0,provider:'scheduler',scheduler:{mode:'provider_parallel',capacities:{ollama:3},ollamaPerModel:3}});
+ const pending=[ask('understand','background'),ask('work','background'),ask('talk','conversation')];
+ try{await sleep(20);assert.deepEqual(entered,['understand','talk']);a.resolve();await pending[0];await sleep(10);assert.deepEqual(entered,['understand','talk','work']);}
+ finally{a.resolve();b.resolve();c.resolve();await Promise.allSettled(pending);}
+ });
