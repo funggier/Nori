@@ -97,6 +97,7 @@ export const PUBLIC_TOOL_NAMES = Object.freeze([
   "list_services",
   "list_sessions",
   "list_windows",
+  "inspect_window_dialog",
   "maximize_window",
   "memory_info",
   "minimize_window",
@@ -217,7 +218,7 @@ const READ_ONLY = new Set([
   "git_status","git_sync_status","git_diff","git_log","git_remote_ref","git_is_ancestor",
   "detect_project","detect_build_system","project_info","http_probe","http_headers",
   "tail_file","read_log_events","search_log","watch_events","watch_status","list_scheduled_tasks","get_scheduled_task",
-  "env_get","env_list","path_list","which","clipboard_get","list_windows","get_window","browser_tabs","browser_snapshot","browser_screenshot",
+  "env_get","env_list","path_list","which","clipboard_get","list_windows","get_window","inspect_window_dialog","browser_tabs","browser_snapshot","browser_screenshot",
   "browser_live_tabs","browser_live_snapshot","search_text","file_hash","compare_files","github_run_list","github_commit_run_status","github_run_view","github_run_wait","github_run_failed_logs","github_release_view",
   "package_inspect","desktop_state","ssh_list_targets","delivery_snapshot","structured_data_inspect","directory_manifest","compare_directories","deployment_verification_snapshot","batch_inspect","latency_budget_status","runtime_catalog"
 ]);
@@ -242,7 +243,7 @@ function familyFor(name) {
   if (name.startsWith("github_")) return "github";
   if (name.startsWith("git_")) return "git";
   if (name.startsWith("clipboard_")) return "clipboard";
-  if (["list_windows","get_window","focus_window","move_window","resize_window","minimize_window","maximize_window","close_window"].includes(name)) return "window";
+  if (["list_windows","get_window","inspect_window_dialog","focus_window","move_window","resize_window","minimize_window","maximize_window","close_window"].includes(name)) return "window";
   if (["desktop_state","key_press","key_combo","type_text","mouse_move","mouse_click","mouse_drag","mouse_scroll"].includes(name)) return "desktop-input";
   return "other";
 }

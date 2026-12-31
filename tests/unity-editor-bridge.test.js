@@ -57,3 +57,40 @@ test('bridge installation refuses a linked Editor directory outside the exact pr
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 import {invokeUnityEditorTool} from '../src/core/unity-editor-tools.js';
+
+test('Unity startup Safe Mode is discovered before the bridge and recovered only from a fresh matching observation',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-safe-mode-'));
+ const project=path.join(root,'Unity Project');fs.mkdirSync(path.join(project,'Assets'),{recursive:true});fs.mkdirSync(path.join(project,'ProjectSettings'));fs.writeFileSync(path.join(project,'ProjectSettings','ProjectVersion.txt'),'m_EditorVersion: 6000.6.7f1');
+ const snapshot={status:'safe_mode_dialog',pid:4321,processStartUtc:'2026-12-31T11:00:00Z',windowHandle:'12345',buttonHandle:'67890',errors:['Assets/Bad.cs(1,1): error CS1525: Invalid expression term']};
+ let live={...snapshot},actions=0,inspections=0,gatewayQueries=0;
+ const startupProbe=async({projectPath,action,expected})=>{
+  assert.equal(projectPath,fs.realpathSync(project));
+  if(action==='inspect'){inspections++;return live;}
+  assert.equal(action,'enter_safe_mode');assert.equal(expected.pid,snapshot.pid);assert.equal(expected.windowHandle,snapshot.windowHandle);
+  actions++;return {status:'safe_mode_enter_requested',dispatched:true,pid:snapshot.pid};
+ };
+ const store=createStore(path.join(root,'Data')),group=store.createGroup('Startup');
+ store.setPluginAccess(group.id,'CreativeApps',true,0);store.setPluginPermission(group.id,'CreativeApps','ask',1,true);
+ const broker=createCreativeToolBroker({pluginDir:path.resolve('Plugins'),store,unityStartupProbe:startupProbe,adapter:{listCreativeAppsTools:async()=>{gatewayQueries++;throw Error("Gateway unavailable");},closeCreativeApps:async()=>{}}});
+ t.after(async()=>{await broker.close();fs.rmSync(root,{recursive:true,force:true});});
+ const call=async(name,args={},confirmed=true)=>{const ticket=await broker.prepare(group.id,name,{projectPath:project,...args});return broker.execute(group.id,ticket.ticketId,confirmed);};
+ assert.equal((await broker.tools(group.id,'creative_unity_editor_status'))[0].name,'creative_unity_editor_status');
+ const found=await call('creative_unity_editor_status');
+ assert.equal(found.success,true);assert.equal(found.result.structuredContent.status,'safe_mode_dialog');assert.equal(found.result.structuredContent.canBuild,false);
+ const observationId=found.result.structuredContent.startup.observationId;assert.match(observationId,/^[a-f0-9]{64}$/);assert.equal(found.result.structuredContent.startup.errors.length,1);
+ assert.equal(actions,0,'status is inspection only');
+ const ticket=await broker.prepare(group.id,'creative_unity_editor_recover_startup',{projectPath:project,observationId});
+ assert.equal(ticket.requiresConfirmation,true);await assert.rejects(()=>broker.execute(group.id,ticket.ticketId,false),/confirmation/i);assert.equal(actions,0);
+ const old={...live};live={...live,windowHandle:'99999'};
+ const stale=await broker.execute(group.id,ticket.ticketId,true);assert.equal(stale.success,false);assert.equal(stale.result.structuredContent.dispatched,false);assert.equal(actions,0);
+ live=old;
+ const ready=await call('creative_unity_editor_status');const next=ready.result.structuredContent.startup.observationId;
+ const accepted=await call('creative_unity_editor_recover_startup',{observationId:next});
+ assert.equal(accepted.success,true);assert.equal(accepted.result.structuredContent.status,'safe_mode_enter_requested');assert.equal(accepted.result.structuredContent.canBuild,false);assert.equal(actions,1);
+ live={status:'unknown_dialog',pid:4321,processStartUtc:snapshot.processStartUtc,dialogs:[{title:'Administrator Privileges Detected',text:['Restart as a standard user'],buttons:[{label:'Restart as Standard User',enabled:true},{label:'Ignore Warning',enabled:true}]}]};const notice=await call('creative_unity_editor_status');
+ assert.equal(notice.result.structuredContent.startup.dialogs[0].title,'Administrator Privileges Detected');assert.equal(notice.result.structuredContent.startup.dialogs[0].buttons[0].label,'Restart as Standard User');assert.equal(notice.result.structuredContent.startup.observationId,undefined);
+ const blocked=await call('creative_unity_editor_recover_startup',{observationId:next});
+ assert.equal(blocked.success,false);assert.equal(blocked.result.structuredContent.dispatched,false);assert.equal(actions,1);
+ assert.ok(inspections>=4);assert.equal(gatewayQueries,0,"Exact Core tool discovery and execution do not start the VGate catalog");
+ const outcome=inspectToolOutcome({pluginId:'CreativeApps',toolName:'creative_unity_editor_recover_startup',execution:accepted}).outcome;assert.equal(outcome.executionState,'running');assert.equal(storedToolOutcome(outcome).observeWith,'creative_unity_editor_status');
+});

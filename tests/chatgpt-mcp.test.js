@@ -565,3 +565,41 @@ test('ChatGPT-MCP uses shared read-only historical Understanding search and exac
   fs.rmSync(folder,{recursive:true,force:true,maxRetries:6,retryDelay:100});
  }
 });
+test('External Main can inspect read-only live evidence while its native child works, but cannot mutate concurrently',async()=>{
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'nori-root-concurrent-read-'));
+ const executable=path.join(folder,'blender.exe');fs.writeFileSync(executable,'fixture');
+ const project=path.join(folder,'Unity');fs.mkdirSync(path.join(project,'Assets'),{recursive:true});fs.mkdirSync(path.join(project,'ProjectSettings'));fs.writeFileSync(path.join(project,'ProjectSettings','ProjectVersion.txt'),'m_EditorVersion: 6000.6.7f1');
+ let enter,release;const started=new Promise(r=>enter=r),hold=new Promise(r=>release=r);
+ const modelBackend={base:'mock://mcp-child',models:async()=>[{id:'mock',name:'Mock'}],chat:async options=>{
+  const system=options.messages[0].content;
+  if(system.includes('pre-action Understanding Analysis module'))return JSON.stringify({interpretation:'Child task',goal:'Child fixture',context:'Root assignment',uncertainty:'Check',approach:'Respond',continuation:false,workIntent:'conversation'});
+  if(system.includes('Maintain the CURRENT understanding'))return JSON.stringify({summary:'Child completed',nextSteps:[],userQuotes:[]});
+  enter();await hold;return 'Child settled';
+ }};
+ const app=createApp({dataDir:path.join(folder,'Data'),enableAutomaticMemory:false,enableUnderstandingLifecycle:true,enableChatGPTMcp:true,enableScopedSessions:true,modelBackend,creativeAdapter:{async listCreativeAppsTools(){return []},async closeCreativeApps(){}}});
+ try{
+  const port=await listenFetchSafe(app.server,'127.0.0.1');
+  const gid=app.store.createGroup('Live evidence').id,main=app.store.ensureRootSession(gid);
+  app.store.activateSessionExecution(gid);app.store.updateWorkspace(gid,{expectedRevision:app.store.getWorkspace(gid).revision,executionMode:'parallel'});
+  app.store.updateSession(gid,main.id,{externalIntelligenceProvider:'chatgpt-mcp'});
+  app.store.setPluginAccess(gid,'CreativeApps',true,0);app.store.setPluginPermission(gid,'CreativeApps','allow',1,true);
+  const scope={groupId:gid,sessionId:main.id};
+  const raw=async(name,args)=>(await (await fetch('http://127.0.0.1:'+port+'/mcp/chatgpt',{method:'POST',headers:requestHeaders,body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})})).json()).result;
+  const call=async(name,args)=>{const r=await raw(name,args);assert.notEqual(r.isError,true,JSON.stringify(r));return JSON.parse(r.content[0].text)};
+  const sub=await call('nori_create_subagent',{groupId:gid,title:'Held native child',model:'mock',useTools:false});
+  const launch=await call('nori_start_subagent',{groupId:gid,sessionId:sub.session.id,content:'Stay active while root observes'});
+  await started;
+  const prepare=async(toolName,args)=>(await call('nori_prepare_tool',{...scope,pluginId:'CreativeApps',toolName,arguments:args})).approval.ticketId;
+  const execute=ticketId=>raw('nori_execute_tool',{...scope,pluginId:'CreativeApps',ticketId,confirmed:true});
+  const read=await prepare('creative_unity_editor_status',{projectPath:project});
+  const mutation=await prepare('creative_set_program_location',{provider:'blender',location:executable,purpose:'executable'});
+  const blocked=await execute(mutation);assert.equal(blocked.isError,true);assert.match(blocked.content[0].text,/GROUP_BUSY/);
+  const inspected=await execute(read);assert.notEqual(inspected.isError,true,JSON.stringify(inspected));
+  const receipt=JSON.parse(inspected.content[0].text).execution;
+  assert.equal(receipt.success,true);assert.equal(receipt.observation.mode,'concurrent_read');assert.equal(receipt.observation.reconciliation,'deferred');
+  assert.equal((await execute(read)).isError,true,'read ticket remains single-use');
+  release();await call('nori_wait_subagent',{groupId:gid,sessionId:sub.session.id,requestId:launch.requestId});
+  const next=await execute(mutation);assert.notEqual(next.isError,true,JSON.stringify(next));
+  const ordinary=await execute(await prepare('creative_unity_editor_status',{projectPath:project}));assert.equal(JSON.parse(ordinary.content[0].text).execution.observation,undefined);
+ }finally{release();if(app.server.listening)await new Promise(r=>app.server.close(r));await app.memory.close();fs.rmSync(folder,{recursive:true,force:true,maxRetries:8,retryDelay:100});}
+});

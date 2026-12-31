@@ -32,7 +32,7 @@ export class CreativeLocationRejected extends Error {
   }
 }
 
-export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapter}){
+export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapter,unityStartupProbe}){
   const vendor=path.join(path.resolve(pluginDir),'CreativeApps','vendor');
   let loader=null;
   const tickets=new Map();
@@ -141,7 +141,10 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
   };
   return{
     async tools(gid,query=''){
-      const list=await catalog(gid),q=String(query).toLowerCase().trim();
+      const q=String(query).toLowerCase().trim();
+      access(gid);if(!pluginInstalled())throw error('Creative Apps Plugin not installed',404);
+      const localExact=meta.find(tool=>tool.name.toLowerCase()===q);if(localExact)return [localExact];
+      const list=await catalog(gid);
       const exact=list.find(tool=>tool.name.toLowerCase()===q);
       if(exact)return [exact];
       if(/\bmcp\b|\b(?:connect|connection|disconnect|reconnect|bridge)\b|เชื่อม|สะพาน|บริดจ์/u.test(q)){
@@ -163,8 +166,7 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
       enabled(gid);
       if(typeof name!=='string'||!name||name.length>200)throw error('Invalid Creative Apps tool name');
       const serialized=checkedToolArguments(args);
-      const list=await catalog(gid);
-      const tool=list.find(t=>t.name===name);
+      const tool=meta.find(t=>t.name===name)??(await catalog(gid)).find(t=>t.name===name);
       if(!tool)throw error('Unknown Creative Apps tool (refresh catalog after connecting a provider)',404);
       trimTickets();
       if(tickets.size>1000)throw error('Too many pending approvals',429);
@@ -189,7 +191,7 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
       let message='failure',success=false;
       try{
         let result;
-        if(isUnityEditorTool(ticket.name))result=invokeUnityEditorTool(ticket.name,ticket.args);
+        if(isUnityEditorTool(ticket.name))result=await invokeUnityEditorTool(ticket.name,ticket.args,{startupProbe:unityStartupProbe});
         else if(ticket.name==='creative_set_program_location')result=await setProgramLocation(ticket.args);
         else if(ticket.name==='creative_list_locations'){
           result={isError:false,content:[{type:'text',text:JSON.stringify(getLocations(),null,2)}],

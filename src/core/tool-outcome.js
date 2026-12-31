@@ -33,10 +33,11 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
     ['preview','rejected','unchanged','applied','uncertain'].includes(rawEdit.status)?rawEdit:null;
   const browserReceipt=pluginId==='WebAccess'&&toolName.startsWith('web_browser_')?object(execution?.result?.structuredContent):null;
   const browserRejected=!success&&browserReceipt?.contract==='nori.browser-dispatch.v1'&&browserReceipt.toolName===toolName&&browserReceipt.status==='blocked'&&browserReceipt.dispatched===false&&['BROWSER_CONTROL_BLOCKED','BROWSER_PERMISSION_BLOCKED'].includes(browserReceipt.code);
-  const unityReceipt=pluginId==='CreativeApps'&&['creative_unity_editor_install_bridge','creative_unity_editor_refresh','creative_unity_editor_status'].includes(toolName)?object(execution?.result?.structuredContent):null;
+  const unityReceipt=pluginId==='CreativeApps'&&['creative_unity_editor_install_bridge','creative_unity_editor_refresh','creative_unity_editor_status','creative_unity_editor_recover_startup'].includes(toolName)?object(execution?.result?.structuredContent):null;
   const unity=unityReceipt?.contract==='nori.unity-editor.v1'?unityReceipt:null;
-  const unityRejected=!success&&unity?.dispatched===false&&['invalid_project','invalid_arguments','bridge_conflict','not_installed','waiting_for_editor','editor_offline','compiling','updating','playing','request_pending','requested','refreshing','awaiting_domain_reload'].includes(unity.status);
-  const unityRunning=success&&unity?.requestId&&['requested','refreshing','compiling','awaiting_domain_reload'].includes(unity.status);
+  const unityRejected=!success&&unity?.dispatched===false&&['invalid_project','invalid_arguments','bridge_conflict','not_installed','waiting_for_editor','editor_offline','compiling','updating','playing','request_pending','requested','refreshing','awaiting_domain_reload','safe_mode_dialog','safe_mode_editor','unknown_dialog','editor_identity_ambiguous','startup_observation_changed','startup_action_unavailable','no_matching_editor','startup_editor_observed','startup_probe_unavailable'].includes(unity.status);
+  const startupRunning=success&&unity?.status==='safe_mode_enter_requested'&&unity.dispatched===true;
+  const unityRunning=startupRunning||success&&unity?.requestId&&['requested','refreshing','compiling','awaiting_domain_reload'].includes(unity.status);
   const unityFailed=success&&toolName==='creative_unity_editor_status'&&['compile_error','refresh_error','interrupted'].includes(unity?.status);
   const rejected=!success&&edit?.status==='rejected'&&edit.writeAttempted===false||browserRejected||unityRejected;
   const noWriteSuccess=success&&['preview','unchanged'].includes(edit?.status)&&edit.writeAttempted===false;
@@ -76,6 +77,7 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
       ...(processRecord.completed===true&&Number.isSafeInteger(processRecord.exit_code)?{exitCode:processRecord.exit_code}:{}),
       ...(operation!=='completed'?{observeWith:'session_status'}:{})}:{}),
     ...(unity&&typeof unity.requestId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(unity.requestId)?{unityRequestId:unity.requestId,...(unityRunning?{observeWith:'creative_unity_editor_status'}:{})}:{}),
+    ...(startupRunning?{observeWith:'creative_unity_editor_status'}:{}),
     ...(reasonCode?{reasonCode}:{})};
   return {outcome,edit,processRecord,rejected};
 }
@@ -94,5 +96,6 @@ export function storedToolOutcome(value){
     ...(typeof value.reasonCode==='string'&&/^[A-Z0-9_]{1,80}$/.test(value.reasonCode)?{reasonCode:value.reasonCode}:{}),
     ...(typeof value.sessionId==='string'&&/^proc-\d{1,20}-\d{1,12}$/.test(value.sessionId)?{sessionId:value.sessionId}:{}),
     ...(typeof value.unityRequestId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value.unityRequestId)?{unityRequestId:value.unityRequestId,...(value.observeWith==='creative_unity_editor_status'?{observeWith:value.observeWith}:{})}:{}),
+    ...(value.observeWith==='creative_unity_editor_status'&&value.executionState==='running'?{observeWith:value.observeWith}:{}),
     ...(Number.isSafeInteger(value.exitCode)?{exitCode:value.exitCode}:{}),...(verification?{verification}:{})};
 }

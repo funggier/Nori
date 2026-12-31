@@ -451,7 +451,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       directApprovals.delete(ticketId);broker.discard?.(groupId,ticketId);
       throw requestError('Plugin permission changed; prepare again',409);
     }
-    if(activeGroupChat(groupId)||summaryBusy.has(groupId)||deletingGroups.has(groupId)||
+    const activeChats=[...activeTickets.values()].filter(chat=>chat.groupId===groupId);
+    const rootGroup=store.getGroup(groupId);
+    // Supported read operations are intrinsic observations, not arbitrary shell commands.
+    // Concurrent evidence is live only; it must not settle the child's in-flight effects.
+    const concurrentReadTools=pluginId==='LocalComputer'?new Set([
+      'read_text_file','read_file','read_multiple_files','list_directory','list_directory_with_sizes',
+      'directory_tree','get_file_info','file_hash','session_status','read_process_output','process_details',
+      'list_processes','list_windows','get_window','inspect_window_dialog','tail_file'
+    ]):pluginId==='CreativeApps'?new Set(['creative_unity_editor_status']):new Set();
+    const concurrentRead=activeChats.length>0&&scopedExecution(groupId)&&rootGroup.rootSessionId===sessionId&&
+      activeChats.every(chat=>chat.sessionId!==sessionId)&&isReadOnlyAction(approval.risk)&&concurrentReadTools.has(approval.toolName);
+    if((activeChats.length>0&&!concurrentRead)||summaryBusy.has(groupId)||deletingGroups.has(groupId)||
       safeRollover.isBusy(groupId)||autoRollover.isBusy(groupId))
       throw Object.assign(requestError('GROUP_BUSY: SessionGroup has an active operation or handoff. No tool dispatched; this ticket remains valid until its expiry. Wait for the operation to settle and then try the same unconsumed ticket, or prepare a fresh ticket if expired.',409),{code:'GROUP_BUSY'});
     summaryBusy.add(groupId);directApprovals.delete(ticketId);
@@ -471,8 +482,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       const execution=await broker.execute(groupId,ticketId,confirmed);
       const {outcome}=inspectToolOutcome({pluginId,toolName:approval.toolName,execution,readOnly});
       if(journal){life.effectState(turnId,journal.id,outcome.journalState,{externalActionId:execution.actionId,outcome});settled=true;}
-      if(readOnly&&execution.success)life.reconcileFromRead({pluginId,execution,args:approval.args});
-      return {...execution,outcome};
+      if(readOnly&&execution.success&&!concurrentRead)life.reconcileFromRead({pluginId,execution,args:approval.args});
+      return {...execution,outcome,...(concurrentRead?{observation:{mode:"concurrent_read",consistency:"live-not-settled",reconciliation:"deferred"}}:{})};
     }catch(error){
       if(journal&&!settled)try{life.effectState(turnId,journal.id,dispatched?'uncertain':'blocked')}catch{}
       if(!dispatched)broker.discard?.(groupId,ticketId);
