@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -7,6 +6,7 @@ import { z } from "zod";
 import { makeExistingPathGuard } from "./path-utils.mjs";
 import { readScopedFile, readScopedText, resolveScopedRead, scopedReadTools } from "./scoped-filesystem.mjs";
 import {readUtf8FileRange,verifyRangeTarget} from "./file-range.mjs";
+import {runDocumentTool,writeDocumentText} from './document-tools.mjs';
 
 function normalizeCompare(value) {
   const resolved = path.resolve(value).replace(/[\\/]+$/, "");
@@ -49,6 +49,9 @@ function filesystemError(error) {
   return result;
 }
 
+const documentPosition=z.object({line:z.number().int().min(1),column:z.number().int().min(1)}).strict();
+const documentRange=z.object({start:documentPosition,end:documentPosition}).strict();
+const documentRevision=z.string().regex(/^[a-fA-F0-9]{64}$/);
 const textSchema = {
   path: z.string().min(1),
   head: z.number().int().min(1).optional(),
@@ -56,6 +59,8 @@ const textSchema = {
   startLine: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional().describe("First line, 1-based inclusive; use with endLine"),
   endLine: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional().describe("Last line, 1-based inclusive; use with startLine"),
   max_chars: z.number().int().min(1).max(2000000).optional(),
+  mode:z.enum(["text","inspect","range","find"]).optional().describe("Default text: original raw read. inspect: document metadata; range: 1-based UTF16 start/end, end exclusive; find: literal query."),
+  start:documentPosition.optional(),end:documentPosition.optional(),query:z.string().min(1).max(2000).optional(),limit:z.number().int().min(1).max(100).optional(),expectedSha256:documentRevision.optional(),
 };
 
 async function readText({ path: inputPath, head, tail, startLine, endLine, max_chars = 200000 }, resolveAllowed, readTextFile, readScopedRange) {
@@ -114,7 +119,7 @@ async function getFileInfo({ path: inputPath }, resolveAllowed) {
 
 const boundedTools = {
   read_text_file: {
-    description: "Read text with head/tail or an inclusive 1-based startLine/endLine range. Range returns raw UTF-8 text, line bounds, truncation metadata and observed SHA-256. Use narrower ranges for large files.",
+    description: "Read text as before with head/tail or inclusive 1-based startLine/endLine. Optional Document Engine mode inspect returns revision/encoding/line count; range reads Monaco-style UTF-16 start/end (end exclusive); find returns literal match ranges/snippets with same revision. Use mode range/find then edit_file range edits. No duplicate document tool needed.",
     schema: textSchema, run: readText,
   },
   read_file: {
@@ -134,6 +139,16 @@ const boundedTools = {
 
 async function runBoundedTool(name, args, resolveAllowed, readTextFile, readScopedRange) {
   try {
+    if(name==='read_text_file'||name==='read_file'){
+      const mode=args.mode??(args.query!==undefined?'find':args.start!==undefined||args.end!==undefined||args.expectedSha256!==undefined?'range':'text');
+      if(mode!=='text'){
+        if(args.head!==undefined||args.tail!==undefined||args.startLine!==undefined||args.endLine!==undefined)throw Object.assign(Error("Document modes use start/end positions or query; do not mix legacy line/head/tail parameters."),{code:'INVALID_TEXT_RANGE'});
+        const mapped={path:args.path,expectedSha256:args.expectedSha256,start:args.start,end:args.end,query:args.query,limit:args.limit,maxChars:args.max_chars};
+        const result=await runDocumentTool(mode==='inspect'?'document_inspect':mode==='find'?'document_find':'document_read_range',mapped,{resolveExisting:async requested=>({real:await resolveAllowed(requested)}),scopedRead:readScopedRange});
+        return result;
+      }
+      if(args.query!==undefined||args.start!==undefined||args.end!==undefined||args.expectedSha256!==undefined)throw Object.assign(Error("Choose inspect, range or find mode for document positions and revision."),{code:'INVALID_TEXT_RANGE'});
+    }
     return await boundedTools[name].run(args, resolveAllowed, readTextFile, readScopedRange);
   } catch (error) {
     return filesystemError(error);
@@ -318,83 +333,40 @@ export function registerFilesystemTools(server, config) {
     }
   });
 
-  server.tool("write_file", "Create or overwrite a UTF-8 text file. Creates missing parent directories automatically; separate create_directory is not necessary for a file.", {
-    path: z.string().min(1),
-    content: z.string(),
-  }, async ({ path: inputPath, content }) => {
-    try {
-      const filePath = resolveAllowed(inputPath);
-      await fsp.mkdir(path.dirname(filePath), { recursive: true });
-      await fsp.writeFile(filePath, content, "utf8");
-      return textResult(`Successfully wrote ${content.length} characters to ${filePath}`);
-    } catch (error) {
-      return textResult(error.message, true);
+  // Legacy creation accepts the same content/path as before; safe parent
+  // resolution and the shared Document Engine own encoding and readback.
+  async function resolveWriteTarget(inputPath){
+    const requested=resolveAllowed(inputPath);
+    if(requested===path.parse(requested).root)throw Error("A filesystem root cannot be a text file.");
+    const segments=[];let probe=path.dirname(requested);
+    while(true){
+      try{await fsp.lstat(probe);break;}
+      catch(e){if(e.code!=='ENOENT')throw e;segments.unshift(path.basename(probe));const next=path.dirname(probe);if(next===probe)throw e;probe=next;}
     }
+    let current=await resolveExisting(probe);
+    for(const segment of segments){
+      const location=path.join(current.real,segment);
+      try{await fsp.mkdir(location);}catch(e){if(e.code!=='EEXIST')throw e;}
+      current=await resolveExisting(location);
+    }
+    return path.join(current.real,path.basename(requested));
+  }
+  server.tool("write_file", "Create or overwrite UTF-8 text through the shared Nori Document Engine. Creates missing parent directories as before and verifies exact written bytes. For targeted edits use edit_file.", {
+    path:z.string().min(1),content:z.string(),
+  }, async ({path:inputPath,content})=>{
+    try{
+      const written=await writeDocumentText(inputPath,content,{resolveTarget:resolveWriteTarget,resolveExisting});
+      return {...textResult("Successfully wrote "+content.length+" characters to "+written.path),structuredContent:{contract:"nori.document-write.v1",...written}};
+    }catch(error){return filesystemError(error);}
   });
 
-  server.tool("edit_file", "Edit UTF-8 text in order. Use unique exact oldText including whitespace, or choose a 1-based occurrence among non-overlapping matches. Include an anchor for insertion, use empty newText for deletion. dryRun previews without writing. Pass beforeSha256 and targetSha256 from preview as expectedSha256 and expectedTargetSha256 to detect stale or changed edits and enable independent SHA-256 readback after a lost result. applied means bytes read back matched.", {
-    path: z.string().min(1),
-    edits: z.array(z.object({
-      oldText: z.string().min(1),
-      newText: z.string(),
-      occurrence: z.number().int().positive().optional(),
-    })).min(1),
-    expectedSha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
-    expectedTargetSha256: z.string().regex(/^[a-fA-F0-9]{64}$/).optional().describe("Optional targetSha256 returned by a preview; reject if the planned edit would produce different bytes."),
-    dryRun: z.boolean().optional(),
-  }, async ({ path: inputPath, edits, dryRun, expectedSha256, expectedTargetSha256 }) => {
-    let attempted = false;
-    const digest = data => createHash("sha256").update(data).digest("hex");
-    const receipt = (status, fields, failed = false) => textResult(JSON.stringify({
-      contract: "edit_file.v1", status, writeAttempted: attempted, ...fields
-    }), failed);
-    const reject = (code, message, fields = {}) =>
-      receipt("rejected", { code, message, ...fields }, true);
-    try {
-      const { real } = await resolveExisting(inputPath);
-      const bytes = await fsp.readFile(real);
-      const beforeSha256 = digest(bytes);
-      if (expectedSha256 !== undefined && expectedSha256.toLowerCase() !== beforeSha256)
-        return reject("STALE_FILE", "File changed. Read the current target before editing.", { beforeSha256 });
-      let after = bytes.toString("utf8");
-      if (!Buffer.from(after).equals(bytes) || after.includes("\0"))
-        return reject("INVALID_TEXT", "Expected UTF-8 text without NUL bytes.");
-      const changes = [];
-      for (const [i, edit] of edits.entries()) {
-        const { oldText, newText, occurrence } = edit;
-        if (!oldText) return reject("EMPTY_ANCHOR", "Include adjacent text for insertion.");
-        let index = after.indexOf(oldText);
-        if (occurrence === undefined && index >= 0 && after.indexOf(oldText, index + 1) >= 0)
-          return reject("AMBIGUOUS_MATCH", "Include more surrounding text or specify occurrence.", { edit: i + 1 });
-        for (let n = 1; index >= 0 && n < occurrence; n++)
-          index = after.indexOf(oldText, index + oldText.length);
-        if (index < 0) return reject("MATCH_NOT_FOUND", "Check occurrence, whitespace and line endings.", { edit: i + 1 });
-        if (i < 8) changes.push({ edit: i + 1, line: after.slice(0,index).split("\n").length,
-          removed: oldText.slice(0,120), added: newText.slice(0,120),
-          clipped: oldText.length > 120 || newText.length > 120 });
-        after = after.slice(0,index) + newText + after.slice(index + oldText.length);
-      }
-      const target = Buffer.from(after);
-      const summary = { beforeSha256, targetSha256: digest(target), editCount: edits.length,
-        changes, changesTruncated: changes.length < edits.length };
-      if(expectedTargetSha256!==undefined&&expectedTargetSha256.toLowerCase()!==summary.targetSha256)
-        return reject("TARGET_HASH_MISMATCH", "The edit does not produce the previewed target hash. Preview again before writing.", summary);
-      if (dryRun) return receipt("preview", summary);
-      if (target.equals(bytes)) return receipt("unchanged", summary);
-      if (!(await fsp.readFile(real)).equals(bytes))
-        return reject("STALE_FILE", "File changed during preparation. Read it again.");
-      attempted = true;
-      await fsp.writeFile(real, target);
-      const observedSha256 = digest(await fsp.readFile(real));
-      if (observedSha256 !== summary.targetSha256)
-        return receipt("uncertain", { ...summary, observedSha256, code: "READBACK_MISMATCH" }, true);
-      return receipt("applied", { ...summary, observedSha256 });
-    } catch (error) {
-      return receipt(attempted ? "uncertain" : "rejected",
-        { code: error.code || "EDIT_ERROR", message: error.message }, true);
-    }
-  });
-
+  server.tool("edit_file", "Edit UTF-8 text using the shared Nori Document Engine. Legacy sequential oldText/newText (+ optional occurrence) still works. For code, use exact snapshot range:{start:{line,column},end:{line,column}}, text; 1-based UTF-16, exclusive end, mandatory current expectedSha256, nonoverlap. Do not mix modes. dryRun previews; pass expectedTargetSha256 to fence exact target. BOM/EOL preserved in range mode; applied means actual bytes verified.", {
+    path:z.string().min(1),edits:z.array(z.object({
+      oldText:z.string().min(1).optional(),newText:z.string().optional(),occurrence:z.number().int().positive().optional(),
+      range:documentRange.optional(),text:z.string().max(20000).optional(),
+    }).strict()).min(1),
+    expectedSha256:documentRevision.optional(),expectedTargetSha256:documentRevision.optional(),dryRun:z.boolean().optional(),
+  },args=>runDocumentTool("edit_file",args,{resolveExisting}));
   server.tool("create_directory", "Create a directory recursively if needed.", {
     path: z.string().min(1),
   }, async ({ path: inputPath }) => {

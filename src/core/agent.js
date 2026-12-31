@@ -1139,7 +1139,24 @@ export async function runAgentTurn({
               const blocker=execution.blocker,content=execution.result?.content;
               if(execution.result?.delivery?.available)pageSchemaLoaded=true;
               const range=execution.success&&pluginId==='LocalComputer'&&['read_text_file','read_file'].includes(args.name)&&execution.result?.structuredContent?.contract==='nori.file-range.v1'&&typeof execution.result.structuredContent.text==='string'?boundedRangeView(execution.result.structuredContent):null;
-              const fileText=!range&&execution.success&&pluginId==='LocalComputer'&&['read_text_file','read_file'].includes(args.name)&&
+              const documentRequested=pluginId==='LocalComputer'&&['read_text_file','read_file'].includes(args.name)&&(args.arguments?.mode&&args.arguments.mode!=='text'||args.arguments?.query!==undefined||args.arguments?.start!==undefined||args.arguments?.end!==undefined||args.arguments?.expectedSha256!==undefined);
+              let docView=null;
+              if(documentRequested&&execution.success&&typeof content?.[0]?.text==='string')try{
+                const d=JSON.parse(content[0].text);
+                if(d.contract==='nori.document.v1'){
+                  docView=d;
+                  if(typeof d.text==='string'&&d.text.length>6000){
+                    let stop=6000;if(/^[\uDC00-\uDFFF]/u.test(d.text.slice(stop,stop+1)))stop--;
+                    const lines=d.text.slice(0,stop).split('\n');
+                    const end={line:d.range.start.line+lines.length-1,column:lines.length===1?d.range.start.column+lines[0].length:lines.at(-1).length+1};
+                    docView={...d,text:d.text.slice(0,stop),range:{start:d.range.start,end},nextStart:end,truncated:true,modelPreviewTruncated:true};
+                  }else if(Array.isArray(d.matches)&&JSON.stringify(d).length>9000){
+                    const matches=[];for(const m of d.matches){if(JSON.stringify(matches.concat(m)).length>7000)break;matches.push(m);}
+                    if(matches.length<d.matches.length)docView={...d,matches,nextStart:d.matches[matches.length].range.start,truncated:true,modelPreviewTruncated:true};
+                  }
+                }
+              }catch{/* A paged delivery is not a complete document result. */}
+              const fileText=!documentRequested&&!range&&execution.success&&pluginId==='LocalComputer'&&['read_text_file','read_file'].includes(args.name)&&
                 Array.isArray(content)&&content.length===1&&content[0]?.type==='text'&&typeof content[0].text==='string'
                 ?content[0].text:null;
               const simpleText=compactContext&&execution.success&&!range&&fileText===null&&Array.isArray(content)&&content.length===1&&content[0]?.type==='text'&&typeof content[0].text==='string'&&!/^\s*[\[{]/.test(content[0].text)&&Object.keys(content[0]).every(k=>['type','text'].includes(k))&&Object.keys(execution.result??{}).every(k=>['content','isError'].includes(k))?content[0].text:null;
@@ -1155,7 +1172,7 @@ export async function runAgentTurn({
                 pluginId,toolName:execution.toolName,
                 ...(execution.result?.delivery?{resultDelivery:execution.result.delivery}:{}),
                 ...(blocker?{blocker,error:blocker.message}:edit?{output:edit,
-                  ...(!execution.success?{error:edit.message||edit.code}:{})}:range?{output:range,outputFormat:'file_range',...(range.truncated||range.modelPreviewTruncated?{outputTruncated:true}:{})}:{output:limited(output,10000),
+                  ...(!execution.success?{error:edit.message||edit.code}:{})}:docView?{output:docView,outputFormat:'document_snapshot',...(docView.truncated?{outputTruncated:true}:{})}:range?{output:range,outputFormat:'file_range',...(range.truncated||range.modelPreviewTruncated?{outputTruncated:true}:{})}:{output:limited(output,10000),
                   ...(fileText!==null?{outputFormat:'file_text'}:simpleText!==null?{outputFormat:'text'}:typeof output==='string'&&output.length>10000?{outputFormat:'json_preview'}:{}),
                   ...(typeof output==='string'&&output.length>10000?{outputTruncated:true}:{})})};
               if(!execution.success&&readOnly)result.recoveryHint='This read-only attempt failed. Do not repeat the same parameters unchanged; inspect the error category and current state, correct the parameter or discover an alternative tool. A failed read does not establish that the capability is unavailable.';

@@ -4,16 +4,17 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {checkedToolArguments,createToolResultCache} from './tool-result-delivery.js';
 import {unityEditorTools,isUnityEditorTool,invokeUnityEditorTool} from './unity-editor-tools.js';
+import {kritaTools,isKritaTool,createKritaService} from './krita-tools.js';
 
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const readOnly=new Set(['vgate_status','vgate_list_providers','vgate_provider_connections',
-  'vgate_provider_discover','vgate_provider_tools','creative_list_locations','creative_unity_editor_status']);
-const providers=['roblox','blender','unity','godot','monogame','clipstudio'];
+  'vgate_provider_discover','vgate_provider_tools','creative_list_locations','creative_unity_editor_status','creative_krita_status','creative_krita_job_status']);
+const providers=['roblox','blender','unity','godot','monogame','clipstudio','krita'];
 const bounded=(s,max)=>String(s??'').trim().slice(0,max);
-const meta=[...unityEditorTools,
+const meta=[...unityEditorTools,...kritaTools,
  {name:'creative_set_program_location',
-  description:'When the user tells Nori where Blender, Unity, Godot, Roblox Studio, MonoGame or CLIP STUDIO PAINT is installed OR where a project folder is, validate and save that real local path. For supported paths, also configure the underlying MCP provider. Other executable paths are saved as hints ONLY and do not imply MCP connected. Requires Creative Apps Plugin permission.',
+  description:'When the user tells Nori where Blender, Unity, Godot, Roblox Studio, MonoGame, Krita or CLIP STUDIO PAINT is installed OR where a project folder is, validate and save that real local path. For supported paths, also configure the underlying MCP provider. Other executable paths are saved as hints ONLY and do not imply MCP connected. Requires Creative Apps Plugin permission.',
   inputSchema:{type:'object',properties:{
    provider:{type:'string',enum:providers,description:'Which creative program?'},
    location:{type:'string',description:'Absolute existing Windows path provided by user, to executable (.exe), program installation folder or project folder'},
@@ -32,8 +33,9 @@ export class CreativeLocationRejected extends Error {
   }
 }
 
-export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapter,unityStartupProbe}){
+export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapter,unityStartupProbe,kritaProcessRunner}){
   const vendor=path.join(path.resolve(pluginDir),'CreativeApps','vendor');
+  const krita=createKritaService({store,projectDir:path.dirname(path.resolve(pluginDir)),processRunner:kritaProcessRunner});
   let loader=null;
   const tickets=new Map();
   const resultCache=createToolResultCache();
@@ -127,6 +129,7 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
         ['unity','roblox'].includes(provider)?'Installation location saved. Unity/Roblox MCP connector must separately detect a running editor bridge.':
         provider==='godot'?'Location saved. A folder with project.godot is needed to configure the Godot project bridge.':
         provider==='monogame'?'Location saved. Provide the project/workspace directory (purpose=project) to configure the allowed root.':
+        provider==='krita'?'Location saved. Use creative_krita_status and install_bridge for the native drawing runner.':
         'Location saved. A valid CLIPStudioPaint.exe is required to configure the connector.',
         ...(configError?{configurationError:configError}:{})},
       content:[{type:'text',text:JSON.stringify({provider,...record,meaning,configError,
@@ -192,6 +195,7 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
       try{
         let result;
         if(isUnityEditorTool(ticket.name))result=await invokeUnityEditorTool(ticket.name,ticket.args,{startupProbe:unityStartupProbe});
+        else if(isKritaTool(ticket.name))result=await krita.invoke(ticket.name,ticket.args,{gid,sessionId:ticket.sessionId});
         else if(ticket.name==='creative_set_program_location')result=await setProgramLocation(ticket.args);
         else if(ticket.name==='creative_list_locations'){
           result={isError:false,content:[{type:'text',text:JSON.stringify(getLocations(),null,2)}],
@@ -222,6 +226,7 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
         startedAt:start,finishedAt:new Date().toISOString(),success,message})}
     },
     discard(gid,ticketId){if(tickets.get(ticketId)?.gid===gid)tickets.delete(ticketId)},
-    async close(){resultCache.clear();if(loader){const runtime=await loader;await runtime.closeCreativeApps?.();loader=null}}
+    activeCount(gid,sid){return krita.activeCount(gid,sid);},
+    async close(){await krita.close();resultCache.clear();if(loader){const runtime=await loader;await runtime.closeCreativeApps?.();loader=null}}
   };
 }

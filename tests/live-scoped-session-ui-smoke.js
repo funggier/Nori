@@ -108,6 +108,8 @@ try{
  await page.locator('#groupSettings').click();
  assert.equal(await page.locator('#groupDefaultProvider').isDisabled(),true);
  assert.equal(await page.locator('#groupWorkspaceModel').isDisabled(),true);
+ assert.match(await page.locator('#groupExecutionMode').locator('..').innerText(),/Subagent model execution/);
+ assert.match(await page.locator('#groupExecutionMode').locator('..').innerText(),/Physical concurrency is controlled by Main & Subagent Generation Scheduler/);
  await page.locator('#groupExecutionMode').selectOption('parallel');
  assert.equal(await page.locator('#groupDefaultProvider').isDisabled(),false);
  assert.equal(await page.locator('#groupDefaultProvider option[value="chatgpt-mcp"]').count(),0);
@@ -184,7 +186,7 @@ try{
  assert.equal(await page.locator('#modelSelect').inputValue(),'mock');
  assert.equal(app.store.getSession(gid,child.id).externalIntelligenceProvider,'none');
  await page.locator('#settingsBtn').click();
- await page.getByRole('button',{name:'Model Scheduler'}).click();
+ await page.getByRole('button',{name:'Main & Subagent Generation Scheduler'}).click();
  await page.locator('#schedulerMode').selectOption('provider_parallel');
  await page.locator('#schedulerCapacity_ollama').fill('2');
  await page.locator('#dialogSave').click();

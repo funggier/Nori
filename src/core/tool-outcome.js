@@ -39,21 +39,30 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
   const startupRunning=success&&unity?.status==='safe_mode_enter_requested'&&unity.dispatched===true;
   const unityRunning=startupRunning||success&&unity?.requestId&&['requested','refreshing','compiling','awaiting_domain_reload'].includes(unity.status);
   const unityFailed=success&&toolName==='creative_unity_editor_status'&&['compile_error','refresh_error','interrupted'].includes(unity?.status);
-  const rejected=!success&&edit?.status==='rejected'&&edit.writeAttempted===false||browserRejected||unityRejected;
+  const kritaReceipt=pluginId==='CreativeApps'&&toolName.startsWith('creative_krita_')?object(execution?.result?.structuredContent):null;
+  const krita=kritaReceipt?.contract==='nori.krita-job.v1'?kritaReceipt:null;
+  const kritaRejected=!success&&krita?.status==='rejected'&&krita.dispatched===false;
+  const kritaJobId=typeof krita?.jobId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(krita.jobId)?krita.jobId:null;
+  const kritaRunning=success&&!!kritaJobId&&['requested','rendering','exporting','publishing'].includes(krita.status);
+  const kritaFailed=success&&toolName==='creative_krita_job_status'&&['failed','interrupted','uncertain'].includes(krita?.status);
+  const rejected=!success&&edit?.status==='rejected'&&edit.writeAttempted===false||browserRejected||unityRejected||kritaRejected;
   const noWriteSuccess=success&&['preview','unchanged'].includes(edit?.status)&&edit.writeAttempted===false;
   const processRecord=success&&pluginId==='LocalComputer'&&(managedStarts.has(toolName)||toolName==='session_status')
     ?managedProcessRecord(execution.result):null;
-  const operation=edit?.status??(unityRejected||browserRejected?'rejected':unityRunning?'running':processRecord?.session_id
+  const operation=edit?.status??(unityRejected||browserRejected||kritaRejected?'rejected':unityRunning||kritaRunning?'running':processRecord?.session_id
     ?processRecord.completed===true?'completed':processRecord.running===true?'running':'unknown':null);
   const journalState=success&&!noWriteSuccess?'succeeded':readOnly||rejected||noWriteSuccess?'blocked':'uncertain';
   // blocked is the legacy journal's no-effect settlement, not a claim that
   // a successful preview was denied. Preserve its observed operation separately.
+  const writeReceipt=pluginId==='LocalComputer'&&toolName==='write_file'&&execution?.result?.structuredContent?.contract==='nori.document-write.v1'?execution.result.structuredContent:null;
+  const verifiedWrite=success&&fileVerification(writeReceipt)?.matchesTarget===true;
   const effectState=readOnly||rejected?'none':noWriteSuccess?edit.status:
-    !success?'unknown':edit?.status==='applied'&&edit.writeAttempted===true?'applied':'reported_success';
-  const executionState=unityFailed?'failed':unityRunning?'running':processRecord?.running===true?'running':
+    !success?'unknown':edit?.status==='applied'&&edit.writeAttempted===true||verifiedWrite?'applied':'reported_success';
+  const executionState=unityFailed||kritaFailed?'failed':unityRunning||kritaRunning?'running':processRecord?.running===true?'running':
     processRecord?.completed===true&&Number.isSafeInteger(processRecord.exit_code)?
       processRecord.exit_code===0?'completed':'failed':success?'completed':rejected?'rejected':'failed';
-  const verification=edit?fileVerification(edit):null;
+
+  const verification=edit?fileVerification(edit):writeReceipt?fileVerification(writeReceipt):null;
   // Preserve only bounded diagnostic identity, never raw connector error text.
   // The bundled MCP SDK reports input validation with this precise prefix.
   // A report is diagnostic evidence, not proof of no effect from an arbitrary
@@ -65,7 +74,7 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
       'MCP error -32602: Input validation error: Invalid arguments for tool '+toolName+':'
     ].some(prefix=>errorText.startsWith(prefix));
   const blockerKind=execution?.blocker?.kind;
-  const reasonCode=unityRejected?'UNITY_EDITOR_'+unity.status.toUpperCase():browserRejected?browserReceipt.code:typeof edit?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(edit.code)?edit.code:
+  const reasonCode=kritaRejected&&typeof krita.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(krita.code)?'KRITA_'+krita.code:unityRejected?'UNITY_EDITOR_'+unity.status.toUpperCase():browserRejected?browserReceipt.code:typeof edit?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(edit.code)?edit.code:
     success?null:pluginId==='CreativeApps'&&execution?.downstreamError===true?'DOWNSTREAM_REPORTED_ERROR':reportedInputError?'MCP_INPUT_VALIDATION_REPORTED':
       pluginId==='LocalComputer'&&typeof blockerKind==='string'&&/^[a-z_]{1,40}$/.test(blockerKind)
         ?'LOCAL_'+blockerKind.toUpperCase():
@@ -78,6 +87,7 @@ export function inspectToolOutcome({pluginId,toolName,execution,readOnly=false})
       ...(operation!=='completed'?{observeWith:'session_status'}:{})}:{}),
     ...(unity&&typeof unity.requestId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(unity.requestId)?{unityRequestId:unity.requestId,...(unityRunning?{observeWith:'creative_unity_editor_status'}:{})}:{}),
     ...(startupRunning?{observeWith:'creative_unity_editor_status'}:{}),
+    ...(kritaJobId?{kritaJobId,...(kritaRunning?{observeWith:'creative_krita_job_status'}:{})}:{}),
     ...(reasonCode?{reasonCode}:{})};
   return {outcome,edit,processRecord,rejected};
 }
@@ -96,6 +106,7 @@ export function storedToolOutcome(value){
     ...(typeof value.reasonCode==='string'&&/^[A-Z0-9_]{1,80}$/.test(value.reasonCode)?{reasonCode:value.reasonCode}:{}),
     ...(typeof value.sessionId==='string'&&/^proc-\d{1,20}-\d{1,12}$/.test(value.sessionId)?{sessionId:value.sessionId}:{}),
     ...(typeof value.unityRequestId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value.unityRequestId)?{unityRequestId:value.unityRequestId,...(value.observeWith==='creative_unity_editor_status'?{observeWith:value.observeWith}:{})}:{}),
-    ...(value.observeWith==='creative_unity_editor_status'&&value.executionState==='running'?{observeWith:value.observeWith}:{}),
+    ...(['creative_unity_editor_status','creative_krita_job_status'].includes(value.observeWith)&&value.executionState==='running'?{observeWith:value.observeWith}:{}),
+    ...(typeof value.kritaJobId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value.kritaJobId)?{kritaJobId:value.kritaJobId}:{}),
     ...(Number.isSafeInteger(value.exitCode)?{exitCode:value.exitCode}:{}),...(verification?{verification}:{})};
 }

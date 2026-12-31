@@ -459,7 +459,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       'read_text_file','read_file','read_multiple_files','list_directory','list_directory_with_sizes',
       'directory_tree','get_file_info','file_hash','session_status','read_process_output','process_details',
       'list_processes','list_windows','get_window','inspect_window_dialog','tail_file'
-    ]):pluginId==='CreativeApps'?new Set(['creative_unity_editor_status']):new Set();
+    ]):pluginId==='CreativeApps'?new Set(['creative_unity_editor_status','creative_krita_status','creative_krita_job_status']):new Set();
     const concurrentRead=activeChats.length>0&&scopedExecution(groupId)&&rootGroup.rootSessionId===sessionId&&
       activeChats.every(chat=>chat.sessionId!==sessionId)&&isReadOnlyAction(approval.risk)&&concurrentReadTools.has(approval.toolName);
     if((activeChats.length>0&&!concurrentRead)||summaryBusy.has(groupId)||deletingGroups.has(groupId)||
@@ -2497,7 +2497,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const body=await payload(req);
           if(body.permanent!==true||body.confirmName!==group.name)
             throw requestError('Confirm the exact SessionGroup name and permanent deletion',400);
-          if(executionWorkspace?.activeCount(gid)||[...active.keys()].some(k=>k.startsWith(gid+':'))||summaryBusy.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid)||knowledgeIngestion.isBusy(gid)||[...planningBusy].some(k=>k.startsWith(gid+':')))
+          if(executionWorkspace?.activeCount(gid)||creativeTools.activeCount(gid)||[...active.keys()].some(k=>k.startsWith(gid+':'))||summaryBusy.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid)||knowledgeIngestion.isBusy(gid)||[...planningBusy].some(k=>k.startsWith(gid+':')))
             throw requestError('SessionGroup has an active Chat or Understanding refresh; stop or finish it before deleting',409);
           deletingGroups.add(gid);
           try {
@@ -2846,7 +2846,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           const body=await payload(req);
           if(body.permanent!==true||body.confirmTitle!==session.title)
             throw requestError('Confirm the exact Session title and permanent deletion',400);
-          if(executionWorkspace?.activeCount(gid,sid)||active.has(gid+':'+sid)||summaryBusy.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid))
+          if(executionWorkspace?.activeCount(gid,sid)||creativeTools.activeCount(gid,sid)||active.has(gid+':'+sid)||summaryBusy.has(gid)||safeRollover.isBusy(gid)||autoRollover.isBusy(gid))
             throw requestError('Session has an active Chat, Understanding refresh, or Workspace process; stop or finish it before deleting',409);
           return json(res,200,attachments.removeScope(gid,sid,()=>{
             const work=durable.deleteForSession(gid,sid);

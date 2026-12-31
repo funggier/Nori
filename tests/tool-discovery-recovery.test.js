@@ -280,3 +280,11 @@ test('Simple successful text receipt is compact without losing actual text or ex
  const r=await runAgentTurn({modelBackend:{async chat({messages}){const m=messages.filter(x=>x.role==='tool');if(!m.length)return {content:'',tool_calls:[call('nori_local_write_file',{path:'fixture.txt',content:'0123456789'})]};seen=JSON.parse(m.at(-1).content);return {content:'verified',tool_calls:[]}}},registry,broker,groupId:'g',model:'mock',messages:[{role:'system',content:'Nori'},{role:'user',content:'Write fixture'}],isPluginEnabled:()=>true,enablePrimaryTools:true,compactContext:true});
  assert.equal(executions,1);assert.equal(seen.actionId,'receipt-exact');assert.equal(seen.output,'Successfully wrote 10 characters to fixture.txt');assert.equal(r.trace[0].outcome.effectState,'reported_success');
 });
+
+test('Existing native read_text_file exposes document mode output as bounded structured snapshot, not raw file text',async()=>{
+ const catalog=[{name:'read_text_file',description:'Read text or document modes',metadata:{safety:'read-only'},inputSchema:{type:'object',properties:{path:{type:'string'},mode:{type:'string'}},required:['path']}}];
+ const registry={discover:()=>[skill],readSkill:()=>skill};let seen,rounds=0;
+ const broker={tools:async()=>catalog,prepare:async(gid,name,args)=>({toolName:name,arguments:args,risk:'read-only',ticketId:'doc'}),execute:async()=>({success:true,toolName:'read_text_file',actionId:'observed',result:{content:[{type:'text',text:JSON.stringify({contract:'nori.document.v1',revision:'a'.repeat(64),matches:[{range:{start:{line:2,column:1},end:{line:2,column:4}},snippet:'Old'}],truncated:false})}]}})};
+ await runAgentTurn({modelBackend:{async chat({tools,messages}){if(++rounds===1){assert.ok(tools.some(t=>t.function.name==='nori_local_read_text_file'));return{content:'',tool_calls:[call('nori_local_read_text_file',{path:'X.cs',mode:'find'})]};}seen=JSON.parse(messages.filter(m=>m.role==='tool').at(-1).content);return{content:'done',tool_calls:[]};}},registry,broker,groupId:'g',model:'mock',messages:[{role:'system',content:'Nori'},{role:'user',content:'Fix source code in X.cs'}],isPluginEnabled:()=>true,enablePrimaryTools:true});
+ assert.equal(seen.outputFormat,'document_snapshot');assert.equal(seen.output.revision,'a'.repeat(64));assert.equal(seen.output.matches[0].range.start.line,2);assert.equal(rounds,2);
+});

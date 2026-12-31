@@ -65,8 +65,12 @@ export function readbackRecord(pluginId,toolName,args){
  // define them as the target identity; opaque nested downstream arguments stay unknown.
  let identifiedScope=null;
  if(pluginId==='CreativeApps'&&['creative_set_program_location','vgate_provider_configure','vgate_provider_forget','vgate_provider_set_enabled'].includes(toolName)&&
-   ['roblox','blender','unity','godot','monogame','clipstudio'].includes(args?.provider))
+   ['roblox','blender','unity','godot','monogame','clipstudio','krita'].includes(args?.provider))
   identifiedScope='creative-provider:'+args.provider;
+ else if(pluginId==='CreativeApps'&&toolName==='creative_krita_draw_document'&&absoluteTarget(args?.outputDirectory)&&typeof args?.baseName==='string')
+  identifiedScope='creative-krita-output:'+absoluteTarget(args.outputDirectory)+'/'+args.baseName.toLowerCase();
+ else if(pluginId==='CreativeApps'&&toolName==='creative_krita_install_bridge'&&absoluteTarget(args?.kritaPath))
+  identifiedScope='creative-krita-install:'+absoluteTarget(args.kritaPath);
  else if(pluginId==='EpiWeave'&&toolName==='epiweave_record'&&typeof args?.dedupeKey==='string'&&args.dedupeKey.trim())
   identifiedScope='epiweave-claim:'+args.dedupeKey.trim();
  else if(pluginId==='EpiWeave'&&toolName==='epiweave_ingest'&&Array.isArray(args?.claims)&&args.claims.length===1&&

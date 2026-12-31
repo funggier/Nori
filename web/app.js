@@ -155,7 +155,7 @@ function surfaceNav(mode,scope){
      add('Working Plan',()=>openWorkingPlan(gid));
    }
  }else if(scope?.kind==='global'){
-   add('Providers',openSettings);add('Model Scheduler',openModelScheduler);
+   add('Providers',openSettings);add('Main & Subagent Generation Scheduler',openModelScheduler);
    add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
  }else if(scope?.kind==='group'){
    add('Group Settings',()=>openGroupSettings(scope.gid));add('Plugins & Permissions',()=>openPluginSettings(scope.gid));
@@ -1706,12 +1706,14 @@ async function openGroupSettings(gid){
       modelPolicy.el.id='groupWorkspaceModel';
       const syncSubagentMode=()=>modelPolicy.sync?.();
 
-      const execution=document.createElement('label');execution.textContent='SessionGroup model execution';
+      const execution=document.createElement('label');execution.textContent='SessionGroup · Subagent model execution';
       const executionMode=document.createElement('select');executionMode.id='groupExecutionMode';
-      for(const [value,label] of [['single','Single model slot · สลับงานทีละรอบ'],['parallel','Parallel · ใช้ช่องว่างตาม Model Scheduler']]){
+      for(const [value,label] of [['single','Single · Shared native model'],['parallel','Parallel · Independent Subagent models']]){
         const opt=document.createElement('option');opt.value=value;opt.textContent=label;executionMode.append(opt);
       }
-      executionMode.value=policy.executionMode||'single';execution.append(executionMode);execution.hidden=!scoped;
+      executionMode.value=policy.executionMode||'single';
+      const executionHint=document.createElement('small');executionHint.className='hint';executionHint.textContent='Physical concurrency is controlled by Main & Subagent Generation Scheduler (Settings). Identical provider/model calls still queue.';
+      execution.append(executionMode,executionHint);execution.hidden=!scoped;
       const toolsPolicy=document.createElement('label');
       const toolsCheck=document.createElement('input');toolsCheck.type='checkbox';
       toolsCheck.id='groupWorkspaceTools';toolsCheck.checked=policy.useTools!==false;
@@ -1891,7 +1893,7 @@ async function openSettings(){
     for(const provider of settings.providers){
       choices.append(btn(provider.label,'secondary',()=>openProviderSettings(provider.id).catch(e=>toast(e.message))));
     }
-    // Model Scheduler is in the persistent Settings navigation.
+    // Main & Subagent Generation Scheduler is in the persistent Settings navigation.
     // Tunnel management is in the persistent Settings navigation.
     const memorySettings=btn('NoriCortex','secondary',()=>openNoriCortex().catch(e=>toast(e.message)));
     memorySettings.id='globalMemorySettings';choices.append(memorySettings);
@@ -1903,7 +1905,7 @@ $('settingsBtn').onclick=()=>openSettings().catch(e=>toast(e.message));
 
 async function openModelScheduler(){
  const {settings}=await api('/api/providers/settings'),profile=settings.scheduler;
- openGlobalPage('Model Scheduler',c=>{
+ openGlobalPage('Main & Subagent Generation Scheduler',c=>{
   c.append(btn('‹ Settings','secondary compact dialogBack',()=>openSettings().catch(e=>toast(e.message))));
   const note=document.createElement('p');note.className='hint';
   note.textContent='ค่าเริ่มต้น Single: ทุก Provider ประมวลผลทีละรอบ เหมาะกับเครื่องที่รันโมเดลเดียว. Parallel เปิดให้แต่ละ Provider ใช้ช่องตามจำนวนที่ตั้งไว้; SessionGroup ต้องตั้ง Parallel ด้วยเพื่อใช้งานมากกว่าหนึ่งช่อง. ขนาด RAM และข้อจำกัด Provider จริงยังสำคัญ.';
@@ -1931,7 +1933,7 @@ async function openModelScheduler(){
    return [id,n];
   }));
   await api('/api/providers/settings','PUT',{expectedRevision:settings.revision,provider:'scheduler',scheduler:{mode:$('schedulerMode').value,capacities}});
-  toast('บันทึก Model Scheduler แล้ว');
+  toast('บันทึก Main & Subagent Generation Scheduler แล้ว');
  });
 }
 async function openChatGPTMcpTunnelSettings(){
