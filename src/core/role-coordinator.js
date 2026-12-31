@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 
 // Core coordinator owns logical role jobs. The adapters must use the shared
 // model scheduler and real execution lifecycle. It never calls tools itself.
-export function createRoleCoordinator({journal,models,converse,understand,work,steer,report,onUnderstanding,onChange,canRun=()=>true}) {
- let understanding=null,working=null,understandingError=null,workError=null,closing=false,conversationCount=0;
+export function createRoleCoordinator({journal,models,converse,understand,work,steer,shouldSteer=()=>true,supervise,supervisorReport,repairUnderstanding=false,report,onUnderstanding,onChange,canRun=()=>true}) {
+ let understanding=null,working=null,understandingError=null,workError=null,closing=false,conversationCount=0,recoverableValidation=false;
  const steeringPending=new Set();
  const notify=()=>{try{onChange?.(status());}catch{}};
  function status(){
@@ -21,9 +21,18 @@ export function createRoleCoordinator({journal,models,converse,understand,work,s
    if(claim){
     const controller=new AbortController();
     const current={controller,claim,promise:null};understanding=current;
-    current.promise=Promise.resolve().then(()=>understand({...claim,model:models().understanding,signal:controller.signal}))
-     .then(async draft=>{controller.signal.throwIfAborted();const checkpoint=journal.commitUnderstanding(claim,draft);await onUnderstanding?.(checkpoint,claim);})
-     .catch(e=>{journal.releaseUnderstanding(claim);if(!closing)understandingError=String(e?.message??e);})
+    current.promise=Promise.resolve().then(async()=>{
+      let checkpoint;
+      for(let attempt=0;attempt<(repairUnderstanding?2:1);attempt++){
+       try{
+        const draft=await understand({...claim,model:models().understanding,signal:controller.signal,...(current.validationError?{validationError:current.validationError}:{})});
+        controller.signal.throwIfAborted();checkpoint=journal.commitUnderstanding(claim,draft);break;
+       }catch(error){if(attempt===0&&repairUnderstanding&&error.status===400&&!controller.signal.aborted){current.validationError=String(error.message).slice(0,500);continue;}throw error;}
+      }
+      if(checkpoint.lastSupervisorReport?.revision===checkpoint.revision)try{supervisorReport?.(checkpoint.lastSupervisorReport,checkpoint);}catch{}
+      await onUnderstanding?.(checkpoint,claim);
+     })
+     .catch(e=>{journal.releaseUnderstanding(claim);if(!closing){understandingError=String(e?.message??e);recoverableValidation=repairUnderstanding&&e?.status===400;}})
      .finally(()=>{if(understanding===current)understanding=null;notify();kick();});
    }
   }
@@ -31,7 +40,12 @@ export function createRoleCoordinator({journal,models,converse,understand,work,s
    const job=journal.claimWork(crypto.randomUUID());
    if(job){
     const current={job,controller:new AbortController(),promise:null};working=current;
-    current.promise=Promise.resolve().then(()=>work({job,model:models().working,summary:journal.view().summary,signal:current.controller.signal}))
+    const progress=receipt=>{
+      if(closing||working!==current||current.controller.signal.aborted)return null;
+      const before=journal.view().lastSequence,event=journal.recordWorkProgress(job.id,job.requestId,receipt);
+      if(recoverableValidation&&event.seq>before){understandingError=null;recoverableValidation=false;}notify();kick();return event;
+    };
+    current.promise=Promise.resolve().then(()=>work({job,model:models().working,summary:journal.view().summary,signal:current.controller.signal,progress}))
      .then(result=>{
       const e=journal.finishWork(job.id,job.requestId,result);
       if(result.status!=='completed')journal.setWorkPaused(true);
@@ -43,18 +57,30 @@ export function createRoleCoordinator({journal,models,converse,understand,work,s
      }).finally(()=>{if(working===current)working=null;notify();kick();});
    }
   }
+  if(supervise&&working&&!steeringPending.size){
+   const directive=journal.claimDirective();
+   if(directive){
+    const current=working,job=journal.view().work.find(j=>j.id===directive.jobId);
+    const delivery=Promise.resolve().then(()=>supervise({directive,job,stop:()=>{if(working===current)current.controller.abort();}}))
+      .then(result=>{journal.finishDirective(directive.id,result===false?'stale':'delivered',typeof result==='string'?result:'');})
+      .catch(error=>{journal.finishDirective(directive.id,'failed',String(error.message));})
+      .finally(()=>{steeringPending.delete(delivery);notify();kick();});
+    steeringPending.add(delivery);
+   }
+  }
   notify();
  }
  return {
   status,
-  resume(){if(closing)return;understandingError=null;workError=null;kick();},
+  resume(){if(closing)return;understandingError=null;recoverableValidation=false;workError=null;kick();},
   accept(raw,options={}){
    if(closing||!canRun())throw Error('Role coordinator is not available');
-   const input=journal.append({...raw,kind:'user'});
+   const before=journal.view().lastSequence,input=journal.append({...raw,kind:'user'});
+   if(recoverableValidation&&input.seq>before){understandingError=null;recoverableValidation=false;}
    // Live steering uses the original user event and the stable Working ticket.
    // It is separate from generated understanding, so a slow analysis cannot
    // defer a stop/change. Adapter chooses the existing Core steering semantics.
-   if(working&&steer){
+   if(working&&steer&&shouldSteer(input,options)){
     const job=working.job;
     const delivery=Promise.resolve().then(()=>steer({job,input,options,stop:()=>working?.job.id===job.id&&working.controller.abort()})).then(accepted=>{
       if(accepted===true)journal.associateWorkInput(job.id,job.requestId,input.id);
@@ -67,7 +93,7 @@ export function createRoleCoordinator({journal,models,converse,understand,work,s
    conversationCount++;notify();
    try{
     const view=journal.view();
-    const answer=await converse({input,model:models().conversation,summary:view.summary,events:journal.pending(),options});
+    const answer=await converse({input,model:models().conversation,summary:view.summary,events:journal.pending(),runtime:view,options});
     if(!options.deferSeal)this.sealConversation(input,answerId,answer);
     kick();return answer;
    }finally{conversationCount--;notify();}

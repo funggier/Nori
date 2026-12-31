@@ -173,7 +173,7 @@ export async function runAgentTurn({
   beforeToolRound=null, allowEmptyContinuation=false, onRoundCheckpoint=null, onExecution=null,onLearningOutcome=null, workflow=null, evidenceOnly=()=>false,steering=null,beforeLiveInput=null,allowDiscussionMilestone=()=>false,
   maxRounds, maxActions, pauseAtActionLimit=false, compactContext=false, chatAttachments=null, publishResponse=null, onManagedProcess=null,
   prepareAnswerFirst=null,answerFirstPrompt=null,needsLiveEvidence=()=>false,recoverEffects=null,verifyWorkCompletion=()=>false,supersedeFileEffect=null,suspension=null,
-  deferredToolPrompt=null,shouldLoadToolContext=null,deferGoal=null,enablePrimaryTools=false,previousToolHints=[],workingPlan=null
+  deferredToolPrompt=null,shouldLoadToolContext=null,deferGoal=null,enablePrimaryTools=false,previousToolHints=[],workingPlan=null,supervisedWorker=false
 }){
   const discovered=new Map(), inspected=new Set(), visibleTools=new Map(), inspectedSkills=new Map();
   function discoverToolPlugin(id){
@@ -213,7 +213,7 @@ export async function runAgentTurn({
     result.localCatalog=localCatalog;
     if(localCatalog.groups)tools.forEach(t=>visibleTools.set('LocalComputer:'+t.name,t));
   }
-  const transcript=[...messages];
+  const transcript=messages.map((m,i)=>supervisedWorker&&i===0&&m.role==='system'?{...m,content:String(m.content)+'\n\nSUPERVISED WORKER: Use the exact advertised native tool name first when it matches the authorized assignment. Never invent tool names or infer a schema from narration. For an absolute local file path, use the exact live LocalComputer file schema; if an exact native tool is not advertised, use nori_find_tools once to get its real name and schema, then nori_use_tool with that exact schema. Do not invent workspace_* names or use workspace scratch tools for an unrelated absolute path. The full catalog is available immediately via nori_load_tools when needed. Discovery is not execution, and a plan is not proof. Follow the Supervisor guidance within the original user goal.'}:m);
   let lastNativeBudget=null;
   // Exact repeated metadata and read outcomes are observations, not additional
   // progress merely because a provider generated another round or receipt.
@@ -246,6 +246,11 @@ export async function runAgentTurn({
   const fullDefinitions=[...(broker?.readWorkspaceMap?[workspaceMapTool]:[]),...(supersedeFileEffect?[historicalFileRecoveryTool]:[]),...(publishResponse?[publishResponseTool]:[]),...definitions,...(subagentControl?subagentTools:[]),...(chatAttachments?attachmentTools:[]),...(allowEmptyContinuation&&beforeToolRound?[roundContinuationTool,strategyTool]:[]),...(deferGoal?[deferGoalTool]:[])];
   const loadToolContext=definition('nori_load_tools',workingPlan?'Load all tool definitions, including Working Plan. Metadata is not permission or execution.':'Load available tools. Metadata is not permission or execution.',{});
   const toolDefinitions=[...(compactContext?compactToolDefinitions(fullDefinitions):fullDefinitions),loadToolContext];
+  // A supervised execution lane needs immediate effect-oriented tools first.
+  // Every original Core schema remains discoverable and can be enabled at once;
+  // the limit is only initial prompt transport, never permission or capability.
+  const focusedNames=new Set(['nori_load_tools','nori_find_tools','nori_use_tool','nori_find_plugins','nori_read_skill','nori_read_plugin_file','nori_read_runtime_state','nori_read_continuity','nori_read_working_plan','nori_save_working_plan','nori_read_effect_receipt','nori_read_workspace_map','nori_read_tool_result']);
+  let expandedWorkerSchemas=!supervisedWorker;
   // Direct native presentation of live schemas is only a convenience. Every
   // call is normalized to the existing broker route below; no bypass of
   // current validation, scope, permission, effect journaling or receipts.
@@ -294,7 +299,7 @@ export async function runAgentTurn({
       }
     }
   }
-  const currentDefinitions=()=>[...toolDefinitions,...(pageSchemaLoaded&&canPageResults?(compactContext?compactToolDefinitions([pageTool]):[pageTool]):[]),...(planSchemasLoaded?(compactContext?compactToolDefinitions(planTools):planTools):[]),...[...nativeToolRoutes.values()].filter(({pluginId,tool})=>toolAvailability(pluginId,tool).executionAllowed).map(r=>r.definition)];
+  const currentDefinitions=()=>[...(expandedWorkerSchemas?toolDefinitions:toolDefinitions.filter(t=>focusedNames.has(t.function.name))),...(pageSchemaLoaded&&canPageResults?(compactContext?compactToolDefinitions([pageTool]):[pageTool]):[]),...(planSchemasLoaded?(compactContext?compactToolDefinitions(planTools):planTools):[]),...[...nativeToolRoutes.values()].filter(({pluginId,tool})=>toolAvailability(pluginId,tool).executionAllowed).map(r=>r.definition)];
   const discoveryOverview=()=>registry.discover('').map(p=>({id:p.id,enabled:!!isPluginEnabled(p),capabilities:p.capabilities}));
   const discoveryProgress=()=>discovered.size+inspected.size+visibleTools.size;
   let toolContextLoaded=typeof deferredToolPrompt!=='string';
@@ -729,6 +734,7 @@ export async function runAgentTurn({
         }catch(error){result={status:'error',error:limited(error.message,300)};}
       }
       else if(name==='nori_load_tools'){
+        expandedWorkerSchemas=true;
         if(workingPlan)planSchemasLoaded=true;
         pageSchemaLoaded=true;
         result={status:'loaded',plugins:discoveryOverview(),coreTools:currentDefinitions().map(t=>t.function.name),notice:'Complete Core tool schemas remain available. Use nori_find_tools with pluginId "all" or an exact plugin ID to read live callable tool schemas. This metadata read is not external work evidence or permission.'};
@@ -989,7 +995,7 @@ export async function runAgentTurn({
             result.page.nextOffset=allOffset+tools.length<ranked.length?allOffset+tools.length:null;
             subset.slice(0,tools.length).forEach(({pluginId:source,...tool},i)=>{visibleTools.set(source+':'+tool.name,tool);if(exact.length){const native=activateNativeTool(source,tool);if(native)result.tools[i].nativeTool=native;}});
           }
-          onEvent('agent_step',{step:'discover_tools',pluginId:'all',query:limited(args.query,160),count:tools.length});
+          onEvent('agent_step',{step:'discover_tools',pluginId:'all',query:limited(args.query,160),count:tools.length,toolNames:tools.slice(0,12).map(t=>t.name)});
         }catch(error){result={pluginId:'all',error:limited(error.message,350)}}
         else if(!Object.hasOwn(brokers,pluginId))result={error:'Plugin does not provide supported executable Tool Broker'};
         else if(!brokers[pluginId])result={error:pluginId+' Broker is not installed'};
@@ -1036,7 +1042,7 @@ export async function runAgentTurn({
             if(localTools&&(!focused||!enablePrimaryTools))includeLocalCatalog(result,localTools);
             else if(localCatalogError)result.catalogError=localCatalogError;
           }
-          onEvent('agent_step',{step:'discover_tools',pluginId,query,count:result.tools?.length??0});
+          onEvent('agent_step',{step:'discover_tools',pluginId,query,count:result.tools?.length??0,toolNames:(result.tools??[]).slice(0,12).map(t=>t.name)});
         }catch(error){
           if(signal?.aborted)throw error;
           result={pluginId,error:limited(error.message,350),...(error.blocker?{blocker:error.blocker}:{})};
@@ -1230,7 +1236,7 @@ export async function runAgentTurn({
             const blocker=error.blocker;
             result={error:blocker?.message||limited(error.message,350),status,...(blocker?{blocker}:{}),
               ...(schemaRejected?{validation:error.validation,recoveryHint:'Correct the indicated field using the live schema. No tool was dispatched; do not investigate file effects for this rejected proposal.'}:{})};
-            onEvent('tool_result',{toolName:limited(args.name,100),success:false,status,readOnly,...(blocker?{blocker}:{})});
+            onEvent('tool_result',{toolName:limited(args.name,100),success:false,status,readOnly,detail:limited(result.error,350),...(blocker?{blocker}:{})});
             trace.push({pluginId,toolName:approval?.toolName??limited(args.name,160),status,readOnly,dispatched,...(schemaRejected?{failureKind:'invalid_arguments',validationField:error.validation.actual==='undeclared field'?'[undeclared field]':limited(error.validation.field,100),expectedType:limited(error.validation.expected,100),actualType:limited(error.validation.actual,50)}:blocker?.kind?{failureKind:limited(blocker.kind,80)}:{failureKind:dispatched?'tool_error':'pre_dispatch_rejected'}),
               ...(rejected&&error.actionId?{actionId:error.actionId}:{}),...journalReference(journalAction)});
           }

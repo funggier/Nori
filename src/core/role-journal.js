@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {normalizeProgress,explicitConversationOnly} from './role-supervision.js';
 
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const validModel=(value,role)=>{
@@ -32,8 +33,8 @@ const string=(value,name,max)=>{if(typeof value!=='string'||!value.trim()||value
 export function createRoleJournal(directory) {
  fs.mkdirSync(directory,{recursive:true});
  const file=path.join(directory,'role-journal.jsonl');
- const events=[],byId=new Map(),jobs=new Map(),authorized=new Map(),generations={};
- let through=0,revision=0,summary='',claim=null,workPaused=false;
+ const events=[],byId=new Map(),jobs=new Map(),authorized=new Map(),generations={},directives=new Map(),progressKeys=new Map(),supervisorReports=[];
+ let through=0,revision=0,summary='',claim=null,workPaused=false,lastSupervisorReport=null;
  const event=(id,kind,content,extra={})=>({id,kind,content,...extra,seq:events.length+1,createdAt:at()});
  const applyEvent=e=>{
   if(e.seq!==events.length+1||byId.has(e.id))throw fail('Corrupt role event sequence',500);
@@ -46,6 +47,19 @@ export function createRoleJournal(directory) {
    if(op.revision!==revision+1||op.from!==through+1||op.through>events.length||op.through<op.from)throw fail('Corrupt understanding checkpoint',500);
    through=op.through;revision=op.revision;summary=op.summary;
    for(const j of op.work){if(jobs.has(j.id))throw fail('Duplicate work assignment',500);jobs.set(j.id,j);for(const id of j.sourceIds)authorized.set(id,j.id);}
+   for(const d of op.directives??[]){if(directives.has(d.id))throw fail('Duplicate supervisor directive',500);directives.set(d.id,d);}
+   if(op.report){lastSupervisorReport=op.report;supervisorReports.push(op.report);}
+  }else if(op.type==='progress'){
+   const j=jobs.get(op.id);if(!j||j.requestId!==op.requestId||(j.status!=='running'&&op.event.receipt.kind!=='child_terminal'))throw fail('Corrupt Working progress claim',500);
+   j.lastProgress=op.event.receipt;j.receiptCount=(j.receiptCount??0)+1;
+   if(op.event.receipt.kind==='tool_result'&&op.event.receipt.success===true&&op.event.receipt.actionId&&['success','unchanged','reconciled_succeeded'].includes(op.event.receipt.status)){j.verifiedEffectCount=(j.verifiedEffectCount??0)+1;if(op.event.receipt.readOnly===true)j.verifiedReadCount=(j.verifiedReadCount??0)+1;else if(op.event.receipt.readOnly===false)j.verifiedMutationCount=(j.verifiedMutationCount??0)+1;}
+   if(op.key)progressKeys.set(op.key,op.event.id);applyEvent(op.event);
+  }else if(op.type==='directive_start'){
+   const d=directives.get(op.id);if(!d||d.status!=='pending')throw fail('Corrupt supervisor directive admission',500);
+   Object.assign(d,{status:'dispatching',startedAt:op.at});
+  }else if(op.type==='directive_finish'){
+   const d=directives.get(op.id);if(!d||!['pending','dispatching'].includes(d.status))throw fail('Corrupt supervisor directive outcome',500);
+   Object.assign(d,{status:op.status,finishedAt:op.at,...(op.detail?{detail:op.detail}:{})});
   }else if(op.type==='working_pause'){workPaused=op.paused===true;
   }else if(op.type==='start'){
    const j=jobs.get(op.id);if(!j||j.status!=='queued')throw fail('Corrupt work admission',500);
@@ -88,7 +102,7 @@ export function createRoleJournal(directory) {
   },
   eventById(id){return byId.has(id)?clone(byId.get(id)):null;},
   pending(){return clone(events.slice(through));},
-  view(){return clone({revision,through,summary,lastSequence:events.length,workPaused,generations,work:[...jobs.values()]});},
+  view(){return clone({revision,through,summary,lastSequence:events.length,workPaused,generations,work:[...jobs.values()],directives:[...directives.values()],lastSupervisorReport,recentSupervisorReports:supervisorReports.slice(-12)});},
   claimUnderstanding({maxEvents=12,maxChars=48000}={}){
    if(claim||events.length<=through)return null;
    if(!Number.isSafeInteger(maxEvents)||maxEvents<1||maxEvents>1000)throw fail('Invalid understanding batch size');
@@ -106,8 +120,10 @@ export function createRoleJournal(directory) {
    for(const proposed of draft.work){
     if(!Array.isArray(proposed?.sourceIds)||!proposed.sourceIds.length||proposed.sourceIds.length>32)throw fail('Work must reference original user events');
     const ids=[...new Set(proposed.sourceIds)].sort();
+    if(ids.length!==proposed.sourceIds.length)throw fail('Duplicate work source IDs');
     const sources=ids.map(id=>byId.get(id));
     if(sources.some(e=>!e||e.kind!=='user'||e.seq>claim.through))throw fail('Work must reference original user events in the claim');
+    if(sources.some(explicitConversationOnly))throw fail('Conversational input explicitly authorizes no new work');
     // A new job must include new user authority. Reports alone cannot re-admit
     // old work. Existing authorized sources are retained for context only.
     if(sources.every(e=>e.seq<claim.from||authorized.has(e.id)))continue;
@@ -116,7 +132,33 @@ export function createRoleJournal(directory) {
     for(const id of ids)seen.add(id);
     newJobs.push({id:crypto.randomUUID(),sourceIds:ids,content,status:'queued',createdAt:at()});
    }
-   persist({type:'understanding',revision:revision+1,from:claim.from,through:claim.through,summary:nextSummary,work:newJobs});
+   const evidence=(ids,job=null)=>{
+    if(!Array.isArray(ids)||!ids.length||ids.length>24)throw fail('Supervisor evidence IDs required');
+    const found=[...new Set(ids)].map(id=>byId.get(id));
+    if(found.some(e=>!e||e.seq<claim.from||e.seq>claim.through||!['user','work_progress','work'].includes(e.kind)||
+      job&&e.kind!=='user'&&e.sourceId!==job.id||
+      job&&e.kind==='user'&&(explicitConversationOnly(e)||seen.has(e.id)||authorized.has(e.id)&&authorized.get(e.id)!==job.id)))throw fail('Supervisor evidence must belong to the current claim and target job');
+    return found.map(e=>e.id);
+   };
+   const commands=[];
+   if(draft.directives!==undefined&&(!Array.isArray(draft.directives)||draft.directives.length>12))throw fail('Invalid Supervisor directives');
+   for(const proposed of draft.directives??[]){
+    const job=jobs.get(proposed.jobId);if(!job||job.status!=='running')throw fail('Supervisor directive requires a running job');
+    const ids=evidence(proposed.evidenceIds,job);
+    if(!['guide','pause','delegate'].includes(proposed.action))throw fail('Unknown Supervisor directive action');
+    const instruction=string(proposed.instruction,'Supervisor directive instruction',12000);
+    const title=proposed.action==='delegate'?string(proposed.title??'Additional Worker','SubAgent title',160):undefined;
+    if(proposed.model!==undefined)validModel(proposed.model,'SubAgent');
+    const key=JSON.stringify([job.id,proposed.action,ids.slice().sort(),instruction,proposed.model??null]);
+    if([...directives.values(),...commands].some(d=>d.key===key))continue;
+    commands.push({id:crypto.randomUUID(),key,jobId:job.id,requestId:job.requestId,evidenceIds:ids,action:proposed.action,instruction,...(title?{title}:{}),...(proposed.model?{model:proposed.model}:{}),status:'pending',createdAt:at()});
+   }
+   let report=null;
+   if(draft.report!==undefined&&draft.report!==null){
+    const ids=evidence(draft.report.evidenceIds),text=string(draft.report.text,'Supervisor report',12000);
+    report={id:crypto.randomUUID(),text,evidenceIds:ids,revision:revision+1,createdAt:at()};
+   }
+   persist({type:'understanding',revision:revision+1,from:claim.from,through:claim.through,summary:nextSummary,work:newJobs,directives:commands,...(report?{report}:{})});
    claim=null;return this.view();
   },
   setWorkPaused(paused){if(workPaused!==Boolean(paused))persist({type:'working_pause',paused:Boolean(paused)});return workPaused;},
@@ -127,6 +169,27 @@ export function createRoleJournal(directory) {
    const j=[...jobs.values()].find(j=>j.status==='queued');if(!j)return null;
    if([...jobs.values()].some(j=>j.requestId===requestId))throw fail('Work request ID already used',409);
    persist({type:'start',id:j.id,requestId,at:at()});return clone(j);
+  },
+  recordWorkProgress(id,requestId,raw){
+   const j=jobs.get(id);
+   if(!j||j.requestId!==requestId||(j.status!=='running'&&raw?.kind!=='child_terminal'))throw fail('Working progress claim mismatch',409);
+   const receipt=normalizeProgress(raw),key=receipt.actionId?JSON.stringify([requestId,receipt.kind,receipt.actionId,receipt.status]):null;
+   if(key&&progressKeys.has(key))return clone(byId.get(progressKeys.get(key)));
+   const e=event('progress:'+crypto.randomUUID(),'work_progress',JSON.stringify(receipt),{sourceId:id,requestId,status:receipt.status??'observed',receipt,modality:'runtime'});
+   persist({type:'progress',id,requestId,key,event:e});return clone(e);
+  },
+  claimDirective(){
+   for(const d of directives.values()){
+    if(d.status!=='pending')continue;
+    const j=jobs.get(d.jobId);
+    if(!j||j.status!=='running'||j.requestId!==d.requestId){persist({type:'directive_finish',id:d.id,status:'stale',at:at()});continue;}
+    persist({type:'directive_start',id:d.id,at:at()});return clone(d);
+   }
+   return null;
+  },
+  finishDirective(id,status,detail=''){
+   const d=directives.get(id);if(!d||d.status!=='dispatching'||!['delivered','failed','stale'].includes(status))throw fail('Supervisor directive claim mismatch',409);
+   persist({type:'directive_finish',id,status,detail:String(detail).slice(0,500),at:at()});return clone(d);
   },
   associateWorkInput(id,requestId,sourceId){
    const j=jobs.get(id),source=byId.get(sourceId);

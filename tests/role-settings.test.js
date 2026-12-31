@@ -29,7 +29,7 @@ test('role defaults apply to new groups only and independent groups can override
  const p=store.getWorkspace(g.id);store.updateWorkspace(g.id,{expectedRevision:p.revision,roleConfiguration:{mode:'split_all',conversation:'tiny:2b',understanding:'analysis:4b',working:'work:9b'}});
  const working=store.ensureWorkingRoleSession(g.id);
  assert.equal(working.coreRole,'working');assert.equal(working.model,'work:9b');
- assert.equal(store.createSession(g.id,'Ordinary','other').model,'main:4b');
+ assert.equal(store.createSession(g.id,'Ordinary','other').model,'analysis:4b');
  assert.throws(()=>store.deleteSession(g.id,working.id),/Core role/i);
  store=createStore(dir,{coreManagedMemory:true});assert.equal(store.ensureWorkingRoleSession(g.id).id,working.id);
  assert.equal(store.getWorkspace(g.id).executionMode,'single');

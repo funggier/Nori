@@ -176,7 +176,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
     if(!root)throw httpError('Scoped root Session is missing',409);
     return ownPolicy(group,root,defaults);
   };
-  const singleNativeModel=(defaults,root)=>root.externalIntelligenceProvider==='chatgpt-mcp'?(defaults.model||root.model):root.model;
+  const singleNativeModel=(defaults,root)=>root.externalIntelligenceProvider==='chatgpt-mcp'?(defaults.model||root.model):defaults.roleConfiguration.mode==='split_all'?defaults.roleConfiguration.understanding:defaults.roleConfiguration.mode==='split_conversation'?defaults.roleConfiguration.working:root.model;
   const effectiveChildPolicy=(defaults,p,root)=>{
     if(!root)return p;
     if(defaults.executionMode!=='parallel'){const model=singleNativeModel(defaults,root);return {...p,model,
@@ -337,6 +337,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       }
       if('contextRenewalPercent' in changes){const percent=changes.contextRenewalPercent;if(!Number.isInteger(percent)||percent<30||percent>85)throw httpError('Context renewal percentage must be an integer 30-85');patch.autoRollover={...(patch.autoRollover??before.autoRollover),thresholdPercent:percent};if(ownsContinuation(gid))patch.autoRollover.enabled=true;patch.autoRollover.revision=before.autoRollover.revision+1;}const next={...before,...patch,revision:before.revision+1,updatedAt:now()};
       writeJson(path.join(groupPath(gid),'workspace.json'),next);touchGroup(gid);
+      if(scoped(group)&&next.roleConfiguration.mode==='split_all'&&rootPolicy(group,next).externalIntelligenceProvider!=='chatgpt-mcp')this.ensureWorkingRoleSession(gid);
       return next;
     },
     // Core may synchronize UI controls in any Session, but they are Group rules.
@@ -435,7 +436,8 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       }
       const next={...group,sessionExecution:'scoped',updatedAt:now()};
       writeJson(path.join(groupPath(gid),'group.json'),next);
-      return next;
+      if(defaults.roleConfiguration.mode==='split_all'&&rootPolicy(next,defaults).externalIntelligenceProvider!=='chatgpt-mcp')this.ensureWorkingRoleSession(gid);
+      return this.getGroup(gid);
     },
     // Operational continuation metadata is separate from chat history and
     // synthesized Understanding. The Session owns its lifetime and relocation.

@@ -939,7 +939,7 @@ async function syncRoleStatus(){
   const old=fresh?null:lastRoleReportId;lastRoleReportId=result.lastReportId;
   section.hidden=result.configuration.mode==='unified';if(section.hidden)return;
   const items=$('roleExecutionItems');items.replaceChildren();
-  for(const [key,title] of [['conversation','Conversation'],['understanding','Understanding'],['working','Working']]){
+  for(const [key,title] of [['conversation','Conversation'],['understanding','Understanding / Supervisor'],['working','Working']]){
    const item=document.createElement('div');item.className='groupNotification';const value=result.status[key];
    const label=document.createElement('span');label.textContent=title+' · '+(result.externalMain?'External Main control':value.state);
    const detail=document.createElement('small');detail.textContent=(result.models?.[key]||'')+(key==='understanding'?' · '+(value.pending??0)+' pending':key==='working'?' · '+(value.queued??0)+' queued':'');item.append(label,detail);
@@ -1699,9 +1699,9 @@ function roleConfigurationFields(prefix,config={mode:'unified'}){
    const o=document.createElement('option');o.value=value;o.textContent=label;mode.append(o);
  }
  mode.value=config.mode||'unified';modeField.append(mode);panel.append(modeField);
- const hint=document.createElement('small');hint.className='hint';hint.textContent='Roles are independent of Subagent Model Execution and Generation Process Scheduler. Unified preserves the existing Main model. Text only; voice support is deferred.';panel.append(hint);
+ const hint=document.createElement('small');hint.className='hint';hint.textContent='One model does all roles. Two models: Conversation plus Supervisor who can work or delegate. Three models: Supervisor controls a dedicated Worker and may add SubAgents. Subagent Model Execution and Generation Process Scheduler govern additional workers. Text only; voice deferred.';panel.append(hint);
  const controls={};
- for(const [key,title] of [['conversation','Conversation'],['understanding','Understanding'],['working','Working']]){
+ for(const [key,title] of [['conversation','Conversation'],['understanding','Understanding / Supervisor'],['working','Working']]){
    const wrapper=document.createElement('label');wrapper.textContent=title+' Provider / Model';
    const provider=document.createElement('select'),model=document.createElement('select');
    provider.id=prefix+'RoleProvider_'+key;model.id=prefix+'RoleModel_'+key;
@@ -1722,7 +1722,7 @@ function roleConfigurationFields(prefix,config={mode:'unified'}){
    controls.conversation.wrapper.hidden=mode.value==='unified';
    controls.working.wrapper.hidden=mode.value==='unified';
    controls.understanding.wrapper.hidden=mode.value!=='split_all';
-   controls.working.wrapper.firstChild.textContent=mode.value==='split_conversation'?'Understanding + Working Provider / Model':'Working Provider / Model';
+   controls.working.wrapper.firstChild.textContent=mode.value==='split_conversation'?'Understanding / Supervisor + Working Provider / Model':'Dedicated Worker / SubAgent Provider / Model';
  };
  mode.onchange=sync;sync();
  return {panel,value(){const current={mode:mode.value};if(mode.value!=='unified'){
