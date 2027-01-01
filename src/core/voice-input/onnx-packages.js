@@ -10,9 +10,16 @@ export const MAX_ONNX_ARCHIVE_BYTES=2_000_000_000;
 const FORMAT='nori.model-package',VERSION=1,MARKER='.nori-onnx-model.json',ID=/^[a-z][a-z0-9-]{1,63}$/,VER=/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/,HASH=/^[a-f0-9]{64}$/;
 const record=x=>x&&typeof x==='object'&&!Array.isArray(x),strict=(x,keys)=>record(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const text=(x,n=512)=>typeof x==='string'&&x.trim().length>0&&x.length<=n&&!/[\u0000-\u001f]/.test(x);
+const OFFLINE_ADAPTERS=Object.freeze({
+ 'visai-openspeech-ctc-offline-v1':Object.freeze({model:'assets/encoder5.int8.onnx',spec:'assets/spec.json',tokenizer:'assets/tokenizer.model'}),
+ 'pathumma-rnnt-offline-v1':Object.freeze({model:'assets/onnx/encoder_int8.onnx',decoder:'assets/onnx/decoder_joint.onnx',filterbank:'assets/mel_fb.npy',tokenizer:'assets/tokenizer.model'}),
+ 'typhoon-nemo-transducer-offline-v1':Object.freeze({model:'assets/encoder.int8.onnx',decoder:'assets/decoder.int8.onnx',joiner:'assets/joiner.int8.onnx',tokenizer:'assets/tokens.txt'})
+});
+const OFFLINE_FILES=new Set(Object.values(OFFLINE_ADAPTERS).flatMap(Object.values));
+
 function asset(name){
  if(typeof name!=='string'||name.length>200||name.includes('\\')||name.includes(':')||name.startsWith('/')||name.split('/').some(p=>!p||p==='.'||p==='..'||p.startsWith('.')||/[<>"|?*\u0000-\u001f ]$/.test(p)||/[<>"|?*\u0000-\u001f]/.test(p)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)))throw fail('Unsafe archive entry path');
- if(['assets/model.int8.onnx','assets/stream.int8.onnx','assets/read.int8.onnx','assets/config.json','assets/encoder_chunk_c5.int8.onnx','assets/frontend.fp32.onnx','assets/spec.json','assets/tokenizer.model'].includes(name)||/^(LICENSE|NOTICE|README)(?:\.[a-z0-9]+)?$/i.test(name)||/^licenses\/[a-z0-9][a-z0-9_.-]{0,120}\.(?:txt|md|json)$/i.test(name))return name;
+ if(OFFLINE_FILES.has(name)||['assets/model.int8.onnx','assets/stream.int8.onnx','assets/read.int8.onnx','assets/config.json','assets/encoder_chunk_c5.int8.onnx','assets/frontend.fp32.onnx','assets/spec.json','assets/tokenizer.model'].includes(name)||/^(LICENSE|NOTICE|README)(?:\.[a-z0-9]+)?$/i.test(name)||/^licenses\/[a-z0-9][a-z0-9_.-]{0,120}\.(?:txt|md|json)$/i.test(name))return name;
  throw fail('Unsupported data-only model package file: '+name);
 }
 function validate(m){
@@ -20,10 +27,15 @@ function validate(m){
  const p=m.package,r=m.runtime,rights=m.rights;
  if(!strict(p,['id','version','kind','title','languages'])||!ID.test(p.id)||!VER.test(p.version)||p.kind!=='stt'||!text(p.title,180)||!Array.isArray(p.languages)||!p.languages.length||p.languages.length>256||p.languages.some(s=>typeof s!=='string'||! /^[a-z]{2,3}(?:-[A-Za-z]{2,8})?$/.test(s)))throw fail('Invalid model identity or languages');
  const paxaStream=r?.adapter==='paxa-poopeyasr-stream-v1',visai=r?.adapter==='visai-openspeech-ctc-stream-v1',streaming=paxaStream||visai;
+ const offline=Object.hasOwn(OFFLINE_ADAPTERS,r?.adapter)?OFFLINE_ADAPTERS[r.adapter]:null;
+ if(offline){
+  if(!strict(r,['provider','adapter',...Object.keys(offline)])||r.provider!=='localonnx'||Object.entries(offline).some(([k,v])=>r[k]!==v))throw fail('Unsupported LocalONNX offline adapter graph or metadata path');
+ }else{
  if(!strict(r,visai?['provider','adapter','model','frontend','spec','tokenizer']:paxaStream?['provider','adapter','model','stream','reader']:['provider','adapter','model'])||r.provider!=='localonnx'||(!streaming&&r.adapter!=='paxa-poopeyasr-ctc-v1')||(visai?(r.model!=='assets/encoder_chunk_c5.int8.onnx'||r.frontend!=='assets/frontend.fp32.onnx'||r.spec!=='assets/spec.json'||r.tokenizer!=='assets/tokenizer.model'):r.model!=='assets/model.int8.onnx')||(paxaStream&&(r.stream!=='assets/stream.int8.onnx'||r.reader!=='assets/read.int8.onnx')))throw fail('Unsupported LocalONNX adapter');
+ }
  if(!strict(rights,['spdx','url','attribution','source','review_status','usage'])||!['spdx','url','attribution','source'].every(k=>text(rights[k],1200))||!['review_required','verified','user_provided'].includes(rights.review_status)||!['personal-only','commercial-allowed','review-required'].includes(rights.usage))throw fail('Invalid model rights metadata');
  if(!record(m.files)||Object.keys(m.files).length<2||Object.keys(m.files).length>48||!Object.hasOwn(m.files,r.model)||!Object.keys(m.files).some(n=>/^LICENSE(?:\.|$)|^licenses\//i.test(n)))throw fail('Missing model or license file declarations');
- const graphs=[r.model,...(paxaStream?[r.stream,r.reader]:visai?[r.frontend]:[])],required=visai?[...graphs,r.spec,r.tokenizer]:paxaStream?[...graphs,'assets/config.json']:graphs,allowed=new Set([...required,...(!visai?['assets/config.json']:[])]);
+ const graphs=offline?Object.values(offline).filter(n=>n.endsWith('.onnx')):[r.model,...(paxaStream?[r.stream,r.reader]:visai?[r.frontend]:[])],required=offline?Object.values(offline):visai?[...graphs,r.spec,r.tokenizer]:paxaStream?[...graphs,'assets/config.json']:graphs,allowed=new Set([...required,...(!visai&&!offline?['assets/config.json']:[])]);
  if(!required.every(n=>Object.hasOwn(m.files,n)))throw fail('Missing streaming model graph or configuration');
  if(Object.keys(m.files).some(n=>n.startsWith('assets/')&&!allowed.has(n)))throw fail('Model graph or data does not belong to this streaming adapter');
  let total=0;const seen=new Set();for(const [name,v] of Object.entries(m.files)){asset(name);if(seen.has(name.toLowerCase())||!strict(v,['sha256','size'])||!HASH.test(v.sha256)||!Number.isSafeInteger(v.size)||v.size<1||v.size>MAX_ONNX_ARCHIVE_BYTES)throw fail('Invalid model file declaration');seen.add(name.toLowerCase());total+=v.size;if(!graphs.includes(name)&&v.size>2_000_000)throw fail('Model metadata too large');}
@@ -68,6 +80,7 @@ export function createONNXPackages({dataDir}){
   resolve(id){const {dir,manifest}=readInstalled(id);exactInstalledFiles(dir,manifest);for(const [name,decl] of Object.entries(manifest.files)){const f=path.join(dir,...name.split('/'));const st=fs.lstatSync(f);if(!st.isFile()||st.isSymbolicLink()||!fs.realpathSync(f).startsWith(fs.realpathSync(dir)+path.sep)||st.size!==decl.size||diskHash(f)!==decl.sha256)throw fail('Installed model integrity/hash mismatch: '+name,409);}
     const r=manifest.runtime;
     const at=n=>path.join(dir,...n.split('/'));
+    if(Object.hasOwn(OFFLINE_ADAPTERS,r.adapter))return {adapter:r.adapter,graph:at(r.model),...Object.fromEntries(Object.keys(OFFLINE_ADAPTERS[r.adapter]).filter(k=>k!=='model').map(k=>[k,at(r[k])]))};
     if(r.adapter==='visai-openspeech-ctc-stream-v1')return {adapter:r.adapter,graph:at(r.model),frontend:at(r.frontend),spec:at(r.spec),tokenizer:at(r.tokenizer)};
     return {adapter:r.adapter,graph:at(r.model),config:path.join(dir,'assets','config.json'),...(r.adapter==='paxa-poopeyasr-stream-v1'?{stream:at(r.stream),reader:at(r.reader)}:{})};
   },

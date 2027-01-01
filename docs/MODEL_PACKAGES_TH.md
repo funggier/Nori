@@ -21,6 +21,9 @@ Runtime ที่ผ่านการยืนยัน, consent marker แล�
 
 แพ็กเกจ Paxa PoopeyASR 50M INT8 v1.0.0 พร้อมดาวน์โหลดที่ [Model-STT-ONNX-PaxaPoopeyASR](https://github.com/funggier/Model-STT-ONNX-PaxaPoopeyASR/releases/tag/v1.0.0); รุ่น v0.47.28 ทดสอบ inference ภาษาไทยและอังกฤษจริงบน CPU แล้ว ไม่ต้องยอมรับเงื่อนไข Python เพื่อใช้ ONNX. SHA-256 ที่เผยแพร่: f5d5ab63f2235eff24c15140737b82407e48b509e3c0be1499b8669796f5fba8.
 
+### Native ONNX Dictation (v0.47.31)
+รองรับ adapter แบบ data-only เพิ่มอีก 3 แบบ: VISAI OpenSpeech Flash (CTC), Pathumma FastConformer (RNN-T) และ Typhoon ASR (offline transducer export) สำหรับ Voice Input ที่ถอดเสียงหลังจบประโยค ไม่ใช่ Live Voice streaming แม้ชื่อโมเดลต้นทางจะมีคำว่า Realtime. ระบบโหลดกราฟและ tokenizer ที่ตรง schema, ใช้ CPU, ตรวจ SHA-256 ตาม manifest, รองรับ keep-loaded/unload และถอนการติดตั้งตามปกติ. ดาวน์โหลดรุ่นที่เผยแพร่ได้จาก ModelLists; รายการ source builder ไม่มีแพ็กเกจติดตั้งสำเร็จรูปและต้องใช้ไฟล์ต้นทางที่ได้มาอย่างถูกต้อง.
+
 ## หมายเหตุ
 - ModelLists แยกสถานะแพ็กเกจพร้อมเผยแพร่กับที่ยังต้องตรวจสิทธิ์หรือ adapter ไม่ใช่ทุกโมเดลใน catalog จะติดตั้งได้
 - การนำไปเผยแพร่/ใช้เชิงพาณิชย์ยังขึ้นกับเงื่อนไข upstream model, dependency และ license ของแพ็กเกจนั้น ๆ

@@ -22,7 +22,8 @@ export function createLocalONNX({dataDir,packages}){
   if(closed)throw fail('LocalONNX service closed');const chosen=selected(model);
   if(current?.model===model&&current.worker.threadId>0){await current.promise;return current;}
   if(current)await dispose(current);
-  const worker=new Worker(new URL('./paxa-worker.js',import.meta.url),{workerData:chosen}),r={worker,model,ready:false,pending:null};
+  const workerEntry=['visai-openspeech-ctc-offline-v1','pathumma-rnnt-offline-v1','typhoon-nemo-transducer-offline-v1'].includes(chosen.adapter)?'./offline-onnx-worker.js':'./paxa-worker.js';
+  const worker=new Worker(new URL(workerEntry,import.meta.url),{workerData:chosen}),r={worker,model,ready:false,pending:null};
   const {promise,resolve,reject}=Promise.withResolvers();r.promise=promise;r.readyReject=reject;current=r;
   worker.on('message',msg=>{if(msg.type==='ready'){r.ready=true;r.readyReject=null;resolve();}else if(msg.type==='load-error'){r.readyReject=null;reject(fail(msg.error,422));}else if(msg.type==='result'&&r.pending?.id===msg.id){const pending=r.pending;r.pending=null;if(msg.ok)pending.resolve(msg.text);else pending.reject(fail(msg.error,422));}});
   const lose=error=>{r.pending?.reject(error);r.pending=null;if(!r.ready)reject(error);if(current===r)current=null;};
