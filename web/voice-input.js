@@ -16,11 +16,11 @@ export function observeVoiceFrame(run,samples,settings){
  return run.samples>=run.rate*120||(settings.autoStop&&run.heard&&run.quiet>=run.rate*settings.silenceSeconds);
 }
 export function createVoiceComposer({button,status,input,canRecord,notify}){
- let settings={enabled:false,autoStop:true,silenceSeconds:1.5},scope='',run=null;
+ let settings={enabled:false,autoStop:true,silenceSeconds:1.5},scope='',run=null,modeAllowed=true;
  const supported=()=>window.isSecureContext&&!!navigator.mediaDevices?.getUserMedia&&!!window.AudioContext&&!!window.AudioWorkletNode;
  function render(){
-   button.hidden=!settings.enabled;
-   button.disabled=!settings.enabled||!supported()||!canRecord();
+   button.hidden=!settings.enabled||!modeAllowed;
+   button.disabled=!settings.enabled||!modeAllowed||!supported()||!canRecord();
    button.textContent=run?.phase==='recording'?'■':run?'×':'🎙';
    const label=!supported()?'Voice Input requires HTTPS or localhost and microphone support':run?.phase==='recording'?'Stop recording':run?'Cancel voice input':'Voice Input';
    button.title=label;button.setAttribute('aria-label',label);
@@ -45,7 +45,7 @@ export function createVoiceComposer({button,status,input,canRecord,notify}){
    finally{if(run===r){run=null;render();}}
  }
  async function start(){
-   if(run||!settings.enabled||!supported()||!canRecord())return;
+   if(run||!settings.enabled||!modeAllowed||!supported()||!canRecord())return;
    const r={scope,phase:'opening',abort:new AbortController(),chunks:[],samples:0,speechFrames:0,quiet:0,heard:false};run=r;render();
    try{
      r.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
@@ -64,7 +64,7 @@ export function createVoiceComposer({button,status,input,canRecord,notify}){
  }
  button.addEventListener('click',()=>{if(run?.phase==='recording')void finish(run);else if(run)cancel();else void start();});
  window.addEventListener('pagehide',cancel);
- return {setScope(gid,sid){const next=JSON.stringify([gid,sid]);if(next!==scope){scope=next;cancel();}else if(run&&!canRecord())cancel();render();},setSettings(value){settings={...settings,...value};if(!settings.enabled)cancel();render();},render,cancel};
+ return {setModeAllowed(value){if(modeAllowed===!!value)return;modeAllowed=!!value;if(!modeAllowed)cancel();else render();},setScope(gid,sid){const next=JSON.stringify([gid,sid]);if(next!==scope){scope=next;cancel();}else if(run&&!canRecord())cancel();render();},setSettings(value){settings={...settings,...value};if(!settings.enabled)cancel();render();},render,cancel};
 }
 export function availableSpeechModels(provider){return (provider?.models||[]).filter(m=>m.available===true);}
 export function mountVoiceSettings(content,settings,catalog){

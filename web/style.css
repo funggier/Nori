@@ -291,7 +291,10 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 .groupNotification[data-kind="pending_approval"]{color:#e5c47c}.groupNotification[data-kind="completed"]{color:#a9d4ab}
 #activityToggle[data-notifications]{position:relative}
 #activityToggle[data-notifications]::after{content:attr(data-notifications);position:absolute;right:-4px;top:-5px;border-radius:10px;padding:0 4px;background:#e4b976;color:#242018;font-size:9px;line-height:13px;pointer-events:none}
-#voiceInputBtn[hidden], #voiceInputStatus[hidden]{display:none!important}
+#voiceInputBtn[hidden], #voiceInputStatus[hidden], #liveVoiceBtn[hidden], #liveVoiceStatus[hidden], #liveVoiceCaption[hidden]{display:none!important}
+#liveVoiceStatus{font-size:12px;color:var(--muted,#a1a1aa);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.liveVoiceCaption{background:var(--surface,#171717);color:var(--muted,#a1a1aa);padding:6px 10px;font-size:13px;max-height:90px;overflow:auto;overflow-wrap:anywhere;border-radius:7px}
+#liveVoiceBtn:disabled{opacity:.42}
 #voiceInputStatus{font-size:12px;color:var(--muted,#a1a1aa);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #voiceInputBtn:disabled{opacity:.42}
 

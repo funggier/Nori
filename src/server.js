@@ -3,6 +3,9 @@ import http from 'node:http';
 import https from 'node:https';
 import {primaryTlsOptions} from './core/lan-https.js';
 import {createVoiceInputService} from './core/voice-input/index.js';
+import {createLiveVoice} from './core/live-voice/index.js';
+import {createPaxaStreamRuntime} from './core/voice-input/paxa-stream-runtime.js';
+import {createONNXPackages} from './core/voice-input/onnx-packages.js';
 import {createModelPackageImports} from './core/voice-input/model-imports.js';
 import {createPythonPackageCatalog} from './core/voice-input/python-package-catalog.js';
 import {createLocalPython} from './core/voice-input/localpython.js';
@@ -204,9 +207,10 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
     !memory?.available()&&legacy.nextSteps.length?'Legacy next steps: '+legacy.nextSteps.join('; '):''
   ].filter(Boolean).join('\n\n');
 }
-export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, executionRuntimeDir=path.join(projectDir,'Runtime','Execution'), chatgptMcpTunnelSettings, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, coreManagedMemory = enableUnderstandingLifecycle, enableScopedSessions = false, enableChatGPTMcp = process.env.NORI_CHATGPT_MCP_ENABLED === '1', lanPassword = process.env.NORI_LAN_PASSWORD, primaryTLS={scheme:'http',options:null}, voiceInputService, voiceFetchImpl=fetch, readAloudProvider } = {}) {
-  let readAloud;
-  const store = createStore(dataDir,{coreManagedMemory,coreManagedContinuation:enableUnderstandingLifecycle,onAssistantCommitted:message=>{if(!readAloud)return;const session=store.getSession(message.gid,message.sid);if(session.sessionRole==='child'||session.coreRole==='working')return;readAloud.enqueueAuto(message);}});
+export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, executionRuntimeDir=path.join(projectDir,'Runtime','Execution'), chatgptMcpTunnelSettings, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, coreManagedMemory = enableUnderstandingLifecycle, enableScopedSessions = false, enableChatGPTMcp = process.env.NORI_CHATGPT_MCP_ENABLED === '1', lanPassword = process.env.NORI_LAN_PASSWORD, primaryTLS={scheme:'http',options:null}, voiceInputService, voiceFetchImpl=fetch, readAloudProvider, liveVoiceRuntime } = {}) {
+  let readAloud,liveVoice;
+  const liveVoiceResponses=new Map();
+  const store = createStore(dataDir,{coreManagedMemory,coreManagedContinuation:enableUnderstandingLifecycle,onAssistantCommitted:message=>{if(!readAloud)return;const session=store.getSession(message.gid,message.sid);if(session.sessionRole==='child'||session.coreRole==='working')return;const live=liveVoice?.active(message.gid,message.sid);if(live){try{readAloud.enqueueLive(message,live.id,live.settings);}catch(error){console.error('[Nori] Live Voice speech queue:',error.message);}}else readAloud.enqueueAuto(message);}});
   const workingPlans=createWorkingPlans({store});
   const chatgptMcpSettingsFile=path.join(store.baseDir,'Runtime','ChatGPT-MCP-Tunnel','connection.json');
   const chatgptMcpActive=enableChatGPTMcp||(process.env.NORI_CHATGPT_MCP_ENABLED!=='0'&&fs.existsSync(chatgptMcpSettingsFile));
@@ -221,10 +225,28 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const sharedPython=voiceInput.modelPackages?.('localpython')??createLocalPython({dataDir});
   const tts=readAloudProvider??createLocalPythonTTS({dataDir,runtimeProvider:sharedPython});
   readAloud=createReadAloud({dataDir,provider:tts});
+  const liveRuntime=liveVoiceRuntime??createPaxaStreamRuntime({packages:createONNXPackages({dataDir})});
+  let liveResidency=Promise.resolve(),liveResidencyError=null;
+  const configureLive=(settings)=>{readAloud.configureLive(settings);liveResidencyError=null;liveResidency=liveResidency.catch(()=>{}).then(()=>liveRuntime.configure(settings)).catch(e=>{liveResidencyError=e.message;});};
+  liveVoice=createLiveVoice({dataDir,
+    validateScope:({gid,sid})=>{
+      const group=store.getGroup(gid),session=store.getSession(gid,sid);
+      if(!scopedExecution(gid)||group.rootSessionId!==sid||session.sessionRole==='child'||session.externalIntelligenceProvider==='chatgpt-mcp'||store.getWorkspace(gid).roleConfiguration.mode==='unified'||runtimeClosing||deletingGroups.has(gid))throw requestError('Live Voice requires native two- or three-model Root Session',409);
+    },
+    resolveAdapter:async(settings,signal)=>{
+      await liveResidency;
+      const description=await tts.describe();
+      if(!description.models?.some(m=>m.id===settings.ttsModel&&m.available&&m.voices?.some(v=>v.id===settings.ttsVoice)))throw requestError('Choose an available Live Voice TTS voice',409);
+      return liveRuntime.acquire(settings,signal);
+    },
+    onBarge:({id})=>readAloud.cancelLive(id),
+    onClose:({id})=>{readAloud.cancelLive(id);const response=liveVoiceResponses.get(id);liveVoiceResponses.delete(id);response?.end();}
+  });
+  if(liveVoice.getSettings().enabled)configureLive(liveVoice.getSettings());
   const noteScript=createNoteScript({dataDir});
   const mixedPython=createPythonPackageCatalog(sharedPython,tts);
-  const modelImports=createModelPackageImports({dataDir,managerFor:provider=>provider==='localpython-models'?mixedPython:provider==='localpython-tts'?{...tts,provisionRuntime:(source,options)=>sharedPython.provisionRuntime(source,options)}:voiceInput.modelPackages(provider)});
-  let voiceClosePromise;const closeVoice=()=>voiceClosePromise??=Promise.allSettled([noteScript.close(),readAloud.close(),voiceInput.close(),modelImports.close(),...(voiceInput.modelPackages?[]:[sharedPython.close()])]);
+  const modelImports=createModelPackageImports({dataDir,managerFor:provider=>provider==='localpython-models'?mixedPython:provider==='localpython-tts'?{...tts,provisionRuntime:(source,options)=>sharedPython.provisionRuntime(source,options)}:provider==='localonnx'?{...voiceInput.modelPackages(provider),uninstall:async id=>{await liveRuntime.unload(id);return voiceInput.modelPackages(provider).uninstall(id);}}:voiceInput.modelPackages(provider)});
+  let voiceClosePromise;const closeVoice=()=>voiceClosePromise??=Promise.allSettled([noteScript.close(),liveVoice.close().then(()=>liveRuntime.close()),readAloud.close(),voiceInput.close(),modelImports.close(),...(voiceInput.modelPackages?[]:[sharedPython.close()])]);
   const plugins = createPluginRegistry(pluginDir);
   const pluginAccessForUi=access=>resolvePluginAccess(access,plugins.discover());
   const executionWorkspace=enableUnderstandingLifecycle?createExecutionWorkspace({store,projectDir,runtimeRoot:executionRuntimeDir,attachments}):null;
@@ -2556,7 +2578,39 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           }
         }
         if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: appVersion, processId: process.pid, instanceRoot: projectDir, api: true, ollama: models.base || 'backend-adapter' });
-                if(route.startsWith('/api/read-aloud/')){
+                if(route.startsWith('/api/live-voice/')){
+          if(!isLoopbackHost(remoteAddress)&&!req.socket.encrypted)throw requestError('Live Voice requires trusted HTTPS on LAN or localhost',403);
+          if(req.headers.origin&&new URL(req.headers.origin).protocol!==(req.socket.encrypted?'https:':'http:'))throw requestError('Origin scheme does not match connection',403);
+          if(req.method==='GET'&&route==='/api/live-voice/settings')return json(res,200,{settings:liveVoice.getSettings()});
+          if(req.method==='PUT'&&route==='/api/live-voice/settings'){const settings=liveVoice.updateSettings(await payload(req,4096));configureLive(settings);return json(res,200,{settings});}
+          if(req.method==='GET'&&route==='/api/live-voice/models')return json(res,200,{stt:[{id:'localonnx',label:'LocalONNX',models:liveRuntime.catalog()}],tts:await tts.describe()});
+          if(req.method==='GET'&&route==='/api/live-voice/status')return json(res,200,{stt:liveRuntime.status(),tts:await readAloud.residencyStatus(),...(liveResidencyError?{error:liveResidencyError}:{})});
+          if(req.method==='POST'&&route==='/api/live-voice/start')return json(res,200,await liveVoice.start(await payload(req,4096)));
+          const voiceRoute=/^\/api\/live-voice\/([0-9a-f-]{36})\/(frame|events|stop)$/i.exec(route);
+          if(voiceRoute){
+            const [,id,op]=voiceRoute;
+            if(op==='frame'&&req.method==='POST'){
+              const b=await payload(req,12000);
+              if(typeof b.pcm!=='string'||b.pcm.length>8536||!/^[A-Za-z0-9+/]*={0,2}$/.test(b.pcm))throw requestError('Invalid Live Voice PCM frame');
+              const pcm=Buffer.from(b.pcm,'base64');if(pcm.toString('base64')!==b.pcm)throw requestError('Invalid Live Voice PCM encoding');
+              return json(res,200,await liveVoice.frame(id,b.seq,pcm));
+            }
+            if(op==='stop'&&req.method==='POST')return json(res,200,{stopped:await liveVoice.stop(id)});
+            if(op==='events'&&req.method==='GET'){
+              liveVoice.assertLease(id);if(liveVoiceResponses.has(id))throw requestError('Live Voice already has a connected receiver',409);
+              res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'});
+              liveVoiceResponses.set(id,res);
+              const detach=readAloud.subscribe(id,event=>{
+                if(res.destroyed||res.writableEnded)return false;if(res.writableLength>1024*1024){res.end();return false;}
+                res.write('data: '+JSON.stringify(event.pcm?{...event,pcm:event.pcm.toString('base64')}:event)+'\n\n');return true;
+              });
+              const ping=setInterval(()=>{if(!res.destroyed&&!res.writableEnded)res.write(': heartbeat\n\n');},15000);ping.unref();
+              res.once('close',()=>{clearInterval(ping);detach();if(liveVoiceResponses.get(id)===res)liveVoiceResponses.delete(id);void liveVoice.stop(id);});res.write(': ready\n\n');return;
+            }
+          }
+          return json(res,404,{error:'Not found'});
+        }
+        if(route.startsWith('/api/read-aloud/')){
           if(!isLoopbackHost(remoteAddress)&&!req.socket.encrypted)throw requestError('Read Aloud requires trusted HTTPS on LAN or localhost',403);
           if(req.headers.origin&&new URL(req.headers.origin).protocol!==(req.socket.encrypted?'https:':'http:'))throw requestError('Origin scheme does not match connection',403);
           if(req.method==='GET'&&route==='/api/read-aloud/settings')return json(res,200,{settings:readAloud.getSettings()});
@@ -3862,6 +3916,7 @@ async function bindChatGPTMcpListener(port=0){
     void closeVoice().catch(error=>console.error('[Nori] Voice cleanup:',error.message));
     for(const res of nativeBrowserStreamResponses)res.end();nativeBrowserStreamResponses.clear();
     for(const res of readAloudResponses)res.end();readAloudResponses.clear();
+    for(const res of liveVoiceResponses.values())res.end();liveVoiceResponses.clear();
     const afterRuntime=error=>{
       void closeRuntime().then(()=>{
         if(typeof callback==='function')callback(error);

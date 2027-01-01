@@ -56,11 +56,11 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,onBarge=()
   r.busy=true;r.lastAt=now();
   try{
    await validateScope({gid:r.gid,sid:r.sid});r.abort.signal.throwIfAborted();
-   const samples=pcm.length/2,active=speech(pcm);let final;
+   const samples=pcm.length/2,active=speech(pcm);let final,barge=false;
    if(!r.stream){
     if(!active){r.pre.push(Buffer.from(pcm));r.preSamples+=samples;while(r.preSamples>PREROLL&&r.pre.length){r.preSamples-=r.pre.shift().length/2;}}
     else{
-     if(r.settings.bargeIn)await onBarge({id:r.id,gid:r.gid,sid:r.sid});
+     if(r.settings.bargeIn){barge=true;await onBarge({id:r.id,gid:r.gid,sid:r.sid});}
      const stream=await r.adapter.open({language:r.settings.language,signal:r.abort.signal});
      if(r.stopped){await stream.cancel?.();throw fail('Live Voice lease expired',409);}r.stream=stream;
      for(const pre of r.pre){await r.stream.push(pre);r.utterance+=pre.length/2;}
@@ -77,7 +77,7 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,onBarge=()
      reset(r);if(text)final={id:crypto.randomUUID(),text,gid:r.gid,sid:r.sid};
     }
    }
-   r.abort.signal.throwIfAborted();const ack={seq,phase:r.stream?'recognizing':'listening',partial:r.partial,...(final?{final}:{})};r.seq=seq;r.lastHash=hash;r.lastAck=ack;return ack;
+   r.abort.signal.throwIfAborted();const ack={seq,phase:r.stream?'recognizing':'listening',partial:r.partial,...(barge?{barge:true}:{}),...(final?{final}:{})};r.seq=seq;r.lastHash=hash;r.lastAck=ack;return ack;
   }catch(e){await stop(id);throw e;}finally{r.busy=false;r.lastAt=now();}
  }
  return {

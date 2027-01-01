@@ -28,6 +28,18 @@ function fftPower(window,stageR,stageI,power){
    power[k]=r*r+i*i;
  }
 }
+// Raw log-mel over an already padded streaming buffer (same FFT/Hann/Slaney as whole clip).
+export function rawMelRows(padded,m0,m1){
+ const count=Math.max(0,Math.min(m1-m0,Math.floor((padded.length-FFT)/HOP)+1-m0));
+ const out=new Float32Array(count*MELS),frame=new Float32Array(FFT),r=new Float64Array(FFT),i=new Float64Array(FFT),power=new Float32Array(201);
+ for(let m=0;m<count;m++){
+  const start=(m0+m)*HOP;
+  for(let j=0;j<FFT;j++)frame[j]=padded[start+j]*hann[j];
+  fftPower(frame,r,i,power);
+  for(let f=0;f<MELS;f++){let sum=0;for(const [k,w] of filters[f])sum+=power[k]*w;out[m*MELS+f]=Math.log10(Math.max(sum,1e-10));}
+ }
+ return out;
+}
 export function features(samples){
  const n=Math.floor(samples.length/HOP), padded=Math.max(100,Math.ceil(n/100)*100)*HOP;
  const out=new Float32Array(n*MELS),frame=new Float32Array(FFT),r=new Float64Array(FFT),i=new Float64Array(FFT),power=new Float32Array(201);

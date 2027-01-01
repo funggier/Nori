@@ -1,0 +1,36 @@
+import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';
+import {createApp} from '../src/server.js';import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
+const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');process.env.PLAYWRIGHT_BROWSERS_PATH=path.join(repo,'Runtime','Browsers');
+const {chromium}=createRequire(path.join(repo,'Plugins','WebAccess','vendor','package.json'))('playwright-core');
+const temp=fs.mkdtempSync(path.join(os.tmpdir(),'nori-live-voice-ui-'));
+const wav=path.join(temp,'mic.wav'),samples=16000*5,b=Buffer.alloc(44+samples*2);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(16000,24);b.writeUInt32LE(32000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(samples*2,40);for(let i=0;i<16000*1.2;i++)b.writeInt16LE(Math.round(10000*Math.sin(i*.1)),44+i*2);fs.writeFileSync(wav,b);
+let leaseCount=0,finals=0,closes=0,speech=0;
+const runtime={catalog:()=>[{id:'stream',label:'Fixture streaming',available:true,streaming:true,package:{languages:['th']}}],configure:async()=>{},status:()=>({state:'ready'}),unload:async()=>{},close:async()=>{},acquire:async()=>{leaseCount++;return {open:async()=>({push:async()=>({text:'Fixture partial'}),finalize:async()=>({text:'Live voice fixture final '+(++finals)}),cancel:async()=>{}}),close:async()=>{closes++;}}}};
+const tts={describe:async()=>({models:[{id:'voice',label:'Fixture TTS',available:true,voices:[{id:'th',label:'Thai'}]}]}),async *synthesizeChunks(){speech++;yield {sampleRate:24000,pcm:Buffer.alloc(2400)};},close:async()=>{}};
+const backend={base:'mock://roles',models:async()=>['talk','analysis','worker'].map(id=>({id,name:id})),async chat(options){if(options.model==='analysis')return JSON.stringify({summary:'Fixture understanding',work:[]});options.onToken?.('LIVE_REPLY');return 'LIVE_REPLY';}};
+const app=createApp({dataDir:path.join(temp,'Data'),liveVoiceRuntime:runtime,readAloudProvider:tts,modelBackend:backend,enableScopedSessions:true,enableAutomaticMemory:false});let browser;
+try{
+ await listenFetchSafe(app.server);const base='http://127.0.0.1:'+app.server.address().port;
+ const {group}=await(await fetch(base+'/api/groups',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Live UI'})})).json();const gid=group.id,sid=group.rootSessionId;app.store.updateSession(gid,sid,{model:'talk'});
+ browser=await chromium.launchPersistentContext(path.join(temp,'Profile'),{headless:true,args:['--no-first-run','--disable-extensions','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+wav]});
+ const page=browser.pages()[0]||await browser.newPage();page.setDefaultTimeout(20000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(base,{waitUntil:'domcontentloaded'});await page.locator('.groupTitle').filter({hasText:'Live UI'}).click();await page.waitForFunction(()=>!document.querySelector('#messageInput').disabled);
+ assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),true);
+ await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Live Voice',exact:true}).click();await page.locator('#liveVoiceEnabled').check();await page.locator('#liveVoiceSilence').fill('0.6');await page.locator('#dialogSave').click();
+ assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),true);
+ for(const mode of ['split_conversation','split_all']){
+  app.store.updateWorkspace(gid,{expectedRevision:app.store.getWorkspace(gid).revision,roleConfiguration:{mode,understanding:'analysis',working:'worker'}});
+  await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>!document.querySelector('#chatMode option[value=live]').disabled&&!document.querySelector('#modelSelect').disabled);
+  await page.locator('#chatMode').selectOption('live');await page.locator('#messageInput').fill('Typed draft must stay untouched');
+  const before=finals;await page.locator('#liveVoiceBtn').click();
+  await page.waitForFunction(()=>document.querySelector('#liveVoiceCaption').textContent==='Fixture partial');
+  await page.waitForFunction(n=>document.querySelector('#messages').textContent.includes('Live voice fixture final '+n),before+1);
+  await page.waitForFunction(()=>document.querySelector('#messages').textContent.includes('LIVE_REPLY'));
+  await page.locator('#liveVoiceBtn').click();await page.waitForFunction(()=>document.querySelector('#liveVoiceStatus').textContent==='Stopped');
+  assert.equal(await page.locator('#messageInput').inputValue(),'Typed draft must stay untouched');
+  const messages=app.store.messages(gid,sid,100).filter(m=>m.role==='user'&&m.content==='Live voice fixture final '+(before+1));assert.equal(messages.length,1);
+  await page.locator('#chatMode').selectOption('normal');assert.equal(await page.locator('#liveVoiceBtn').isVisible(),false);
+ }
+ assert.equal(leaseCount,2);assert.equal(closes,2);assert.ok(speech>=2);assert.deepEqual(errors,[]);
+ console.log('LIVE_VOICE_UI_FIXTURE_PASS continuous mic, real browser transport, one final per role mode, independent settings, draft preserved, scoped TTS, stop');
+}finally{await browser?.close();await new Promise(r=>app.server.close(r));fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:150});}

@@ -1,4 +1,5 @@
 import {createVoiceComposer,mountVoiceSettings} from './voice-input.js';
+import {createLiveVoiceClient,mountLiveVoiceSettings} from './live-voice.js';
 import {mountModelPackagePage} from './model-packages-ui.js';
 import {createReadAloudClient,mountReadAloudSettings} from './read-aloud.js';
 let disposeModelPackagePage=()=>{};
@@ -44,6 +45,15 @@ const fileDraft=createAttachmentComposer({
 });
 const voiceComposer=createVoiceComposer({button:$('voiceInputBtn'),status:$('voiceInputStatus'),input:ui.input,canRecord:()=>!ui.input.disabled&&!state.stopPending&&!state.steeringPending,notify:toast});
 const readAloudClient=createReadAloudClient({api,notify:toast});
+const liveVoiceClient=createLiveVoiceClient({mode:$('chatMode'),button:$('liveVoiceBtn'),status:$('liveVoiceStatus'),caption:$('liveVoiceCaption'),api,notify:toast,onFinal:submitLiveVoice,onMode:live=>voiceComposer.setModeAllowed(!live)});
+async function submitLiveVoice(final){
+ if(!final?.text||!final.id)return;
+ const current=()=>liveVoiceClient.active()&&state.groupId===final.gid&&state.sessionId===final.sid;
+ for(let i=0;i<200&&current()&&(state.steeringPending||state.stopPending||state.busy&&!state.chatAttemptId||!state.viewReady);i++)await new Promise(r=>setTimeout(r,50));
+ if(!current())return;
+ if(state.steeringPending||state.stopPending||state.busy&&!state.chatAttemptId||!state.viewReady){toast('Live Voice final not sent: Chat is busy.');return;}
+ if(state.busy)await sendChatInput(final);else void sendMessage(final);
+}
 function attachSpeechButton(root,messageId,gid=state.groupId,sid=state.sessionId){if(!root||!messageId||!gid||!sid)return;let actions=root.querySelector('.messageAudioActions');if(!actions){actions=document.createElement('div');actions.className='messageAudioActions';root.append(actions);}readAloudClient.addButton(actions,{gid,sid,messageId});}
 let groupFilesRequest=0;
 function openGroupFiles(gid){
@@ -164,7 +174,7 @@ function surfaceNav(mode,scope){
    }
  }else if(scope?.kind==='global'){
    add('Providers',openSettings);add('Role Configuration Default',openRoleDefaults);add('Generation Process Scheduler',openModelScheduler);
-   add('Voice Input',openVoiceInputSettings);add('Local Runtime Models',()=>openModelPackages('localpython-models'));add('Read Aloud',openReadAloudSettings);add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
+   add('Voice Input',openVoiceInputSettings);add('Live Voice',openLiveVoiceSettings);add('Local Runtime Models',()=>openModelPackages('localpython-models'));add('Read Aloud',openReadAloudSettings);add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
  }else if(scope?.kind==='group'){
    add('Group Settings',()=>openGroupSettings(scope.gid));add('Plugins & Permissions',()=>openPluginSettings(scope.gid));
    add('Group Status',()=>openWorkspaceStatus(scope.gid));add('Group Files',()=>openGroupFiles(scope.gid));add('NoriComputer',()=>openNoriComputer(scope.gid));
@@ -336,6 +346,7 @@ function enableControls() {
   $('refreshModels').disabled=!ready||externalMode||state.busy;
   $('attachFiles').disabled=!ready||(externalMode&&!state.sessionId)||roleWorking||state.stopPending||state.steeringPending;
   voiceComposer.setScope(state.groupId,state.sessionId);
+  liveVoiceClient.setScope({gid:state.groupId,sid:state.sessionId,eligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&['split_conversation','split_all'].includes(state.roleRoutingMode)&&!externalMode,ready:ready&&modelAvailable,thinking:state.busy,model:ui.select.value});
   fileDraft.setScope(state.groupId,state.sessionId);
   fileDraft.render();
   const hasInput=hasChatInput();
@@ -2029,6 +2040,7 @@ async function openModelPackages(provider){
 }
 function watchVoiceResidency(route,id){const epoch=surfaceEpoch;let busy=false;const refresh=async()=>{if(surfaceEpoch!==epoch||!$('dialog').open){clearInterval(timer);return;}if(busy)return;busy=true;try{const {residency}=await api(route);const el=$(id);if(el&&surfaceEpoch===epoch&&residency)el.textContent='Model status: '+(residency.state||'unknown')+(residency.model?' · '+residency.model:'')+(residency.error?' · '+residency.error:residency.reason?' · '+residency.reason:'');}catch{}finally{busy=false;}};const timer=setInterval(refresh,1800);void refresh();}
 async function openReadAloudSettings(){const [{settings},catalog]=await Promise.all([api('/api/read-aloud/settings'),api('/api/read-aloud/models')]);let read;openGlobalPage('Read Aloud',content=>{read=mountReadAloudSettings(content,settings,catalog);},async()=>{const result=await api('/api/read-aloud/settings','PUT',read());readAloudClient.setSettings(result.settings);},'Save');watchVoiceResidency('/api/read-aloud/status','readAloudResidency');}
+async function openLiveVoiceSettings(){const [{settings},catalog]=await Promise.all([api('/api/live-voice/settings'),api('/api/live-voice/models')]);let read;openGlobalPage('Live Voice',content=>{read=mountLiveVoiceSettings(content,settings,catalog,mountReadAloudSettings);},async()=>{const result=await api('/api/live-voice/settings','PUT',read());liveVoiceClient.setSettings(result.settings);},'Save');}
 async function openVoiceInputSettings(){
  const [{settings},catalog]=await Promise.all([api('/api/voice-input/settings'),api('/api/voice-input/models')]);let read;
  openGlobalPage('Voice Input',content=>{read=mountVoiceSettings(content,settings,catalog);},async()=>{const result=await api('/api/voice-input/settings','PUT',read());voiceComposer.setSettings(result.settings);},'Save');watchVoiceResidency('/api/voice-input/status','voiceResidency');
@@ -3036,9 +3048,9 @@ async function sendExternalInput(){
   finally{state.steeringPending=false;enableControls();ui.input.focus({preventScroll:true});}
 }
 setInterval(()=>{if(!document.hidden)void refreshExternalInbox();},1400);
-async function sendChatInput(){
+async function sendChatInput(voice=null){
   if(!state.chatStopUrl||state.steeringPending)return;
-  const draft=ui.input.value,content=draft.trim(),picked=fileDraft.snapshot();
+  const draft=ui.input.value,content=voice?.text??draft.trim(),picked=voice?[]:fileDraft.snapshot();
   if(!content&&!picked.length)return;
   const url=state.chatStopUrl.replace(/\/stop$/,'/input');
   const gid=state.groupId,sid=state.sessionId;
@@ -3048,7 +3060,7 @@ async function sendChatInput(){
     if(state.chatStopUrl?.replace(/\/stop$/,'/input')!==url)throw new Error('รอบนี้จบแล้ว กดส่งเพื่อเริ่มข้อความใหม่');
     const attachmentIds=staged.map(item=>item.id);
     const existing=state.steeringDraft,key=attachmentIds.join(',');
-    const inputId=existing?.url===url&&existing.content===content&&existing.key===key?existing.inputId:newChatRequestId();
+    const inputId=voice?.id??(existing?.url===url&&existing.content===content&&existing.key===key?existing.inputId:newChatRequestId());
     state.steeringDraft={inputId,url,content,key};
     const result=await api(url,'POST',{inputId,content,attemptId:state.chatAttemptId,attachmentIds,deliveryMode:'interrupt',
       ...(attachmentIds.length?{attachmentSessionId:sid}:{})});
@@ -3058,7 +3070,7 @@ async function sendChatInput(){
         insertLiveMessage(result.assistant);
       }
     }
-    if(ui.input.value===draft)ui.input.value='';
+    if(!voice&&ui.input.value===draft)ui.input.value='';
     persistComposerDraft();
     fileDraft.consume(picked);
     state.steeringDraft=null;
@@ -3096,15 +3108,15 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
   renderWorkProgress($('activityNotices'),assistant.workProgress);
   scrollBottom();
 }
-async function sendMessage(){
+async function sendMessage(voice=null){
   let liveTurnTimer=null;
   const liveTurnStartedAt=performance.now();
   if(providerChangePending)return;
   if(isExternalControlMode())return sendExternalInput();
   if(state.stopPending||!state.viewReady)return;
-  if(state.busy)return sendChatInput();
-  const draft=ui.input.value,content=draft.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
-  const picked=fileDraft.snapshot();
+  if(state.busy)return sendChatInput(voice);
+  const draft=ui.input.value,content=voice?.text??draft.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
+  const picked=voice?[]:fileDraft.snapshot();
   if((!content&&!picked.length)||(!state.sessionId&&!state.groupId&&!state.models.some(choice=>choice.id===model)))return;
   let gid=state.groupId,sid=state.sessionId;
   state.busy=true;enableControls();
@@ -3143,9 +3155,9 @@ async function sendMessage(){
   bubble.parentElement.hidden=true;
   activityThinking.replaceChildren();
   state.activeBubble=bubble;
-  if(ui.input.value===draft)ui.input.value='';
+  if(!voice&&ui.input.value===draft)ui.input.value='';
   persistComposerDraft();
-  const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat',requestId=newChatRequestId();
+  const chatUrl='/api/groups/'+gid+'/sessions/'+sid+'/chat',requestId=voice?.id??newChatRequestId();
   const ticketUrl=chatRequestUrl(gid,requestId);
   const attachmentIds=attachments.map(item=>item.id);
   rememberChat(gid,requestId);
@@ -3167,7 +3179,7 @@ async function sendMessage(){
         sid=state.sessionId=error.ticket.sessionId;
         return;
       }
-      if(!ui.input.value)ui.input.value=draft;
+      if(!voice&&!ui.input.value)ui.input.value=draft;
       persistComposerDraft();
       if(response.status<500)forgetChat(gid,requestId);
       throw new Error(error.error||'Chat failed');
@@ -3330,7 +3342,7 @@ async function sendMessage(){
       if(final.status==='failed'||final.status==='interrupted')toast(e.message);
     }catch{
       if(!attached())return;
-      if(!ui.input.value)ui.input.value=draft;
+      if(!voice&&!ui.input.value)ui.input.value=draft;
       persistComposerDraft();
       toast(e.message);if(!bubble.textContent)bubble.textContent='[ไม่สามารถตอบได้: '+e.message+']';
     }
@@ -3388,7 +3400,7 @@ setInterval(async()=>{
   }catch{/* The next read can recover status without changing Core. */}
   finally{scopedStatusRefresh=false;}
 },1800);
-(async()=>{try{void api('/api/voice-input/settings').then(r=>voiceComposer.setSettings(r.settings)).catch(()=>{});void api('/api/read-aloud/settings').then(r=>readAloudClient.setSettings(r.settings)).catch(()=>{});await refreshGroups();await refreshModels();await showSession();await restoreChat();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();
+(async()=>{try{void api('/api/voice-input/settings').then(r=>voiceComposer.setSettings(r.settings)).catch(()=>{});void api('/api/live-voice/settings').then(r=>liveVoiceClient.setSettings(r.settings)).catch(()=>{});void api('/api/read-aloud/settings').then(r=>readAloudClient.setSettings(r.settings)).catch(()=>{});await refreshGroups();await refreshModels();await showSession();await restoreChat();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();
 
 // NoteScript opens within Nori; the sidebar and current chat stay available.
 $('noteScriptMode').onclick=event=>{event.preventDefault();openSurface('page','NoteScript',content=>{const frame=document.createElement('iframe');frame.id='noteScriptFrame';frame.title='NoteScript Play';frame.src='/notescript/';content.append(frame);});};
