@@ -77,4 +77,7 @@ test('Both portable builders require bundled Chromium, and relocation tests laun
   assert.match(browserSmoke,/LOCALCOMPUTER_BUNDLED_FULL_CHROME_RESOLUTION_OK/);
   assert.match(file('scripts/Build-Portable-From-Base.ps1'),/browser-chrome-launch-handoff\.test\.js/);
   assert.match(relocation,/browser-chrome-launch-handoff\.test\.js/);
+  // Installed-speech relocation must return to the named disposable guard path before the destructive Stop smoke.
+  assert.match(relocation,/INSTALLED_SPEECH_WHOLE_FOLDER_AND_DATA_COPY_PASS[\s\S]*?\$stopRoot=Join-Path \$destination 'Moved Nori With Spaces'[\s\S]*?Move-Item -LiteralPath \$relocated -Destination \$stopRoot[\s\S]*?\$relocated=\$stopRoot/);
+  assert.match(file('scripts/Test-Portable-Stop-Move-Delete.ps1'),/Split-Path -Leaf \$root\) -ne 'Moved Nori With Spaces'/);
 });

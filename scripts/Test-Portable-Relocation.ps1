@@ -175,6 +175,12 @@ try{
     & $node (Join-Path $relocated 'tests\portable-speech-migration-smoke.mjs') copy-data
     if($LASTEXITCODE-ne 0){throw 'Data-only copy speech inference failed'}
     'INSTALLED_SPEECH_WHOLE_FOLDER_AND_DATA_COPY_PASS'
+    # Keep the destructive Stop test's named disposable path guard intact.
+    $stopRoot=Join-Path $destination 'Moved Nori With Spaces'
+    if(Test-Path -LiteralPath $stopRoot){throw 'Stop fixture destination unexpectedly exists'}
+    Move-Item -LiteralPath $relocated -Destination $stopRoot
+    $relocated=$stopRoot
+    $node=Join-Path $relocated 'Runtime\node.exe'
   }
   $data=Join-Path $relocated 'Data\Global\EpiWeave\epiweave.sqlite'
   if(-not(Test-Path -LiteralPath $data)){throw 'Relocated Global Knowledge SQLite not created in portable Data'}
