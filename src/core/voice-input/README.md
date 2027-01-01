@@ -11,3 +11,5 @@ A dictation facility independent of conversation roles. No recorded audio is ret
 - Source adapter follows the Apache-2.0 Paxa reference feature, quiet-cut and CTC decoding algorithms: https://github.com/paxalabs/paxa-poopeyasr/blob/main/examples/onnx_transcribe.py . ONNX Runtime Node 1.31.1 is MIT; upstream license/third-party notices and the Paxa source license are in vendor/. Runtime dependency licenses are retained in their npm packages.
 
 Core tests use a deterministic synthetic ONNX graph to verify real CPU inference, not speech recognition accuracy. They never need gated weights or private speech.
+
+Model management (LocalPython .lpmodel and LocalONNX .onnxmodel): see docs/MODEL_PACKAGES_TH.md. The runtime bundle must be verified before provisioning; optional user-provided runtime chosen explicitly.

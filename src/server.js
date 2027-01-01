@@ -3,6 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import {primaryTlsOptions} from './core/lan-https.js';
 import {createVoiceInputService} from './core/voice-input/index.js';
+import {createModelPackageImports} from './core/voice-input/model-imports.js';
 import {MAX_WAV_BYTES} from './core/voice-input/wav.js';
 async function voicePayload(req){
  if(Number(req.headers['content-length'])>MAX_WAV_BYTES)throw requestError('Voice recording exceeds the maximum size',413);
@@ -209,7 +210,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const models=createModelProviders({store,ollama:modelBackend,ollamaUrl,openRouterKey,openRouterFetch,
     openCodeKey,openCodeFetch,chatGPTAuth,chatGPTFetch});
   const voiceInput=voiceInputService??createVoiceInputService({dataDir,ollamaBase:()=>models.base,fetchImpl:voiceFetchImpl});
-  let voiceClosePromise;const closeVoice=()=>voiceClosePromise??=Promise.resolve().then(()=>voiceInput.close());
+  const modelImports=createModelPackageImports({dataDir,managerFor:provider=>voiceInput.modelPackages(provider)});
+  let voiceClosePromise;const closeVoice=()=>voiceClosePromise??=Promise.allSettled([voiceInput.close(),modelImports.close()]);
   const plugins = createPluginRegistry(pluginDir);
   const pluginAccessForUi=access=>resolvePluginAccess(access,plugins.discover());
   const executionWorkspace=enableUnderstandingLifecycle?createExecutionWorkspace({store,projectDir,runtimeRoot:executionRuntimeDir,attachments}):null;
@@ -2491,6 +2493,28 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           }
         }
         if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: appVersion, processId: process.pid, instanceRoot: projectDir, api: true, ollama: models.base || 'backend-adapter' });
+        const packRoute=/^\/api\/model-packages\/(localonnx|localpython)(?:\/(inspect|upload|install|cancel|uninstall|provision))?$/.exec(route);
+        if(packRoute){
+          const [,provider,operation]=packRoute;
+          if(req.method==='GET'&&!operation){const result=await modelImports.describe(provider);return json(res,200,{...result,...(provider==='localpython'?{bundledRuntimeAvailable:fs.existsSync(path.join(projectDir,'Runtime','LocalPython','runtime-manifest.json'))}:{})});}
+          if(req.method==='POST'&&operation){
+            if(!isLoopbackHost(remoteAddress)&&!req.socket.encrypted)throw requestError('Model package management requires trusted HTTPS on LAN or localhost',403);
+            if(req.headers.origin&&new URL(req.headers.origin).protocol!==(req.socket.encrypted?'https:':'http:'))throw requestError('Origin scheme does not match connection',403);
+            if(operation==='upload'){
+              if(String(req.headers['content-type']||'').split(';')[0]!=='application/octet-stream')throw requestError('Expected binary model package',415);
+              const controller=new AbortController(),cancel=()=>controller.abort();res.once('close',cancel);req.once('aborted',cancel);
+              try{const result=await modelImports.upload(provider,req,String(req.headers['x-nori-filename']||''),req.headers['content-length'],controller.signal);if(!res.destroyed)return json(res,200,result);}
+              finally{res.removeListener('close',cancel);req.removeListener('aborted',cancel);}return;
+            }
+            const body=await payload(req,16384);
+            if((operation==='inspect'||operation==='provision'&&body.bundled!==true)&&!localClient)throw requestError('Select a server-local path on the Nori host itself, or use package upload',403);
+            if(operation==='inspect')return json(res,200,await modelImports.inspectLocal(provider,body.path));
+            if(operation==='provision')return json(res,200,await modelImports.provision(provider,body.bundled===true?path.join(projectDir,'Runtime','LocalPython'):body.path,body.bundled===true));
+            if(operation==='install')return json(res,200,await modelImports.install(provider,body.token,body.trustExternalCode));
+            if(operation==='cancel')return json(res,200,modelImports.cancel(provider,body.token));
+            if(operation==='uninstall')return json(res,200,await modelImports.uninstall(provider,body.model));
+          }
+        }
         if(route==='/api/voice-input/settings'){
           if(req.method==='GET')return json(res,200,{settings:voiceInput.getSettings()});
           if(req.method==='PUT')return json(res,200,{settings:voiceInput.updateSettings(await payload(req,4096))});

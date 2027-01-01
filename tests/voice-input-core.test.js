@@ -111,3 +111,6 @@ test('actual ONNX Runtime Node CPU inference through Paxa worker using synthetic
  await service.close();
  assert.deepEqual(fs.readdirSync(folder),['model.int8.onnx']);
 });
+
+import {fixture as archiveFixture} from './helpers/onnx-package-fixture.mjs';
+test('installed LocalONNX package resolves its exact version and executes native CPU graph',async t=>{ const dataDir=temp(t),file=path.join(dataDir,'native.onnxmodel');fs.writeFileSync(file,archiveFixture({graph:fixtureModel()}));const service=createVoiceInputService({dataDir,fetchImpl:async()=>{throw Error('unexpected network');}});const manager=service.modelPackages('localonnx'),p=await manager.inspect(file);await manager.install(file,{sha256:p.sha256});service.updateSettings({enabled:true,model:p.id});assert.equal((await service.catalog()).providers[0].models.find(m=>m.id===p.id).available,true);assert.deepEqual(await service.transcribe({wav:wav()}),{text:'aabb',provider:'localonnx',model:p.id});await service.close();});

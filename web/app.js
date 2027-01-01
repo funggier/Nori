@@ -1,4 +1,6 @@
 import {createVoiceComposer,mountVoiceSettings} from './voice-input.js';
+import {mountModelPackagePage} from './model-packages-ui.js';
+let disposeModelPackagePage=()=>{};
 import {createAttachmentComposer,disposeAttachmentViews,renderCodeBlocks,renderMessageAttachments,renderGroupArchive,renderGroupOutputs} from './attachment-ui.js';
 
 import {createSkillPicker} from './skill-picker.js';
@@ -138,7 +140,7 @@ function syncSurface(){
  activity.syncLayout();
 }
 function closeSurface(){
- const d=$('dialog');surfaceEpoch++;disposeComputerPanel();parkUnderstanding();
+ const d=$('dialog');surfaceEpoch++;disposeModelPackagePage();disposeModelPackagePage=()=>{};disposeComputerPanel();parkUnderstanding();
  if(d.open)d.close();
  syncSurface();
 }
@@ -158,7 +160,7 @@ function surfaceNav(mode,scope){
    }
  }else if(scope?.kind==='global'){
    add('Providers',openSettings);add('Role Configuration Default',openRoleDefaults);add('Generation Process Scheduler',openModelScheduler);
-   add('Voice Input',openVoiceInputSettings);add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
+   add('Voice Input',openVoiceInputSettings);add('LocalPython Models',()=>openModelPackages('localpython'));add('LocalONNX Models',()=>openModelPackages('localonnx'));add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
  }else if(scope?.kind==='group'){
    add('Group Settings',()=>openGroupSettings(scope.gid));add('Plugins & Permissions',()=>openPluginSettings(scope.gid));
    add('Group Status',()=>openWorkspaceStatus(scope.gid));add('Group Files',()=>openGroupFiles(scope.gid));add('NoriComputer',()=>openNoriComputer(scope.gid));
@@ -171,6 +173,7 @@ function openSurface(mode,title,setup,saveAction=null,saveLabel='บันทึ
  const d=$('dialog'), content=$('dialogContent'),epoch=++surfaceEpoch;
  const sameMode=d.open&&d.dataset.surface===mode;
  const wasExpanded=sameMode&&mode==='inspector'&&d.dataset.expanded==='true';
+ disposeModelPackagePage();disposeModelPackagePage=()=>{};
  disposeComputerPanel();
  if(d.open&&!sameMode)d.close();
  parkUnderstanding();
@@ -2002,6 +2005,9 @@ async function openWorkCheckpoints(gid){
 }
 // Profile records are inspected through NoriCortex; Core owns all updates.
 
+async function openModelPackages(provider){
+ const data=await api('/api/model-packages/'+provider);openGlobalPage(provider==='localpython'?'LocalPython Models':'LocalONNX Models',content=>{disposeModelPackagePage=mountModelPackagePage({content,provider,initial:data,api,notify:toast});});
+}
 async function openVoiceInputSettings(){
  const {settings}=await api('/api/voice-input/settings');const catalog=await api('/api/voice-input/models');let read;
  openGlobalPage('Voice Input',content=>{read=mountVoiceSettings(content,settings,catalog);},async()=>{const result=await api('/api/voice-input/settings','PUT',read());voiceComposer.setSettings(result.settings);},'Save');

@@ -60,6 +60,7 @@ foreach($item in $items) {
   if (-not (Test-Path -LiteralPath $source)) { throw "Required source not found: $item" }
   Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
 }
+& (Join-Path $root 'scripts\Copy-LocalPythonRuntime.ps1') -SourceRoot $root -PortableRoot $stage -NodeExe $NodeExe
 $stagedLocalConfig = Join-Path $stage 'Config\Local.cmd'
 if (Test-Path -LiteralPath $stagedLocalConfig) { Remove-Item -LiteralPath $stagedLocalConfig -Force }
 $stagedTunnelData = Join-Path $stage 'Data\Runtime\ChatGPT-MCP-Tunnel'
@@ -125,6 +126,12 @@ $requiredPortable=@(
   'Plugins\ProviderImages\skill.md',
   'src\core\provider-images.js',
   'src\core\voice-input\index.js',
+  'src\core\voice-input\onnx-packages.js',
+  'src\core\voice-input\localpython.js',
+  'src\core\voice-input\model-imports.js',
+  'src\core\voice-input\localpython-host\verify-runtime-source.mjs',
+  'web\model-packages-ui.js',
+  'Runtime\LocalPython\runtime-manifest.json',
   'src\core\voice-input\vendor\node_modules\onnxruntime-node\bin\napi-v6\win32\x64\onnxruntime_binding.node',
   'src\core\lan-https.js',
   'web\voice-input.js',
@@ -164,7 +171,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $tunnelRuntime 'tunnel-client.exe') 
 & (Join-Path $root 'scripts\Build-NoriBrowserWindow.ps1') -Destination (Join-Path $runtimeDir 'Execution')
 Push-Location $stage
 try {
-  & (Join-Path $runtimeDir 'node.exe') --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js tests/provider-images.test.js tests/provider-image-http.test.js tests/provider-image-packaging.test.js tests/voice-input-core.test.js tests/voice-input-http.test.js tests/lan-https.test.js tests/role-settings.test.js
+  & (Join-Path $runtimeDir 'node.exe') --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js tests/provider-images.test.js tests/provider-image-http.test.js tests/provider-image-packaging.test.js tests/voice-input-core.test.js tests/onnx-model-packages.test.js tests/localpython-voice.test.js tests/voice-input-http.test.js tests/lan-https.test.js tests/role-settings.test.js
   if($LASTEXITCODE -ne 0){throw 'Staged Execution Workspace qualification failed'}
 } finally {Pop-Location}
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $runtimeDir 'Attachments') -BuildNode (Join-Path $runtimeDir 'node.exe')

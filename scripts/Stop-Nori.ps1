@@ -11,6 +11,17 @@ function Stop-NoriBrowserAlias {
   & $node[0] (Join-Path $PSScriptRoot 'Release-NoriBrowserProfileAlias.mjs') $NoriData
   if($LASTEXITCODE-ne 0 -or (Test-Path -LiteralPath $record)){throw 'NORI_PROFILE_ALIAS_CLEANUP_FAILED: Refusing to report STOPPED until owned alias is reconciled.'}
 }
+function Stop-NoriLocalPythonAlias {
+  $record = Join-Path $NoriData 'ModelPackages\LocalPython\localpython-drive.json'
+  if (!(Test-Path -LiteralPath $record -PathType Leaf)) { return }
+  $nodes=@((Join-Path $NoriRoot 'Runtime\node.exe'),(Join-Path $NoriRoot 'Runtime\node\node.exe'))
+  $systemNode=Get-Command node.exe -ErrorAction SilentlyContinue
+  if($systemNode -and $systemNode.Source){$nodes+=@($systemNode.Source)}
+  $node=@($nodes|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Select-Object -First 1)
+  if(!$node.Count){throw 'NORI_LOCALPYTHON_ALIAS_CLEANUP_FAILED: Node runtime missing.'}
+  & $node[0] (Join-Path $NoriRoot 'src\core\voice-input\localpython-host\release-stale-alias.mjs') $NoriData
+  if($LASTEXITCODE-ne 0 -or (Test-Path -LiteralPath $record)){throw 'NORI_LOCALPYTHON_ALIAS_CLEANUP_FAILED: Refusing to report STOPPED until owned alias is reconciled.'}
+}
 function Clear-NoriStaleRuntimeMarkers([object]$Record) {
   $recordPid = if ($Record -and ($Record.processId -as [int])) { [int]$Record.processId } else { 0 }
   if ($recordPid -gt 0) {
@@ -193,6 +204,7 @@ if(!$status.running){
   Stop-NoriOwnedTunnel
   Stop-NoriBundledOrphans
   Stop-NoriBrowserAlias
+  Stop-NoriLocalPythonAlias
   Clear-NoriStaleRuntimeMarkers -Record $status.record
   Write-Host '[Nori] STOPPED: no running Nori Core process or owned Tunnel remains.'
   exit 0
@@ -285,5 +297,6 @@ if($status.record.url){
 Stop-NoriOwnedTunnel
 Stop-NoriBundledOrphans
 Stop-NoriBrowserAlias
+Stop-NoriLocalPythonAlias
 Clear-NoriStaleRuntimeMarkers -Record $status.record
 Write-Host "[Nori] STOPPED successfully. Verified shutdown of $stoppedCount Nori process(es) plus this installation's Tunnel ($shutdownMode). External Ollama and unrelated applications were not stopped."
