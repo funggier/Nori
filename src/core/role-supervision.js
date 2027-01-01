@@ -11,12 +11,20 @@ export function runtimeWorkView(view){
 // Honor the user's explicit denial of new work authority. Do not infer intent
 // from general status questions; the Supervisor still reads them.
 export function explicitConversationOnly(event){
- return event?.kind==='user'&&(/(?:^|[.!?]\s+)(?:This is not a new task|No new work is requested)(?=\s*(?:[.!?]|and\b|$))/i.test(event.content??'')||/^(?:\u0e02\u0e49\u0e2d\u0e04\u0e27\u0e32\u0e21\u0e19\u0e35\u0e49|\u0e19\u0e35\u0e48)?\s*\u0e44\u0e21\u0e48\u0e43\u0e0a\u0e48\u0e07\u0e32\u0e19\u0e43\u0e2b\u0e21\u0e48(?:\s|$)/u.test(event.content??''));
+ return event?.kind==='user'&&(capabilityInquiryOnly(event.content)||/(?:^|[.!?]\s+)(?:This is not a new task|No new work is requested)(?=\s*(?:[.!?]|and\b|$))/i.test(event.content??'')||/^(?:\u0e02\u0e49\u0e2d\u0e04\u0e27\u0e32\u0e21\u0e19\u0e35\u0e49|\u0e19\u0e35\u0e48)?\s*\u0e44\u0e21\u0e48\u0e43\u0e0a\u0e48\u0e07\u0e32\u0e19\u0e43\u0e2b\u0e21\u0e48(?:\s|$)/u.test(event.content??''));
 }
 const strEnum=ids=>ids.length?{type:'string',enum:ids}:{type:'string'};
 export const conversationReplySchema={type:'object',additionalProperties:false,required:['reply','handoff'],properties:{reply:{type:'string'},handoff:{type:'string',enum:['none','answer','work','status']}}};
 // A question about real capabilities is an answer request, not an assignment or a generic greeting.
 export function capabilityQuestion(text){return /(?:\b(?:what|which)\b[^.!?\n]{0,100}\b(?:tools?|capabilit(?:y|ies))\b|\bwhat can you do\b|\bcan you\b[^.!?\n]{0,80}\b(?:create|write|access)\b[^.!?\n]{0,40}\bfiles?\b|เครื่องมือ(?:อะไร|ไหน|.*ได้บ้าง|.*ได้ไหม)|(?:มี|เข้าถึง)[^\n]{0,25}เครื่องมือ[^\n]{0,25}(?:บ้าง|ไหม)|ทำอะไรได้บ้าง|สร้างไฟล์[^\n]{0,20}ได้ไหม)/iu.test(String(text??''));}
+// A narrow, positive classification: asking which capabilities exist is not permission
+// to use them. An independently expressed action in the same message is still eligible.
+export function capabilityInquiryOnly(text){
+ const value=String(text??'');
+ const inquiry=/(?:\b(?:what|which)\b[^.!?\n]{0,100}\b(?:tools?|capabilit(?:y|ies))\b|\bwhat can you do\b|เครื่องมือ(?:อะไร|ไหน|.*ได้บ้าง|.*ได้ไหม)|(?:มี|เข้าถึง)[^\n]{0,25}เครื่องมือ[^\n]{0,25}(?:บ้าง|ไหม)|ทำอะไรได้บ้าง)/iu.test(value);
+ const independentAction=/(?:\b(?:please|then|also|and)\s+(?:create|write|make|build|edit|run|delete|open|test|install|execute)\b|\b(?:help me|go ahead and)\s+(?:create|write|make|build|edit|run|delete|open|test|install|execute)\b|(?:ช่วย|แล้ว(?:ก็)?|กรุณา|ลอง)\s*(?:สร้าง|เขียน|ทำ|แก้|รัน|ลบ|เปิด|ทดสอบ|ติดตั้ง|ดำเนินการ)|(?:สร้าง|เขียน|ทำ|แก้|รัน|ลบ|เปิด|ทดสอบ|ติดตั้ง)[^\n]{0,45}ให้(?:ผม|หน่อย|ที))/iu.test(value);
+ return inquiry&&!independentAction;
+}
 export function supervisorSchema(claim,view,{requireReport=false}={}){
  const users=claim.events.filter(e=>e.kind==='user'&&!explicitConversationOnly(e)).map(e=>e.id),evidence=claim.events.filter(e=>['user','work_progress','work','runtime_notice'].includes(e.kind)).map(e=>e.id);
  const active=(view.work??[]).filter(j=>j.status==='running').map(j=>j.id);

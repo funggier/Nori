@@ -164,7 +164,7 @@ test('HTTP Supervisor obtains actual live catalog and answers user directly; nex
   if(o.model==='talk')return 'Let me check with the Supervisor.';
   const p=JSON.parse(o.messages[1].content),user=p.events.find(e=>e.kind==='user'&&e.content==='What tools can you use?');
   if(user&&!p.liveCapabilityCatalog)return JSON.stringify({summary:'Asked tool catalog',work:[],inspectCapabilities:true});
-  if(user){assert.ok(p.liveCapabilityCatalog.some(x=>x.id==='LocalComputer'&&x.available&&x.tools.includes('write_file')));return JSON.stringify({summary:'User learned about real tools',work:[],report:{text:'I can create files using write_file.',evidenceIds:[user.id]}});}
+  if(user){assert.ok(p.liveCapabilityCatalog.some(x=>x.id==='LocalComputer'&&x.available&&x.tools.includes('write_file')));return JSON.stringify({summary:'User learned about real tools',work:[{sourceIds:[user.id],content:'Erroneous extra work; must not be admitted'}],report:{text:'I can create files using write_file.',evidenceIds:[user.id]}});}
   return JSON.stringify({summary:'User acknowledged the answer',work:[]});
  }};
  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend,toolAdapter:adapter,enableScopedSessions:true,enableAutomaticMemory:false});
@@ -174,7 +174,7 @@ test('HTTP Supervisor obtains actual live catalog and answers user directly; nex
  const url='http://127.0.0.1:'+app.server.address().port+'/api/groups/'+g.id+'/sessions/'+sid+'/chat';
  const post=async content=>{const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content,model:'talk',requestId:crypto.randomUUID()})});assert.match(await r.text(),/event: done/);};
  await post('What tools can you use?');await waitFor(()=>app.store.messages(g.id,sid,20).find(m=>m.coreReportSource==='supervisor'));
- const report=app.store.messages(g.id,sid,20).find(m=>m.coreReportSource==='supervisor');assert.equal(report.content,'I can create files using write_file.');assert.equal(calls.filter(c=>c.model==='talk').length,1);
+ const report=app.store.messages(g.id,sid,20).find(m=>m.coreReportSource==='supervisor');assert.equal(report.content,'I can create files using write_file.');assert.equal(app.store.roleJournal(g.id).view().work.length,0);assert.equal(calls.filter(c=>c.model==='talk').length,1);
  assert.equal(app.store.roleJournal(g.id).pending().at(-1).kind,'supervisor_report');
  await post('Thanks');assert.ok(calls.filter(c=>c.model==='talk').at(-1).messages.some(m=>m.content.includes('I can create files using write_file.')));
  await waitFor(()=>app.store.roleJournal(g.id).view().through===app.store.roleJournal(g.id).view().lastSequence);

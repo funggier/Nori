@@ -75,3 +75,14 @@ test('temporary Supervisor transport interruption is reported immediately then r
  work:async()=>{throw Error('unexpected')},notice:e=>notices.push(e)});
  await c.input({id:'u1',content:'Read this' },'a1');await c.idle();assert.equal(c.status().understanding.state,'idle');assert.equal(calls.length,1);assert.ok(tries>=2);assert.equal(notices.length,1);assert.equal(j.view().through,j.view().lastSequence);
 });
+
+test('actual Thai capability inquiry grants no new work; a separate explicit action remains eligible',async t=>{
+ const {capabilityInquiryOnly,supervisorSchema}=await import('../src/core/role-supervision.js');
+ const input='สวัสดีครับ คุณสามารถเข้าถึงเครื่องมืออะไรใน Nori ได้บ้างครับ โดยเฉพาะการสร้างไฟล์ในเครื่อง';
+ assert.equal(capabilityInquiryOnly(input),true);
+ assert.equal(capabilityInquiryOnly('คุณมีเครื่องมืออะไรครับ แล้วช่วยสร้างไฟล์ test.txt ให้หน่อยครับ'),false);
+ assert.equal(capabilityInquiryOnly('Can you create a file named test.txt?'),false);
+ const {j}=fixture(t);j.append({id:'u',kind:'user',content:input});const claim=j.claimUnderstanding();
+ assert.equal(supervisorSchema(claim,j.view()).properties.work.maxItems,0);
+ assert.throws(()=>j.commitUnderstanding(claim,{summary:'Information question',work:[{sourceIds:['u'],content:'create a file'}]}),/no new work/i);
+});
