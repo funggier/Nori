@@ -12,20 +12,20 @@ const record=x=>x&&typeof x==='object'&&!Array.isArray(x),strict=(x,keys)=>recor
 const text=(x,n=512)=>typeof x==='string'&&x.trim().length>0&&x.length<=n&&!/[\u0000-\u001f]/.test(x);
 function asset(name){
  if(typeof name!=='string'||name.length>200||name.includes('\\')||name.includes(':')||name.startsWith('/')||name.split('/').some(p=>!p||p==='.'||p==='..'||p.startsWith('.')||/[<>"|?*\u0000-\u001f ]$/.test(p)||/[<>"|?*\u0000-\u001f]/.test(p)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)))throw fail('Unsafe archive entry path');
- if(['assets/model.int8.onnx','assets/stream.int8.onnx','assets/read.int8.onnx','assets/config.json'].includes(name)||/^(LICENSE|NOTICE|README)(?:\.[a-z0-9]+)?$/i.test(name)||/^licenses\/[a-z0-9][a-z0-9_.-]{0,120}\.(?:txt|md|json)$/i.test(name))return name;
+ if(['assets/model.int8.onnx','assets/stream.int8.onnx','assets/read.int8.onnx','assets/config.json','assets/encoder_chunk_c5.int8.onnx','assets/frontend.fp32.onnx','assets/spec.json','assets/tokenizer.model'].includes(name)||/^(LICENSE|NOTICE|README)(?:\.[a-z0-9]+)?$/i.test(name)||/^licenses\/[a-z0-9][a-z0-9_.-]{0,120}\.(?:txt|md|json)$/i.test(name))return name;
  throw fail('Unsupported data-only model package file: '+name);
 }
 function validate(m){
  if(!strict(m,['format','format_version','package','runtime','rights','files'])||m.format!==FORMAT||m.format_version!==VERSION)throw fail('Unsupported LocalONNX package manifest');
  const p=m.package,r=m.runtime,rights=m.rights;
  if(!strict(p,['id','version','kind','title','languages'])||!ID.test(p.id)||!VER.test(p.version)||p.kind!=='stt'||!text(p.title,180)||!Array.isArray(p.languages)||!p.languages.length||p.languages.length>256||p.languages.some(s=>typeof s!=='string'||! /^[a-z]{2,3}(?:-[A-Za-z]{2,8})?$/.test(s)))throw fail('Invalid model identity or languages');
- const streaming=r?.adapter==='paxa-poopeyasr-stream-v1';
- if(!strict(r,streaming?['provider','adapter','model','stream','reader']:['provider','adapter','model'])||r.provider!=='localonnx'||(!streaming&&r.adapter!=='paxa-poopeyasr-ctc-v1')||r.model!=='assets/model.int8.onnx'||(streaming&&(r.stream!=='assets/stream.int8.onnx'||r.reader!=='assets/read.int8.onnx')))throw fail('Unsupported LocalONNX adapter');
+ const paxaStream=r?.adapter==='paxa-poopeyasr-stream-v1',visai=r?.adapter==='visai-openspeech-ctc-stream-v1',streaming=paxaStream||visai;
+ if(!strict(r,visai?['provider','adapter','model','frontend','spec','tokenizer']:paxaStream?['provider','adapter','model','stream','reader']:['provider','adapter','model'])||r.provider!=='localonnx'||(!streaming&&r.adapter!=='paxa-poopeyasr-ctc-v1')||(visai?(r.model!=='assets/encoder_chunk_c5.int8.onnx'||r.frontend!=='assets/frontend.fp32.onnx'||r.spec!=='assets/spec.json'||r.tokenizer!=='assets/tokenizer.model'):r.model!=='assets/model.int8.onnx')||(paxaStream&&(r.stream!=='assets/stream.int8.onnx'||r.reader!=='assets/read.int8.onnx')))throw fail('Unsupported LocalONNX adapter');
  if(!strict(rights,['spdx','url','attribution','source','review_status','usage'])||!['spdx','url','attribution','source'].every(k=>text(rights[k],1200))||!['review_required','verified','user_provided'].includes(rights.review_status)||!['personal-only','commercial-allowed','review-required'].includes(rights.usage))throw fail('Invalid model rights metadata');
  if(!record(m.files)||Object.keys(m.files).length<2||Object.keys(m.files).length>48||!Object.hasOwn(m.files,r.model)||!Object.keys(m.files).some(n=>/^LICENSE(?:\.|$)|^licenses\//i.test(n)))throw fail('Missing model or license file declarations');
- const graphs=[r.model,...(streaming?[r.stream,r.reader]:[])];
- if(streaming&&![...graphs,'assets/config.json'].every(n=>Object.hasOwn(m.files,n)))throw fail('Missing streaming model graph or configuration');
- if(!streaming&&['assets/stream.int8.onnx','assets/read.int8.onnx'].some(n=>Object.hasOwn(m.files,n)))throw fail('Streaming graphs require the streaming adapter');
+ const graphs=[r.model,...(paxaStream?[r.stream,r.reader]:visai?[r.frontend]:[])],required=visai?[...graphs,r.spec,r.tokenizer]:paxaStream?[...graphs,'assets/config.json']:graphs,allowed=new Set([...required,...(!visai?['assets/config.json']:[])]);
+ if(!required.every(n=>Object.hasOwn(m.files,n)))throw fail('Missing streaming model graph or configuration');
+ if(Object.keys(m.files).some(n=>n.startsWith('assets/')&&!allowed.has(n)))throw fail('Model graph or data does not belong to this streaming adapter');
  let total=0;const seen=new Set();for(const [name,v] of Object.entries(m.files)){asset(name);if(seen.has(name.toLowerCase())||!strict(v,['sha256','size'])||!HASH.test(v.sha256)||!Number.isSafeInteger(v.size)||v.size<1||v.size>MAX_ONNX_ARCHIVE_BYTES)throw fail('Invalid model file declaration');seen.add(name.toLowerCase());total+=v.size;if(!graphs.includes(name)&&v.size>2_000_000)throw fail('Model metadata too large');}
  if(total>MAX_ONNX_ARCHIVE_BYTES)throw fail('Model package exceeds maximum size',413);return m;
 }
@@ -57,7 +57,7 @@ export function createONNXPackages({dataDir}){
  const safeId=id=>{if(typeof id!=='string'||!ID.test(id.split('@')[0])||!VER.test(id.split('@')[1]||'')||id.split('@').length!==2)throw fail('Invalid installed model ID',400);return id;};
  function readInstalled(id){const dir=path.join(root,safeId(id));if(fs.lstatSync(dir).isSymbolicLink())throw fail('Model package folder is a link');const marker=path.join(dir,MARKER);if(fs.lstatSync(marker).isSymbolicLink())throw fail('Invalid model owner marker');const {manifest,sha256}=JSON.parse(fs.readFileSync(marker,'utf8'));validate(manifest);if(modelId(manifest)!==id||!HASH.test(sha256))throw fail('Invalid model owner marker');return {dir,manifest,sha256};}
  function exactInstalledFiles(dir,manifest){const known=new Set([...Object.keys(manifest.files),MARKER]),dirs=new Set([...known].flatMap(n=>{const p=n.split('/');return p.slice(0,-1).map((_,i)=>p.slice(0,i+1).join('/'));}));function walk(folder,rel=''){for(const e of fs.readdirSync(folder,{withFileTypes:true})){const name=rel?rel+'/'+e.name:e.name;if(e.isSymbolicLink())throw fail('Unknown unmanaged link in installed model: '+name,409);if(e.isDirectory()){if(!dirs.has(name))throw fail('Unknown unmanaged folder in installed model: '+name,409);walk(path.join(folder,e.name),name);}else if(!e.isFile()||!known.has(name))throw fail('Unknown unmanaged file in installed model: '+name,409);}}walk(dir);}
- function info(m,sha256){return {id:modelId(m),label:m.package.title,package:m.package,runtime:m.runtime,rights:m.rights,sha256,requiresTrust:false,streaming:m.runtime.adapter==='paxa-poopeyasr-stream-v1'};}
+ function info(m,sha256){return {id:modelId(m),label:m.package.title,package:m.package,runtime:m.runtime,rights:m.rights,sha256,requiresTrust:false,streaming:['paxa-poopeyasr-stream-v1','visai-openspeech-ctc-stream-v1'].includes(m.runtime.adapter),dictation:m.runtime.adapter!=='visai-openspeech-ctc-stream-v1'};}
  return {
   async inspect(file){const sha256=await (packageStat(file),hashFile(file)),m=await scan(file);if(await hashFile(file)!==sha256)throw fail('Package changed during inspection',409);return info(m,sha256);},
   async install(file,{sha256}={}){if(busy)throw fail('Model package operation in progress',409);if(!HASH.test(sha256))throw fail('Inspect model package first',400);packageStat(file);busy=true;let stage;
@@ -67,7 +67,9 @@ export function createONNXPackages({dataDir}){
   list(){if(!fs.existsSync(root))return [];const result=[];for(const d of fs.readdirSync(root,{withFileTypes:true})){if(!d.isDirectory()||d.name.startsWith('.'))continue;try{const {manifest,sha256}=readInstalled(d.name);result.push({...info(manifest,sha256),available:true});}catch{/* invalid ownership not treated as installed */}}return result.sort((a,b)=>a.id.localeCompare(b.id));},
   resolve(id){const {dir,manifest}=readInstalled(id);exactInstalledFiles(dir,manifest);for(const [name,decl] of Object.entries(manifest.files)){const f=path.join(dir,...name.split('/'));const st=fs.lstatSync(f);if(!st.isFile()||st.isSymbolicLink()||!fs.realpathSync(f).startsWith(fs.realpathSync(dir)+path.sep)||st.size!==decl.size||diskHash(f)!==decl.sha256)throw fail('Installed model integrity/hash mismatch: '+name,409);}
     const r=manifest.runtime;
-    return {graph:path.join(dir,...r.model.split('/')),config:path.join(dir,'assets','config.json'),...(r.adapter==='paxa-poopeyasr-stream-v1'?{stream:path.join(dir,...r.stream.split('/')),reader:path.join(dir,...r.reader.split('/'))}:{})};
+    const at=n=>path.join(dir,...n.split('/'));
+    if(r.adapter==='visai-openspeech-ctc-stream-v1')return {adapter:r.adapter,graph:at(r.model),frontend:at(r.frontend),spec:at(r.spec),tokenizer:at(r.tokenizer)};
+    return {adapter:r.adapter,graph:at(r.model),config:path.join(dir,'assets','config.json'),...(r.adapter==='paxa-poopeyasr-stream-v1'?{stream:at(r.stream),reader:at(r.reader)}:{})};
   },
   async uninstall(id){if(busy)throw fail('Model package operation in progress',409);const {dir,manifest}=readInstalled(id);exactInstalledFiles(dir,manifest);fs.rmSync(dir,{recursive:true,force:false,maxRetries:6,retryDelay:100});return {removed:id};}
  };

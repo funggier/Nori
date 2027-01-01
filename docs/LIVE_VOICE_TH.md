@@ -21,3 +21,8 @@ Paxa PoopeyASR 50M streaming ใช้ `stream.int8.onnx` และ `read.int8.o
 - Model source: https://huggingface.co/paxalabs/paxa-poopeyasr-50m (CC BY-SA 4.0)
 - Inference algorithm: https://github.com/paxalabs/paxa-poopeyasr (Apache-2.0), upstream reference commit 26d86bd5278c104311cfb3eba140cbf1915dd7aa
 - ModelLists: https://github.com/funggier/ModelLists
+
+VISAI OpenSpeech Streaming Flash INT8 ใช้ encoder chunk c5 (400 ms, look-ahead 320 ms) และ frontend กับ tokenizer ที่ตรวจสอบจาก PyThaiNLP โดยส่ง state/cache ของ encoder แบบต่อเนื่อง รองรับไทย อังกฤษ จีน โมเดลนี้เป็น Streaming-only สำหรับ Live Voice ไม่แสดงเป็นโมเดล Dictation
+- Original: https://huggingface.co/VISAI-AI/visai-openspeech-streaming-flash-preview
+- Pinned INT8 conversion: https://huggingface.co/pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx/tree/b35abbf0f09cd01d791ca58be16138ba3caad6d6
+- Inference reference: https://github.com/PyThaiNLP/pythaiasr (Apache-2.0), commit 8baf780fa2a9a12ef12b153ee5d0da9838b27a80

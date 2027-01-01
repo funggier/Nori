@@ -4,7 +4,7 @@ import https from 'node:https';
 import {primaryTlsOptions} from './core/lan-https.js';
 import {createVoiceInputService} from './core/voice-input/index.js';
 import {createLiveVoice} from './core/live-voice/index.js';
-import {createPaxaStreamRuntime} from './core/voice-input/paxa-stream-runtime.js';
+import {createStreamingONNXRuntime} from './core/voice-input/streaming-onnx-runtime.js';
 import {createONNXPackages} from './core/voice-input/onnx-packages.js';
 import {createModelPackageImports} from './core/voice-input/model-imports.js';
 import {createPythonPackageCatalog} from './core/voice-input/python-package-catalog.js';
@@ -225,7 +225,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const sharedPython=voiceInput.modelPackages?.('localpython')??createLocalPython({dataDir});
   const tts=readAloudProvider??createLocalPythonTTS({dataDir,runtimeProvider:sharedPython});
   readAloud=createReadAloud({dataDir,provider:tts});
-  const liveRuntime=liveVoiceRuntime??createPaxaStreamRuntime({packages:createONNXPackages({dataDir})});
+  const liveRuntime=liveVoiceRuntime??createStreamingONNXRuntime({packages:createONNXPackages({dataDir})});
   let liveResidency=Promise.resolve(),liveResidencyError=null;
   const configureLive=(settings)=>{readAloud.configureLive(settings);liveResidencyError=null;liveResidency=liveResidency.catch(()=>{}).then(()=>liveRuntime.configure(settings)).catch(e=>{liveResidencyError=e.message;});};
   liveVoice=createLiveVoice({dataDir,

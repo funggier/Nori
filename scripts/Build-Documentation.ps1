@@ -41,7 +41,7 @@ try{
       Copy-Item -LiteralPath $license -Destination (Join-Path $vendor 'LICENSE')
     }
   }
-  foreach($nameOfLibrary in @('nodejs','chromium','chrome-for-testing')){
+  foreach($nameOfLibrary in @('nodejs','chromium','chrome-for-testing','pythaiasr')){
     $from=Join-Path $root ('third_party\'+$nameOfLibrary+'\LICENSE')
     if(Test-Path -LiteralPath $from){
       $target=Join-Path $staging ('third_party\'+$nameOfLibrary)

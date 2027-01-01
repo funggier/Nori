@@ -62,8 +62,7 @@ export function createLiveVoiceClient({mode,button,status,caption,api,notify,onF
   if(run||mode.value!=='live'||!scope.ready||!scope.eligible||!supported())return;
   const r={...scope,phase:'Opening microphone',seq:0,queue:[],partial:'',abort:new AbortController(),sources:new Set(),nextTime:0,job:null,speaking:false};run=r;render();
   try{
-   r.output=new AudioContext();await r.output.resume();
-   r.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+   r.output=new AudioContext();r.input=new AudioContext();await Promise.all([r.output.resume(),r.input.resume(),r.input.audioWorklet.addModule('/voice-input-worklet.js')]);
    if(run!==r){release(r);return;}
    const lease=await api('/api/live-voice/start','POST',{gid:r.gid,sid:r.sid});
    if(run!==r){void api('/api/live-voice/'+lease.id+'/stop','POST',{}).catch(()=>{});release(r);return;}
@@ -77,7 +76,8 @@ export function createLiveVoiceClient({mode,button,status,caption,api,notify,onF
     r.abort.signal.addEventListener('abort',()=>{clearTimeout(timer);reject(Error('Live Voice stopped'));},{once:true});
    });
    if(run!==r)return;
-   r.input=new AudioContext();await r.input.audioWorklet.addModule('/voice-input-worklet.js');if(run!==r)return;
+   // Do not open the microphone until the model and receiver are ready: browsers may begin consuming audio as soon as getUserMedia resolves.
+   r.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});if(run!==r){release(r);return;}
    const framer=createPCMFramer(r.input.sampleRate,buffer=>{
     if(run!==r)return;
     if(r.queue.length>=24){fail(r,Error('Voice recognition cannot keep up; audio capture stopped instead of dropping words'));return;}

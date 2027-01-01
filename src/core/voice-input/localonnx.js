@@ -14,8 +14,8 @@ export function createLocalONNX({dataDir,packages}){
   try{require.resolve('onnxruntime-node');}catch{return {...entry,reason:'Native ONNX Runtime CPU dependency not installed'};}
   return {...entry,available:true,reason:'Model file and runtime module present; compatibility verified on transcription'};
  }
- function list(){let nativeReady=true;try{require.resolve('onnxruntime-node');}catch{nativeReady=false;}return [describe(),...(packages?.list()||[]).map(m=>({...m,available:nativeReady,...(!nativeReady?{reason:'Native ONNX Runtime CPU dependency not installed'}:{})}))];}
- function selected(model){if(model===MODEL){const status=describe();if(!status.available)throw fail(status.reason);return {graph,config};}if(!packages)throw fail('Install the selected LocalONNX model first');return packages.resolve(model);}
+ function list(){let nativeReady=true;try{require.resolve('onnxruntime-node');}catch{nativeReady=false;}return [describe(),...(packages?.list()||[]).filter(m=>m.dictation!==false).map(m=>({...m,available:nativeReady,...(!nativeReady?{reason:'Native ONNX Runtime CPU dependency not installed'}:{})}))];}
+ function selected(model){if(model===MODEL){const status=describe();if(!status.available)throw fail(status.reason);return {graph,config};}if(!packages)throw fail('Install the selected LocalONNX model first');const result=packages.resolve(model);if(result.adapter==='visai-openspeech-ctc-stream-v1')throw fail('Select a whole-clip dictation model; this VISAI package is for Live Voice',409);return result;}
  function residency(){return current&&current.worker.threadId>0?{state:current.ready?'ready':'loading',model:current.model,workerId:current.worker.threadId,keepLoaded:keep}:{state:'unloaded',keepLoaded:keep};}
  async function dispose(r){if(!r)return;if(current===r)current=null;if(!r.disposing){r.disposing=(async()=>{r.pending?.reject(fail('LocalONNX model unloaded',409));r.readyReject?.(fail('LocalONNX model unloaded',409));await r.worker.terminate();})()}await r.disposing;}
  async function start(model){

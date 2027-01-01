@@ -35,6 +35,35 @@ function Start-NoteScriptFixture{
   if($status.state-ne'ready'){throw 'NoteScript worker is not ready before stop'}
   Write-Output 'NOTESCRIPT_WORKER_ACTIVE_BEFORE_STOP'
 }
+function Stop-LiveVoiceFixtureConnection{
+  if($script:liveVoiceResponse){$script:liveVoiceResponse.Dispose();$script:liveVoiceClient.Dispose();$script:liveVoiceCts.Dispose();$script:liveVoiceResponse=$null}
+}
+function Start-LiveVoiceFixture{
+  if(-not $env:NORI_TEST_STREAMING_MODEL){return}
+  $source=Join-Path $root 'dist\SpeechRelocationEvidence\Data\ModelPackages'
+  $target=Join-Path $env:NORI_DATA_DIR 'ModelPackages'
+  if(-not(Test-Path -LiteralPath $target)){if(-not(Test-Path -LiteralPath $source)){throw 'Installed streaming migration fixture missing'};Copy-Item -LiteralPath $source -Destination $target -Recurse}
+  $origin="http://127.0.0.1:$port"
+  $settings=@{enabled=$true;sttProvider='localonnx';sttModel='visai-openspeech-streaming-int8@1.0.0';sttKeepLoaded=$true;ttsProvider='localpython';ttsModel='makham-paradee@1.0.0';ttsVoice='paradee_thai';ttsKeepLoaded=$true}
+  $null=Invoke-RestMethod -Method Put -Uri "$origin/api/live-voice/settings" -ContentType 'application/json' -Body ($settings|ConvertTo-Json -Compress)
+  $deadline=[DateTime]::UtcNow.AddSeconds(90)
+  do{$status=Invoke-RestMethod -Uri "$origin/api/live-voice/status";if($status.stt.state-eq'ready' -and $status.tts.state-eq'ready'){break};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow-lt$deadline)
+  if($status.stt.state-ne'ready' -or $status.tts.state-ne'ready'){throw 'Real live speech workers not ready before Stop'}
+  $group=(Invoke-RestMethod -Method Post -Uri "$origin/api/groups" -ContentType 'application/json' -Body (@{name=('Live voice stop fixture '+[guid]::NewGuid().ToString('N'))}|ConvertTo-Json -Compress)).group
+  $gid=$group.id;$sid=$group.rootSessionId
+  $workspace=(Invoke-RestMethod -Uri "$origin/api/groups/$gid/workspace").workspace
+  $null=Invoke-RestMethod -Method Put -Uri "$origin/api/groups/$gid/workspace" -ContentType 'application/json' -Body (@{expectedRevision=$workspace.revision;roleConfiguration=@{mode='split_conversation';understanding='qwen3.5:4b'}}|ConvertTo-Json -Depth 6 -Compress)
+  $lease=Invoke-RestMethod -Method Post -Uri "$origin/api/live-voice/start" -ContentType 'application/json' -Body (@{gid=$gid;sid=$sid}|ConvertTo-Json -Compress)
+  Add-Type -AssemblyName System.Net.Http
+  $script:liveVoiceClient=[Net.Http.HttpClient]::new();$script:liveVoiceCts=[Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(20))
+  $script:liveVoiceResponse=$script:liveVoiceClient.GetAsync("$origin/api/live-voice/$($lease.id)/events",[Net.Http.HttpCompletionOption]::ResponseHeadersRead,$script:liveVoiceCts.Token).GetAwaiter().GetResult()
+  if(-not $script:liveVoiceResponse.IsSuccessStatusCode){throw 'Live Voice events transport did not open'}
+  $script:liveVoiceCts.CancelAfter([Threading.Timeout]::Infinite)
+  $pcm=New-Object byte[] 6400;for($i=0;$i-lt$pcm.Length;$i+=2){$pcm[$i]=160;$pcm[$i+1]=15}
+  $ack=Invoke-RestMethod -Method Post -Uri "$origin/api/live-voice/$($lease.id)/frame" -ContentType 'application/json' -Body (@{seq=0;pcm=[Convert]::ToBase64String($pcm)}|ConvertTo-Json -Compress)
+  if($ack.phase-ne'recognizing' -or -not (Invoke-RestMethod -Uri "$origin/api/live-voice/status").stt.leased){throw 'Live Voice streaming lease not active before Stop'}
+  Write-Output 'LIVE_VOICE_REAL_WORKERS_AND_STREAM_ACTIVE_BEFORE_STOP'
+}
 function Invoke-WorkspaceFixtureTool($gid,$sid,$name,$arguments){
   $base="http://127.0.0.1:$port/api/groups/$gid/plugins/LocalComputer"
   $prepared=Invoke-RestMethod -Method Post -Uri "$base/prepare" -ContentType 'application/json' -Body (@{sessionId=$sid;toolName=$name;arguments=$arguments}|ConvertTo-Json -Depth 8 -Compress)
@@ -140,6 +169,7 @@ try{
   Start-NoteScriptFixture
   $workspaceOwned=@(Start-WorkspaceFixture)
   $computerOwned=@(Start-ComputerFixture ([int]$record.processId))
+  Start-LiveVoiceFixture
   $owned=@(Get-NoriProcessTree ([int]$record.processId))+@($workspaceOwned)+@($computerOwned)
   if(!$owned.Count){throw 'Could not snapshot the fallback test Nori process tree.'}
   $record.shutdownToken=$null
@@ -159,6 +189,7 @@ try{
   Assert-ComputerAliasReleased
   Write-Output 'NORI_COMPUTER_BROWSER_FALLBACK_STOP_PASS'
   Write-Output 'PORTABLE_PROCESS_TREE_FALLBACK_PASS'
+  Stop-LiveVoiceFixtureConnection
   if($script:browserResponse){$script:browserResponse.Dispose();$script:browserClient.Dispose();$script:browserCts.Dispose();$script:browserResponse=$null}
 
   # Start the same relocated application again and prove the preferred
@@ -171,6 +202,7 @@ try{
   Start-NoteScriptFixture
   $workspaceOwned=@(Start-WorkspaceFixture)
   $computerOwned=@(Start-ComputerFixture ([int]$record.processId))
+  Start-LiveVoiceFixture
   $owned=@(Get-NoriProcessTree ([int]$record.processId))+@($workspaceOwned)+@($computerOwned)
   if(!$owned.Count){throw 'Could not snapshot the graceful test Nori process tree.'}
   & (Join-Path $root 'Stop-Nori.cmd')
@@ -194,8 +226,10 @@ try{
   if(Test-Path -LiteralPath $moved){throw 'Moved portable root could not be fully deleted.'}
   Write-Output 'NORI_COMPUTER_BROWSER_GRACEFUL_STOP_PASS'
   Write-Output 'PORTABLE_STOP_MOVE_DELETE_PASS'
+  Stop-LiveVoiceFixtureConnection
   if($script:browserResponse){$script:browserResponse.Dispose();$script:browserClient.Dispose();$script:browserCts.Dispose();$script:browserResponse=$null}
 }finally{
+  Stop-LiveVoiceFixtureConnection
   if($record -and (Get-NoriIdentity $record) -and (Test-Path -LiteralPath $root)){
     try{& (Join-Path $root 'scripts\Stop-Nori.ps1')|Out-Null}catch{Write-Warning 'Emergency cleanup of disposable acceptance Nori failed.'}
   }

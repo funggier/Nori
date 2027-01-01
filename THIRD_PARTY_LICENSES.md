@@ -187,3 +187,7 @@ are separately covered by Apache-2.0.
 These statements document component rights and provenance, not a blanket
 redistribution certification. A public package must meet each applicable
 component's requirements and preserve the corresponding original notices.
+
+## Streaming speech recognition adapters
+
+Paxa PoopeyASR by Paxa Labs: Apache-2.0 reference inference algorithm adapted from commit 26d86bd5278c104311cfb3eba140cbf1915dd7aa, see src/core/voice-input/vendor/Paxa-PoopeyASR-LICENSE. VISAI streaming CTC and SentencePiece decoding adapted from PyThaiASR (https://github.com/PyThaiNLP/pythaiasr), Apache-2.0, commit 8baf780fa2a9a12ef12b153ee5d0da9838b27a80; original license at third_party/pythaiasr/LICENSE. Model weights are not bundled: Paxa and VISAI are independent CC BY-SA 4.0 packages with original credits and source revisions. Nori's adapter license does not change the model licenses.

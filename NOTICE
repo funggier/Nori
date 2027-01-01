@@ -28,3 +28,5 @@ This NOTICE provides attribution and does not modify any component's
 license terms or grant additional rights to third-party materials.
 The local Python speech host incorporates project-owned VoxWeaveSTT control-plane code by funggier, authorized for distribution under Nori's Apache-2.0 license. This does not change separate third-party model or runtime licenses.
 VoxWeaveTTS and NoteScript upstream incorporated components retain their MIT licenses and original notices. See src/core/voice-input/localpython-host/tts/LICENSE-VoxWeaveTTS.txt and src/core/notescript/vendor/LICENSE.
+
+Live Voice includes adapted Paxa PoopeyASR by Paxa Labs (Apache-2.0 inference code) and PyThaiASR by Wannaphong Phatthiyaphaibun / PyThaiNLP contributors (Apache-2.0). The Paxa and VISAI model weights are separately distributed under CC BY-SA 4.0; these notices do not relicense the weights.

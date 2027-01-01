@@ -144,7 +144,7 @@ try{
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium model provider smoke failed (exit $LASTEXITCODE)"}
       & $node (Join-Path $relocated 'tests\live-scoped-session-ui-smoke.js')
       if($LASTEXITCODE -ne 0){throw "Relocated Chromium scoped Session smoke failed (exit $LASTEXITCODE)"}
-      foreach($cortexSmoke in @('live-auto-memory-ui-smoke.js','live-readonly-autonomy-ui-smoke.mjs','live-research-knowledge-ui-smoke.mjs','live-memory-evidence-ui-smoke.js','live-two-level-memory-ui-smoke.js','live-workspace-navigation-ui-smoke.mjs','live-nori-computer-ui-smoke.mjs','live-native-window-helper-qualification.mjs','live-nori-computer-native-ui-smoke.mjs','live-understanding-ui-smoke.mjs','live-context-status-ui-smoke.js','live-model-rounds-ui-smoke.mjs','live-role-execution-ui-smoke.mjs','live-noriworking-docks-ui-smoke.mjs','live-free-navigation-ui-smoke.mjs','live-paused-ticket-ui-smoke.mjs','live-goal-continuity-ui-smoke.mjs','group-archive-browser-smoke.js','live-read-aloud-ui-smoke.mjs','live-notescript-ui-smoke.mjs')){
+      foreach($cortexSmoke in @('live-auto-memory-ui-smoke.js','live-readonly-autonomy-ui-smoke.mjs','live-research-knowledge-ui-smoke.mjs','live-memory-evidence-ui-smoke.js','live-two-level-memory-ui-smoke.js','live-workspace-navigation-ui-smoke.mjs','live-nori-computer-ui-smoke.mjs','live-native-window-helper-qualification.mjs','live-nori-computer-native-ui-smoke.mjs','live-understanding-ui-smoke.mjs','live-context-status-ui-smoke.js','live-model-rounds-ui-smoke.mjs','live-role-execution-ui-smoke.mjs','live-noriworking-docks-ui-smoke.mjs','live-free-navigation-ui-smoke.mjs','live-paused-ticket-ui-smoke.mjs','live-goal-continuity-ui-smoke.mjs','group-archive-browser-smoke.js','live-read-aloud-ui-smoke.mjs','live-notescript-ui-smoke.mjs','live-voice-ui-smoke.mjs')){
         & $node (Join-Path $relocated ('tests\'+$cortexSmoke))
         if($LASTEXITCODE -ne 0){throw "Relocated NoriCortex Chromium smoke $cortexSmoke failed (exit $LASTEXITCODE)"}
         if($cortexSmoke -eq 'live-nori-computer-native-ui-smoke.mjs'){
@@ -158,6 +158,10 @@ try{
           if($LASTEXITCODE-ne 0){throw "Relocated real speech/model UI $speechSmoke failed"}
         }
         'RELOCATED_REAL_SPEECH_AND_MIXED_MODEL_UI_PASS'
+        if($env:NORI_TEST_STREAMING_MODEL){
+          foreach($liveSmoke in @('live-onnx-stream-real.mjs','live-voice-real-ui-smoke.mjs')){& $node (Join-Path $relocated ('tests\'+$liveSmoke));if($LASTEXITCODE-ne 0){throw "Relocated actual Live Voice $liveSmoke failed"}}
+          'RELOCATED_ACTUAL_LIVE_VOICE_PASS'
+        }
       }
     }finally{Pop-Location}
   }

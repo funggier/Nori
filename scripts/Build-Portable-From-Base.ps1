@@ -133,6 +133,7 @@ $stagedTunnelData = Join-Path $stage 'Data\Runtime\ChatGPT-MCP-Tunnel'
 if (Test-Path -LiteralPath $stagedTunnelData) { Remove-Item -LiteralPath $stagedTunnelData -Recurse -Force }
 Copy-Item -LiteralPath (Join-Path $root 'third_party\searxng') -Destination (Join-Path $stage 'third_party') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'third_party\tunnel-client') -Destination (Join-Path $stage 'third_party') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $root 'third_party\pythaiasr') -Destination (Join-Path $stage 'third_party') -Recurse -Force
 $localPythonNotices=Join-Path $root 'third_party\localpython'
 if(Test-Path -LiteralPath $localPythonNotices){
   $stagedNotices=Join-Path $stage 'third_party\localpython'

@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import assert from 'node:assert/strict';import {performance} from 'node:perf_hooks';
 import {createONNXPackages} from '../src/core/voice-input/onnx-packages.js';
-import {createPaxaStreamRuntime} from '../src/core/voice-input/paxa-stream-runtime.js';
-const model=process.env.NORI_TEST_PAXA_STREAM_MODEL,wav=process.env.NORI_TEST_THAI_WAV;if(!model||!wav)throw Error('Supply authorized streaming package and original Thai speech fixture');
-const dir=await fs.mkdtemp(path.join(os.tmpdir(),'nori-real-paxa-stream-'));const packages=createONNXPackages({dataDir:dir}),runtime=createPaxaStreamRuntime({packages});
+import {createStreamingONNXRuntime} from '../src/core/voice-input/streaming-onnx-runtime.js';
+const model=(process.env.NORI_TEST_STREAMING_MODEL||process.env.NORI_TEST_PAXA_STREAM_MODEL),wav=process.env.NORI_TEST_THAI_WAV;if(!model||!wav)throw Error('Supply authorized streaming package and original Thai speech fixture');
+const dir=await fs.mkdtemp(path.join(os.tmpdir(),'nori-real-paxa-stream-'));const packages=createONNXPackages({dataDir:dir}),runtime=createStreamingONNXRuntime({packages});
 function mono16k(b){
  if(b.toString('ascii',0,4)!=='RIFF'||b.toString('ascii',8,12)!=='WAVE')throw Error('Invalid fixture WAV');
  let fmt,bytes;for(let p=12;p+8<=b.length;){const name=b.toString('ascii',p,p+4),size=b.readUInt32LE(p+4),data=b.subarray(p+8,p+8+size);if(name==='fmt ')fmt=data;else if(name==='data')bytes=data;p+=8+size+(size%2);}
@@ -20,5 +20,5 @@ try{
  const final=await r.finalize();assert.match(final.text,/[\u0e00-\u0e7f]/);assert.ok(final.text.startsWith(last));assert.ok(final.text.length>=15,'Thai final text too short');
  const elapsed=performance.now()-infer,worker=runtime.status().workerId;await lease.close();assert.equal(runtime.status().state,'ready');
  const second=await runtime.acquire({sttProvider:'localonnx',sttModel:installed.id,sttKeepLoaded:true});assert.equal(runtime.status().workerId,worker);const again=await second.open({language:'th'});await again.push(pcm.subarray(0,5120));await again.cancel();await second.close();await runtime.configure({enabled:false});assert.equal(runtime.status().state,'unloaded');
- console.log('PAXA_REAL_STREAM_PASS '+JSON.stringify({model:installed.id,sourceSHA:inspected.sha256,first,final:final.text,partialCount,durationMs:pcm.length/32,loadMs,totalInferenceMs:elapsed,rtf:elapsed/(pcm.length/32),residentReuse:true,rssBytes:process.memoryUsage().rss}));
+ console.log('REAL_ONNX_STREAM_PASS '+JSON.stringify({model:installed.id,sourceSHA:inspected.sha256,first,final:final.text,partialCount,durationMs:pcm.length/32,loadMs,totalInferenceMs:elapsed,rtf:elapsed/(pcm.length/32),residentReuse:true,rssBytes:process.memoryUsage().rss}));
 }finally{await runtime.close();await fs.rm(dir,{recursive:true,force:true});}
