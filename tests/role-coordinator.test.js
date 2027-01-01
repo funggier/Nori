@@ -31,7 +31,7 @@ test('on understanding failure no cursor advances and retry is explicit rather t
  const j=fixture(t);let tries=0;
  const c=createRoleCoordinator({journal:j,models:()=>({conversation:'a',understanding:'b',working:'c'}),converse:async()=> 'reply',understand:async()=>{tries++;if(tries===1)throw Error('quota');return {summary:'ok',work:[]}},work:async()=>({status:'completed',content:'ok'})});
  await c.input({id:'u',content:'hello'},'a');await c.idle();assert.equal(j.view().through,0);assert.equal(tries,1);
- assert.equal(c.status().understanding.error,'quota');c.resume();await c.idle();assert.equal(j.view().through,2);assert.equal(tries,2);
+ assert.equal(c.status().understanding.error,'quota');c.resume();await c.idle();assert.equal(j.view().through,j.view().lastSequence);assert.equal(tries,2);
 });
 test('stop reaches active work immediately, even when understanding is still running',async t=>{
  const j=fixture(t),w=deferred(),u=deferred();let steered=false;

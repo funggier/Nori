@@ -72,7 +72,7 @@ export function createRoleJournal(directory) {
    through=op.through;revision=op.revision;summary=op.summary;
    for(const j of op.work){if(jobs.has(j.id))throw fail('Duplicate work assignment',500);jobs.set(j.id,j);for(const id of j.sourceIds)authorized.set(id,j.id);}
    for(const d of op.directives??[]){if(directives.has(d.id))throw fail('Duplicate supervisor directive',500);directives.set(d.id,d);}
-   if(op.report){lastSupervisorReport=op.report;supervisorReports.push(op.report);}
+   if(op.report){lastSupervisorReport=op.report;supervisorReports.push(op.report);if(op.reportEvent)applyEvent(op.reportEvent);}
   }else if(op.type==='progress'){
    const j=jobs.get(op.id);if(!j||j.requestId!==op.requestId||(j.status!=='running'&&op.event.receipt.kind!=='child_terminal'))throw fail('Corrupt Working progress claim',500);
    j.lastProgress=op.event.receipt;j.receiptCount=(j.receiptCount??0)+1;
@@ -94,7 +94,7 @@ export function createRoleJournal(directory) {
    j.sourceIds.push(source.id);authorized.set(source.id,j.id);
   }else if(op.type==='finish'){
    const j=jobs.get(op.id);if(!j||j.status!=='running'||j.requestId!==op.requestId)throw fail('Corrupt work completion',500);
-   Object.assign(j,{status:op.status,finishedAt:op.at,reportId:op.event.id});applyEvent(op.event);
+   Object.assign(j,{status:op.status,finishedAt:op.at,reportId:op.event.id,recoveryEligible:op.recoveryEligible===true});applyEvent(op.event);
   }else throw fail('Unknown role journal operation',500);
  }
  if(fs.existsSync(file)){
@@ -115,10 +115,16 @@ export function createRoleJournal(directory) {
    const id=string(input?.id,'event ID',200),kind=input.kind,content=string(input.content,'event content',200000);
    if(!kinds.has(kind)||kind==='work')throw fail('Invalid external event kind');
    const sourceId=input.sourceId??id;
+   const handoff=kind==='conversation'&&['answer','work','status'].includes(input.handoff)?input.handoff:undefined;
    string(sourceId,'source ID',200);
    const existing=byId.get(id);
-   if(existing){if(existing.kind!==kind||existing.content!==content||existing.sourceId!==sourceId)throw fail('Role event ID conflict',409);return clone(existing);}
-   const e=event(id,kind,content,{sourceId,modality:'text'});persist({type:'event',event:e});return clone(e);
+   if(existing){if(existing.kind!==kind||existing.content!==content||existing.sourceId!==sourceId||existing.handoff!==handoff)throw fail('Role event ID conflict',409);return clone(existing);}
+   const e=event(id,kind,content,{sourceId,modality:'text',...(handoff?{handoff}:{})});persist({type:'event',event:e});return clone(e);
+  },
+  recordRuntimeNotice({role,content,sourceIds=[]}){
+   if(!['conversation','understanding','working'].includes(role))throw fail('Invalid role notice');
+   const e=event('notice:'+crypto.randomUUID(),'runtime_notice',string(content,'Runtime notice',12000),{sourceId:sourceIds[0]??role,sourceIds,role,modality:'runtime'});
+   persist({type:'event',event:e});return clone(e);
   },
   recordGeneration(record){
    if(!['conversation','understanding','working'].includes(record?.role)||!['completed','failed','interrupted'].includes(record.status)||!Number.isSafeInteger(record.durationMs)||record.durationMs<0)throw fail('Invalid role generation telemetry');
@@ -126,9 +132,12 @@ export function createRoleJournal(directory) {
   },
   eventById(id){return byId.has(id)?clone(byId.get(id)):null;},
   pending(){return clone(events.slice(through));},
+  recentNotices(){return clone(events.filter(e=>e.kind==='runtime_notice').slice(-30));},
   view(){return clone({revision,through,summary,lastSequence:events.length,workPaused,generations,work:[...jobs.values()],directives:[...directives.values()],lastSupervisorReport,recentSupervisorReports:supervisorReports.slice(-12)});},
   claimUnderstanding({maxEvents=12,maxChars=48000}={}){
    if(claim||events.length<=through)return null;
+   // The Supervisor's own report is visible immediately, but alone is not a reason to run it again.
+   if(events.slice(through).every(e=>e.kind==='supervisor_report'))return null;
    if(!Number.isSafeInteger(maxEvents)||maxEvents<1||maxEvents>1000)throw fail('Invalid understanding batch size');
    let boundary=through,chars=0;
    for(let i=through;i<Math.min(events.length,through+maxEvents);i++){const n=events[i].content.length;if(i>through&&chars+n>maxChars)break;chars+=n;boundary=i+1;}
@@ -159,7 +168,7 @@ export function createRoleJournal(directory) {
    const evidence=(ids,job=null)=>{
     if(!Array.isArray(ids)||!ids.length||ids.length>24)throw fail('Supervisor evidence IDs required');
     const found=[...new Set(ids)].map(id=>byId.get(id));
-    if(found.some(e=>!e||e.seq<claim.from||e.seq>claim.through||!['user','work_progress','work'].includes(e.kind)||
+    if(found.some(e=>!e||e.seq<claim.from||e.seq>claim.through||!['user','work_progress','work','runtime_notice'].includes(e.kind)||
       job&&e.kind!=='user'&&e.sourceId!==job.id||
       job&&e.kind==='user'&&(explicitConversationOnly(e)||seen.has(e.id)||authorized.has(e.id)&&authorized.get(e.id)!==job.id)))throw fail('Supervisor evidence must belong to the current claim and target job');
     return found.map(e=>e.id);
@@ -177,12 +186,23 @@ export function createRoleJournal(directory) {
     if([...directives.values(),...commands].some(d=>d.key===key))continue;
     commands.push({id:crypto.randomUUID(),key,jobId:job.id,requestId:job.requestId,evidenceIds:ids,action:proposed.action,instruction,...(title?{title}:{}),...(proposed.model?{model:proposed.model}:{}),status:'pending',createdAt:at()});
    }
+   // Recovery carries the original authorized source and exact terminal failure, never fabricated new user intent.
+   if(draft.recoveries!==undefined&&(!Array.isArray(draft.recoveries)||draft.recoveries.length>8))throw fail('Invalid recovery proposals');
+   for(const proposed of draft.recoveries??[]){
+    const prior=jobs.get(proposed.jobId);if(!prior||prior.status!=='failed'||!prior.recoveryEligible)throw fail('Recovery requires an eligible reconciled terminal failure');
+    const ids=evidence(proposed.evidenceIds,prior);if(!ids.includes(prior.reportId))throw fail('Recovery must reference the exact observed terminal failure');
+    if([...jobs.values(),...newJobs].some(j=>j.recoveryOf===prior.id))continue;
+    if(prior.recoveryOf&&(prior.verifiedEffectCount??0)===0)throw fail('Repeated recovery made no verified progress; inspect the blocker instead of retrying blindly');
+    const instruction=string(proposed.instruction,'Recovery method',12000),original=prior.originalContent??prior.content;
+    const failure=byId.get(prior.reportId)?.content??'';
+    newJobs.push({id:crypto.randomUUID(),sourceIds:[...prior.sourceIds],content:original+'\n\nRecovery from prior terminal failure: '+failure.slice(0,1800)+'\nContinue without replaying verified effects. Inspect current state first. Alternative method: '+instruction,originalContent:original,recoveryOf:prior.id,status:'queued',createdAt:at()});
+   }
    let report=null;
    if(draft.report!==undefined&&draft.report!==null){
     const ids=evidence(draft.report.evidenceIds),text=string(draft.report.text,'Supervisor report',12000);
     report={id:crypto.randomUUID(),text,evidenceIds:ids,revision:revision+1,createdAt:at()};
    }
-   persist({type:'understanding',revision:revision+1,from:claim.from,through:claim.through,summary:nextSummary,work:newJobs,directives:commands,...(report?{report}:{})});
+   persist({type:'understanding',revision:revision+1,from:claim.from,through:claim.through,summary:nextSummary,work:newJobs,directives:commands,...(report?{report,reportEvent:event(report.id,'supervisor_report',report.text,{sourceId:report.evidenceIds[0],sourceIds:report.evidenceIds,modality:'text'})}:{})});
    claim=null;return this.view();
   },
   setWorkPaused(paused){if(workPaused!==Boolean(paused))persist({type:'working_pause',paused:Boolean(paused)});return workPaused;},
@@ -227,7 +247,7 @@ export function createRoleJournal(directory) {
    if(!terminal.has(report?.status))throw fail('Invalid work result status');
    const content=string(report.content,'work report',200000);
    const e=event('work:'+id,'work',content,{sourceId:id,requestId,status:report.status,modality:'text'});
-   persist({type:'finish',id,requestId,status:report.status,at:at(),event:e});return clone(e);
+   persist({type:'finish',id,requestId,status:report.status,at:at(),event:e,recoveryEligible:report.status==='failed'&&report.recoverable===true});return clone(e);
   }
  };
 }

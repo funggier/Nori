@@ -2,10 +2,11 @@
 const bad=message=>Object.assign(new Error(message),{status:400});
 const bounded=(value,max=300)=>String(value??'').slice(0,max);
 export function runtimeWorkView(view){
- const jobs=(view.work??[]).slice(-24).map(job=>({id:job.id,requestId:job.requestId??null,status:job.status,sourceIds:job.sourceIds,
-   ...(job.reportId?{reportId:job.reportId}:{}),...(job.lastProgress?{lastProgress:job.lastProgress}:{}),receiptCount:job.receiptCount??0,
+ const all=view.work??[],selected=[...new Map([...all.filter(j=>['queued','running','failed','paused','interrupted'].includes(j.status)).slice(-16),...all.slice(-8)].map(j=>[j.id,j])).values()];
+ const jobs=selected.map(job=>({id:job.id,requestId:job.requestId??null,status:job.status,sourceIds:job.sourceIds,task:bounded(job.originalContent??job.content,800),
+   ...(job.reportId?{reportId:job.reportId}:{}),...(job.recoveryEligible?{recoveryEligible:true}:{}),...(job.recoveryOf?{recoveryOf:job.recoveryOf}:{}),...(job.lastProgress?{lastProgress:job.lastProgress}:{}),receiptCount:job.receiptCount??0,
    verifiedEffectCount:job.verifiedEffectCount??0,verifiedReadCount:job.verifiedReadCount??0,verifiedMutationCount:job.verifiedMutationCount??0}));
- return {authority:'Nori Core runtime state, not a model assertion',workPaused:!!view.workPaused,jobs,lastSupervisorReport:view.lastSupervisorReport??null,recentSupervisorReports:(view.recentSupervisorReports??[]).slice(-12)};
+ return {authority:'Nori Core runtime state, not a model assertion',...(view.roleStates?{roleStates:view.roleStates}:{}),workPaused:!!view.workPaused,jobs,lastSupervisorReport:view.lastSupervisorReport??null,recentSupervisorReports:(view.recentSupervisorReports??[]).slice(-12)};
 }
 // Honor the user's explicit denial of new work authority. Do not infer intent
 // from general status questions; the Supervisor still reads them.
@@ -13,19 +14,24 @@ export function explicitConversationOnly(event){
  return event?.kind==='user'&&(/(?:^|[.!?]\s+)(?:This is not a new task|No new work is requested)(?=\s*(?:[.!?]|and\b|$))/i.test(event.content??'')||/^(?:\u0e02\u0e49\u0e2d\u0e04\u0e27\u0e32\u0e21\u0e19\u0e35\u0e49|\u0e19\u0e35\u0e48)?\s*\u0e44\u0e21\u0e48\u0e43\u0e0a\u0e48\u0e07\u0e32\u0e19\u0e43\u0e2b\u0e21\u0e48(?:\s|$)/u.test(event.content??''));
 }
 const strEnum=ids=>ids.length?{type:'string',enum:ids}:{type:'string'};
-export function supervisorSchema(claim,view){
- const users=claim.events.filter(e=>e.kind==='user'&&!explicitConversationOnly(e)).map(e=>e.id),evidence=claim.events.filter(e=>['user','work_progress','work'].includes(e.kind)).map(e=>e.id);
+export const conversationReplySchema={type:'object',additionalProperties:false,required:['reply','handoff'],properties:{reply:{type:'string'},handoff:{type:'string',enum:['none','answer','work','status']}}};
+// A question about real capabilities is an answer request, not an assignment or a generic greeting.
+export function capabilityQuestion(text){return /(?:\b(?:what|which)\b[^.!?\n]{0,100}\b(?:tools?|capabilit(?:y|ies))\b|\bwhat can you do\b|\bcan you\b[^.!?\n]{0,80}\b(?:create|write|access)\b[^.!?\n]{0,40}\bfiles?\b|เครื่องมือ(?:อะไร|ไหน|.*ได้บ้าง|.*ได้ไหม)|(?:มี|เข้าถึง)[^\n]{0,25}เครื่องมือ[^\n]{0,25}(?:บ้าง|ไหม)|ทำอะไรได้บ้าง|สร้างไฟล์[^\n]{0,20}ได้ไหม)/iu.test(String(text??''));}
+export function supervisorSchema(claim,view,{requireReport=false}={}){
+ const users=claim.events.filter(e=>e.kind==='user'&&!explicitConversationOnly(e)).map(e=>e.id),evidence=claim.events.filter(e=>['user','work_progress','work','runtime_notice'].includes(e.kind)).map(e=>e.id);
  const active=(view.work??[]).filter(j=>j.status==='running').map(j=>j.id);
+ const recoverable=(view.work??[]).filter(j=>j.status==='failed'&&j.recoveryEligible&&evidence.includes(j.reportId)&&!view.work.some(k=>k.recoveryOf===j.id)&&(!j.recoveryOf||(j.verifiedEffectCount??0)>0)).map(j=>j.id);
  const work={type:'array',...(users.length?{}:{maxItems:0}),items:{type:'object',additionalProperties:false,required:['sourceIds','content'],properties:{sourceIds:{type:'array',minItems:1,uniqueItems:true,items:strEnum(users)},content:{type:'string'}}}};
- return {type:'object',additionalProperties:false,required:['summary','work'],properties:{summary:{type:'string'},work,
+ return {type:'object',additionalProperties:false,required:['summary','work',...(requireReport?['report']:[])],properties:{summary:{type:'string'},work,inspectCapabilities:{type:'boolean'},
    directives:{type:'array',...(!active.length||!evidence.length?{maxItems:0}:{}),items:{type:'object',additionalProperties:false,required:['jobId','evidenceIds','action','instruction'],properties:{jobId:strEnum(active),evidenceIds:{type:'array',minItems:1,uniqueItems:true,items:strEnum(evidence)},action:{type:'string',enum:['guide','pause','delegate']},instruction:{type:'string'},title:{type:'string'},model:{type:'string'}}}},
+   recoveries:{type:'array',...(!recoverable.length?{maxItems:0}:{}),items:{type:'object',additionalProperties:false,required:['jobId','evidenceIds','instruction'],properties:{jobId:strEnum(recoverable),evidenceIds:{type:'array',minItems:1,uniqueItems:true,items:strEnum(evidence)},instruction:{type:'string'}}}},
    report:{type:'object',additionalProperties:false,required:['text','evidenceIds'],properties:{text:{type:'string'},evidenceIds:{type:'array',minItems:1,uniqueItems:true,items:strEnum(evidence)}}}}};
 }
 // Not the authority or intent classifier: a last-resort presentation guard for
 // unsupported past/perfect result assertions, such as the observed Gemma/Qwen
 // file-completed hallucination. The Core's typed status remains the authority.
 const assertedCompletion=/(?:\b(?:task|work|assignment|file|build|project|verification|read[- ]?back|content)\b[^.!?\n]{0,90}\b(?:has been|have been|was|were|is now|is already|is)\s+(?:successfully\s+)?(?:completed|created|written|saved|verified|confirmed|finished|done)\b|\b(?:successfully\s+(?:created|written|saved|verified|completed)|read[- ]?back verification confirms|I (?:have )?(?:created|saved|completed|verified|finished))\b|(?:สร้าง|เขียน|บันทึก|ตรวจสอบ|ทำงาน|งาน)[^\n。.!?]{0,35}(?:เสร็จแล้ว|สำเร็จแล้ว|เรียบร้อยแล้ว|ยืนยันแล้ว))/iu;
-function hasVerifiedCompletion(view){const jobs=view.work??[];return jobs.length>0&&jobs.every(j=>j.status==='completed')&&jobs.some(j=>(j.verifiedEffectCount??0)>0);}
+function hasVerifiedCompletion(view){const all=view.work??[],superseded=new Set(all.map(j=>j.recoveryOf).filter(Boolean)),jobs=all.filter(j=>!superseded.has(j.id));return jobs.length>0&&jobs.every(j=>j.status==='completed')&&jobs.some(j=>(j.verifiedEffectCount??0)>0);}
 const noConfirmedWork=view=>!hasVerifiedCompletion(view);
 export function guardRoleReply(reply,view,input=''){
  if(noConfirmedWork(view)&&assertedCompletion.test(reply)){

@@ -151,3 +151,29 @@ test('Split Conversation live user input interrupts only the draft, seals both i
   assert.equal(calls.every(m=>['talk','background'].includes(m)),true);
  }finally{if(app.server.listening)await new Promise(done=>app.server.close(done));for(const key of ['autoMemory','autoRollover','groupContinuity','memory','tools','creativeTools','webTools','epiweaveBroker'])await app[key]?.close?.();fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
 });
+
+test('HTTP Supervisor obtains actual live catalog and answers user directly; next turn includes its reply without a Conversation wake',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-catalog-')),calls=[];
+ const adapter={async listLocalComputerTools(){return [{name:'write_file',description:'Write a file',inputSchema:{type:'object',properties:{}}}]}};
+ const modelBackend={base:'mock://role-capability',models:async()=>['talk','analysis'].map(id=>({id,name:id})),async chat(o){
+  calls.push({model:o.model,messages:o.messages});
+  if(o.model==='talk')return 'Let me check with the Supervisor.';
+  const p=JSON.parse(o.messages[1].content),user=p.events.find(e=>e.kind==='user'&&e.content==='What tools can you use?');
+  if(user&&!p.liveCapabilityCatalog)return JSON.stringify({summary:'Asked tool catalog',work:[],inspectCapabilities:true});
+  if(user){assert.ok(p.liveCapabilityCatalog.some(x=>x.id==='LocalComputer'&&x.available&&x.tools.includes('write_file')));return JSON.stringify({summary:'User learned about real tools',work:[],report:{text:'I can create files using write_file.',evidenceIds:[user.id]}});}
+  return JSON.stringify({summary:'User acknowledged the answer',work:[]});
+ }};
+ const app=createApp({dataDir:path.join(dir,'Data'),modelBackend,toolAdapter:adapter,enableScopedSessions:true,enableAutomaticMemory:false});
+ try{await listenFetchSafe(app.server);const g=app.store.createGroup('Capability QA');app.store.ensureRootSession(g.id);app.store.activateSessionExecution(g.id);const sid=app.store.getGroup(g.id).rootSessionId;
+ app.store.updateSession(g.id,sid,{model:'talk'});app.store.setPluginAccess(g.id,'LocalComputer',true,0);
+ app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_conversation',understanding:'analysis'}});
+ const url='http://127.0.0.1:'+app.server.address().port+'/api/groups/'+g.id+'/sessions/'+sid+'/chat';
+ const post=async content=>{const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content,model:'talk',requestId:crypto.randomUUID()})});assert.match(await r.text(),/event: done/);};
+ await post('What tools can you use?');await waitFor(()=>app.store.messages(g.id,sid,20).find(m=>m.coreReportSource==='supervisor'));
+ const report=app.store.messages(g.id,sid,20).find(m=>m.coreReportSource==='supervisor');assert.equal(report.content,'I can create files using write_file.');assert.equal(calls.filter(c=>c.model==='talk').length,1);
+ assert.equal(app.store.roleJournal(g.id).pending().at(-1).kind,'supervisor_report');
+ await post('Thanks');assert.ok(calls.filter(c=>c.model==='talk').at(-1).messages.some(m=>m.content.includes('I can create files using write_file.')));
+ await waitFor(()=>app.store.roleJournal(g.id).view().through===app.store.roleJournal(g.id).view().lastSequence);
+ assert.equal(calls.filter(c=>c.model==='talk').length,2);
+ }finally{if(app.server.listening)await new Promise(done=>app.server.close(done));for(const key of ['autoMemory','autoRollover','groupContinuity','memory','tools','creativeTools','webTools','epiweaveBroker'])await app[key]?.close?.();fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
+});
