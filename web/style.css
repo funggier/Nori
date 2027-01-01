@@ -296,3 +296,7 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 #voiceInputBtn:disabled{opacity:.42}
 
 .messageAudioActions{display:flex;justify-content:flex-end;margin:2px 0 0;gap:4px}.messageAudioActions:has(.readAloudButton[hidden]){display:none}.readAloudButton{font-size:13px;min-width:26px;min-height:24px;padding:2px 5px}.readAloudButton[hidden]{display:none!important}
+
+#noteScriptMode{text-decoration:none;color:inherit;display:flex;align-items:center;gap:.5rem}
+
+#noteScriptMode[hidden]{display:none!important}

@@ -1,0 +1,35 @@
+{
+  "name": "notescript",
+  "version": "0.4.3",
+  "description": "Deterministic Markdown-first music composition with modular user-defined sound sources.",
+  "type": "module",
+  "bin": {
+    "notescript": "./src/cli.js"
+  },
+  "scripts": {
+    "generate:sounds": "node scripts/generate-core-sounds.js",
+    "check": "node scripts/check-syntax.js",
+    "test": "node scripts/generate-core-sounds.js && node --test test/*.test.js",
+    "validate:example": "node src/cli.js validate examples/beatlane6-starter.md",
+    "validate:pack": "node src/cli.js validate-pack examples/sounds/soundpiano/piano",
+    "render:example": "node src/cli.js render examples/beatlane6-starter.md -o out/beatlane6-starter.wav",
+    "midi:example": "node src/cli.js midi examples/beatlane6-starter.md -o out/beatlane6-starter.mid",
+    "portable": "node scripts/generate-core-sounds.js && node scripts/build-portable.js",
+    "control": "node src/control/server.js"
+  },
+  "keywords": [
+    "music",
+    "markdown",
+    "audio",
+    "samples",
+    "soundfont",
+    "sfz",
+    "midi",
+    "notation",
+    "dsl"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  }
+}

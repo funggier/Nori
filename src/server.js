@@ -7,6 +7,7 @@ import {createModelPackageImports} from './core/voice-input/model-imports.js';
 import {createLocalPython} from './core/voice-input/localpython.js';
 import {createLocalPythonTTS} from './core/voice-input/localpython-tts.js';
 import {createReadAloud} from './core/read-aloud/index.js';
+import {createNoteScript} from './core/notescript/index.js';
 import {MAX_WAV_BYTES} from './core/voice-input/wav.js';
 async function voicePayload(req){
  if(Number(req.headers['content-length'])>MAX_WAV_BYTES)throw requestError('Voice recording exceeds the maximum size',413);
@@ -217,13 +218,14 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const sharedPython=voiceInput.modelPackages?.('localpython')??createLocalPython({dataDir});
   const tts=readAloudProvider??createLocalPythonTTS({dataDir,runtimeProvider:sharedPython});
   readAloud=createReadAloud({dataDir,provider:tts});
+  const noteScript=createNoteScript({dataDir});
   const modelImports=createModelPackageImports({dataDir,managerFor:provider=>provider==='localpython-tts'?{...tts,provisionRuntime:(source,options)=>sharedPython.provisionRuntime(source,options)}:voiceInput.modelPackages(provider)});
-  let voiceClosePromise;const closeVoice=()=>voiceClosePromise??=Promise.allSettled([readAloud.close(),voiceInput.close(),modelImports.close(),...(voiceInput.modelPackages?[]:[sharedPython.close()])]);
+  let voiceClosePromise;const closeVoice=()=>voiceClosePromise??=Promise.allSettled([noteScript.close(),readAloud.close(),voiceInput.close(),modelImports.close(),...(voiceInput.modelPackages?[]:[sharedPython.close()])]);
   const plugins = createPluginRegistry(pluginDir);
   const pluginAccessForUi=access=>resolvePluginAccess(access,plugins.discover());
   const executionWorkspace=enableUnderstandingLifecycle?createExecutionWorkspace({store,projectDir,runtimeRoot:executionRuntimeDir,attachments}):null;
   const tools = createToolBroker({pluginDir,store,adapter:toolAdapter,unifiedPermission:enableUnderstandingLifecycle,workspace:executionWorkspace});
-  const creativeTools=createCreativeToolBroker({pluginDir,store,adapter:creativeAdapter});
+  const creativeTools=createCreativeToolBroker({pluginDir,store,adapter:creativeAdapter,noteScript});
   const searxngSettings=createSearxngSettings(store,{runtime:searxngRuntime});
   const webTools=createWebToolBroker({pluginDir,store,searxngSettings,env:webEnv||process.env,
     ...(webSearchImpl?{searchImpl:webSearchImpl}:{}),
@@ -2439,6 +2441,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       checkServerAccess(req,res,listener.address()?.address,lanPassword);
       const url = new URL(req.url, 'http://localhost');
       const route = url.pathname;
+      if(route==='/notescript/status'&&req.method==='GET')return json(res,200,noteScript.status());
+      if(route==='/notescript/'||route.startsWith('/notescript/ui/')){if(req.method!=='GET')return json(res,404,{error:'Not found'});const asset=noteScript.asset(route==='/notescript/'?'index.html':route.slice('/notescript/ui/'.length));if(!asset)return json(res,404,{error:'NoteScript asset not found'});res.writeHead(200,{'content-type':asset.type,'content-length':asset.bytes.length,'cache-control':'no-store'});return res.end(asset.bytes);}
+      if(route.startsWith('/notescript/v1/')){const result=await noteScript.request(req.method,route.slice('/notescript'.length),Object.fromEntries(url.searchParams),req.method==='POST'?await payload(req,2*1024*1024+4096):{});if(result.bytes){const data=Buffer.from(result.bytes);res.writeHead(result.status,{'content-type':result.type,'content-length':data.length,'cache-control':'no-store'});return res.end(data);}return json(res,result.status,result.data);}
       if(route==='/mcp/chatgpt'){
         if(!isLoopbackHost(listener.address()?.address))return json(res,404,{error:'Not found'});
         const controller=new AbortController(),cancel=()=>controller.abort();

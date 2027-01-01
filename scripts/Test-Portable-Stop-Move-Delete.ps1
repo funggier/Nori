@@ -26,6 +26,15 @@ Remove-Item Env:NORI_SHUTDOWN_TOKEN -ErrorAction SilentlyContinue
 $record=$null
 $moved=$null
 
+function Start-NoteScriptFixture{
+  if(-not(Test-Path -LiteralPath (Join-Path $root 'src\core\notescript\worker.js'))){return}
+  $origin="http://127.0.0.1:$port"
+  $audio=Invoke-WebRequest -UseBasicParsing -Uri "$origin/notescript/v1/audition/audio?pack=piano&note=60"
+  if($audio.StatusCode-ne200 -or $audio.RawContentLength-lt44){throw 'NoteScript real audition did not render'}
+  $status=Invoke-RestMethod -Uri "$origin/notescript/status"
+  if($status.state-ne'ready'){throw 'NoteScript worker is not ready before stop'}
+  Write-Output 'NOTESCRIPT_WORKER_ACTIVE_BEFORE_STOP'
+}
 function Invoke-WorkspaceFixtureTool($gid,$sid,$name,$arguments){
   $base="http://127.0.0.1:$port/api/groups/$gid/plugins/LocalComputer"
   $prepared=Invoke-RestMethod -Method Post -Uri "$base/prepare" -ContentType 'application/json' -Body (@{sessionId=$sid;toolName=$name;arguments=$arguments}|ConvertTo-Json -Depth 8 -Compress)
@@ -128,6 +137,7 @@ try{
   if(-not $?) {throw 'Portable Nori failed to start for forced-fallback acceptance.'}
   $record=Get-NoriRecord
   if(-not $record -or -not(Get-NoriIdentity $record)){throw 'Fallback test Nori process identity was not recorded.'}
+  Start-NoteScriptFixture
   $workspaceOwned=@(Start-WorkspaceFixture)
   $computerOwned=@(Start-ComputerFixture ([int]$record.processId))
   $owned=@(Get-NoriProcessTree ([int]$record.processId))+@($workspaceOwned)+@($computerOwned)
@@ -158,6 +168,7 @@ try{
   if(-not $?) {throw 'Portable Nori failed to restart for graceful-stop acceptance.'}
   $record=Get-NoriRecord
   if(-not $record -or -not(Get-NoriIdentity $record)){throw 'Graceful test Nori process identity was not recorded.'}
+  Start-NoteScriptFixture
   $workspaceOwned=@(Start-WorkspaceFixture)
   $computerOwned=@(Start-ComputerFixture ([int]$record.processId))
   $owned=@(Get-NoriProcessTree ([int]$record.processId))+@($workspaceOwned)+@($computerOwned)

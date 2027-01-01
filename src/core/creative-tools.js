@@ -5,14 +5,16 @@ import {pathToFileURL} from 'node:url';
 import {checkedToolArguments,createToolResultCache} from './tool-result-delivery.js';
 import {unityEditorTools,isUnityEditorTool,invokeUnityEditorTool} from './unity-editor-tools.js';
 import {kritaTools,isKritaTool,createKritaService} from './krita-tools.js';
+import {createNoteScript} from './notescript/index.js';
+import {noteScriptTools,isNoteScriptTool,invokeNoteScriptTool} from './notescript/tools.js';
 
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const readOnly=new Set(['vgate_status','vgate_list_providers','vgate_provider_connections',
-  'vgate_provider_discover','vgate_provider_tools','creative_list_locations','creative_unity_editor_status','creative_krita_status','creative_krita_job_status']);
+  'vgate_provider_discover','vgate_provider_tools','creative_list_locations','creative_unity_editor_status','creative_krita_status','creative_krita_job_status','creative_notescript_status','creative_notescript_catalog','creative_notescript_validate']);
 const providers=['roblox','blender','unity','godot','monogame','clipstudio','krita'];
 const bounded=(s,max)=>String(s??'').trim().slice(0,max);
-const meta=[...unityEditorTools,...kritaTools,
+const meta=[...unityEditorTools,...kritaTools,...noteScriptTools,
  {name:'creative_set_program_location',
   description:'When the user tells Nori where Blender, Unity, Godot, Roblox Studio, MonoGame, Krita or CLIP STUDIO PAINT is installed OR where a project folder is, validate and save that real local path. For supported paths, also configure the underlying MCP provider. Other executable paths are saved as hints ONLY and do not imply MCP connected. Requires Creative Apps Plugin permission.',
   inputSchema:{type:'object',properties:{
@@ -33,9 +35,10 @@ export class CreativeLocationRejected extends Error {
   }
 }
 
-export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapter,unityStartupProbe,kritaProcessRunner}){
+export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapter,unityStartupProbe,kritaProcessRunner,noteScript:injectedNoteScript}){
   const vendor=path.join(path.resolve(pluginDir),'CreativeApps','vendor');
   const krita=createKritaService({store,projectDir:path.dirname(path.resolve(pluginDir)),processRunner:kritaProcessRunner});
+  const noteScript=injectedNoteScript??createNoteScript({dataDir:store.baseDir});
   let loader=null;
   const tickets=new Map();
   const resultCache=createToolResultCache();
@@ -196,6 +199,7 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
         let result;
         if(isUnityEditorTool(ticket.name))result=await invokeUnityEditorTool(ticket.name,ticket.args,{startupProbe:unityStartupProbe});
         else if(isKritaTool(ticket.name))result=await krita.invoke(ticket.name,ticket.args,{gid,sessionId:ticket.sessionId});
+        else if(isNoteScriptTool(ticket.name))result=await invokeNoteScriptTool(noteScript,ticket.name,ticket.args);
         else if(ticket.name==='creative_set_program_location')result=await setProgramLocation(ticket.args);
         else if(ticket.name==='creative_list_locations'){
           result={isError:false,content:[{type:'text',text:JSON.stringify(getLocations(),null,2)}],
@@ -227,6 +231,6 @@ export function createCreativeToolBroker({pluginDir,store,adapter:injectedAdapte
     },
     discard(gid,ticketId){if(tickets.get(ticketId)?.gid===gid)tickets.delete(ticketId)},
     activeCount(gid,sid){return krita.activeCount(gid,sid);},
-    async close(){await krita.close();resultCache.clear();if(loader){const runtime=await loader;await runtime.closeCreativeApps?.();loader=null}}
+    async close(){if(!injectedNoteScript)await noteScript.close();await krita.close();resultCache.clear();if(loader){const runtime=await loader;await runtime.closeCreativeApps?.();loader=null}}
   };
 }

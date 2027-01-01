@@ -205,6 +205,10 @@ $requiredRelease=@(
   'src\core\provider-images.js',
   'src\core\voice-input\index.js',
   'src\core\read-aloud\index.js',
+  'src\core\notescript\index.js',
+  'src\core\notescript\worker.js',
+  'src\core\notescript\vendor\LICENSE',
+  'src\core\notescript\vendor\src\control\ui\index.html',
   'src\core\voice-input\localpython-tts.js',
   'src\core\voice-input\resident-provider.js',
   'web\read-aloud.js',
@@ -298,7 +302,7 @@ foreach($file in $requiredRelease){
 & (Join-Path $root 'scripts\Build-NoriBrowserWindow.ps1') -Destination (Join-Path $stage 'Runtime\Execution')
 Push-Location $stage
 try {
-  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js tests/provider-images.test.js tests/provider-image-http.test.js tests/provider-image-packaging.test.js tests/read-aloud-core.test.js tests/read-aloud-http.test.js tests/voice-input-core.test.js tests/onnx-model-packages.test.js tests/localpython-voice.test.js tests/voice-input-http.test.js tests/lan-https.test.js tests/role-settings.test.js
+  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js tests/provider-images.test.js tests/provider-image-http.test.js tests/provider-image-packaging.test.js tests/read-aloud-core.test.js tests/read-aloud-http.test.js tests/notescript-http.test.js tests/notescript-tools.test.js tests/voice-input-core.test.js tests/onnx-model-packages.test.js tests/localpython-voice.test.js tests/voice-input-http.test.js tests/lan-https.test.js tests/role-settings.test.js
   if($LASTEXITCODE -ne 0){throw 'Staged Execution Workspace qualification failed'}
 } finally {Pop-Location}
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Attachments') -BuildNode $runtime
@@ -416,6 +420,10 @@ try {
     'src/core/provider-images.js',
     'src/core/voice-input/index.js',
   'src/core/read-aloud/index.js',
+  'src/core/notescript/index.js',
+  'src/core/notescript/worker.js',
+  'src/core/notescript/vendor/LICENSE',
+  'src/core/notescript/vendor/src/control/ui/index.html',
   'src/core/voice-input/localpython-tts.js',
   'src/core/voice-input/resident-provider.js',
   'web/read-aloud.js',

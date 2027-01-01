@@ -3373,3 +3373,6 @@ setInterval(async()=>{
   finally{scopedStatusRefresh=false;}
 },1800);
 (async()=>{try{void api('/api/voice-input/settings').then(r=>voiceComposer.setSettings(r.settings)).catch(()=>{});void api('/api/read-aloud/settings').then(r=>readAloudClient.setSettings(r.settings)).catch(()=>{});await refreshGroups();await refreshModels();await showSession();await restoreChat();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();
+
+// NoteScript availability is metadata only; do not start its worker from the chat.
+fetch("/notescript/status").then(r=>r.ok?r.json():null).then(s=>{const link=document.getElementById("noteScriptMode");if(link&&s?.available)link.hidden=false;}).catch(()=>{});

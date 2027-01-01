@@ -18,3 +18,6 @@
 ## LocalPython TTS
 
 รองรับแพ็กเกจ TTS .lpmodel แยกจาก STT และใช้ runtime ร่วมกัน ไม่รวม weights ใน Nori ดู [Read Aloud](READ_ALOUD_TH.md).
+
+## ModelLists
+ใช้ repo ModelLists เป็นสารบัญกลางสำหรับโมเดล LocalPython/LocalONNX แยก STT/TTS พร้อม upstream, license, package hash และสถานะ ไม่ต้องผูกลิงก์รายโมเดลใน Nori release ทุกครั้ง เมื่อเผยแพร่ catalog แล้วให้ใช้ URL จริงของ ModelLists เป็นลิงก์หลัก (ยังไม่ระบุ URL สาธารณะที่ไม่ได้ตรวจยืนยัน).
