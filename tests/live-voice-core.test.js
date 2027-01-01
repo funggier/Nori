@@ -39,6 +39,7 @@ test('ordered PCM streams actual partial before final, silence does not send, ex
  assert.equal(silence.final,undefined);assert.equal(stats().opens,0);
  const f=await service.frame(lease.id,1,pcm(3200,true));assert.match(f.partial,/partial-/);assert.equal(f.final,undefined);
  const snapshot=stats();assert.deepEqual(await service.frame(lease.id,1,pcm(3200,true)),f);assert.deepEqual(stats(),snapshot);
+ await assert.rejects(service.frame(lease.id,1,pcm()),/replay/i);
  await assert.rejects(service.frame(lease.id,3,pcm()),/sequence/i);
  await assert.rejects(service.frame(lease.id,2,Buffer.alloc(16002)),/frame/i);
  await service.frame(lease.id,2,pcm());await service.frame(lease.id,3,pcm());
@@ -58,4 +59,14 @@ test('changing role eligibility closes the lease without finalizing partial audi
  await assert.rejects(service.frame(lease.id,1,pcm()),/split roles/);
  assert.equal(stats().finals,0);assert.equal(stats().cancels,1);
  await assert.rejects(service.frame(lease.id,2,pcm()),/expired|not found/i);
+});
+
+test('maximum utterance boundary never feeds more than 120 seconds to a streaming adapter',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'nori-max-live-'));let samples=0;
+ const service=createLiveVoice({dataDir:dir,validateScope(){},resolveAdapter:async()=>({open:async()=>({async push(b){samples+=b.length/2;assert.ok(samples<=120*16000);return {text:'speech'};},async finalize(){return {text:'done'};},async cancel(){}})})});
+ t.after(async()=>{await service.close();await fs.rm(dir,{recursive:true,force:true});});
+ service.updateSettings({enabled:true,sttModel:'stream',ttsModel:'voice',ttsVoice:'th'});
+ const lease=await service.start({gid:'g',sid:'s'});let end=await service.frame(lease.id,0,pcm(1600,true));
+ for(let k=1;k<=600;k++)end=await service.frame(lease.id,k,pcm(3200,true));
+ assert.equal(end.final.text,'done');assert.equal(samples,120*16000);
 });

@@ -48,10 +48,15 @@ const readAloudClient=createReadAloudClient({api,notify:toast});
 const liveVoiceClient=createLiveVoiceClient({mode:$('chatMode'),button:$('liveVoiceBtn'),status:$('liveVoiceStatus'),caption:$('liveVoiceCaption'),api,notify:toast,onFinal:submitLiveVoice,onMode:live=>voiceComposer.setModeAllowed(!live)});
 async function submitLiveVoice(final){
  if(!final?.text||!final.id)return;
- const current=()=>liveVoiceClient.active()&&state.groupId===final.gid&&state.sessionId===final.sid;
+ // Once recognition finalized, stopping the microphone does not revoke the already-finalized Chat input.
+ const current=()=>state.groupId===final.gid&&state.sessionId===final.sid;
  for(let i=0;i<200&&current()&&(state.steeringPending||state.stopPending||state.busy&&!state.chatAttemptId||!state.viewReady);i++)await new Promise(r=>setTimeout(r,50));
- if(!current())return;
- if(state.steeringPending||state.stopPending||state.busy&&!state.chatAttemptId||!state.viewReady){toast('Live Voice final not sent: Chat is busy.');return;}
+ if(!current()||state.steeringPending||state.stopPending||state.busy&&!state.chatAttemptId||!state.viewReady){
+  // Only an unadmitted final falls back to the original Session's editable draft.
+  const append=old=>old+(old&&!/\s$/.test(old)?' ':'')+final.text;
+  try{if(current()){ui.input.value=append(ui.input.value);persistComposerDraft();enableControls();}else{const key=composerDraftKey(final.gid,final.sid);sessionStorage.setItem(key,append(sessionStorage.getItem(key)||''));}}catch{}
+  toast('Live Voice final not sent automatically; kept in its Chat draft.');return;
+ }
  if(state.busy)await sendChatInput(final);else void sendMessage(final);
 }
 function attachSpeechButton(root,messageId,gid=state.groupId,sid=state.sessionId){if(!root||!messageId||!gid||!sid)return;let actions=root.querySelector('.messageAudioActions');if(!actions){actions=document.createElement('div');actions.className='messageAudioActions';root.append(actions);}readAloudClient.addButton(actions,{gid,sid,messageId});}

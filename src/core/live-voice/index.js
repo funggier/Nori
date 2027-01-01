@@ -27,7 +27,7 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,onBarge=()
  try{settings=normalize(JSON.parse(fs.readFileSync(file,'utf8')));}catch(e){if(e.code!=='ENOENT')throw fail('Invalid persisted Live Voice settings',500);}
  const leases=new Map(),groups=new Map();
  const get=id=>{const r=leases.get(id);if(!r||r.stopped)throw fail('Live Voice lease expired or not found',404);return r;};
- function reset(r){r.stream=null;r.utterance=0;r.quiet=0;r.pre=[];r.preSamples=0;r.partial='';}
+ function reset(r){r.stream=null;r.utterance=0;r.quiet=0;r.pre=[];r.preSamples=0;r.partial='';r.carrySpeech=false;}
  async function stop(id){
   const r=leases.get(id);if(!r||r.stopped)return false;r.stopped=true;r.abort.abort();leases.delete(id);if(groups.get(r.gid)===id)groups.delete(r.gid);
   const stream=r.stream;reset(r);
@@ -58,23 +58,24 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,onBarge=()
    await validateScope({gid:r.gid,sid:r.sid});r.abort.signal.throwIfAborted();
    const samples=pcm.length/2,active=speech(pcm);let final,barge=false;
    if(!r.stream){
-    if(!active){r.pre.push(Buffer.from(pcm));r.preSamples+=samples;while(r.preSamples>PREROLL&&r.pre.length){r.preSamples-=r.pre.shift().length/2;}}
+    if(!active&&!r.carrySpeech){r.pre.push(Buffer.from(pcm));r.preSamples+=samples;while(r.preSamples>PREROLL&&r.pre.length){r.preSamples-=r.pre.shift().length/2;}}
     else{
      if(r.settings.bargeIn){barge=true;await onBarge({id:r.id,gid:r.gid,sid:r.sid});}
      const stream=await r.adapter.open({language:r.settings.language,signal:r.abort.signal});
      if(r.stopped){await stream.cancel?.();throw fail('Live Voice lease expired',409);}r.stream=stream;
      for(const pre of r.pre){await r.stream.push(pre);r.utterance+=pre.length/2;}
-     r.pre=[];r.preSamples=0;
+     r.pre=[];r.preSamples=0;r.carrySpeech=false;
     }
    }
    if(r.stream){
-    const result=await r.stream.push(Buffer.from(pcm));r.abort.signal.throwIfAborted();
+    const accepted=Math.min(samples,MAX_UTTERANCE-r.utterance),spill=pcm.subarray(accepted*2);
+    const result=await r.stream.push(Buffer.from(pcm.subarray(0,accepted*2)));r.abort.signal.throwIfAborted();
     if(typeof result?.text==='string')r.partial=result.text.slice(0,20000);
-    r.utterance+=samples;r.quiet=active?0:r.quiet+samples;
+    r.utterance+=accepted;r.quiet=active?0:r.quiet+accepted;
     if(r.quiet>=RATE*r.settings.silenceSeconds||r.utterance>=MAX_UTTERANCE){
      const result=await r.stream.finalize();r.abort.signal.throwIfAborted();
      const text=typeof result?.text==='string'?result.text.trim().slice(0,20000):'';
-     reset(r);if(text)final={id:crypto.randomUUID(),text,gid:r.gid,sid:r.sid};
+     reset(r);if(spill.length){r.pre=[Buffer.from(spill)];r.preSamples=spill.length/2;r.carrySpeech=active;}if(text)final={id:crypto.randomUUID(),text,gid:r.gid,sid:r.sid};
     }
    }
    r.abort.signal.throwIfAborted();const ack={seq,phase:r.stream?'recognizing':'listening',partial:r.partial,...(barge?{barge:true}:{}),...(final?{final}:{})};r.seq=seq;r.lastHash=hash;r.lastAck=ack;return ack;
