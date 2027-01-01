@@ -69,3 +69,27 @@ export function createAliasManager({dataDir,ops=realOps}){
  function release(){if(!owned)return false;releaseRecord(dataDir,owned,ops);owned=null;return true}
  return{inspect,acquire,release}
 }
+
+// One installation alias, independently leased by STT/TTS in the same Core.
+// Separate Node processes still fail closed through the disk ownership record.
+const sharedAliases=new Map();
+export function createSharedAliasLease({dataDir}){
+ dataDir=path.resolve(dataDir);const key=dataDir.toLowerCase();
+ let held=0;
+ return {
+  acquire(){
+   let s=sharedAliases.get(key);
+   if(!s){s={manager:createAliasManager({dataDir}),refs:0};sharedAliases.set(key,s);}
+   try{const root=s.manager.acquire();s.refs++;held++;return root;}
+   catch(e){if(!s.refs)sharedAliases.delete(key);throw e;}
+  },
+  release(){
+   if(!held)return false;const s=sharedAliases.get(key);if(!s||s.refs<1)throw fail('LocalPython alias lease accounting mismatch');
+   // Last release occurs only after all managed processes are confirmed closed.
+   if(s.refs===1){s.manager.release();sharedAliases.delete(key);}
+   else s.refs--;
+   held--;return true;
+  },
+  inspect(){return sharedAliases.get(key)?.manager.inspect()??createAliasManager({dataDir}).inspect();}
+ };
+}

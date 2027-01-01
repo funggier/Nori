@@ -74,12 +74,13 @@ export function mountVoiceSettings(content,settings,catalog){
  const model=label('Voice Input Model',Object.assign(document.createElement('select'),{id:'voiceInputModel'}));
  const reason=document.createElement('p');reason.className='muted';content.append(reason);
  const autoStop=label('Stop after silence',checkbox('voiceInputAutoStop',settings.autoStop));
+ const keep=label('Keep model loaded',checkbox('voiceInputKeepLoaded',settings.keepLoaded));const residency=document.createElement('p');residency.id='voiceResidency';residency.className='hint';content.append(residency);
  const timeout=label('Silence delay (seconds)',Object.assign(document.createElement('input'),{id:'voiceInputSilence',type:'number',min:'.5',max:'5',step:'.1',value:settings.silenceSeconds}));
  const note=document.createElement('p');note.textContent='Dictation inserts editable text into the current Chat draft. Send manually. No recordings are saved. LAN microphone access requires trusted HTTPS.';note.className='muted';content.append(note);
  const option=(id,text)=>Object.assign(document.createElement('option'),{value:id,textContent:text});
  for(const p of catalog.providers||[])provider.append(option(p.id,p.label));provider.value=settings.provider;
  const renderModels=selected=>{const p=catalog.providers.find(p=>p.id===provider.value);model.replaceChildren();for(const m of p?.models||[]){const o=option(m.id,m.label+(m.available?'':' (unavailable)'));o.title=m.reason||'';model.append(o);}if(selected&&!Array.from(model.options).some(o=>o.value===selected))model.append(option(selected,selected+' (unavailable)'));if(selected)model.value=selected;renderReason();};
- const renderReason=()=>{const p=catalog.providers.find(p=>p.id===provider.value),m=p?.models?.find(m=>m.id===model.value);reason.textContent=m?.reason||p?.error||(!model.value?'No compatible model found.':'');};
+ const renderReason=()=>{const p=catalog.providers.find(p=>p.id===provider.value),m=p?.models?.find(m=>m.id===model.value);reason.textContent=m?.reason||p?.error||(!model.value?'No compatible model found.':'');keep.disabled=p?.keepLoadedSupported===false;keep.title=keep.disabled?'External Ollama server manages model residency.':'Load selected local model and keep it ready while enabled.';};
  provider.onchange=()=>renderModels('');model.onchange=renderReason;autoStop.onchange=()=>timeout.disabled=!autoStop.checked;timeout.disabled=!autoStop.checked;renderModels(settings.model);
- return ()=>({enabled:enabled.checked,provider:provider.value,model:model.value,autoStop:autoStop.checked,silenceSeconds:Number(timeout.value)});
+ return ()=>({enabled:enabled.checked,provider:provider.value,model:model.value,autoStop:autoStop.checked,keepLoaded:keep.checked,silenceSeconds:Number(timeout.value)});
 }

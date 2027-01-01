@@ -15,5 +15,6 @@
 
 ## การใช้งาน
 เลือกไฟล์จากเครื่องที่เปิด Web UI (อัปโหลดแยกตาม runtime ด้วย streaming) หรือระบุพาธไฟล์บน Nori host ถ้าใช้งานในเครื่องเดียวกัน. LAN ต้องใช้ HTTPS ที่เชื่อถือจริงสำหรับการติดตั้ง. Preview มีอายุจำกัด; ไม่มีการติดตั้งอัตโนมัติ. ติดตั้งแล้วเลือก Provider/Model ที่ Settings > Voice Input. Uninstall เฉพาะแพ็กเกจที่ตรวจ owner marker และไฟล์ที่จัดการ; หากพบไฟล์อื่นจะหยุดเพื่อไม่ลบข้อมูลผู้ใช้.
-## ขอบเขตต่อไป
-TTS / Read Aloud แยกจาก STT, ปุ่มไอคอนเล็กข้าง Copy, อ่านอัตโนมัติ/ปิดได้ และ lazy load เฉพาะเมื่อมีการอ่าน โดยใช้ Model-STT/Model-TTS repos แยกตาม runtime. ยังไม่รวมในรุ่น STT นี้ และ VoxWeaveTTS/STT เดิมยังไม่ถูกแก้.
+## LocalPython TTS
+
+รองรับแพ็กเกจ TTS .lpmodel แยกจาก STT และใช้ runtime ร่วมกัน ไม่รวม weights ใน Nori ดู [Read Aloud](READ_ALOUD_TH.md).

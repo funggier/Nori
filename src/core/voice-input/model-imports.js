@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import {Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
-const types={localonnx:{extension:'.onnxmodel',max:2_000_000_000},localpython:{extension:'.lpmodel',max:12_000_000_000}};
+const types={localonnx:{extension:'.onnxmodel',max:2_000_000_000},localpython:{extension:'.lpmodel',max:12_000_000_000},'localpython-tts':{extension:'.lpmodel',max:12_000_000_000}};
 const TTL=30*60*1000;
 export function createModelPackageImports({dataDir,managerFor}){
  const base=path.join(dataDir,'ModelPackages','.inbox'),previews=new Map(),work=new Set();let closed=false;
@@ -41,7 +41,7 @@ export function createModelPackageImports({dataDir,managerFor}){
   },
   cancel(provider,token){claim(provider,token);drop(token);return {cancelled:true};},
   async uninstall(provider,model){providerType(provider);if([...work].some(w=>w.provider===provider))throw fail('Model package operation in progress',409);return tracked(provider,()=>managerFor(provider).uninstall(model));},
-  async provision(provider,source,verifyManifest=false){if(provider!=='localpython')throw fail('This provider does not need Python runtime',400);reserve(provider);return tracked(provider,()=>managerFor(provider).provisionRuntime(source,{verifyManifest}));},
+  async provision(provider,source,verifyManifest=false){if(!['localpython','localpython-tts'].includes(provider))throw fail('This provider does not need Python runtime',400);reserve(provider);return tracked(provider,()=>managerFor(provider).provisionRuntime(source,{verifyManifest}));},
   async close(){closed=true;for(const w of work)w.ctl.abort();await Promise.allSettled([...work].map(w=>w.promise));for(const [token,e] of previews){previews.delete(token);cleanup(e);}}
  };
 }

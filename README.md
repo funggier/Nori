@@ -24,6 +24,7 @@ Copied MIT components retain their original licenses: Local Computer (LConnect),
 
 Start locally with `Start-Nori.cmd`. For a trusted LAN setup, configure your own address, port and password; the retired `Start-Nori-8898.cmd` is not included. See [Config and LAN Guide (Thai)](docs/CONFIG_TH.md). For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
 
+- **v0.47.26 (Read Aloud and model residency)** Optional server-side streaming speech, LocalPython TTS packages and independent STT/TTS model residency. [Thai release notes](docs/RELEASE_NOTES_v0.47.26_TH.md).
 - **v0.47.25 (Local model packages)** Separate LocalPython and LocalONNX model installation, rights and digest review, portable runtime and user-provided models. [Thai release notes](docs/RELEASE_NOTES_v0.47.25_TH.md).
 - **v0.47.24 (Voice Input, LocalONNX & Reasoning Effort)** Adds optional dictation, native ONNX CPU, explicit role Effort and trusted LAN HTTPS. [Thai release notes](docs/RELEASE_NOTES_v0.47.24_TH.md).
 - **v0.47.23 (Unity Standard User Startup)** Adds the project-bound Unity open tool through the non-elevated desktop shell, safe Administrator and Scene Backup recovery, and retains Safe Mode. [Thai release notes](docs/RELEASE_NOTES_v0.47.23_TH.md).

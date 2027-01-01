@@ -6,12 +6,12 @@ import {createLocalONNX} from './localonnx.js';
 import {createONNXPackages} from './onnx-packages.js';
 import {createLocalPython} from './localpython.js';
 
-export const VOICE_DEFAULTS=Object.freeze({enabled:false,provider:'localonnx',model:'paxa-poopeyasr-50m',autoStop:true,silenceSeconds:1.5});
+export const VOICE_DEFAULTS=Object.freeze({enabled:false,provider:'localonnx',model:'paxa-poopeyasr-50m',autoStop:true,silenceSeconds:1.5,keepLoaded:false});
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 function normalize(value,previous=VOICE_DEFAULTS){
  if(!value||typeof value!=='object'||Array.isArray(value))throw fail('Invalid voice settings');
  const next={...previous};
- for(const name of ['enabled','autoStop'])if(Object.hasOwn(value,name)){if(typeof value[name]!=='boolean')throw fail('Invalid '+name);next[name]=value[name];}
+ for(const name of ['enabled','autoStop','keepLoaded'])if(Object.hasOwn(value,name)){if(typeof value[name]!=='boolean')throw fail('Invalid '+name);next[name]=value[name];}
  if(Object.hasOwn(value,'provider')){if(!['localonnx','localpython','ollama'].includes(value.provider))throw fail('Invalid voice provider');if(value.provider!==next.provider){next.provider=value.provider;next.model=value.provider==='localonnx'?VOICE_DEFAULTS.model:'';}}
  if(Object.hasOwn(value,'model')){if(typeof value.model!=='string'||value.model.length>200||/[\u0000-\u001f]/.test(value.model))throw fail('Invalid voice model');next.model=value.model.trim();}
  if(Object.hasOwn(value,'silenceSeconds')){if(typeof value.silenceSeconds!=='number'||!Number.isFinite(value.silenceSeconds)||value.silenceSeconds<.5||value.silenceSeconds>5)throw fail('Silence timeout must be 0.5–5 seconds');next.silenceSeconds=value.silenceSeconds;}
@@ -36,6 +36,20 @@ export function createVoiceInputService({dataDir,ollamaBase,fetchImpl=fetch}={})
  const file=path.join(dataDir,'Global','voice-input.json'), onnxPackages=createONNXPackages({dataDir}), local=createLocalONNX({dataDir,packages:onnxPackages}),python=createLocalPython({dataDir});
  let settings={...VOICE_DEFAULTS},closed=false,active=null;
  try{settings=normalize(JSON.parse(fs.readFileSync(file,'utf8')));}catch(error){if(error.code!=='ENOENT')throw fail('Invalid persisted voice input settings',500);}
+ let residencyChain=Promise.resolve(),residencyRevision=0,residencyError=null;
+ function syncResidency(){
+  const revision=++residencyRevision,desired={...settings};residencyError=null;
+  residencyChain=residencyChain.catch(()=>{}).then(async()=>{
+   if(closed||revision!==residencyRevision)return;
+   const target=desired.enabled&&desired.keepLoaded?desired.provider:null;
+   if(target!=='localonnx')await local.setKeepLoaded(false);
+   if(target!=='localpython'&&python.setKeepLoaded)await python.setKeepLoaded(false);
+   if(closed||revision!==residencyRevision||!desired.model)return;
+   if(target==='localonnx')await local.setKeepLoaded(true,{model:desired.model});
+   if(target==='localpython'&&python.setKeepLoaded)await python.setKeepLoaded(true,{model:desired.model});
+  }).catch(error=>{if(revision===residencyRevision&&!closed)residencyError=error.message;});
+ }
+ if(settings.enabled&&settings.keepLoaded)syncResidency();
  async function request(base,route,{signal,timeout=15000,...options}={}){
    const bounded=AbortSignal.timeout(timeout);const combined=signal?AbortSignal.any([signal,bounded]):bounded;
    try{return await boundedJSON(await fetchImpl(base+route,{signal:combined,redirect:'error',...options}));}
@@ -53,12 +67,13 @@ export function createVoiceInputService({dataDir,ollamaBase,fetchImpl=fetch}={})
     fs.mkdirSync(path.dirname(file),{recursive:true});const tmp=file+'.'+crypto.randomUUID()+'.tmp';
     try{fs.writeFileSync(tmp,JSON.stringify(next,null,2)+'\n',{mode:0o600});fs.renameSync(tmp,file);}finally{fs.rmSync(tmp,{force:true});}
     if(active&&(next.enabled!==settings.enabled||next.provider!==settings.provider||next.model!==settings.model))active.abort();
-    settings=next;return {...settings};
+    const changed=['enabled','provider','model','keepLoaded'].some(k=>next[k]!==settings[k]);settings=next;if(changed)syncResidency();return {...settings};
   },
-  modelPackages(provider){if(provider==='localonnx')return {describe:async()=>({id:'localonnx',label:'LocalONNX',runtimeReady:true,models:onnxPackages.list()}),inspect:onnxPackages.inspect,install:onnxPackages.install,uninstall:async id=>{if(active)throw fail('Stop Voice Input before removing a model',409);return onnxPackages.uninstall(id);}};if(provider==='localpython')return python;throw fail('Unsupported model package provider',404);},
+  async residencyStatus(){const p=settings.provider;if(p==='localonnx')return {...local.residency(),supported:true,...(residencyError?{error:residencyError}:{})};if(p==='localpython'){const d=python.residency?python.residency():await python.describe();return {...(d.resident||{state:'unloaded'}),keepLoaded:settings.keepLoaded,supported:typeof python.setKeepLoaded==='function',...(residencyError?{error:residencyError}:{})};}return {state:'external',supported:false,reason:'Ollama residency is managed by its own server'};},
+  modelPackages(provider){if(provider==='localonnx')return {describe:async()=>({id:'localonnx',label:'LocalONNX',runtimeReady:true,models:onnxPackages.list()}),inspect:onnxPackages.inspect,install:onnxPackages.install,uninstall:async id=>{if(active)throw fail('Stop Voice Input before removing a model',409);if(local.residency().model===id)await local.unload();return onnxPackages.uninstall(id);}};if(provider==='localpython')return python;throw fail('Unsupported model package provider',404);},
   async catalog(){
     const localModels=local.list();
-    const remote={id:'ollama',label:'Ollama',models:[]};
+    const remote={id:'ollama',label:'Ollama',models:[],keepLoadedSupported:false};
     try{
       const base=safeBase(ollamaBase), catalogSignal=AbortSignal.timeout(15000), tags=await request(base,'/api/tags',{signal:catalogSignal,timeout:5000});
       const names=[...new Set((Array.isArray(tags.models)?tags.models:[]).map(x=>x?.name||x?.model).filter(x=>typeof x==='string'&&x&&x.length<=200))].slice(0,256);
@@ -69,7 +84,7 @@ export function createVoiceInputService({dataDir,ollamaBase,fetchImpl=fetch}={})
         }));remote.models.push(...list);
       }
     }catch{remote.error='Ollama catalog unavailable';}
-    return {providers:[{id:'localonnx',label:'LocalONNX',models:localModels},remote,await python.describe()]};
+    return {providers:[{id:'localonnx',label:'LocalONNX',models:localModels,keepLoadedSupported:true},remote,{...await python.describe(),keepLoadedSupported:typeof python.setKeepLoaded==='function'}]};
   },
   async transcribe({wav,signal}={}){
     if(closed)throw fail('Voice input service closed',503);
@@ -83,6 +98,9 @@ export function createVoiceInputService({dataDir,ollamaBase,fetchImpl=fetch}={})
     const combined=signal?AbortSignal.any([controller.signal,signal]):controller.signal;
     try{
       let text;
+      await residencyChain;combined.throwIfAborted();
+      if(selected.keepLoaded&&selected.provider==='localonnx'&&local.residency().state!=='ready')await local.setKeepLoaded(true,{model:selected.model});
+      if(selected.keepLoaded&&selected.provider==='localpython'&&python.setKeepLoaded)await python.setKeepLoaded(true,{model:selected.model});
       if(selected.provider==='localonnx')text=await local.transcribe(data,combined,selected.model);
       else if(selected.provider==='localpython')text=await python.transcribe({model:selected.model,wav:data.bytes,signal:combined});
       else{
@@ -98,6 +116,6 @@ export function createVoiceInputService({dataDir,ollamaBase,fetchImpl=fetch}={})
       return {text,provider:selected.provider,model:selected.model};
     }finally{if(active===controller)active=null;}
   },
-  async close(){closed=true;active?.abort();await Promise.allSettled([local.close(),python.close()]);}
+  async close(){closed=true;residencyRevision++;active?.abort();await Promise.allSettled([local.close(),python.close(),residencyChain]);}
  };
 }

@@ -1,5 +1,6 @@
 import {createVoiceComposer,mountVoiceSettings} from './voice-input.js';
 import {mountModelPackagePage} from './model-packages-ui.js';
+import {createReadAloudClient,mountReadAloudSettings} from './read-aloud.js';
 let disposeModelPackagePage=()=>{};
 import {createAttachmentComposer,disposeAttachmentViews,renderCodeBlocks,renderMessageAttachments,renderGroupArchive,renderGroupOutputs} from './attachment-ui.js';
 
@@ -42,6 +43,8 @@ const fileDraft=createAttachmentComposer({
   onChange:enableControls,onError:toast
 });
 const voiceComposer=createVoiceComposer({button:$('voiceInputBtn'),status:$('voiceInputStatus'),input:ui.input,canRecord:()=>!ui.input.disabled&&!state.stopPending&&!state.steeringPending,notify:toast});
+const readAloudClient=createReadAloudClient({api,notify:toast});
+function attachSpeechButton(root,messageId,gid=state.groupId,sid=state.sessionId){if(!root||!messageId||!gid||!sid)return;let actions=root.querySelector('.messageAudioActions');if(!actions){actions=document.createElement('div');actions.className='messageAudioActions';root.append(actions);}readAloudClient.addButton(actions,{gid,sid,messageId});}
 let groupFilesRequest=0;
 function openGroupFiles(gid){
   const group=state.groups.find(item=>item.id===gid);
@@ -160,7 +163,7 @@ function surfaceNav(mode,scope){
    }
  }else if(scope?.kind==='global'){
    add('Providers',openSettings);add('Role Configuration Default',openRoleDefaults);add('Generation Process Scheduler',openModelScheduler);
-   add('Voice Input',openVoiceInputSettings);add('LocalPython Models',()=>openModelPackages('localpython'));add('LocalONNX Models',()=>openModelPackages('localonnx'));add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
+   add('Voice Input',openVoiceInputSettings);add('LocalPython Models',()=>openModelPackages('localpython'));add('LocalONNX Models',()=>openModelPackages('localonnx'));add('Read Aloud',openReadAloudSettings);add('LocalPython TTS Models',()=>openModelPackages('localpython-tts'));add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
  }else if(scope?.kind==='group'){
    add('Group Settings',()=>openGroupSettings(scope.gid));add('Plugins & Permissions',()=>openPluginSettings(scope.gid));
    add('Group Status',()=>openWorkspaceStatus(scope.gid));add('Group Files',()=>openGroupFiles(scope.gid));add('NoriComputer',()=>openNoriComputer(scope.gid));
@@ -518,7 +521,7 @@ function renderStoredMessage(message,before=null){
   const bubble=createMessage(message.role,message.content,message.model,message.status,before,message.attachments);
   const root=bubble.parentElement;
   root.dataset.messageId=message.id;
-  if(message.role==='assistant')renderMessageTiming(root,message);
+  if(message.role==='assistant'){renderMessageTiming(root,message);attachSpeechButton(root,message.id);}
   if(Number.isSafeInteger(message.activityId)){
     const link=btn('ดูกิจกรรม','secondary compact activityLink',()=>activity.reveal(message.activityId).catch(error=>toast(error.message)));
     root.append(link);
@@ -2006,11 +2009,13 @@ async function openWorkCheckpoints(gid){
 // Profile records are inspected through NoriCortex; Core owns all updates.
 
 async function openModelPackages(provider){
- const data=await api('/api/model-packages/'+provider);openGlobalPage(provider==='localpython'?'LocalPython Models':'LocalONNX Models',content=>{disposeModelPackagePage=mountModelPackagePage({content,provider,initial:data,api,notify:toast});});
+ const data=await api('/api/model-packages/'+provider);openGlobalPage(provider==='localpython'?'LocalPython Models':provider==='localpython-tts'?'LocalPython TTS Models':'LocalONNX Models',content=>{disposeModelPackagePage=mountModelPackagePage({content,provider,initial:data,api,notify:toast});});
 }
+function watchVoiceResidency(route,id){const epoch=surfaceEpoch;let busy=false;const refresh=async()=>{if(surfaceEpoch!==epoch||!$('dialog').open){clearInterval(timer);return;}if(busy)return;busy=true;try{const {residency}=await api(route);const el=$(id);if(el&&surfaceEpoch===epoch&&residency)el.textContent='Model status: '+(residency.state||'unknown')+(residency.model?' · '+residency.model:'')+(residency.error?' · '+residency.error:residency.reason?' · '+residency.reason:'');}catch{}finally{busy=false;}};const timer=setInterval(refresh,1800);void refresh();}
+async function openReadAloudSettings(){const [{settings},catalog]=await Promise.all([api('/api/read-aloud/settings'),api('/api/read-aloud/models')]);let read;openGlobalPage('Read Aloud',content=>{read=mountReadAloudSettings(content,settings,catalog);},async()=>{const result=await api('/api/read-aloud/settings','PUT',read());readAloudClient.setSettings(result.settings);},'Save');watchVoiceResidency('/api/read-aloud/status','readAloudResidency');}
 async function openVoiceInputSettings(){
- const {settings}=await api('/api/voice-input/settings');const catalog=await api('/api/voice-input/models');let read;
- openGlobalPage('Voice Input',content=>{read=mountVoiceSettings(content,settings,catalog);},async()=>{const result=await api('/api/voice-input/settings','PUT',read());voiceComposer.setSettings(result.settings);},'Save');
+ const [{settings},catalog]=await Promise.all([api('/api/voice-input/settings'),api('/api/voice-input/models')]);let read;
+ openGlobalPage('Voice Input',content=>{read=mountVoiceSettings(content,settings,catalog);},async()=>{const result=await api('/api/voice-input/settings','PUT',read());voiceComposer.setSettings(result.settings);},'Save');watchVoiceResidency('/api/voice-input/status','voiceResidency');
 }
 async function openSettings(){
   const {settings}=await api('/api/providers/settings');
@@ -3066,7 +3071,7 @@ function renderAssistantAnswer(bubble,assistant,gid,sid){
   if(bubble.parentElement){
     bubble.parentElement.hidden=false;
     if(assistant.id)bubble.parentElement.dataset.messageId=assistant.id;
-     renderMessageTiming(bubble.parentElement,assistant);
+     renderMessageTiming(bubble.parentElement,assistant);attachSpeechButton(bubble.parentElement,assistant.id,gid,sid);
   }
   if(state.groupId===gid&&state.sessionId===sid){
     renderModelTimeline(assistant,bubble.parentElement);
@@ -3367,4 +3372,4 @@ setInterval(async()=>{
   }catch{/* The next read can recover status without changing Core. */}
   finally{scopedStatusRefresh=false;}
 },1800);
-(async()=>{try{void api('/api/voice-input/settings').then(r=>voiceComposer.setSettings(r.settings)).catch(()=>{});await refreshGroups();await refreshModels();await showSession();await restoreChat();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();
+(async()=>{try{void api('/api/voice-input/settings').then(r=>voiceComposer.setSettings(r.settings)).catch(()=>{});void api('/api/read-aloud/settings').then(r=>readAloudClient.setSettings(r.settings)).catch(()=>{});await refreshGroups();await refreshModels();await showSession();await restoreChat();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();

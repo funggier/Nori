@@ -1,5 +1,5 @@
 export function mountModelPackagePage({content,provider,initial,api,notify}){
- const label=provider==='localpython'?'LocalPython':'LocalONNX',ext=provider==='localpython'?'.lpmodel':'.onnxmodel',route='/api/model-packages/'+provider;
+ const python=provider.startsWith('localpython'),tts=provider==='localpython-tts',label=python?(tts?'LocalPython TTS':'LocalPython'):'LocalONNX',ext=python?'.lpmodel':'.onnxmodel',route='/api/model-packages/'+provider;
  let state=initial,token=null,preview=null,disposed=false,operation=false,controller=null,confirmRemove=null;
  const heading=document.createElement('h3');heading.textContent=label+' model packages';
  const note=document.createElement('p');note.className='hint';note.textContent='Install individual '+ext+' packages from a trusted model repository. Review rights and provenance before installation. Models stay separate from Nori itself.';
@@ -13,7 +13,7 @@ export function mountModelPackagePage({content,provider,initial,api,notify}){
  async function reload(){state=await api(route);if(!disposed)render();}
  async function discard(){const old=token;token=null;preview=null;if(old)try{await api(route+'/cancel','POST',{token:old});}catch{}if(!disposed)renderPreview();}
  function renderRuntime(){
-  runtime.replaceChildren();if(provider!=='localpython')return;
+  runtime.replaceChildren();if(!python)return;
   line(runtime,'Runtime',state.runtimeReady?'Ready: portable CPython and offline dependencies':state.reason||'Not provisioned');
   if(state.runtimeReady)return;
   if(state.bundledRuntimeAvailable)runtime.append(button('Prepare bundled LocalPython runtime',()=>task('Preparing portable Python runtime…',async()=>{await api(route+'/provision','POST',{bundled:true});await reload();status.textContent='LocalPython runtime ready.';}),'prepareBundledPython'));

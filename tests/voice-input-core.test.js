@@ -17,7 +17,7 @@ const json=value=>Response.json(value);
 
 test('default disabled, settings validated and durable; no voice payload persisted',async t=>{
  const dataDir=temp(t), service=createVoiceInputService({dataDir,ollamaBase:'http://localhost:11434',fetchImpl:async()=>{throw Error('unexpected dispatch');}});
- assert.deepEqual(service.getSettings(),{enabled:false,provider:'localonnx',model:'paxa-poopeyasr-50m',autoStop:true,silenceSeconds:1.5});
+ assert.deepEqual(service.getSettings(),{enabled:false,provider:'localonnx',model:'paxa-poopeyasr-50m',autoStop:true,silenceSeconds:1.5,keepLoaded:false});
  await assert.rejects(service.transcribe({wav:wav()}),/disabled/i);
  assert.throws(()=>service.updateSettings({silenceSeconds:8}),/silence/i);
  assert.throws(()=>service.updateSettings({provider:'bogus'}),/provider/i);
@@ -114,3 +114,12 @@ test('actual ONNX Runtime Node CPU inference through Paxa worker using synthetic
 
 import {fixture as archiveFixture} from './helpers/onnx-package-fixture.mjs';
 test('installed LocalONNX package resolves its exact version and executes native CPU graph',async t=>{ const dataDir=temp(t),file=path.join(dataDir,'native.onnxmodel');fs.writeFileSync(file,archiveFixture({graph:fixtureModel()}));const service=createVoiceInputService({dataDir,fetchImpl:async()=>{throw Error('unexpected network');}});const manager=service.modelPackages('localonnx'),p=await manager.inspect(file);await manager.install(file,{sha256:p.sha256});service.updateSettings({enabled:true,model:p.id});assert.equal((await service.catalog()).providers[0].models.find(m=>m.id===p.id).available,true);assert.deepEqual(await service.transcribe({wav:wav()}),{text:'aabb',provider:'localonnx',model:p.id});await service.close();});
+
+test('LocalONNX Keep loaded preloads one real native worker, reuses it, then releases it',async t=>{
+ const {createLocalONNX}=await import('../src/core/voice-input/localonnx.js');const {validateWav}=await import('../src/core/voice-input/wav.js');
+ const dataDir=temp(t),folder=path.join(dataDir,'Models','LocalONNX','paxa-poopeyasr-50m');fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'model.int8.onnx'),fixtureModel());const engine=createLocalONNX({dataDir});const data=validateWav(wav());
+ try{assert.equal(engine.residency().state,'unloaded');await engine.setKeepLoaded(true,{model:'paxa-poopeyasr-50m'});const p=engine.residency();assert.equal(p.state,'ready');assert.ok(p.workerId>0);assert.equal(await engine.transcribe(data,new AbortController().signal),'aabb');assert.equal(engine.residency().workerId,p.workerId);assert.equal(await engine.transcribe(data,new AbortController().signal),'aabb');assert.equal(engine.residency().workerId,p.workerId);await engine.setKeepLoaded(false);assert.equal(engine.residency().state,'unloaded');assert.equal(await engine.transcribe(data,new AbortController().signal),'aabb');assert.equal(engine.residency().state,'unloaded');}finally{await engine.close();}
+});
+
+test('Voice Input keep-loaded setting persists independently and unloads disabled provider',async t=>{const dir=temp(t),folder=path.join(dir,'Models','LocalONNX','paxa-poopeyasr-50m');fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'model.int8.onnx'),fixtureModel());let service=createVoiceInputService({dataDir:dir});const wait=async f=>{for(let i=0;i<100;i++){const s=await service.residencyStatus();if(f(s))return s;await new Promise(r=>setTimeout(r,15));}throw Error('residency did not settle');};
+try{service.updateSettings({enabled:true,keepLoaded:true});const first=await wait(s=>s.state==='ready');assert.equal((await service.transcribe({wav:wav()})).text,'aabb');assert.equal((await service.residencyStatus()).workerId,first.workerId);service.updateSettings({enabled:false});await wait(s=>s.state==='unloaded');assert.equal(service.getSettings().keepLoaded,true);await service.close();service=createVoiceInputService({dataDir:dir});assert.equal(service.getSettings().keepLoaded,true);assert.equal(service.getSettings().enabled,false);assert.equal((await service.residencyStatus()).state,'unloaded');}finally{await service.close();}});

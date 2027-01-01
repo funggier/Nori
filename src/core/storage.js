@@ -45,7 +45,8 @@ const rolloverSettings = s => ({enabled:!Number.isInteger(s.autoRollover?.revisi
   revision:Number.isInteger(s.autoRollover?.revision)?s.autoRollover.revision:0,
   thresholdPercent:Number.isInteger(s.autoRollover?.thresholdPercent)&&s.autoRollover.thresholdPercent>=30&&s.autoRollover.thresholdPercent<=85?s.autoRollover.thresholdPercent:85,model:typeof s.autoRollover?.model==='string'?s.autoRollover.model:''});
 
-export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinuation=coreManagedMemory}={}) {
+export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinuation=coreManagedMemory,onAssistantCommitted}={}) {
+  const assistantCommitted=(gid,sid,message)=>{if(message.role==='assistant'&&['complete','milestone'].includes(message.status))try{onAssistantCommitted?.({gid,sid,...message});}catch{/* Speech playback is an optional side effect, not Chat persistence authority. */}};
   const data = path.resolve(baseDir);
   const groupsDir = path.join(data, 'SessionGroups');
   const globalDir = path.join(data, 'Global');
@@ -761,7 +762,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
           const temporary=file+'.'+crypto.randomUUID()+'.tmp';
           try{fs.writeFileSync(temporary,lines.join('\n'),'utf8');fs.renameSync(temporary,file);}
           finally{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
-          touchGroup(gid);
+          touchGroup(gid);assistantCommitted(gid,sid,completed);
           return completed;
         }
       }
@@ -771,7 +772,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       const dir = sessionPath(gid, sid);
       const m = { id: crypto.randomUUID(), role, content: String(content), createdAt: now(), ...extras };
       fs.appendFileSync(path.join(dir, 'messages.jsonl'), JSON.stringify(m) + '\n', 'utf8');
-      touchGroup(gid); return m;
+      touchGroup(gid);assistantCommitted(gid,sid,m);return m;
     },
     appendAgentEvent(gid,sid,entry) {
       const dir=sessionPath(gid,sid);

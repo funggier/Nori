@@ -5,7 +5,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 import {validateWav} from './wav.js';
-import {createAliasManager,releaseStaleAlias} from './localpython-host/drive-alias.mjs';
+import {createSharedAliasLease,releaseStaleAlias} from './localpython-host/drive-alias.mjs';
+import {attachLocalPythonResident} from './resident-provider.js';
 
 const HERE=path.dirname(fileURLToPath(import.meta.url));
 const HOST=path.join(HERE,'localpython-host','host.py');
@@ -81,7 +82,7 @@ export function createLocalPython({dataDir}={}){
  const root=path.resolve(dataDir,'ModelPackages','LocalPython');
  const runtimeRoot=path.join(root,'runtime'),python=path.join(runtimeRoot,'python','python.exe'),uv=path.join(runtimeRoot,'tools','uv.exe'),marker=path.join(runtimeRoot,'.nori-localpython-runtime.json');
  const children=new Map();
- const alias=createAliasManager({dataDir:root});
+ const alias=createSharedAliasLease({dataDir:root});
  let closed=false,mutation=null;
  const check=()=>{if(closed)throw fail('LocalPython is closed',503);};
  async function ensureRoot(){
@@ -212,5 +213,5 @@ export function createLocalPython({dataDir}={}){
     await Promise.allSettled([...running.map(x=>x.completion),...(state?.promise?[state.promise]:[])]);
   }
  };
- return provider;
+ return attachLocalPythonResident(provider,{dataDir,kind:'stt'});
 }
