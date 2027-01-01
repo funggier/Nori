@@ -35,7 +35,7 @@ test('LocalPython actual offline V4 runtime: inspect, trust, install, transcribe
  const dataDir=await temp();const p=createLocalPython({dataDir});
  try {
  const expectedManifest=await fs.stat(path.join(runtimeSrc,"runtime-manifest.json")).then(()=>true,()=>false);
- const provision=await p.provisionRuntime(runtimeSrc,{verifyManifest:expectedManifest});assert.equal(provision.runtimeReady,true);assert.equal(provision.manifestVerified,expectedManifest);
+ const provision=await p.provisionRuntime(runtimeSrc,{verifyManifest:expectedManifest,acceptedRuntimeTerms:'msvc-redist-2026-01'});assert.equal(provision.runtimeReady,true);assert.equal(provision.manifestVerified,expectedManifest);
  const inspected=await p.inspect(packagePath);assert.equal(inspected.requiresTrust,true);assert.match(inspected.sha256,/^[a-f0-9]{64}$/);assert.ok(["personal-only","commercial-allowed","review-required"].includes(inspected.rights.usage));
  const fixturePython=path.join(dataDir,'ModelPackages','LocalPython','runtime','python','python.exe');
  const fixtureCode="import sys,zipfile,json,hashlib\n"
@@ -84,4 +84,18 @@ test('LocalPython forced owner termination releases only installation-owned driv
    try{releaseStaleLocalPythonAlias({dataDir});}catch{}
    await fs.rm(dataDir,{recursive:true,force:true});
  }
+});
+test('public Microsoft runtime requires explicit matching terms before it can launch executable payloads',async()=>{
+ const dataDir=await temp(),source=path.join(dataDir,'source'),p=createLocalPython({dataDir:path.join(dataDir,'data')});
+ try{
+   await fs.mkdir(path.join(source,'python'),{recursive:true});await fs.mkdir(path.join(source,'tools'),{recursive:true});
+   const bytes=Buffer.from('not executable'),{createHash}=await import('node:crypto'),sha256=createHash('sha256').update(bytes).digest('hex');
+   const files=['python/python.exe','tools/uv.exe'];for(const f of files)await fs.writeFile(path.join(source,f),bytes);
+   await fs.writeFile(path.join(source,'runtime-manifest.json'),JSON.stringify({format:'nori.localpython.runtime-source',version:1,rights:{termsVersion:'msvc-redist-2026-01'},files:files.map(path=>({path,size:bytes.length,sha256}))}));
+   for(const options of [{verifyManifest:true},{verifyManifest:true,acceptedRuntimeTerms:'obsolete'},{verifyManifest:false}]){
+     await assert.rejects(p.provisionRuntime(source,options),e=>e.status===403&&/runtime terms/i.test(e.message));
+     assert.equal((await p.describe()).runtimeReady,false);
+   }
+   await assert.rejects(p.provisionRuntime(source,{verifyManifest:true,acceptedRuntimeTerms:'msvc-redist-2026-01'}),e=>e.status!==403);
+ }finally{await p.close();await fs.rm(dataDir,{recursive:true,force:true});}
 });

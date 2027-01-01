@@ -7,6 +7,7 @@ import {spawn} from 'node:child_process';
 import {validateWav} from './wav.js';
 import {createSharedAliasLease,releaseStaleAlias} from './localpython-host/drive-alias.mjs';
 import {attachLocalPythonResident} from './resident-provider.js';
+import {LOCALPYTHON_RUNTIME_TERMS} from './runtime-terms.js';
 
 const HERE=path.dirname(fileURLToPath(import.meta.url));
 const HOST=path.join(HERE,'localpython-host','host.py');
@@ -150,7 +151,7 @@ export function createLocalPython({dataDir}={}){
    try{return {id:'localpython',label:'LocalPython',runtimeReady:true,models:(await host('list')).models};}
    catch(error){return {id:'localpython',label:'LocalPython',runtimeReady:true,models:[],reason:error.message};}
   },
-  async provisionRuntime(sourceDir,{verifyManifest=false}={}){return exclusive(async signal=>{
+  async provisionRuntime(sourceDir,{verifyManifest=false,acceptedRuntimeTerms}={}){return exclusive(async signal=>{
    await ensureRoot();
    if(typeof sourceDir!=='string'||!path.isAbsolute(sourceDir)||sourceDir.startsWith('\\\\'))throw fail('Select an absolute local portable runtime folder');
    const source=path.resolve(sourceDir);if(source.toLowerCase()===root.toLowerCase()||source.toLowerCase().startsWith(root.toLowerCase()+path.sep))throw fail('Select a separate trusted portable runtime source directory');
@@ -158,6 +159,8 @@ export function createLocalPython({dataDir}={}){
    if((await fs.lstat(source)).isSymbolicLink()||(await fs.lstat(path.join(source,'tools'))).isSymbolicLink())throw fail('Unsafe portable runtime source');
    if(await runtimeReady())return {runtimeReady:true,alreadyProvisioned:true};
    const verifiedSource=await runtimeManifest(source,{required:verifyManifest,signal});
+   const termsVersion=verifiedSource?.manifest?.rights?.termsVersion??(verifyManifest?LOCALPYTHON_RUNTIME_TERMS.version:undefined);
+   if(termsVersion!==undefined&&(termsVersion!==LOCALPYTHON_RUNTIME_TERMS.version||acceptedRuntimeTerms!==termsVersion))throw fail('Accept the current Microsoft runtime terms before provisioning the bundled LocalPython runtime',403);
    try{await fs.lstat(runtimeRoot);throw fail('Existing incomplete runtime folder; inspect it before provisioning');}catch(e){if(e.code!=='ENOENT')throw e;}
    const budget={files:0,bytes:0};await verifyTree(path.join(source,'python'),budget,signal);
    const stage=await fs.mkdtemp(path.join(root,'.runtime-stage-'));
@@ -175,7 +178,7 @@ export function createLocalPython({dataDir}={}){
      if(u.code!==0||!/^uv\s+\d+\.\d+/.test(u.stdout.trim()))throw fail('Portable uv executable is not ready');
      const packageVendor=path.join(stage,'python','Lib','site-packages','pip','_vendor','packaging','__init__.py');
      if(!await statRegular(packageVendor))throw fail('Portable Python must include pinned pip vendor packaging metadata support');
-     await fs.writeFile(path.join(stage,'.nori-localpython-runtime.json'),JSON.stringify({format:'nori.localpython.runtime',python:p.stdout.trim(),uv:u.stdout.trim(),sourceManifestSha256:verifiedSource?.sha256||null})+'\n',{flag:'wx'});
+     await fs.writeFile(path.join(stage,'.nori-localpython-runtime.json'),JSON.stringify({format:'nori.localpython.runtime',python:p.stdout.trim(),uv:u.stdout.trim(),sourceManifestSha256:verifiedSource?.sha256||null,...(termsVersion?{runtimeTerms:{version:termsVersion,acceptedAt:new Date().toISOString()}}:{})})+'\n',{flag:'wx'});
      await fs.rename(stage,runtimeRoot);return {runtimeReady:true,python:p.stdout.trim(),uv:u.stdout.trim(),manifestVerified:!!verifiedSource};
    }finally{await fs.rm(stage,{recursive:true,force:true}).catch(()=>{});}
   });},

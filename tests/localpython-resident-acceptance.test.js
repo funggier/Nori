@@ -18,7 +18,7 @@ test('real independent resident STT and TTS, reuse, abort, unload', {timeout:900
  async function install(provider,file){const x=await provider.inspect(file);await provider.install(file,{sha256:x.sha256,trustExternalCode:true});return {model:x.package.id+'@'+x.package.version,voice:x.voices?.[0].id}}
  async function speak(cfg,text,speed=1){const chunks=[];for await(const c of tts.synthesizeChunks({...cfg,textSegments:[text],speed}))chunks.push(c);assert.equal(chunks.length,1);assert.ok(chunks[0].pcm.length>1000);return chunks[0]}
  try{
-   await stt.provisionRuntime(path.resolve(here,'../Runtime/LocalPython'),{verifyManifest:true});
+   await stt.provisionRuntime(path.resolve(here,'../Runtime/LocalPython'),{verifyManifest:true,acceptedRuntimeTerms:'msvc-redist-2026-01'});
    const lp=ttsSource;
    const t=await install(tts,lp),s=await install(stt,sttSource);
    const sample=path.join(dataDir,'synthetic.wav');const ps="Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $fmt=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono); $s.SetOutputToWaveFile('"+sample.replaceAll("'","''")+"',$fmt);$s.Speak('Hello world. The weather is sunny today.');$s.Dispose()";execFileSync('powershell.exe',['-NoProfile','-Command',ps],{windowsHide:true});const wav=await fs.readFile(sample);

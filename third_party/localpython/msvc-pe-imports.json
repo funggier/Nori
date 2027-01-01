@@ -1,0 +1,296 @@
+[
+  {
+    "file": "python/DLLs/_asyncio.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_bz2.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_ctypes.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_ctypes_test.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_decimal.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_elementtree.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_hashlib.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_lzma.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_msi.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_multiprocessing.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_overlapped.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_queue.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_socket.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_sqlite3.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_ssl.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_testbuffer.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_testcapi.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_testconsole.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_testimportmultiple.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_testinternalcapi.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_testmultiphase.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_tkinter.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_uuid.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/_zoneinfo.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/libcrypto-3-x64.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/libffi-8.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/libssl-3-x64.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/pyexpat.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/select.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/sqlite3.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/tcl86t.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/tk86t.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/unicodedata.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/DLLs/winsound.pyd",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/Lib/site-packages/setuptools/cli-32.exe",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/Lib/site-packages/setuptools/cli-64.exe",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/Lib/site-packages/setuptools/cli-arm64.exe",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/Lib/site-packages/setuptools/cli.exe",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/Lib/site-packages/setuptools/gui-32.exe",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/Lib/site-packages/setuptools/gui-64.exe",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/Lib/site-packages/setuptools/gui-arm64.exe",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/Lib/site-packages/setuptools/gui.exe",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/python.exe",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/python311.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/pythonw.exe",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/tcl/dde1.4/tcldde14.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/tcl/reg1.3/tclreg13.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/tcl/tix8.4.3/tix84.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  },
+  {
+    "file": "python/vcruntime140_1.dll",
+    "runtime": [
+      "vcruntime140.dll"
+    ]
+  }
+]

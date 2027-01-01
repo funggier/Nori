@@ -54,7 +54,7 @@ if(-not(Test-Path -LiteralPath (Join-Path $voiceVendor 'node_modules\onnxruntime
   Push-Location $voiceVendor
   try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Voice Input native dependencies installation failed'} } finally {Pop-Location}
 }
-$items = @('src','web','Plugins','Config','docs','scripts','tests','UtilityScripts','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Start-Nori-8898.cmd','Build-Portable.ps1','.gitignore')
+$items = @('src','web','Plugins','Config','docs','scripts','tests','UtilityScripts','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Start-Nori-8898.cmd','Build-Portable.ps1','.gitignore','.gitattributes')
 foreach($item in $items) {
   $source = Join-Path $root $item
   if (-not (Test-Path -LiteralPath $source)) { throw "Required source not found: $item" }

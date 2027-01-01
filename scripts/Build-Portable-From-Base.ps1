@@ -124,7 +124,7 @@ foreach($name in @('WorkingMindset','ThinkingCNX','ThinkingAR','ThinkingEVO','Th
   Copy-Item -LiteralPath $source -Destination $target -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Config') | Out-Null
-foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Build-Portable.ps1','.gitignore','Config\Local.example.cmd','Config\LocalComputer.SSH.example.json','Config\README.md')){
+foreach($file in @('README.md','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','Build-Portable.ps1','.gitignore','.gitattributes','Config\Local.example.cmd','Config\LocalComputer.SSH.example.json','Config\README.md')){
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file) -Force
 }
 $stagedLocalConfig = Join-Path $stage 'Config\Local.cmd'
@@ -133,6 +133,12 @@ $stagedTunnelData = Join-Path $stage 'Data\Runtime\ChatGPT-MCP-Tunnel'
 if (Test-Path -LiteralPath $stagedTunnelData) { Remove-Item -LiteralPath $stagedTunnelData -Recurse -Force }
 Copy-Item -LiteralPath (Join-Path $root 'third_party\searxng') -Destination (Join-Path $stage 'third_party') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $root 'third_party\tunnel-client') -Destination (Join-Path $stage 'third_party') -Recurse -Force
+$localPythonNotices=Join-Path $root 'third_party\localpython'
+if(Test-Path -LiteralPath $localPythonNotices){
+  $stagedNotices=Join-Path $stage 'third_party\localpython'
+  if(Test-Path -LiteralPath $stagedNotices){Remove-Item -LiteralPath $stagedNotices -Recurse -Force}
+  Copy-Item -LiteralPath $localPythonNotices -Destination $stagedNotices -Recurse -Force
+}
 $attachmentSources=Join-Path $stage 'third_party\attachments'
 New-Item -ItemType Directory -Path $attachmentSources -Force | Out-Null
 foreach($file in @('package.json','package-lock.json','monaco-entry.mjs','bundle-assets.mjs','NOTICE.md')){

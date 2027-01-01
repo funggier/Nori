@@ -49,6 +49,10 @@ try{
       Copy-Item -LiteralPath $from -Destination (Join-Path $target 'LICENSE')
     }
   }
+  $localPythonLicenses=Join-Path $root 'third_party\localpython'
+  if(Test-Path -LiteralPath $localPythonLicenses){
+    Copy-Item -LiteralPath $localPythonLicenses -Destination (Join-Path $staging 'third_party\localpython') -Recurse
+  }
   $searxng=Join-Path $staging 'third_party\searxng'
   New-Item -ItemType Directory -Path $searxng -Force | Out-Null
   Copy-Item -LiteralPath (Join-Path $root 'third_party\searxng\NOTICE.md') -Destination $searxng

@@ -26,3 +26,5 @@ as well as the original license files embedded in vendor/node_modules.
 
 This NOTICE provides attribution and does not modify any component's
 license terms or grant additional rights to third-party materials.
+The local Python speech host incorporates project-owned VoxWeaveSTT control-plane code by funggier, authorized for distribution under Nori's Apache-2.0 license. This does not change separate third-party model or runtime licenses.
+VoxWeaveTTS and NoteScript upstream incorporated components retain their MIT licenses and original notices. See src/core/voice-input/localpython-host/tts/LICENSE-VoxWeaveTTS.txt and src/core/notescript/vendor/LICENSE.

@@ -16,9 +16,18 @@ export function mountModelPackagePage({content,provider,initial,api,notify}){
   runtime.replaceChildren();if(!python)return;
   line(runtime,'Runtime',state.runtimeReady?'Ready: portable CPython and offline dependencies':state.reason||'Not provisioned');
   if(state.runtimeReady)return;
-  if(state.bundledRuntimeAvailable)runtime.append(button('Prepare bundled LocalPython runtime',()=>task('Preparing portable Python runtime…',async()=>{await api(route+'/provision','POST',{bundled:true});await reload();status.textContent='LocalPython runtime ready.';}),'prepareBundledPython'));
+  const terms=state.runtimeTerms;let accepted=null;
+  if(terms?.version){
+   const section=document.createElement('section');section.className='panelLine';
+   const title=document.createElement('h4');title.textContent='Bundled Microsoft runtime terms';section.append(title);
+   const text=document.createElement('p');text.className='hint';text.textContent=terms.text;section.append(text);
+   for(const item of terms.links||[]){const p=document.createElement('p'),a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=item.label;p.append(a);section.append(p);}
+   accepted=document.createElement('input');accepted.type='checkbox';accepted.id='acceptLocalPythonRuntimeTerms';field('I accept the Microsoft runtime terms above',accepted,section);runtime.append(section);
+  }
+  const consent=()=>accepted?.checked?terms.version:undefined;
+  if(state.bundledRuntimeAvailable)runtime.append(button('Prepare bundled LocalPython runtime',()=>task('Preparing portable Python runtime…',async()=>{if(terms?.version&&!consent())throw Error('Accept the Microsoft runtime terms first');await api(route+'/provision','POST',{bundled:true,acceptedRuntimeTerms:consent()});await reload();status.textContent='LocalPython runtime ready.';}),'prepareBundledPython'));
   const location=document.createElement('input');location.type='text';location.id='pythonRuntimePath';location.placeholder='Absolute folder on Nori host containing python/ and tools/';field('Or select trusted portable runtime on Nori host',location,runtime);
-  runtime.append(button('Prepare selected runtime',()=>task('Preparing selected runtime…',async()=>{if(!location.value.trim())throw Error('Enter a runtime folder on Nori host');await api(route+'/provision','POST',{path:location.value.trim()});await reload();status.textContent='LocalPython runtime ready.';}),'prepareSelectedPython'));
+  runtime.append(button('Prepare selected runtime',()=>task('Preparing selected runtime…',async()=>{if(!location.value.trim())throw Error('Enter a runtime folder on Nori host');await api(route+'/provision','POST',{path:location.value.trim(),acceptedRuntimeTerms:consent()});await reload();status.textContent='LocalPython runtime ready.';}),'prepareSelectedPython'));
  }
  function showPreview(result){token=result.token;preview=result.preview;if(disposed){void api(route+'/cancel','POST',{token}).catch(()=>{});return;}renderPreview();status.textContent='Package inspected. Review before installing.';}
  function renderSource(){

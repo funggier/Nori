@@ -5,6 +5,7 @@ import {primaryTlsOptions} from './core/lan-https.js';
 import {createVoiceInputService} from './core/voice-input/index.js';
 import {createModelPackageImports} from './core/voice-input/model-imports.js';
 import {createLocalPython} from './core/voice-input/localpython.js';
+import {LOCALPYTHON_RUNTIME_TERMS} from './core/voice-input/runtime-terms.js';
 import {createLocalPythonTTS} from './core/voice-input/localpython-tts.js';
 import {createReadAloud} from './core/read-aloud/index.js';
 import {createNoteScript} from './core/notescript/index.js';
@@ -2540,7 +2541,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         const packRoute=/^\/api\/model-packages\/(localonnx|localpython|localpython-tts)(?:\/(inspect|upload|install|cancel|uninstall|provision))?$/.exec(route);
         if(packRoute){
           const [,provider,operation]=packRoute;
-          if(req.method==='GET'&&!operation){const result=await modelImports.describe(provider);return json(res,200,{...result,...(['localpython','localpython-tts'].includes(provider)?{bundledRuntimeAvailable:fs.existsSync(path.join(projectDir,'Runtime','LocalPython','runtime-manifest.json'))}:{})});}
+          if(req.method==='GET'&&!operation){const result=await modelImports.describe(provider);return json(res,200,{...result,...(['localpython','localpython-tts'].includes(provider)?{bundledRuntimeAvailable:fs.existsSync(path.join(projectDir,'Runtime','LocalPython','runtime-manifest.json')),runtimeTerms:LOCALPYTHON_RUNTIME_TERMS}:{})});}
           if(req.method==='POST'&&operation){
             if(!isLoopbackHost(remoteAddress)&&!req.socket.encrypted)throw requestError('Model package management requires trusted HTTPS on LAN or localhost',403);
             if(req.headers.origin&&new URL(req.headers.origin).protocol!==(req.socket.encrypted?'https:':'http:'))throw requestError('Origin scheme does not match connection',403);
@@ -2553,7 +2554,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             const body=await payload(req,16384);
             if((operation==='inspect'||operation==='provision'&&body.bundled!==true)&&!localClient)throw requestError('Select a server-local path on the Nori host itself, or use package upload',403);
             if(operation==='inspect')return json(res,200,await modelImports.inspectLocal(provider,body.path));
-            if(operation==='provision')return json(res,200,await modelImports.provision(provider,body.bundled===true?path.join(projectDir,'Runtime','LocalPython'):body.path,body.bundled===true));
+            if(operation==='provision')return json(res,200,await modelImports.provision(provider,body.bundled===true?path.join(projectDir,'Runtime','LocalPython'):body.path,body.bundled===true,body.acceptedRuntimeTerms));
             if(operation==='install')return json(res,200,await modelImports.install(provider,body.token,body.trustExternalCode));
             if(operation==='cancel')return json(res,200,modelImports.cancel(provider,body.token));
             if(operation==='uninstall')return json(res,200,await modelImports.uninstall(provider,body.model));

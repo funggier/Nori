@@ -144,3 +144,46 @@ not an additional license replacing the original terms.
 ## Portable npm 11.16.0
 
 The official Node.js v24.18.0 Windows-x64 distribution includes npm 11.16.0 (Artistic-2.0). The entire verified npm tree, including its dependency license files, is preserved in Runtime/node_modules/npm. The precise pinned archive provenance, SHA-256 and every payload hash are recorded in scripts/node-runtime-lock.json and Runtime/npm-manifest.json. Nori-owned npm.cmd and npx.cmd point only to the sibling bundled Node executable.
+
+
+## LocalPython optional portable runtime and NoteScript (v0.47.28 public candidate)
+
+The LocalPython STT worker protocol and supporting package/runtime utilities in
+[src/core/voice-input/localpython-host/voxweavestt](src/core/voice-input/localpython-host/voxweavestt)
+derive from the owner's VoxWeaveSTT v0.1.6, source commit c689f88865e5665331363d2168e61c6024374d14.
+The owner expressly authorized publication of his own copied source contributions
+under Nori's Apache-2.0 license. Attribution and original source identity
+are preserved. External dependencies remain subject to their own licenses.
+
+The optional LocalPython runtime is a separate collection of pinned upstream
+components: CPython 3.11.15 x64 (Python Build Standalone 20260718),
+pip 26.1.2, setuptools 82.0.1, uv 0.12.9, and Microsoft Visual C++ Runtime
+14.52.37029.0. Python/uv upstream archive checksums, exact per-file
+comparison, official Python build metadata and license texts, uv binary
+SBOM and source lock, and Microsoft distribution conditions are in
+[third_party/localpython](third_party/localpython). The runtime copy
+retains these records under Runtime/LocalPython/docs and the original
+Python/pip/setuptools/uv licenses.
+
+- CPython Python-2.0 / CNRI-Python and bundled native libraries have their
+  own notices, not Apache-2.0 from Nori.
+- uv is dual MIT / Apache-2.0. Exact executable and top-level license provenance are verified; [the binary-specific transitive review](third_party/localpython/third_party/uv/transitive/README.md) preserves the notice inventory for all 577 packages, license attribution, and corresponding source availability for its four MPL-covered crates. The Seahash original upstream notice retrieval limitation is documented with exact crate metadata and the same-version distributor notice.
+- Microsoft runtime binaries are Microsoft-owned, unmodified REDIST
+  components sourced from the publisher's confirmed Visual Studio
+  Community 2026 licensed distribution. Their use and distribution are
+  subject to [separate Microsoft terms](third_party/localpython/third_party/microsoft/MICROSOFT_RUNTIME_TERMS.md).
+  No Apache-2.0 grant or Microsoft endorsement applies to those binaries.
+- No private model weights, model wheel environments or user data are
+  included by the LocalPython runtime source copy. User-installed model
+  packages have separate licenses and trust requirements.
+
+NoteScript v0.4.3 (source commit 578188e51a9c80d60971f565c8ca1fd32e9a705f)
+retains the owner's preceding MIT grant in
+[src/core/notescript/vendor/LICENSE](src/core/notescript/vendor/LICENSE).
+The bundled source subset contains deterministic generated-sound definitions
+and no third-party sampled guitar/SF2/WAV archives. Nori's adaptations
+are separately covered by Apache-2.0.
+
+These statements document component rights and provenance, not a blanket
+redistribution certification. A public package must meet each applicable
+component's requirements and preserve the corresponding original notices.

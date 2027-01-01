@@ -41,7 +41,7 @@ export function createModelPackageImports({dataDir,managerFor}){
   },
   cancel(provider,token){claim(provider,token);drop(token);return {cancelled:true};},
   async uninstall(provider,model){providerType(provider);if([...work].some(w=>w.provider===provider))throw fail('Model package operation in progress',409);return tracked(provider,()=>managerFor(provider).uninstall(model));},
-  async provision(provider,source,verifyManifest=false){if(!['localpython','localpython-tts'].includes(provider))throw fail('This provider does not need Python runtime',400);reserve(provider);return tracked(provider,()=>managerFor(provider).provisionRuntime(source,{verifyManifest}));},
+  async provision(provider,source,verifyManifest=false,acceptedRuntimeTerms){if(!['localpython','localpython-tts'].includes(provider))throw fail('This provider does not need Python runtime',400);reserve(provider);return tracked(provider,()=>managerFor(provider).provisionRuntime(source,{verifyManifest,acceptedRuntimeTerms}));},
   async close(){closed=true;for(const w of work)w.ctl.abort();await Promise.allSettled([...work].map(w=>w.promise));for(const [token,e] of previews){previews.delete(token);cleanup(e);}}
  };
 }

@@ -1,7 +1,28 @@
-# Nori v0.47.28 — Pinned Portable Node/npm
+# Nori v0.47.28 — Portable Voice & Creative Runtime
 
-- Nori มี Node.js 24.18.0 และ npm 11.16.0 จาก ZIP Windows-x64 ต้นทางที่ตรวจ SHA-256 ตรงแล้ว พร้อม license ของ npm และ dependencies ครบ
-- ใช้ runtime ของ Nori อัตโนมัติใน Core และ Execution Workspace ไม่แก้ PATH ระบบ ไม่ติดตั้ง Node.js แบบ global และไม่เพิ่ม UtilityScripts ติดตั้ง Node ซ้ำ
-- แยก npm cache/prefix/config ไปยัง Data หรือ RuntimeHome ใน Workspace ไม่ใช้ config บัญชีส่วนตัวโดยอัตโนมัติ
-- npm install สำหรับ dependency ที่ยังไม่มีใน cache อาจต้องเชื่อมต่ออินเทอร์เน็ต; โปรแกรมที่ต้องพึ่งระบบหรือ runtime อื่นไม่ได้ถูกติดตั้งให้อัตโนมัติ
-- Build จาก Node distribution รุ่นที่ตรงกับ scripts/node-runtime-lock.json หรือจาก portable base ที่มี npm tree ตรงกัน; ตรวจชุดไฟล์ก่อนและหลัง staging.
+รุ่นนี้เป็นจุดพักที่รวมการพัฒนาตั้งแต่ v0.47.22 ก่อนเริ่ม Live Voice แบบสนทนาต่อเนื่อง
+
+## ความสามารถใหม่
+- Unity Editor: เปิดและควบคุมด้วยสิทธิ์ผู้ใช้ปกติ ปรับการตรวจสถานะของ Editor
+- Voice Input: กดไมโครโฟนเพื่อถอดเสียงเป็นข้อความในช่องแชท ตรวจทานก่อนส่ง ตั้ง Provider / Model และเวลาหยุดพูดได้ พร้อมเปิด/ปิดและใช้ HTTPS ที่เชื่อถือได้บน LAN
+- LocalONNX และ LocalPython: แยกการติดตั้งโมเดล STT/TTS เป็นแพ็กเกจเฉพาะ ตรวจ SHA-256, manifest, license และ trust ของ worker; ดาวน์โหลดโมเดลแยกจาก Nori และรองรับโมเดลที่ผู้ใช้เตรียมเอง
+- Read Aloud: กดอ่านคำตอบหรือเลือกให้อ่านอัตโนมัติแบบ streaming จากเซิร์ฟเวอร์ ปรับความเร็วและเสียงได้ เลือก preload หรือ on demand สำหรับ STT/TTS แยกกัน
+- Reasoning Effort: สะท้อนความสามารถ provider/model ในช่องแชทและการตั้งค่าบทบาท โดยไม่ส่งพารามิเตอร์ที่ไม่รองรับ
+- NoteScript Play: เปียโนทดสอบเสียง เปิดไฟล์โน้ต .md เพื่อเล่น พร้อมเครื่องมือแต่งเพลงต้นฉบับและ render ผ่าน CreativeApps; ใช้ Start/Stop ของ Nori ร่วมกัน ไม่ต้องเปิดโปรแกรมอื่น
+- Node.js 24.18.0 และ npm 11.16.0 จาก Windows-x64 distribution ตรงรุ่น ตรวจ SHA-256 พร้อม notices และแยก runtime/cache/config ออกจากระบบ ไม่ต้องติดตั้ง Node.js แบบ global
+- Runtime LocalPython/uv และ native ONNX สำหรับโมเดลที่รองรับ พร้อมเอกสารแหล่งที่มาและเงื่อนไขแต่ละ component; การเตรียม bundled LocalPython ครั้งแรกให้ผู้ใช้ยอมรับข้อกำหนด Microsoft Runtime ตามเวอร์ชันเพียงครั้งเดียว ไม่กระทบ LocalONNX หรือการใช้งาน Nori ส่วนอื่น
+
+## โมเดล
+รายการและสถานะของแพ็กเกจอยู่ที่ [ModelLists](https://github.com/funggier/ModelLists) เพียงแห่งเดียว รุ่นนี้ไม่แนบน้ำหนักโมเดลใน ZIP ของ Nori
+[PaxaPoopeyASR 50M (ONNX INT8)](https://github.com/funggier/Model-STT-ONNX-PaxaPoopeyASR/releases/tag/v1.0.0) ทดสอบ Native LocalONNX จริงทั้งข้อความตัวอย่างไทยและอังกฤษแล้ว ใช้ตาม CC BY-SA-4.0 ของผู้สร้าง พร้อมระบุเครดิตและตรวจ SHA-256 ก่อนติดตั้ง ส่วนโมเดลที่ยังตรวจสิทธิ์ไม่ครบหรือยังไม่มี adapter จะระบุสถานะไว้ใน ModelLists ไม่ใช่แพ็กเกจพร้อมติดตั้ง
+
+## อัปเดตจากรุ่นเก่า
+1. หยุดรุ่นเดิมด้วย Stop-Nori.cmd และตรวจว่าโปรเซสหยุดแล้ว
+2. แตก ZIP รุ่นใหม่ลงในโฟลเดอร์ใหม่
+3. สำรอง Data ของรุ่นเดิมไว้ แล้วคัดลอก Data ไปยังรุ่นใหม่โดยรักษาโครงสร้างเดิม
+4. เปิด Start-Nori.cmd ตรวจ SessionGroup ประวัติ การตั้งค่า และ Provider ก่อนลบสำเนาเก่า
+
+การเรียกใช้โมเดลหรือ npm packages ที่ยังไม่มีอาจต้องใช้อินเทอร์เน็ตหรือบริการภายนอกตาม Provider ที่เลือก การใช้งาน Windows Portable ไม่ได้อ้างว่ารองรับทุกระบบปฏิบัติการ บริการ Cloud และ Ollama ยังคงเป็นบริการแยกตามเงื่อนไขของผู้ให้บริการ
+
+## ขอบเขต
+Live Voice แบบคุยต่อเนื่องยังไม่รวมในรุ่นนี้; เป็นงานถัดไปหลังจากเผยแพร่รุ่นนี้แล้ว
