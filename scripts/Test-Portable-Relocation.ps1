@@ -1,7 +1,8 @@
 param(
   [string]$PortableZipPath = '',
   [string]$LanSmokeHost = '',
-  [string]$LanOllamaModel = ''
+  [string]$LanOllamaModel = '',
+  [string]$AcceptanceRoot = ''
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -13,7 +14,8 @@ if($PortableZipPath){
   if(-not(Test-Path -LiteralPath $zip)){$zip=Join-Path $root 'dist\Nori-Portable-Windows-x64.zip'}
 }
 if(-not(Test-Path -LiteralPath $zip)){throw "Portable ZIP not found: $zip"}
-$destination=Join-Path $root ('dist\Portable Acceptance '+[guid]::NewGuid().ToString('N'))
+$acceptanceBase=if($AcceptanceRoot){[IO.Path]::GetFullPath($AcceptanceRoot)}else{Join-Path $root 'dist'}
+$destination=Join-Path $acceptanceBase ('Portable Acceptance '+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 $previousTemp=$env:TEMP
 $previousTmp=$env:TMP
@@ -37,6 +39,10 @@ try{
   }
   Push-Location -LiteralPath $relocated
   $pushRelocatedRoot=$true
+  & $node (Join-Path $relocated 'scripts\verify-portable-node-runtime.mjs') --portable $relocated
+  if($LASTEXITCODE-ne0){throw 'Relocated pinned Node/npm integrity failed'}
+  & $node (Join-Path $relocated 'tests\portable-node-npm-smoke.mjs') $relocated
+  if($LASTEXITCODE-ne0){throw 'Relocated portable Node/npm failed'}
   & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\onnx-model-packages.test.js') (Join-Path $relocated 'tests\localpython-voice.test.js') (Join-Path $relocated 'tests\voice-input-core.test.js') (Join-Path $relocated 'tests\voice-input-http.test.js') (Join-Path $relocated 'tests\read-aloud-core.test.js') (Join-Path $relocated 'tests\read-aloud-http.test.js') (Join-Path $relocated 'tests\notescript-http.test.js') (Join-Path $relocated 'tests\notescript-tools.test.js') (Join-Path $relocated 'tests\lan-https.test.js') (Join-Path $relocated 'tests\role-settings.test.js')
   if($LASTEXITCODE -ne 0){throw 'Relocated native Voice Input, TLS or Effort tests failed'}
   & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\nori-cortex-core.test.js') (Join-Path $relocated 'tests\cortex-model-policy.test.js') (Join-Path $relocated 'tests\workspace-learning.test.js') (Join-Path $relocated 'tests\nori-computer.test.js') (Join-Path $relocated 'tests\nori-computer-input.test.js') (Join-Path $relocated 'tests\nori-computer-http.test.js') (Join-Path $relocated 'tests\nori-computer-mcp.test.js') (Join-Path $relocated 'tests\small-context-efficiency.test.js') (Join-Path $relocated 'tests\subagent-admission-review.test.js') (Join-Path $relocated 'tests\execution-round-adaptation.test.js')

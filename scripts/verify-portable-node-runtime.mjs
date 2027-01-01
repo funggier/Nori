@@ -1,0 +1,11 @@
+import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';import {fileURLToPath} from 'node:url';
+const here=path.dirname(fileURLToPath(import.meta.url)),lockFile=path.join(here,'node-runtime-lock.json'),lock=JSON.parse(fs.readFileSync(lockFile,'utf8'));const [mode,rootArg]=process.argv.slice(2);
+if(!['--distribution','--portable'].includes(mode)||!rootArg)throw Error('Usage: verify-portable-node-runtime.mjs --distribution officialRoot | --portable portableRoot');
+const runtime=mode==='--portable'?path.resolve(rootArg,'Runtime'):path.resolve(rootArg),npm=path.join(runtime,'node_modules','npm');
+function digest(file){return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')}
+if(digest(path.join(runtime,'node.exe'))!==lock.node.sha256)throw Error('Pinned Node binary SHA-256 mismatch');
+const actual=new Set();let bytes=0;
+function walk(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){const f=path.join(dir,e.name);if(e.isSymbolicLink())throw Error('Unexpected npm link');if(e.isDirectory()){walk(f);continue;}if(!e.isFile())throw Error('Unexpected npm entry');const rel=path.relative(npm,f).split(path.sep).join('/'),expected=lock.npm.files[rel];if(!expected||actual.has(rel))throw Error('Unexpected npm file '+rel);const st=fs.statSync(f);if(st.size!==expected.size||digest(f)!==expected.sha256)throw Error('npm payload mismatch '+rel);bytes+=st.size;actual.add(rel);}}
+walk(npm);if(actual.size!==lock.npm.files_count||bytes!==lock.npm.bytes||Object.keys(lock.npm.files).some(k=>!actual.has(k)))throw Error('Missing npm payload files');
+if(mode==='--portable'){if(digest(path.join(runtime,'npm-manifest.json'))!==digest(lockFile))throw Error('Runtime npm manifest mismatch');for(const cmd of ['npm','npx']){const text=fs.readFileSync(path.join(runtime,cmd+'.cmd'),'utf8').replace(/\r\n/g,'\n').trim();const exact='@echo off\n"%~dp0node.exe" "%~dp0node_modules\\npm\\bin\\'+cmd+'-cli.js" %*\nexit /b %ERRORLEVEL%';if(text!==exact)throw Error('Unpinned '+cmd+' wrapper');}}
+console.log(JSON.stringify({verified:true,node:lock.node.version,npm:lock.npm.version,files:actual.size,bytes,nodeSha256:lock.node.sha256,npmCliSha256:lock.npm.files['bin/npm-cli.js'].sha256,sourceArchiveSha256:lock.source.sha256}));

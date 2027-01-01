@@ -1,5 +1,7 @@
 param(
-  [Parameter(Mandatory=$true)][string]$BasePortableDirectory
+  [Parameter(Mandatory=$true)][string]$BasePortableDirectory,
+  [string]$NodeDistributionRoot = '',
+  [string]$OutputRoot = ''
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -24,7 +26,7 @@ if(Test-Path -LiteralPath $baseData){
     Where-Object {$_.Name -ne '.gitkeep'})
   if($unexpected.Count -ne 0){throw 'Base portable contains user Data; refusing to package'}
 }
-$dist=Join-Path $root 'dist'
+$dist=if($OutputRoot){[IO.Path]::GetFullPath($OutputRoot)}else{Join-Path $root 'dist'}
 # Build in a unique staging root; do not delete Chromium runtimes in other
 # staging folders, which may legitimately be in use by another process.
 $buildRoot=Join-Path $dist ('Build-'+$version+'-'+[guid]::NewGuid().ToString('N'))
@@ -41,10 +43,12 @@ if(-not(Test-Path -LiteralPath (Join-Path $voiceVendor 'node_modules\onnxruntime
 $sourceFolders=@('src','web','docs','scripts','tests','UtilityScripts')
 # Source-owned directories come from the checkout so deleted files cannot
 # survive an upgrade of the base archive.
-$excluded=@('Data','Backups','Manager','Development','Runtime\SearXNG','Runtime\Execution','Runtime\Attachments','Runtime\LocalPython','third_party\attachments','Plugins\OngoingUnderstanding')+$sourceFolders | ForEach-Object {Join-Path $base $_}
+$excluded=@('Data','Backups','Manager','Development','Runtime\SearXNG','Runtime\Execution','Runtime\Attachments','Runtime\LocalPython','Runtime\node_modules\npm','third_party\attachments','Plugins\OngoingUnderstanding')+$sourceFolders | ForEach-Object {Join-Path $base $_}
 $excluded+=Join-Path (Join-Path $base 'Runtime') 'Browsers'
 & robocopy.exe $base $stage /E /R:1 /W:1 /NFL /NDL /NP /NJH /NJS /XD @excluded | Out-Null
 if($LASTEXITCODE -ge 8){throw "Robocopy base runtime failed: $LASTEXITCODE"}
+if(-not $NodeDistributionRoot){$NodeDistributionRoot=Join-Path $base 'Runtime'}
+& (Join-Path $root 'scripts\Copy-PortableNpm.ps1') -NodeDistributionRoot $NodeDistributionRoot -PortableRoot $stage
 & (Join-Path $root 'scripts\Copy-LocalPythonRuntime.ps1') -SourceRoot $root -PortableRoot $stage -NodeExe (Join-Path $base 'Runtime\node.exe')
 $legacyTunnelWrappers=@('Setup-Nori-ChatGPT-MCP-Tunnel.cmd','Start-Nori-ChatGPT-MCP-Tunnel.cmd','Status-Nori-ChatGPT-MCP-Tunnel.cmd','Stop-Nori-ChatGPT-MCP-Tunnel.cmd')
 foreach($wrapper in $legacyTunnelWrappers){
@@ -206,6 +210,11 @@ $requiredRelease=@(
   'src\core\voice-input\index.js',
   'src\core\read-aloud\index.js',
   'src\core\notescript\index.js',
+  'src\core\portable-node-env.js',
+  'Runtime\npm-manifest.json',
+  'Runtime\npm.cmd',
+  'Runtime\npx.cmd',
+  'Runtime\node_modules\npm\LICENSE',
   'src\core\notescript\worker.js',
   'src\core\notescript\vendor\LICENSE',
   'src\core\notescript\vendor\src\control\ui\index.html',
@@ -302,7 +311,9 @@ foreach($file in $requiredRelease){
 & (Join-Path $root 'scripts\Build-NoriBrowserWindow.ps1') -Destination (Join-Path $stage 'Runtime\Execution')
 Push-Location $stage
 try {
-  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js tests/provider-images.test.js tests/provider-image-http.test.js tests/provider-image-packaging.test.js tests/read-aloud-core.test.js tests/read-aloud-http.test.js tests/notescript-http.test.js tests/notescript-tools.test.js tests/voice-input-core.test.js tests/onnx-model-packages.test.js tests/localpython-voice.test.js tests/voice-input-http.test.js tests/lan-https.test.js tests/role-settings.test.js
+  & $runtime tests/portable-node-npm-smoke.mjs $stage
+  if($LASTEXITCODE-ne0){throw 'Staged portable Node/npm qualification failed'}
+  & $runtime --test tests/portable-node-env.test.js tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js tests/provider-images.test.js tests/provider-image-http.test.js tests/provider-image-packaging.test.js tests/read-aloud-core.test.js tests/read-aloud-http.test.js tests/notescript-http.test.js tests/notescript-tools.test.js tests/voice-input-core.test.js tests/onnx-model-packages.test.js tests/localpython-voice.test.js tests/voice-input-http.test.js tests/lan-https.test.js tests/role-settings.test.js
   if($LASTEXITCODE -ne 0){throw 'Staged Execution Workspace qualification failed'}
 } finally {Pop-Location}
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Attachments') -BuildNode $runtime
@@ -421,6 +432,11 @@ try {
     'src/core/voice-input/index.js',
   'src/core/read-aloud/index.js',
   'src/core/notescript/index.js',
+  'src/core/portable-node-env.js',
+  'Runtime/npm-manifest.json',
+  'Runtime/npm.cmd',
+  'Runtime/npx.cmd',
+  'Runtime/node_modules/npm/LICENSE',
   'src/core/notescript/worker.js',
   'src/core/notescript/vendor/LICENSE',
   'src/core/notescript/vendor/src/control/ui/index.html',

@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
+import {portableNodeEnvironment} from './portable-node-env.js';
 
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const sha=v=>crypto.createHash('sha256').update(v).digest('hex');
@@ -194,7 +195,7 @@ export function createExecutionWorkspace({store,projectDir,runtimeRoot=path.join
   const home=walk(p.scratch,['RuntimeHome'],{create:true}),temp=walk(home,['Temp'],{create:true});
   Object.assign(env,{HOME:home,USERPROFILE:home,APPDATA:home,LOCALAPPDATA:home,TEMP:temp,TMP:temp,
     NORI_WORKSPACE:p.base,NORI_GROUP_WORKSPACE:p.shared,NORI_SESSION_WORKSPACE:p.scratch});
-  return env;
+  return portableNodeEnvironment({projectDir,dataDir:store.baseDir,env,workspaceHome:home}).env;
  }
  async function startRun(gid,sid,args,p){
   if(closing)throw fail('Execution Workspace is draining',503);

@@ -140,3 +140,7 @@ Before publishing a ZIP or GitHub Release:
 
 This documentation describes the currently bundled software and is
 not an additional license replacing the original terms.
+
+## Portable npm 11.16.0
+
+The official Node.js v24.18.0 Windows-x64 distribution includes npm 11.16.0 (Artistic-2.0). The entire verified npm tree, including its dependency license files, is preserved in Runtime/node_modules/npm. The precise pinned archive provenance, SHA-256 and every payload hash are recorded in scripts/node-runtime-lock.json and Runtime/npm-manifest.json. Nori-owned npm.cmd and npx.cmd point only to the sibling bundled Node executable.

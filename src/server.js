@@ -8,6 +8,7 @@ import {createLocalPython} from './core/voice-input/localpython.js';
 import {createLocalPythonTTS} from './core/voice-input/localpython-tts.js';
 import {createReadAloud} from './core/read-aloud/index.js';
 import {createNoteScript} from './core/notescript/index.js';
+import {configurePortableNodeProcess} from './core/portable-node-env.js';
 import {MAX_WAV_BYTES} from './core/voice-input/wav.js';
 async function voicePayload(req){
  if(Number(req.headers['content-length'])>MAX_WAV_BYTES)throw requestError('Voice recording exceeds the maximum size',413);
@@ -3824,6 +3825,7 @@ async function bindChatGPTMcpListener(port=0){
   return { server, get mcpServer(){return mcpServer;}, store, ollama:models, tools, executionWorkspace, creativeTools, webTools, epiweaveBroker, knowledgeIngestion, workspaceKnowledge, processObserver, memory, cortex, durable, chatTickets, autoMemory, safeRollover, autoRollover, groupContinuity, upgradeControl };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  configurePortableNodeProcess({projectDir,dataDir:process.env.NORI_DATA_DIR||path.join(projectDir,'Data')});
   const host = process.env.NORI_HOST || '127.0.0.1';
   const port = Number(process.env.NORI_PORT || '8787');
   try { validateBindHost(host,process.env.NORI_LAN_PASSWORD); }
