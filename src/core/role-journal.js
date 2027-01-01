@@ -16,10 +16,14 @@ export function normalizeRoleConfiguration(value={},previous={}) {
  // v0.47.21 stored the two-model Supervisor in "working". Migrate that
  // legacy shape without replacing a separately saved dedicated Worker.
  const legacyCombined=value.mode==='split_conversation'&&Object.hasOwn(value,'conversation')&&!Object.hasOwn(value,'understanding')&&Object.hasOwn(value,'working');
- const config={mode},providers={},reasoningEfforts={};
+ const config={mode},providers={},reasoningEfforts={},contextWindows={},useTools={},agentRoundLimits={},agentToolCallLimits={},contextRenewalPercents={};
+ const validLimit=x=>x===null||Number.isSafeInteger(x)&&x>=1;
  const validProviders=new Set(['ollama','chatgpt','openrouter','opencode']);
  if(value.providers!==undefined&&(!value.providers||typeof value.providers!=='object'||Array.isArray(value.providers)))throw fail('Invalid role providers');
  if(value.reasoningEfforts!==undefined&&(!value.reasoningEfforts||typeof value.reasoningEfforts!=='object'||Array.isArray(value.reasoningEfforts)||Object.keys(value.reasoningEfforts).some(key=>!['understanding','working'].includes(key))))throw fail('Invalid role reasoning efforts');
+ for(const [name,validator] of [['contextWindows',x=>x===null||Number.isInteger(x)&&x>=1024&&x<=262144],['useTools',x=>typeof x==='boolean'],['agentRoundLimits',validLimit],['agentToolCallLimits',validLimit],['contextRenewalPercents',x=>Number.isInteger(x)&&x>=30&&x<=85]]){
+  const map=value[name];if(map!==undefined&&(!map||typeof map!=='object'||Array.isArray(map)||Object.entries(map).some(([k,v])=>!['understanding','working'].includes(k)||!validator(v))))throw fail(name==='contextWindows'?'Role context windows must be null or 1024–262144 tokens':name==='useTools'?'Invalid role tools setting':name==='contextRenewalPercents'?'Role context renewal percentage must be 30–85':'Role '+name+' must be null or a positive safe integer');
+ }
  // Chat owns the Conversation selection. Legacy conversation values are intentionally ignored.
  for(const role of ['understanding','working']){
   const field=legacyCombined&&role==='understanding'?'working':role;
@@ -32,9 +36,21 @@ export function normalizeRoleConfiguration(value={},previous={}) {
   if(!config[role]&&provider!==undefined)providers[role]=provider;
   const effort=Object.hasOwn(value.reasoningEfforts??{},role)?validateReasoningEffort(value.reasoningEfforts[role]):config[role]===previous[role]?validateReasoningEffort(previous.reasoningEfforts?.[role]):'default';
   if(config[role]&&effort!=='default')reasoningEfforts[role]=effort;
+  // Context and tool choices belong to the role, even when a model is not
+  // selected or the provider does not currently support an allocation override.
+  for(const [name,target] of [['contextWindows',contextWindows],['useTools',useTools],['agentRoundLimits',agentRoundLimits],['agentToolCallLimits',agentToolCallLimits],['contextRenewalPercents',contextRenewalPercents]]){
+   const incoming=value[name],prior=previous[name];
+   if(!(legacyCombined&&role==='working')&&Object.hasOwn(incoming??{},field))target[role]=incoming[field];
+   else if(Object.hasOwn(prior??{},role))target[role]=prior[role];
+  }
  }
  if(Object.keys(providers).length)config.providers=providers;
  if(Object.keys(reasoningEfforts).length)config.reasoningEfforts=reasoningEfforts;
+ if(Object.keys(contextWindows).length)config.contextWindows=contextWindows;
+ if(Object.keys(useTools).length)config.useTools=useTools;
+ if(Object.keys(agentRoundLimits).length)config.agentRoundLimits=agentRoundLimits;
+ if(Object.keys(agentToolCallLimits).length)config.agentToolCallLimits=agentToolCallLimits;
+ if(Object.keys(contextRenewalPercents).length)config.contextRenewalPercents=contextRenewalPercents;
  if(mode!=='unified')for(const role of mode==='split_all'?['understanding','working']:['understanding']){
   if(!config[role])throw fail('Select a native model for '+role);
  }
@@ -44,6 +60,28 @@ export function resolveRoleModels(config,unifiedModel) {
  const p=normalizeRoleConfiguration(config);
  return p.mode==='unified'?{conversation:unifiedModel,understanding:unifiedModel,working:unifiedModel}:
   {conversation:unifiedModel,understanding:p.understanding,working:p.mode==='split_all'?p.working:p.understanding};
+}
+// An absent legacy role setting inherits the former allocation. Explicit null
+// means request the provider/runtime default instead of carrying legacy values.
+export function resolveRoleContextWindows(config,{conversation=null,working=null}={}){
+ const p=normalizeRoleConfiguration(config);if(p.mode==='unified')return {conversation,understanding:conversation,working:conversation};
+ const windows=p.contextWindows??{},understanding=Object.hasOwn(windows,'understanding')?windows.understanding:conversation;
+ return {conversation,understanding,working:p.mode==='split_conversation'?understanding:Object.hasOwn(windows,'working')?windows.working:working};
+}
+export function resolveRoleToolAccess(config,{conversation=true,working=true}={}){
+ const p=normalizeRoleConfiguration(config);if(p.mode==='unified')return {conversation,understanding:conversation,working:conversation};
+ const tools=p.useTools??{},understanding=tools.understanding??working;
+ return {conversation,understanding,working:p.mode==='split_conversation'?understanding:tools.working??working};
+}
+export function resolveRoleAgentLimits(config,{agentRoundLimit=null,agentToolCallLimit=null}={}){
+ const p=normalizeRoleConfiguration(config),fallback={agentRoundLimit,agentToolCallLimit};
+ if(p.mode==='unified')return {conversation:{...fallback},understanding:{...fallback},working:{...fallback}};
+ const settings=key=>Object.fromEntries([['agentRoundLimit','agentRoundLimits'],['agentToolCallLimit','agentToolCallLimits']].map(([name,map])=>[name,Object.hasOwn(p[map]??{},key)?p[map][key]:fallback[name]]));
+ const understanding=settings('understanding');return {conversation:{...fallback},understanding,working:p.mode==='split_conversation'?{...understanding}:settings('working')};
+}
+export function resolveRoleRenewalPercents(config,fallback=85){
+ const p=normalizeRoleConfiguration(config);if(p.mode==='unified')return {conversation:fallback,understanding:fallback,working:fallback};
+ const understanding=p.contextRenewalPercents?.understanding??fallback;return {conversation:fallback,understanding,working:p.mode==='split_conversation'?understanding:p.contextRenewalPercents?.working??fallback};
 }
 const clone=value=>structuredClone(value);
 const kinds=new Set(['user','conversation','work']);

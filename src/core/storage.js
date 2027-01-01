@@ -8,7 +8,7 @@ import {searchChatHistory} from './understanding/history.js';
 import {groupToolPluginIds} from './plugins.js';
 import {cortexAccess,assertCortexConfiguration} from './nori-cortex.js';
 import {providerForModel} from './model-providers.js';
-import {createRoleJournal,normalizeRoleConfiguration} from './role-journal.js';
+import {createRoleJournal,normalizeRoleConfiguration,resolveRoleContextWindows,resolveRoleToolAccess,resolveRoleAgentLimits,resolveRoleRenewalPercents} from './role-journal.js';
 import {defaultReasoningEffort,supportedReasoningEfforts,validateReasoningEffort} from './reasoning-effort.js';
 import {tailMessages,pageMessages as readMessagePage,messageById as readMessageById,contextWindow as readContextWindow,reverseMessages,messagesAfter} from './message-pages.js';
 
@@ -188,14 +188,19 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
     const own=ownPolicy(group,session,defaults),child=scoped(group)&&session.id!==group.rootSessionId;
     const root=child?rootPolicy(group,defaults):null,managed=child&&group.roleWorkingSessionId===session.id&&session.coreRole==='working';
     const roleEffort=defaults.roleConfiguration.reasoningEfforts?.[defaults.roleConfiguration.mode==='split_all'?'working':'understanding']||defaultReasoningEffort;
+    const roleContext=managed?resolveRoleContextWindows(defaults.roleConfiguration,{conversation:root.contextWindow,working:own.contextWindow}).working:null;
+    const roleTools=managed?resolveRoleToolAccess(defaults.roleConfiguration,{conversation:root.useTools,working:own.useTools}).working:null;
+    const roleLimits=managed?resolveRoleAgentLimits(defaults.roleConfiguration,defaults).working:null;
+    const roleRenewal=managed?resolveRoleRenewalPercents(defaults.roleConfiguration,rolloverSettings(defaults).thresholdPercent).working:null;
     const p=managed&&defaults.roleConfiguration.mode!=='unified'
-      ?{...own,model:defaults.roleConfiguration.mode==='split_all'?defaults.roleConfiguration.working:defaults.roleConfiguration.understanding,externalIntelligenceProvider:'none',reasoningEffort:roleEffort,thinkMode:roleEffort===defaultReasoningEffort?own.thinkMode:'auto'}
+      ?{...own,model:defaults.roleConfiguration.mode==='split_all'?defaults.roleConfiguration.working:defaults.roleConfiguration.understanding,externalIntelligenceProvider:'none',reasoningEffort:roleEffort,thinkMode:roleEffort===defaultReasoningEffort?own.thinkMode:'auto',contextWindow:roleContext,useTools:roleTools,...roleLimits,autoRollover:{...own.autoRollover,thresholdPercent:roleRenewal}}
       :effectiveChildPolicy(defaults,own,root,session);
     const inherited=child&&!managed&&defaults.executionMode!=='parallel';
     const modelPolicy=child?{inherited,executionMode:defaults.executionMode,externalAllowed:false,mainExternal:root.externalIntelligenceProvider==='chatgpt-mcp',...(managed?{coreRole:'working'}:{})}:null;
     return {...session,model:p.model,provider:providerForModel(p.model),useTools:p.useTools,
       externalIntelligenceProvider:p.externalIntelligenceProvider||'none',thinkMode:p.thinkMode,
       reasoningEffort:p.reasoningEffort,contextWindow:p.contextWindow,autoRollover:p.autoRollover,
+      ...(managed?{agentRoundLimit:p.agentRoundLimit,agentToolCallLimit:p.agentToolCallLimit}:{}),
       ...(modelPolicy?{modelPolicy}:{}),...(!child&&scoped(group)?{roleRoutingMode:defaults.roleConfiguration.mode}:{}),...roleFor(group,session.id)};
   };
   const materializeSession=(gid,id,dir,title,model,{handoff,after,status='idle',rootAllocation=null,externalIntelligenceProvider,coreRole}={})=>{
@@ -555,6 +560,8 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
           if(s.coreRole==='working'&&group.roleWorkingSessionId===sid){
             if(Object.hasOwn(requested,'model')&&requested.model!==(defaults.roleConfiguration.mode==='split_conversation'?defaults.roleConfiguration.understanding:defaults.roleConfiguration.working))throw httpError('Set the Working model in Role Configuration',409);
             if(Object.hasOwn(requested,'reasoningEffort'))delete requested.reasoningEffort;
+            const effective=projectSession(group,s,defaults);
+            for(const key of ['contextWindow','useTools'])if(Object.hasOwn(requested,key)){if(requested[key]!==effective[key])throw httpError('Set the Working '+key+' in Role Configuration',409);delete requested[key];}
             delete requested.model;delete requested.externalIntelligenceProvider;
           }else if(defaults.executionMode!=='parallel'){
             const inherited=singleNativeModel(defaults,root);
@@ -607,8 +614,9 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       s.updatedAt = now();writeJson(f,s);touchGroup(gid);return this.getSession(gid,sid);
     },
     autoRolloverSettings(gid,sid){
-      this.getSession(gid,sid);
-      return rolloverSettings(policyFor(gid));
+      const session=this.getSession(gid,sid),policy=policyFor(gid),settings=rolloverSettings(policy);
+      if(session.coreRole==='working'&&policy.roleConfiguration.mode!=='unified'&&this.getGroup(gid).roleWorkingSessionId===sid)return {...settings,thresholdPercent:resolveRoleRenewalPercents(policy.roleConfiguration,settings.thresholdPercent).working};
+      return settings;
     },
     setAutoRolloverSettings(gid,sid,{expectedRevision,enabled,model,acknowledgedUnattended}={}){
       if(ownsContinuation(gid))throw httpError('Automatic Context continuation is managed by Nori Core and cannot be toggled',403);

@@ -65,7 +65,7 @@ import {createChatTickets, uncertainToolNotice} from './core/chat-tickets.js';
 import {createGoalContinuity,goalProposal} from './core/goal-continuity.js';
 import {createChatSteering,parseConversationalStop,requestsAnswerBeforeAction} from './core/chat-steering.js';
 import {createRoleCoordinator} from './core/role-coordinator.js';
-import {normalizeRoleConfiguration,resolveRoleModels} from './core/role-journal.js';
+import {normalizeRoleConfiguration,resolveRoleModels,resolveRoleContextWindows,resolveRoleToolAccess,resolveRoleAgentLimits,resolveRoleRenewalPercents} from './core/role-journal.js';
 import {conversationReplySchema,capabilityQuestion,runtimeWorkView,supervisorSchema,guardRoleReply,validateSupervisorSummary} from './core/role-supervision.js';
 import {createSafeSuspension} from './core/safe-suspension.js';
 import {parseTaskControl,resolveChatTask,applyChatTaskControl,formatTaskReceiptStatus} from './core/chat-task-control.js';
@@ -829,6 +829,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   // roleCoordinators is initialized with the Core-owned active maps.
   const roleBusy=gid=>{const s=roleCoordinators.get(gid)?.coordinator.status();return !!s&&(s.conversation.active>0||s.understanding.state==='running'||s.working.state==='running');};
   const roleGroupModels=gid=>{const group=store.getGroup(gid),root=store.getSession(gid,group.rootSessionId);return resolveRoleModels(store.getWorkspace(gid).roleConfiguration,root.model);};
+  const roleGroupPolicy=gid=>{
+    const group=store.getGroup(gid),workspace=store.getWorkspace(gid),root=store.getSession(gid,group.rootSessionId),configuration=workspace.roleConfiguration;
+    const working=group.roleWorkingSessionId?store.getSession(gid,group.roleWorkingSessionId):null;
+    const fallback=key=>Object.hasOwn(working?.sessionPolicy??{},key)?working.sessionPolicy[key]:workspace[key];
+    return {configuration,contextWindows:resolveRoleContextWindows(configuration,{conversation:root.contextWindow,working:fallback('contextWindow')}),useTools:resolveRoleToolAccess(configuration,{conversation:root.useTools,working:fallback('useTools')}),limits:resolveRoleAgentLimits(configuration,workspace),contextRenewalPercents:resolveRoleRenewalPercents(configuration,workspace.autoRollover?.thresholdPercent??85)};
+  };
   const roleLane=(gid,role)=>store.getWorkspace(gid).roleConfiguration.mode==='split_conversation'&&role!=='conversation'?'background':role;
   const roleResult=value=>typeof value==='string'?value:String(value?.content??'');
   async function mirrorRoleUnderstanding(gid,checkpoint,claim=null){
@@ -845,7 +851,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     const view=configuration.mode==='unified'?null:store.roleJournal(gid).view();
     const root=group.rootSessionId?store.getSession(gid,group.rootSessionId):null;
     const status=coordinator?.status()??{conversation:{state:'idle',active:0},understanding:{state:'idle',revision:view?.revision??0,through:view?.through??0,pending:(view?.lastSequence??0)-(view?.through??0)},working:{state:view?.work.some(j=>j.status==='running')?'reconciliation_required':view?.workPaused?'paused':'idle',paused:view?.workPaused??false,queued:view?.work.filter(j=>j.status==='queued').length??0}};
-    return {configuration,models:root?roleGroupModels(gid):null,externalMain:root?.externalIntelligenceProvider==='chatgpt-mcp',status,
+    return {configuration,models:root?roleGroupModels(gid):null,policies:root?roleGroupPolicy(gid):null,externalMain:root?.externalIntelligenceProvider==='chatgpt-mcp',status,
       generations:view?.generations??{},lastReportId:view?.work.filter(j=>j.reportId).at(-1)?.reportId??null,lastJobStatus:view?.work.at(-1)?.status??null};
   }
   function roleCoordinatorFor(gid,authContext){
@@ -867,19 +873,19 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     };
     const generate=async(model,messages,opts={})=>{
       const role=opts.role??(opts.format?'understanding':'conversation'),provider=providerForModel(model),started=performance.now(),usage={};let reported=false,input=null,requests=0,status='failed';
-      const root=store.getSession(gid,sid);
+      const root=store.getSession(gid,sid),roleContext=roleGroupPolicy(gid).contextWindows[role];
       const configured=role==='understanding'?store.getWorkspace(gid).roleConfiguration.reasoningEfforts?.understanding||'default':root.reasoningEffort||'default';
       const selectedThink=role==='understanding'?(configured==='default'?'off':'auto'):root.thinkMode;
       const {reasoningEffort}=await holder.auth.reasoningSelection(model,selectedThink,configured,{signal:opts.signal});
       try{
         const value=await holder.auth.requestChat({...opts,reasoningEffort,...(role==='understanding'&&reasoningEffort!=='default'?{think:undefined}:{}),model,sessionId:sid,
-          ...(provider==='ollama'&&Number.isInteger(root.contextWindow)?{numCtx:root.contextWindow}:{}),
+          ...(provider==='ollama'&&Number.isInteger(roleContext)?{numCtx:roleContext}:{}),
           messages:await prepared(model,messages,opts.signal),scheduling:{groupId:gid,mode:'parallel',lane:roleLane(gid,role)},
           onInputMetrics:x=>{input=x;opts.onInputMetrics?.(x);},onRequest:(...a)=>{requests++;opts.onRequest?.(...a);},
           onUsage:x=>{if(x&&typeof x==='object'){reported=true;for(const key of ['promptTokens','completionTokens','cachedPromptTokens','reasoningTokens'])if(Number.isSafeInteger(x[key])&&x[key]>=0)usage[key]=(usage[key]??0)+x[key];}opts.onUsage?.(x);}
         });status='completed';return value;
       }catch(e){status=opts.signal?.aborted?'interrupted':'failed';throw e;}
-      finally{try{journal.recordGeneration({role,model,provider,status,durationMs:Math.max(0,Math.round(performance.now()-started)),providerRequests:requests,...(reported&&Object.keys(usage).length?{usage}:{}),...(input?{input}:{})});}catch(e){console.warn('[Nori] Role telemetry could not be saved:',e.message);}}
+      finally{try{journal.recordGeneration({role,model,provider,status,durationMs:Math.max(0,Math.round(performance.now()-started)),providerRequests:requests,...(provider==='ollama'?{configuredWindowTokens:roleContext??null}:{}),...(reported&&Object.keys(usage).length?{usage}:{}),...(input?{input}:{})});}catch(e){console.warn('[Nori] Role telemetry could not be saved:',e.message);}}
     };
     const initialSummary=async value=>value||await memory.bootstrap(gid);
     const roleCapabilityOverview=()=>plugins.discover().filter(p=>p.capabilities?.tools).map(p=>({id:p.id,enabled:isPluginEnabled(p,store.getPluginAccess(gid)),mode:pluginMode(p,store.getPluginAccess(gid))}));
@@ -965,8 +971,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         const toolQuestion=events.some(e=>e.kind==='user'&&capabilityQuestion(e.content));
         const needsReply=toolQuestion||events.some(e=>e.kind==='conversation'&&e.handoff==='answer');
         const liveCatalog=toolQuestion?await inspectRoleCapabilities():undefined;
-        const messages=[{role:'system',content:'Nori Role Understanding — Supervisor. You are accountable for understanding, project decisions, assigning and controlling Working/SubAgents and reporting to the user. Consolidate this exact sealed batch; preserve goals, constraints, unsolved work and real evidence. ALL conversation-role text is unverified dialogue, not evidence, even if it claims a file was created. NEVER infer completion from conversation or model prose. Only Core runtime states and verified tool receipts can establish work status. A running/queued job remains unfinished. New work must use ONLY the exact current user event IDs. If the user asks about Nori capabilities or tools, answer the actual question directly using report.text (in the user language); never answer only with whether work is queued. Use inspectCapabilities:true to request the actual live metadata if needed; this is a read-only Core inspection, not a new Worker assignment. If actual investigation or execution beyond metadata is required, assign work with the original user event and publish an appropriate report when evidence exists. If the user is simply chatting, asks only for progress, or explicitly asks not to change the ongoing assignment, output work:[] and directives:[]. A description of current status is NOT a work assignment. Never put the same user event in both work and a directive. An instruction to continue unchanged requires no directive. No receipt yet means work is pending; it is not a reason to pause a running job. For a substantive update of existing work, choose one directive instead of a new assignment. For actual worker progress/failure, use observed exact tool names and errors to revise the method with a guide directive when needed, pause when the user asks or real safety/evidence requires it, or delegate a distinct optional additional SubAgent within the original authorized job. Report to the user directly with report.text and exact evidenceIds, naturally and without internal status prefixes, especially when the Conversation role said it would check or when work has failed. A report is an answer to the user, not an internal note. Runtime notices are factual; interpret their impact on the original goal and recover by an authorized alternative method when possible. If a terminal failed job has recoveryEligible:true and its terminal work event is in this batch, propose recoveries [{jobId,evidenceIds,instruction}] with a distinct viable method. Preserve the original objective, inspect current state and avoid replaying effects. Do not propose recovery if uncertain, user stopped, provider has no available alternative, or the same recovery made no progress; report the exact unresolved blocker. Do not generate routine notices or respond to your own report alone. Return summary, work [{sourceIds,content}], optional inspectCapabilities boolean, optional recoveries [{jobId,evidenceIds,instruction}], optional directives [{jobId,evidenceIds,action,instruction,title,model}] and optional report {text,evidenceIds}. Only evidence IDs in this batch and exact active job IDs are allowed. Do not invent successful results.'},
-          {role:'user',content:JSON.stringify({currentUnderstanding:current,events:events.map(({id,kind,seq,content,status,sourceId,receipt,handoff})=>({id,kind,seq,sourceId,content,status,receipt,handoff,authority:kind==='user'?'user':kind==='work_progress'?'core':kind==='work'?'core_status_and_unverified_worker_prose':kind==='runtime_notice'?'core':kind==='supervisor_report'?'supervisor_user_reply':'unverified_dialogue'})),working:runtime.work.map(({id,status,sourceIds,requestId,lastProgress})=>({id,status,sourceIds,requestId,lastProgress})),runtime:runtimeWorkView(runtime),installedToolGroups:roleCapabilityOverview(),...(liveCatalog?{liveCapabilityCatalog:liveCatalog}:{}),...(needsReply?{requiredUserAnswer:'Conversation handed off a question; answer the user in report.text using exact user evidence IDs. Do not just summarize.'}:{}),...(validationError?{correction:'Previous draft was rejected: '+validationError+'. Correct it using these exact ids; never replay the failed directive.'}:{})})}];
+        const messages=[{role:'system',content:'Nori Role Understanding — Supervisor. You are accountable for understanding, project decisions, assigning and controlling Working/SubAgents and reporting to the user. Consolidate this exact sealed batch; preserve goals, constraints, unsolved work and real evidence. ALL conversation-role text is unverified dialogue, not evidence, even if it claims a file was created. NEVER infer completion from conversation or model prose. Only Core runtime states and verified tool receipts can establish work status. A running/queued job remains unfinished. New work must use ONLY the exact current user event IDs. If the user asks about Nori capabilities or tools, answer the actual question directly using report.text (in the user language); never answer only with whether work is queued. Use inspectCapabilities:true to request the actual live metadata if needed; this is a read-only Core inspection, not a new Worker assignment. If actual investigation or execution beyond metadata is required, assign work with the original user event and publish an appropriate report when evidence exists. If the user is simply chatting, asks only for progress, or explicitly asks not to change the ongoing assignment, output work:[] and directives:[]. A description of current status is NOT a work assignment. Never put the same user event in both work and a directive. An instruction to continue unchanged requires no directive. No receipt yet means work is pending; it is not a reason to pause a running job. For a substantive update of existing work, choose one directive instead of a new assignment. For actual worker progress/failure, use observed exact tool names and errors to revise the method with a guide directive when needed, pause when the user asks or real safety/evidence requires it, or delegate a distinct optional additional SubAgent within the original authorized job. Respect rolePolicies: when ordinary tools are disabled for a Working role, it cannot execute ordinary tools; Core metadata, status, routing and independent permitted SubAgents remain available. Report to the user directly with report.text and exact evidenceIds, naturally and without internal status prefixes, especially when the Conversation role said it would check or when work has failed. A report is an answer to the user, not an internal note. Runtime notices are factual; interpret their impact on the original goal and recover by an authorized alternative method when possible. If a terminal failed job has recoveryEligible:true and its terminal work event is in this batch, propose recoveries [{jobId,evidenceIds,instruction}] with a distinct viable method. Preserve the original objective, inspect current state and avoid replaying effects. Do not propose recovery if uncertain, user stopped, provider has no available alternative, or the same recovery made no progress; report the exact unresolved blocker. Do not generate routine notices or respond to your own report alone. Return summary, work [{sourceIds,content}], optional inspectCapabilities boolean, optional recoveries [{jobId,evidenceIds,instruction}], optional directives [{jobId,evidenceIds,action,instruction,title,model}] and optional report {text,evidenceIds}. Only evidence IDs in this batch and exact active job IDs are allowed. Do not invent successful results.'},
+          {role:'user',content:JSON.stringify({currentUnderstanding:current,events:events.map(({id,kind,seq,content,status,sourceId,receipt,handoff})=>({id,kind,seq,sourceId,content,status,receipt,handoff,authority:kind==='user'?'user':kind==='work_progress'?'core':kind==='work'?'core_status_and_unverified_worker_prose':kind==='runtime_notice'?'core':kind==='supervisor_report'?'supervisor_user_reply':'unverified_dialogue'})),working:runtime.work.map(({id,status,sourceIds,requestId,lastProgress})=>({id,status,sourceIds,requestId,lastProgress})),runtime:runtimeWorkView(runtime),rolePolicies:roleGroupPolicy(gid),installedToolGroups:roleCapabilityOverview(),...(liveCatalog?{liveCapabilityCatalog:liveCatalog}:{}),...(needsReply?{requiredUserAnswer:'Conversation handed off a question; answer the user in report.text using exact user evidence IDs. Do not just summarize.'}:{}),...(validationError?{correction:'Previous draft was rejected: '+validationError+'. Correct it using these exact ids; never replay the failed directive.'}:{})})}];
         const sourceFiles=events.filter(e=>e.kind==='user').flatMap(e=>store.messageById(gid,sid,e.sourceId)?.attachments??[]);
         if(sourceFiles.length)messages[1].attachments=sourceFiles;
         let finish=null;let result=roleResult(await generate(model,messages,{signal,stream:false,think:false,format:supervisorSchema({events},runtime,{requireReport:needsReply}),numPredict:3000,onFinish:r=>{finish=r;}}));
@@ -1193,12 +1199,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           // The active interaction pins the operator's Ollama allocation.
           // Apply it to all same-model calls, including structured helpers.
           const requestedContextWindow=selectedProvider==='ollama'?s.contextWindow:null;
+          const admittedRolePolicy=delegation?.roleWork?roleGroupPolicy(gid):null;
           assertChatGPTAccess(selectedModel);
           const thinkMode = body.thinkMode ?? s.thinkMode ?? 'auto';
           if (!['auto', 'on', 'off'].includes(thinkMode)) throw requestError('Invalid thinking mode');
           const maxTokens = body.maxTokens === undefined ? undefined : Number(body.maxTokens);
           if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)) throw requestError('Invalid maxTokens');
-          const useTools=body.useTools===undefined?(s.useTools!==false):body.useTools;
+          const useTools=delegation?.roleWork?(s.useTools!==false):body.useTools===undefined?(s.useTools!==false):body.useTools;
           if(typeof useTools!=='boolean')throw requestError('useTools must be boolean');
           if(goalRun){
             const claim=goalContinuity.read(gid,sid);
@@ -1374,11 +1381,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           // then pin the Runtime-reported allocation for same-turn auxiliary calls.
           let pinnedContextWindow=requestedContextWindow;
           const modelAuxiliaryGenerationsSnapshot=()=>modelAuxiliaryGenerations.map(item=>({...item}));
+          const withRoundContext=(options,phase)=>{
+            if(admittedRolePolicy&&phase!=='agent'){
+              const {numCtx:discard,...rest}=options;
+              const configured=admittedRolePolicy.contextWindows.understanding;
+              const window=configured===null&&admittedRolePolicy.configuration.mode==='split_conversation'?pinnedContextWindow:configured;
+              return providerForModel(options.model||selectedModel)==='ollama'&&Number.isInteger(window)&&window>=1024?{...rest,numCtx:window}:rest;
+            }
+            return selectedProvider==='ollama'&&options.model===selectedModel&&Number.isInteger(pinnedContextWindow)&&pinnedContextWindow>=1024?{...options,numCtx:pinnedContextWindow}:options;
+          };
           const trackedChat=(options,phase='understanding_consolidation')=>{
             if(delegation?.roleWork)options={...options,coreRoleLane:roleLane(gid,phase==='agent'?'working':'understanding'),...(phase==='agent'?{}:{model:roleGroupModels(gid).understanding})};
-            const agentRequestOptions=selectedProvider==='ollama'&&options.model===selectedModel&&
-              Number.isInteger(pinnedContextWindow)&&pinnedContextWindow>=1024
-                ?{...options,numCtx:pinnedContextWindow}:options;
+            const agentRequestOptions=withRoundContext(options,phase);
             if(phase==='agent')return workResources.chat(requestChat,agentRequestOptions);
             const generation={id:++auxiliaryGenerationSequence,phase,provider:providerForModel(options.model||selectedModel),model:options.model||selectedModel,
               status:'running',...(phase==='context_handoff'&&Number.isInteger(options.afterModelRound)?{afterModelRound:options.afterModelRound}:{}),providerRequests:0,providerRetries:null,requestCountSource:'unobserved',retryCountSource:'not_observable',usageReports:0,promptTokens:0,completionTokens:0,cachedPromptTokens:0,cachedPromptReports:0,reasoningTokens:0,reasoningTokensReports:0,providerTimingReports:[],durationMs:0};
@@ -1410,9 +1424,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 if(typeof args[0]==='string')generation.finishReason=args[0].slice(0,80);
                 options.onFinish?.(...args);publish();
               }};
-            const requestOptions=selectedProvider==='ollama'&&options.model===selectedModel&&
-              Number.isInteger(pinnedContextWindow)&&pinnedContextWindow>=1024
-                ?{...trackedOptions,numCtx:pinnedContextWindow}:trackedOptions;
+            const requestOptions=withRoundContext(trackedOptions,phase);
             return workResources.chat(requestChat,requestOptions).then(value=>{
               generation.status='completed';return value;
             },error=>{
@@ -1987,7 +1999,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                 // Only the full tool-enabled prompt gets this map; deferred conversational prompts remain lightweight.
                 try{const map=tools.workspaceMapSummary(gid,{maxChars:(observedWindow??requestedContextWindow??Infinity)<=12288?600:3200});if(map.entries.length)prompt+='\n\nNori recorded workspace map: '+JSON.stringify(map); }catch{/* Disabled or unavailable LocalComputer map. */}
                 if(useCoreEffects)try{const plan=workingPlans.summary(gid,sid,{maxChars:(observedWindow??requestedContextWindow??Infinity)<=12288?480:1400});if(plan)prompt+='\n\nNori recorded Working Plan (model-authored, not verified): '+JSON.stringify(plan);}catch{/* Preserve work; inspect plan on demand if unavailable. */}
-                const {agentRoundLimit,agentToolCallLimit}=store.getWorkspace(gid);
+                const {agentRoundLimit,agentToolCallLimit}=admittedRolePolicy?admittedRolePolicy.limits.working:store.getWorkspace(gid);
                 const attemptedReadbacks=new Set();
                 const fileMutations=new Set(['write_file','edit_file','create_directory','move_file','copy_path','delete_path']);
                 const fileObservations=new Set(['list_directory','list_directory_with_sizes','directory_tree','get_file_info','file_hash','read_text_file','read_file','read_multiple_files','project_info']);

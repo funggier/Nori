@@ -118,3 +118,88 @@ test('Single child effort does not erase dormant Parallel policy and persists af
  store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,executionMode:'single'});
  assert.equal(store.getSession(g.id,child.id).reasoningEffort,'medium');
 });
+
+import {resolveRoleContextWindows} from '../src/core/role-journal.js';
+test('role context windows are independent of mode and model/provider; unset legacy uses active fallback',()=>{
+ const old={mode:'split_all',understanding:'analyze',working:'work'};
+ assert.deepEqual(resolveRoleContextWindows(old,{conversation:16384,working:24576}),{conversation:16384,understanding:16384,working:24576});
+ const both=normalizeRoleConfiguration({...old,contextWindows:{understanding:32768,working:65536}});
+ assert.deepEqual(both.contextWindows,{understanding:32768,working:65536});
+ assert.deepEqual(resolveRoleContextWindows(both,{conversation:16384,working:24576}),{conversation:16384,understanding:32768,working:65536});
+ const two=normalizeRoleConfiguration({mode:'split_conversation'},both);
+ assert.deepEqual(two.contextWindows,both.contextWindows);
+ assert.deepEqual(resolveRoleContextWindows(two,{conversation:16384,working:24576}),{conversation:16384,understanding:32768,working:32768});
+ const switched=normalizeRoleConfiguration({mode:'unified',understanding:'chatgpt://analysis'},two);
+ assert.deepEqual(switched.contextWindows,both.contextWindows);
+ assert.deepEqual(resolveRoleContextWindows(switched,{conversation:16384,working:24576}),{conversation:16384,understanding:16384,working:16384});
+ const reset=normalizeRoleConfiguration({contextWindows:{understanding:null}},two);
+ assert.deepEqual(reset.contextWindows,{understanding:null,working:65536});
+ assert.deepEqual(resolveRoleContextWindows(reset,{conversation:16384,working:24576}),{conversation:16384,understanding:null,working:null});
+ for(const contextWindows of ['bad',{other:2048},{understanding:1000},{working:262145},{working:1.5},{understanding:'2048'}])assert.throws(()=>normalizeRoleConfiguration({contextWindows},both),/context/i);
+});
+test('role contexts persist in defaults and groups; managed Worker projection uses only the active role window',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-context-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let store=createStore(dir,{coreManagedMemory:true});
+ const config={mode:'unified',understanding:'analysis',working:'worker',contextWindows:{understanding:16384,working:32768}};
+ store.updateRoleDefaults({expectedRevision:0,roleConfiguration:config});
+ const g=store.createGroup('Contexts');store.ensureRootSession(g.id);store.activateSessionExecution(g.id);
+ const root=store.getGroup(g.id).rootSessionId;store.updateSession(g.id,root,{model:'talk',contextWindow:8192});
+ for(const [mode,expected] of [['split_conversation',16384],['split_all',32768],['split_conversation',16384],['split_all',32768]]){
+  store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,roleConfiguration:{mode}});
+  store=createStore(dir,{coreManagedMemory:true});const worker=store.ensureWorkingRoleSession(g.id);
+  assert.equal(worker.contextWindow,expected);assert.equal(store.getSession(g.id,root).contextWindow,8192);
+  assert.deepEqual(store.getWorkspace(g.id).roleConfiguration.contextWindows,config.contextWindows);
+  assert.deepEqual(store.getRoleDefaults().roleConfiguration.contextWindows,config.contextWindows);
+  assert.throws(()=>store.updateSession(g.id,worker.id,{contextWindow:1024}),/Role Configuration/i);
+ }
+});
+
+import {resolveRoleToolAccess} from '../src/core/role-journal.js';
+test('role tool access controls managed Worker in the active role without changing user/group policy',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-tools-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let store=createStore(dir,{coreManagedMemory:true});
+ const config={mode:'unified',understanding:'analysis',working:'worker',useTools:{understanding:false,working:true}};
+ store.updateRoleDefaults({expectedRevision:0,roleConfiguration:config});
+ const g=store.createGroup('RoleToolPolicy');store.ensureRootSession(g.id);store.activateSessionExecution(g.id);
+ const root=store.getGroup(g.id).rootSessionId;store.updateSession(g.id,root,{model:'talk',useTools:true});
+ for(const [mode,expected] of [['split_conversation',false],['split_all',true],['split_conversation',false]]){
+  store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,roleConfiguration:{mode}});store=createStore(dir,{coreManagedMemory:true});
+  assert.equal(store.ensureWorkingRoleSession(g.id).useTools,expected);
+  assert.equal(store.getSession(g.id,root).useTools,true);
+  assert.deepEqual(store.getRoleDefaults().roleConfiguration.useTools,config.useTools);
+  assert.deepEqual(store.getWorkspace(g.id).roleConfiguration.useTools,config.useTools);
+  assert.throws(()=>store.updateSession(g.id,store.ensureWorkingRoleSession(g.id).id,{useTools:!expected}),/Role Configuration/i);
+ }
+ assert.deepEqual(resolveRoleToolAccess({mode:'split_conversation',understanding:'analyze'},{conversation:true,working:false}),{conversation:true,understanding:false,working:false});
+ assert.throws(()=>normalizeRoleConfiguration({useTools:{understanding:'false'}},config),/tools/i);
+});
+import {resolveRoleAgentLimits} from '../src/core/role-journal.js';
+test('role agent limits persist across modes and explicit null is unlimited, not inherited Group budget',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-limits-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let store=createStore(dir,{coreManagedMemory:true});
+ const config={mode:'unified',understanding:'analysis',working:'worker',agentRoundLimits:{understanding:7,working:null},agentToolCallLimits:{understanding:null,working:13}};
+ store.updateRoleDefaults({expectedRevision:0,roleConfiguration:config});
+ const g=store.createGroup('RoleLimits');store.ensureRootSession(g.id);store.activateSessionExecution(g.id);const root=store.getGroup(g.id).rootSessionId;store.updateSession(g.id,root,{model:'talk'});
+ for(const [mode,rounds,calls] of [['split_conversation',7,null],['split_all',null,13],['split_conversation',7,null]]){
+  store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,agentRoundLimit:99,agentToolCallLimit:88,roleConfiguration:{mode}});
+  store=createStore(dir,{coreManagedMemory:true});const worker=store.ensureWorkingRoleSession(g.id);
+  assert.equal(worker.agentRoundLimit,rounds);assert.equal(worker.agentToolCallLimit,calls);assert.equal(store.getWorkspace(g.id).agentRoundLimit,99);assert.equal(store.getWorkspace(g.id).agentToolCallLimit,88);
+  assert.deepEqual(store.getRoleDefaults().roleConfiguration.agentRoundLimits,config.agentRoundLimits);
+ }
+ assert.deepEqual(resolveRoleAgentLimits({mode:'split_all',understanding:'a',working:'b'},{agentRoundLimit:2,agentToolCallLimit:3}).working,{agentRoundLimit:2,agentToolCallLimit:3});
+ assert.throws(()=>normalizeRoleConfiguration({agentRoundLimits:{working:0}},config),/positive/i);
+ assert.throws(()=>normalizeRoleConfiguration({agentToolCallLimits:{understanding:1.5}},config),/positive/i);
+});
+import {resolveRoleRenewalPercents} from '../src/core/role-journal.js';
+test('role context renewal threshold uses active Worker role and leaves original chat threshold untouched',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-renewal-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const store=createStore(dir,{coreManagedMemory:true});
+ const g=store.createGroup('RoleRenewal');store.ensureRootSession(g.id);store.activateSessionExecution(g.id);const root=store.getGroup(g.id).rootSessionId;store.updateSession(g.id,root,{model:'talk'});
+ const config={mode:'split_conversation',understanding:'analysis',working:'worker',contextRenewalPercents:{understanding:50,working:70}};
+ store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,contextRenewalPercent:80,roleConfiguration:config});
+ const worker=store.ensureWorkingRoleSession(g.id);assert.equal(store.autoRolloverSettings(g.id,worker.id).thresholdPercent,50);assert.equal(store.autoRolloverSettings(g.id,root).thresholdPercent,80);
+ store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_all'}});
+ assert.equal(store.autoRolloverSettings(g.id,worker.id).thresholdPercent,70);assert.equal(store.autoRolloverSettings(g.id,root).thresholdPercent,80);
+ assert.deepEqual(resolveRoleRenewalPercents({mode:'split_all',understanding:'a',working:'b'},80),{conversation:80,understanding:80,working:80});
+ assert.throws(()=>normalizeRoleConfiguration({contextRenewalPercents:{working:29}},config),/context renewal/i);
+});

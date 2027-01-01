@@ -1228,6 +1228,7 @@ async function openContextBudget(){
   try{
     const gid=state.groupId,sid=state.sessionId;
     const [r,details,auto,{workspace:policy}]=await Promise.all([api('/api/groups/'+gid+'/sessions/'+sid+'/context'),api('/api/groups/'+gid+'/sessions/'+sid),api('/api/groups/'+gid+'/sessions/'+sid+'/auto-rollover'),api('/api/groups/'+gid+'/workspace')]);
+    const managedWorking=details.session.coreRole==='working';
     openSessionPage(gid,sid,'Context · '+details.session.title,c=>{
       const usage=r.liveUsage??r.nativeUsage;
       panelLine(c,'Context',usage?contextNumber(usage.contextTokens??usage.promptTokens)+' / '+(usage.windowTokens?contextNumber(usage.windowTokens):'—')+(usage.estimated?' (estimated)':''):'—');
@@ -1236,14 +1237,14 @@ async function openContextBudget(){
       panelLine(c,'Automatic continuation',auto.settings.enabled?'Managed by Nori Core · ON':'Legacy policy · runtime status OFF');
       panelLine(c,'Execution context',String(usage?.round??1));panelLine(c,'Model round',String(usage?.modelRound??'-'));panelLine(c,'Last native context',Number.isInteger(usage?.lastNativeContextTokens)?contextNumber(usage.lastNativeContextTokens)+' tokens (Model '+(usage.lastNativeModelRound??'-')+')':'-');panelLine(c,'Context renewal threshold',String(auto.settings.thresholdPercent??85)+'%');const decision=usage?.renewalDecision;if(decision){panelLine(c,'Last Core renewal decision',(decision.source==='projected_next_prompt'?'Projected ≈':'Native ')+contextNumber(decision.decisionTokens)+' / '+contextNumber(decision.windowTokens)+' tokens · Model '+decision.modelRound);panelLine(c,'Effective renewal threshold',contextNumber(decision.effectiveThresholdTokens)+' tokens ('+(decision.effectiveThresholdTokens/decision.windowTokens*100).toFixed(1)+'%)');panelLine(c,'Native total at decision',contextNumber(decision.nativeContextTokens)+' tokens');}
       if(!state.busy){
-        const threshold=input('Context renewal threshold (%)',auto.settings.thresholdPercent??85);threshold.el.id='contextRenewalPercentInput';threshold.el.type='number';threshold.el.min='30';threshold.el.max='85';threshold.el.step='1';c.append(threshold.wrapper);if(r.context.provider==='ollama'){const limit=input('Context window (tokens; ว่าง = ค่าโมเดล)',r.context.configuredWindowTokens??'');limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';c.append(limit.wrapper);}
+        const threshold=input('Context renewal threshold (%)',auto.settings.thresholdPercent??85);threshold.el.id='contextRenewalPercentInput';threshold.el.type='number';threshold.el.min='30';threshold.el.max='85';threshold.el.step='1';threshold.el.disabled=managedWorking;c.append(threshold.wrapper);if(r.context.provider==='ollama'){const limit=input('Context window (tokens; ว่าง = ค่าโมเดล)',r.context.configuredWindowTokens??'');limit.el.id='contextWindowInput';limit.el.type='number';limit.el.min='1024';limit.el.max='262144';limit.el.disabled=managedWorking;c.append(limit.wrapper);}
         for(const [label,key] of [['Agent rounds (ว่าง = ไม่จำกัด)','agentRoundLimit'],['Tool calls (ว่าง = ไม่จำกัด)','agentToolCallLimit']]){
-          const field=input(label,policy[key]??'');field.el.id='runtime_'+key;field.el.type='number';field.el.min='1';field.el.step='1';c.append(field.wrapper);
+          const field=input(label,(managedWorking?details.session[key]:policy[key])??'');field.el.id='runtime_'+key;field.el.type='number';field.el.min='1';field.el.step='1';field.el.disabled=managedWorking;c.append(field.wrapper);
         }
       }
     },!state.busy?async()=>{
-      const raw=$('contextWindowInput')?.value.trim();
-      const desired={agentRoundLimit:readWorkspaceLimit($('runtime_agentRoundLimit')),agentToolCallLimit:readWorkspaceLimit($('runtime_agentToolCallLimit'))};const thresholdValue=Number($('contextRenewalPercentInput').value);if(!Number.isInteger(thresholdValue)||thresholdValue<30||thresholdValue>85)throw Error('Context renewal percentage must be 30-85');if(thresholdValue!==auto.settings.thresholdPercent)desired.contextRenewalPercent=thresholdValue;
+      const raw=managedWorking?undefined:$('contextWindowInput')?.value.trim();
+      const desired=managedWorking?{}:{agentRoundLimit:readWorkspaceLimit($('runtime_agentRoundLimit')),agentToolCallLimit:readWorkspaceLimit($('runtime_agentToolCallLimit'))};const thresholdValue=Number($('contextRenewalPercentInput').value);if(!Number.isInteger(thresholdValue)||thresholdValue<30||thresholdValue>85)throw Error('Context renewal percentage must be 30-85');if(!managedWorking&&thresholdValue!==auto.settings.thresholdPercent)desired.contextRenewalPercent=thresholdValue;
       if(raw!==undefined){
         const contextWindow=raw===''?null:Number(raw);
         if(scopedGroup(gid)){if(contextWindow!==details.session.contextWindow)await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',{contextWindow});}
@@ -1729,7 +1730,7 @@ function readWorkspaceLimit(field){
     throw new Error('เพดานต้องเป็นจำนวนเต็มบวก หรือเว้นว่างเพื่อไม่จำกัด');
   return limit;
 }
-function roleConfigurationFields(prefix,config={mode:'unified'}){
+function roleConfigurationFields(prefix,config={mode:'unified'},fallback={}){
  const panel=document.createElement('div');panel.className='roleConfigurationPanel';
  const modeField=document.createElement('label');modeField.textContent='Role Configuration';
  const mode=document.createElement('select');mode.id=prefix+'RoleMode';
@@ -1737,7 +1738,7 @@ function roleConfigurationFields(prefix,config={mode:'unified'}){
    const o=document.createElement('option');o.value=value;o.textContent=label;mode.append(o);
  }
  mode.value=config.mode||'unified';modeField.append(mode);panel.append(modeField);
- const hint=document.createElement('small');hint.className='hint';hint.textContent='The Provider / Model selected in Chat performs all roles in one-model mode and Conversation only in two- and three-model modes. The two settings below are remembered in every mode. Subagent Model Execution and Generation Process Scheduler govern additional workers. Text only; voice deferred.';panel.append(hint);
+ const hint=document.createElement('small');hint.className='hint';hint.textContent='The Provider / Model selected in Chat performs all roles in one-model mode and Conversation only in two- and three-model modes. The two role settings below are remembered in every mode, including context and tool settings. Subagent Model Execution and Generation Process Scheduler govern additional workers. Text only; voice deferred.';panel.append(hint);
  const controls={};
  for(const [key,title] of [['understanding','Understander + Supervisor + Worker'],['working','Worker Main Subagent']]){
    const wrapper=document.createElement('label');wrapper.textContent=title+' Provider / Model';
@@ -1756,8 +1757,16 @@ function roleConfigurationFields(prefix,config={mode:'unified'}){
    };
    populate(initial);
     const effort=modelEffortField(prefix+'RoleEffort_'+key,{model:()=>model.value,initial:config.reasoningEfforts?.[key]||'default'});
-    provider.onchange=()=>{populate();void effort.refresh({reset:true});};model.onchange=()=>{void effort.refresh({reset:true});};
-    const note=document.createElement('small');note.className='hint';wrapper.append(provider,model,effort.title,effort.select,note);panel.append(wrapper);controls[key]={wrapper,provider,model,note,effort};void effort.refresh();
+    const saved=(name,otherwise)=>Object.hasOwn(config[name]??{},key)?config[name][key]:Object.hasOwn(fallback[name]??{},key)?fallback[name][key]:otherwise;
+    const field=(id,label,initial,{min,max,placeholder}={})=>{const span=document.createElement('span');span.textContent=label;const el=document.createElement('input');el.type='number';el.id=prefix+id+'_'+key;el.min=String(min);if(max)el.max=String(max);el.step='1';el.placeholder=placeholder||'';el.value=initial??'';el.setAttribute('aria-label',title+' '+label);return {span,el};};
+    const context=field('RoleContextWindow','Context window (empty = runtime)',saved('contextWindows',null),{min:1024,max:262144,placeholder:'Runtime'});
+    const renewal=field('RoleRenewalPercent','Context renewal threshold (%)',saved('contextRenewalPercents',85),{min:30,max:85});
+    const rounds=field('RoleRoundLimit','Agent rounds (empty = unlimited)',saved('agentRoundLimits',null),{min:1,placeholder:'Unlimited'});
+    const calls=field('RoleToolCallLimit','Tool calls (empty = unlimited)',saved('agentToolCallLimits',null),{min:1,placeholder:'Unlimited'});
+    const tools=document.createElement('input');tools.type='checkbox';tools.id=prefix+'RoleUseTools_'+key;tools.checked=saved('useTools',true);tools.setAttribute('aria-label',title+' Tools (shared Group permissions)');const toolLabel=document.createElement('span');toolLabel.textContent='Tools (shared Group permissions)';
+    const syncContext=()=>{context.el.disabled=provider.value!=='ollama';context.el.title=context.el.disabled?'Provider manages its own context; saved Ollama value is retained.':'Allocate tokens for this role on Ollama.';};
+    provider.onchange=()=>{populate();void effort.refresh({reset:true});syncContext();};model.onchange=()=>{void effort.refresh({reset:true});};syncContext();
+    const note=document.createElement('small');note.className='hint';wrapper.append(provider,model,effort.title,effort.select,context.span,context.el,renewal.span,renewal.el,toolLabel,tools,rounds.span,rounds.el,calls.span,calls.el,note);panel.append(wrapper);controls[key]={wrapper,provider,model,note,effort,context:context.el,renewal:renewal.el,tools,rounds:rounds.el,calls:calls.el};void effort.refresh();
  }
  const sync=()=>{
    const split=mode.value!=='unified',three=mode.value==='split_all';
@@ -1766,8 +1775,13 @@ function roleConfigurationFields(prefix,config={mode:'unified'}){
  };
  mode.onchange=sync;sync();
  return {panel,value(){
-   const current={mode:mode.value,providers:{},reasoningEfforts:{}};
-   for(const [key,{provider,model,effort}] of Object.entries(controls)){current[key]=model.value;current.providers[key]=provider.value;current.reasoningEfforts[key]=effort.value();}
+   const current={mode:mode.value,providers:{},reasoningEfforts:{},contextWindows:{},useTools:{},agentRoundLimits:{},agentToolCallLimits:{},contextRenewalPercents:{}};
+   for(const [key,{provider,model,effort,context,renewal,tools,rounds,calls}] of Object.entries(controls)){
+    current[key]=model.value;current.providers[key]=provider.value;current.reasoningEfforts[key]=effort.value();
+    const window=context.value===''?null:context.valueAsNumber;if(window!==null&&(!Number.isInteger(window)||window<1024||window>262144))throw Error('Role context window must be 1024–262144 tokens or empty');
+    const percent=renewal.valueAsNumber;if(!Number.isInteger(percent)||percent<30||percent>85)throw Error('Role context renewal threshold must be 30–85 percent');current.contextRenewalPercents[key]=percent;
+    current.contextWindows[key]=window;current.useTools[key]=tools.checked;current.agentRoundLimits[key]=readWorkspaceLimit(rounds);current.agentToolCallLimits[key]=readWorkspaceLimit(calls);
+   }
    if(mode.value!=='unified'&&(!current.understanding||mode.value==='split_all'&&!current.working))throw Error('Choose a native model for each active role');
    return current;
  }};
@@ -1786,7 +1800,8 @@ async function openGroupSettings(gid){
   ]);
   const main=group.sessionExecution==='scoped'?(await api('/api/groups/'+gid+'/sessions/'+group.rootSessionId)).session:null;
   if(request!==surfaceEpoch)return;
-  const roleFields=roleConfigurationFields('group',policy.roleConfiguration);let groupEffortControl;
+  const working=state.sessionLists.get(gid)?.find(s=>s.coreRole==='working');const legacyWorker=key=>Object.hasOwn(working?.sessionPolicy??{},key)?working.sessionPolicy[key]:policy[key];
+  const roleFields=roleConfigurationFields('group',policy.roleConfiguration,{contextWindows:{understanding:main?main.contextWindow:policy.contextWindow,working:legacyWorker('contextWindow')},useTools:{understanding:legacyWorker('useTools'),working:legacyWorker('useTools')},agentRoundLimits:{understanding:policy.agentRoundLimit,working:policy.agentRoundLimit},agentToolCallLimits:{understanding:policy.agentToolCallLimit,working:policy.agentToolCallLimit},contextRenewalPercents:{understanding:policy.autoRollover?.thresholdPercent??85,working:policy.autoRollover?.thresholdPercent??85}});let groupEffortControl;
   openGroupPage(gid,'Group Settings · '+group.name,c=>{
       const goal=input('เป้าหมาย',group.goal,true);goal.el.id='editGroupGoal';
       const groupRules=input('Group Agent Rules · กฎของพื้นที่ทำงาน',policy.agentRules||'',true);

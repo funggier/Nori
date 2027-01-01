@@ -34,6 +34,13 @@ try{
  await page.locator('#dialogSave').click();await wait(()=>app.store.readModelProviderSettings().scheduler?.ollamaPerModel===3,'Ollama same-model capacity');
  await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Role Configuration Default',exact:true}).click();
  const choices={understanding:'analysis',working:'worker'};
+ const settings={default:{understanding:{context:'16384',renewal:'60',tools:false,rounds:'',calls:'12'},working:{context:'',renewal:'75',tools:true,rounds:'10',calls:''}},group:{understanding:{context:'24576',renewal:'55',tools:true,rounds:'9',calls:'20'},working:{context:'49152',renewal:'80',tools:false,rounds:'',calls:'11'}}};
+ const setRoleFields=async prefix=>{for(const [key,x] of Object.entries(settings[prefix])){
+  await page.locator('#'+prefix+'RoleContextWindow_'+key).fill(x.context);await page.locator('#'+prefix+'RoleRenewalPercent_'+key).fill(x.renewal);await page.locator('#'+prefix+'RoleUseTools_'+key).setChecked(x.tools);await page.locator('#'+prefix+'RoleRoundLimit_'+key).fill(x.rounds);await page.locator('#'+prefix+'RoleToolCallLimit_'+key).fill(x.calls);
+ }};
+ const assertRolePolicy=prefix=>{const data=prefix==='default'?app.store.getRoleDefaults().roleConfiguration:app.store.getWorkspace(group.id).roleConfiguration;
+  for(const [key,x] of Object.entries(settings[prefix])){assert.equal(data.contextWindows[key],x.context?Number(x.context):null);assert.equal(data.contextRenewalPercents[key],Number(x.renewal));assert.equal(data.useTools[key],x.tools);assert.equal(data.agentRoundLimits[key],x.rounds?Number(x.rounds):null);assert.equal(data.agentToolCallLimits[key],x.calls?Number(x.calls):null);}
+ };
  const checkFields=async prefix=>{
   const panel=page.locator('.roleConfigurationPanel');await panel.waitFor({state:'visible'});
   assert.deepEqual(await panel.locator('label').evaluateAll(xs=>xs.slice(1).map(x=>x.firstChild.textContent.trim())),['Understander + Supervisor + Worker Provider / Model','Worker Main Subagent Provider / Model']);
@@ -41,32 +48,36 @@ try{
    const el=page.locator('#'+prefix+'RoleModel_'+key);
    assert.equal(await el.isVisible(),true);
    assert.equal(await el.inputValue(),value);const ef=page.locator('#'+prefix+'RoleEffort_'+key);assert.equal(await ef.isVisible(),true);
+   const x=settings[prefix][key],context=page.locator('#'+prefix+'RoleContextWindow_'+key);
+   assert.equal(await context.inputValue(),x.context);assert.equal(await context.getAttribute('min'),'1024');assert.equal(await context.getAttribute('max'),'262144');assert.equal(await context.isDisabled(),false);
+   assert.equal(await page.locator('#'+prefix+'RoleRenewalPercent_'+key).inputValue(),x.renewal);assert.equal(await page.locator('#'+prefix+'RoleUseTools_'+key).isChecked(),x.tools);assert.equal(await page.locator('#'+prefix+'RoleRoundLimit_'+key).inputValue(),x.rounds);assert.equal(await page.locator('#'+prefix+'RoleToolCallLimit_'+key).inputValue(),x.calls);
   }
  };
  await page.locator('#defaultRoleModel_understanding').waitFor({state:'visible'});
  for(const [key,value] of Object.entries(choices))await page.locator('#defaultRoleModel_'+key).selectOption(value);
+ await setRoleFields('default');const cloud=page.locator('#defaultRoleProvider_working');if(await cloud.locator('option[value=openrouter]').count()){await cloud.selectOption('openrouter');assert.equal(await page.locator('#defaultRoleContextWindow_working').isDisabled(),true);assert.equal(await page.locator('#defaultRoleContextWindow_working').inputValue(),'');await cloud.selectOption('ollama');await page.locator('#defaultRoleModel_working').selectOption('worker');}
  await checkFields('default');await page.locator('#defaultRoleEffort_understanding').selectOption('medium');assert.equal(await page.locator('#defaultRoleEffort_working').isDisabled(),true);
- await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.working==='worker','defaults saved while unified');assert.equal(app.store.getRoleDefaults().roleConfiguration.reasoningEfforts.understanding,'medium');
+ await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.working==='worker','defaults saved while unified');assert.equal(app.store.getRoleDefaults().roleConfiguration.reasoningEfforts.understanding,'medium');assertRolePolicy('default');
  for(const mode of ['split_conversation','split_all','unified']){
   await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Role Configuration Default',exact:true}).click();
   await checkFields('default');await page.locator('#defaultRoleMode').selectOption(mode);
-  await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.mode===mode,'default mode saved');
+  await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.mode===mode,'default mode saved');assertRolePolicy('default');
  }
  assert.equal(app.store.getWorkspace(group.id).roleConfiguration.mode,'unified');
  await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();
  for(const [key,value] of Object.entries(choices))await page.locator('#groupRoleModel_'+key).selectOption(value);
- await checkFields('group');await page.locator('#groupRoleEffort_understanding').selectOption('high');assert.equal(await page.locator('#groupRoleEffort_working').isDisabled(),true);await page.locator('#dialogSave').click();await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.working==='worker','group role choices saved while unified');assert.equal(app.store.getWorkspace(group.id).roleConfiguration.reasoningEfforts.understanding,'high');
+ await setRoleFields('group');await checkFields('group');await page.locator('#groupRoleEffort_understanding').selectOption('high');assert.equal(await page.locator('#groupRoleEffort_working').isDisabled(),true);await page.locator('#dialogSave').click();await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.working==='worker','group role choices saved while unified');assert.equal(app.store.getWorkspace(group.id).roleConfiguration.reasoningEfforts.understanding,'high');assertRolePolicy('group');
  for(const mode of ['split_conversation','unified']){
   await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();await checkFields('group');
   await page.locator('#groupRoleMode').selectOption(mode);await page.locator('#dialogSave').click();
-  await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.mode===mode,'group mode saved');
+  await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.mode===mode,'group mode saved');assertRolePolicy('group');
   await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='worker'&&!document.querySelector('#modelSelect').disabled);
  }
  await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='worker'&&!document.querySelector('#modelSelect').disabled);
  await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();await checkFields('group');await page.locator('#groupRoleMode').selectOption('split_all');
  assert.equal(await page.locator('#groupRoleProvider_understanding option[value="chatgpt-mcp"]').count(),0);
  assert.equal(await page.locator('#groupExecutionMode').inputValue(),'single');
- await page.locator('#dialogSave').click();await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.mode==='split_all','group roles saved');
+ await page.locator('#dialogSave').click();await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.mode==='split_all','group roles saved');assertRolePolicy('group');assert.equal(app.store.ensureWorkingRoleSession(group.id).contextWindow,49152);assert.equal(app.store.ensureWorkingRoleSession(group.id).useTools,false);
  await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='worker'&&!document.querySelector('#modelSelect').disabled&&!document.querySelector('#modelProvider').disabled&&!document.querySelector('#messageInput').disabled);
  assert.equal(await page.locator('#reasoningEffort').isVisible(),true);assert.equal(await page.locator('#reasoningEffort').isDisabled(),true);await page.locator('#modelSelect').selectOption('talk');await wait(()=>app.store.getSession(group.id,group.rootSessionId).model==='talk','chat model selected in split mode');await page.locator('#reasoningEffort').selectOption('medium');await wait(()=>app.store.getSession(group.id,group.rootSessionId).reasoningEffort==='medium','chat effort persisted');
  await page.locator('#messageInput').fill('First conversation input');await page.locator('#sendBtn').click();await entered.promise;
@@ -84,7 +95,7 @@ try{
  analysisGate.resolve();await wait(()=>app.store.roleJournal(group.id).view().through===4,'understanding catches up');
  await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='talk');
  assert.equal(app.store.getWorkspace(group.id).executionMode,'single');assert.deepEqual(errors,[]);
- console.log('ROLE_EXECUTION_UI_PASS '+JSON.stringify({globalDefault:true,groupOverride:true,roleModels:true,scheduler:true,conversationWhileUnderstanding:true,roleStatus:true,reload:true}));
+ console.log('ROLE_EXECUTION_UI_PASS '+JSON.stringify({globalDefault:true,groupOverride:true,roleModels:true,roleContext:true,roleRenewal:true,roleTools:true,roleLimits:true,scheduler:true,conversationWhileUnderstanding:true,roleStatus:true,reload:true}));
 }finally{
  analysisGate.resolve();if(browser)await browser.close().catch(()=>{});
  if(app.server.listening)await new Promise(r=>app.server.close(r));await app.memory.close();
