@@ -92,3 +92,29 @@ test('legacy two-model records migrate on read; editing an inactive Worker does 
  store.updateRoleDefaults({expectedRevision:1,roleConfiguration:{working:'opencode://new-worker'}});
  assert.deepEqual(store.getRoleDefaults().roleConfiguration,{...expected,working:'opencode://new-worker'});
 });
+import {normalizeRoleConfiguration} from '../src/core/role-journal.js';
+test('role reasoning efforts persist across modes independently and reset only changed model',()=>{
+ const first=normalizeRoleConfiguration({mode:'split_all',understanding:'openrouter://vendor/supervisor',working:'chatgpt://worker',reasoningEfforts:{understanding:'high',working:'low'}});
+ assert.deepEqual(first.reasoningEfforts,{understanding:'high',working:'low'});
+ const unified=normalizeRoleConfiguration({mode:'unified'},first);assert.deepEqual(unified.reasoningEfforts,first.reasoningEfforts);
+ const again=normalizeRoleConfiguration({mode:'split_conversation'},unified);assert.deepEqual(again.reasoningEfforts,first.reasoningEfforts);
+ const changed=normalizeRoleConfiguration({understanding:'ollama-new'},again);assert.equal(changed.reasoningEfforts?.understanding??'default','default');assert.equal(changed.reasoningEfforts.working,'low');
+ assert.throws(()=>normalizeRoleConfiguration({reasoningEfforts:{understanding:'made-up'}},first));
+});
+
+test('Single child effort does not erase dormant Parallel policy and persists after restart',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-child-effort-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let store=createStore(dir,{coreManagedMemory:true});const g=store.createGroup('Child effort');store.ensureRootSession(g.id);store.activateSessionExecution(g.id);
+ const root=store.getGroup(g.id).rootSessionId;store.updateSession(g.id,root,{model:'main:4b',reasoningEffort:'high'});
+ store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,executionMode:'parallel'});
+ const child=store.createSession(g.id,'Independent','other:4b');store.updateSession(g.id,child.id,{model:'other:4b',reasoningEffort:'low'});
+ assert.equal(store.getSession(g.id,child.id).reasoningEffort,'low');
+ store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,executionMode:'single'});
+ assert.equal(store.getSession(g.id,child.id).model,'main:4b');assert.equal(store.getSession(g.id,child.id).reasoningEffort,'high');
+ store.updateSession(g.id,child.id,{reasoningEffort:'medium'});
+ store=createStore(dir,{coreManagedMemory:true});assert.equal(store.getSession(g.id,child.id).reasoningEffort,'medium');
+ store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,executionMode:'parallel'});
+ assert.equal(store.getSession(g.id,child.id).model,'other:4b');assert.equal(store.getSession(g.id,child.id).reasoningEffort,'low');
+ store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,executionMode:'single'});
+ assert.equal(store.getSession(g.id,child.id).reasoningEffort,'medium');
+});

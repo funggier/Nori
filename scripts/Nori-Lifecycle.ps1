@@ -5,6 +5,41 @@ $NoriData = [System.IO.Path]::GetFullPath($NoriData)
 $NoriRuntime = Join-Path $NoriData 'Runtime'
 $NoriState = Join-Path $NoriRuntime 'nori-process.json'
 $NoriServer = [System.IO.Path]::GetFullPath((Join-Path $NoriRoot 'src\server.js'))
+function Get-NoriScheme {
+  $value=([string]$env:NORI_HTTPS_ENABLED).Trim().ToLowerInvariant()
+  if($value -in @('','0','false','off')){return 'http'}
+  if($value -in @('1','true','on')){return 'https'}
+  throw 'NORI_HTTPS_ENABLED must be 0 or 1.'
+}
+function Get-NoriTlsCaFile {
+  $file=if($env:NORI_HTTPS_CA_FILE){$env:NORI_HTTPS_CA_FILE}else{'Data\TLS\ca.pem'}
+  if(![IO.Path]::IsPathRooted($file)){$file=Join-Path $NoriRoot $file}
+  return [IO.Path]::GetFullPath($file)
+}
+function Test-NoriApiIdentity($response,[int]$processId) {
+  return ($response.ok -and [int]$response.processId -eq $processId -and [string]::Equals(([string]$response.instanceRoot).TrimEnd('\'),$NoriRoot.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase))
+}
+function Invoke-NoriApiJson([string]$Url,[hashtable]$Headers=@{},[string]$Method='GET',[int]$TimeoutSec=2,[string]$CaFile='') {
+  $uri=[Uri]$Url
+  if($uri.Scheme -eq 'http'){
+    return Invoke-RestMethod -Method $Method -Uri $Url -Headers $Headers -TimeoutSec $TimeoutSec -UseBasicParsing -MaximumRedirection 0
+  }
+  if($uri.Scheme -ne 'https'){throw 'Invalid lifecycle URL scheme.'}
+  if(!$CaFile){$CaFile=Get-NoriTlsCaFile}
+  $node=@((Join-Path $NoriRoot 'Runtime\node.exe'),(Join-Path $NoriRoot 'Runtime\node\node.exe'))|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Select-Object -First 1
+  if(!$node){$found=Get-Command node.exe -ErrorAction SilentlyContinue;if($found){$node=$found.Source}}
+  if(!$node){throw 'Nori lifecycle requires the bundled Node runtime.'}
+  # Credentials travel over stdin, not the process command line. Native Node
+  # HTTPS verifies the explicitly configured CA and actual URL hostname.
+  $body=@{url=$Url;headers=$Headers;method=$Method;timeoutMs=$TimeoutSec*1000;caFile=$CaFile}|ConvertTo-Json -Depth 4 -Compress
+  $previousEncoding=$OutputEncoding
+  try{
+    $OutputEncoding=New-Object System.Text.UTF8Encoding($false)
+    $output=$body | & $node (Join-Path $PSScriptRoot 'nori-lifecycle-request.mjs')
+    if($LASTEXITCODE -ne 0){throw 'Nori HTTPS API request failed; verify CA, hostname and server identity.'}
+  }finally{$OutputEncoding=$previousEncoding}
+  return ($output | Out-String | ConvertFrom-Json)
+}
 function Get-NoriRecord {
   if(!(Test-Path -LiteralPath $NoriState -PathType Leaf)){return $null}
   try { return (Get-Content -LiteralPath $NoriState -Raw -Encoding UTF8 | ConvertFrom-Json) }
@@ -48,7 +83,7 @@ function Find-NoriDiscoveredInstance {
     if(-not ($allowed | Where-Object {[string]::Equals($_,$exeFull,[StringComparison]::OrdinalIgnoreCase)})){continue}
     if($cmd.IndexOf($expected,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
     $listener=@(Get-NetTCPConnection -State Listen -OwningProcess ([int]$candidate.ProcessId) -ErrorAction SilentlyContinue | Select-Object -First 1)
-    $url=$null;$shutdownToken=$null
+    $url=$null;$shutdownToken=$null;$tlsCaFile=$null
     $lockPath=Join-Path $NoriRoot 'Data\Runtime\nori-instance.lock'
     if(Test-Path -LiteralPath $lockPath -PathType Leaf){
       try{
@@ -57,13 +92,14 @@ function Find-NoriDiscoveredInstance {
            [string]::Equals([string]$lock.root,$NoriRoot,[StringComparison]::OrdinalIgnoreCase)){
           $shutdownToken=[string]$lock.shutdownToken
           $url=[string]$lock.url
+          $tlsCaFile=[string]$lock.tlsCaFile
         }
       }catch{}
     }
     if(!$url -and $listener.Count){
       $listenHost=if($env:NORI_HOST){$env:NORI_HOST}elseif($listener[0].LocalAddress -in @('0.0.0.0','::')){'127.0.0.1'}else{$listener[0].LocalAddress}
       if($listenHost -eq '::1'){$listenHost='[::1]'}
-      $url='http://'+$listenHost+':'+[string]$listener[0].LocalPort
+      $url=(Get-NoriScheme)+'://'+$listenHost+':'+[string]$listener[0].LocalPort
     }
     return [pscustomobject]@{
       ProcessId=[int]$candidate.ProcessId
@@ -75,7 +111,7 @@ function Find-NoriDiscoveredInstance {
         processId=[int]$candidate.ProcessId
         executablePath=$exeFull
         createdUtc=$candidate.CreationDate.ToUniversalTime().ToString('o')
-        root=$NoriRoot;server=$NoriServer;url=$url;shutdownToken=$shutdownToken
+        root=$NoriRoot;server=$NoriServer;url=$url;shutdownToken=$shutdownToken;tlsCaFile=$tlsCaFile
       }
     }
   }

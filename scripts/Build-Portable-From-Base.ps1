@@ -33,6 +33,11 @@ $releaseDir=Join-Path $dist ('Release-'+$version+'-'+[guid]::NewGuid().ToString(
 $zip=Join-Path $releaseDir ('Nori-v'+$version+'-Portable-Windows-x64.zip')
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+$voiceVendor=Join-Path $root 'src\core\voice-input\vendor'
+if(-not(Test-Path -LiteralPath (Join-Path $voiceVendor 'node_modules\onnxruntime-node\package.json'))){
+  Push-Location $voiceVendor
+  try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Voice Input native dependencies installation failed'} } finally {Pop-Location}
+}
 $sourceFolders=@('src','web','docs','scripts','tests','UtilityScripts')
 # Source-owned directories come from the checkout so deleted files cannot
 # survive an upgrade of the base archive.
@@ -197,6 +202,11 @@ $requiredRelease=@(
   'Plugins\ProviderImages\plugin.json',
   'Plugins\ProviderImages\skill.md',
   'src\core\provider-images.js',
+  'src\core\voice-input\index.js',
+  'src\core\voice-input\vendor\node_modules\onnxruntime-node\bin\napi-v6\win32\x64\onnxruntime_binding.node',
+  'src\core\lan-https.js',
+  'web\voice-input.js',
+  'web\voice-input-worklet.js',
   'tests\provider-image-http.test.js',
   'src\core\agent.js',
   'src\core\plugin-tools.js',
@@ -277,7 +287,7 @@ foreach($file in $requiredRelease){
 & (Join-Path $root 'scripts\Build-NoriBrowserWindow.ps1') -Destination (Join-Path $stage 'Runtime\Execution')
 Push-Location $stage
 try {
-  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js tests/provider-images.test.js tests/provider-image-http.test.js tests/provider-image-packaging.test.js
+  & $runtime --test tests/execution-job-runner.test.js tests/execution-workspace.test.js tests/execution-workspace-integration.test.js tests/nori-cortex-continuity.test.js tests/nori-computer.test.js tests/nori-computer-input.test.js tests/browser-profile.test.js tests/web-egress.test.js tests/native-window-stream.test.js tests/nori-computer-native-stream.test.js tests/nori-computer-native-http.test.js tests/nori-computer-http.test.js tests/nori-computer-mcp.test.js tests/small-context-efficiency.test.js tests/subagent-admission-review.test.js tests/execution-round-adaptation.test.js tests/provider-images.test.js tests/provider-image-http.test.js tests/provider-image-packaging.test.js tests/voice-input-core.test.js tests/voice-input-http.test.js tests/lan-https.test.js tests/role-settings.test.js
   if($LASTEXITCODE -ne 0){throw 'Staged Execution Workspace qualification failed'}
 } finally {Pop-Location}
 & (Join-Path $root 'scripts\Build-Attachments-Runtime.ps1') -Destination (Join-Path $stage 'Runtime\Attachments') -BuildNode $runtime
@@ -393,6 +403,11 @@ try {
     'Plugins/ProviderImages/plugin.json',
     'Plugins/ProviderImages/skill.md',
     'src/core/provider-images.js',
+    'src/core/voice-input/index.js',
+    'src/core/voice-input/vendor/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node',
+    'src/core/lan-https.js',
+    'web/voice-input.js',
+    'web/voice-input-worklet.js',
     'tests/provider-image-http.test.js',
     'scripts/self-evolution.mjs',
     'scripts/self-evolution-supervisor.mjs',

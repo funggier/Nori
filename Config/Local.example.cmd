@@ -38,6 +38,16 @@ rem Store only in your PRIVATE Config\Local.cmd. Never ship it in a ZIP.
 rem set "NORI_LAN_PASSWORD=REPLACE_WITH_YOUR_OWN_STRONG_PASSWORD"
 rem Default port 8787; allowed integer 1..65535.
 rem set "NORI_PORT=8787"
+rem Optional native HTTPS on the SAME port, no other listener.
+rem Generate a local CA/server certificate using UtilityScripts\Generate-Nori-LAN-Certificate.cmd.
+rem Import ONLY ca.pem as a trusted root on each client, explicitly and manually.
+rem Use exactly the private IP named in NORI_HOST and certificate SAN.
+rem Never share server-key.pem or include Data/TLS in distributed archives.
+rem If TLS configuration is invalid, Nori refuses to start; no HTTP fallback.
+rem set "NORI_HTTPS_ENABLED=1"
+rem set "NORI_HTTPS_CERT_FILE=Data\TLS\server.pem"
+rem set "NORI_HTTPS_KEY_FILE=Data\TLS\server-key.pem"
+rem set "NORI_HTTPS_CA_FILE=Data\TLS\ca.pem"
 rem Enable the separate ChatGPT-MCP External Intelligence endpoint (off by default).
 rem The Secure MCP Tunnel has its own manual Setup/Start/Stop/Status scripts;
 rem see docs\CHATGPT_MCP_TUNNEL_TH.md. It does not replace ChatGPT Model Provider.

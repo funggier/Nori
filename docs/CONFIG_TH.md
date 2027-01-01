@@ -189,3 +189,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Assert-BundledChro
 งาน Understanding ใน Chat ใช้ idle timeout จาก `NORI_OLLAMA_LOAD_TIMEOUT_MS` เช่นเดียวกับ Action ไม่มีเพดาน 120 วินาทีซ้อน หากโมเดลคืน JSON แบบไม่สตรีม อาจยังไม่มีข้อมูลส่งกลับจนกว่าจะสร้างคำตอบเสร็จ ค่าเริ่มต้น 0 หรือใส่ 0 โดยตรงหมายถึงไม่มี timer ภายใน Nori สำหรับการรอข้อมูลของ Ollama; ค่าบวกเดิม เช่น `3600000` (60 นาที) ยังคงทำงานตามเดิม กำหนดใน Config/Local.cmd แล้วเริ่มโปรแกรมใหม่ Automatic Memory ใช้หลักเดียวกัน: 0 หมายถึงไม่จำกัดงบเวลาของการสกัด Memory แต่ Chat ใหม่ การปิด Memory และการหยุด Core ยังคงยกเลิก Worker ได้ ปุ่ม Stop ยกเลิกงาน foreground ได้ตามเดิม ไม่เปลี่ยน Context หรือโมเดลเอง การปฏิเสธการเชื่อมต่อ การตัดการเชื่อมต่อ และข้อผิดพลาด HTTP ยังรายงานจริง ตัวควบคุมการเชื่อมต่อ/ตรวจสอบสถานะและข้อจำกัดของ hosted providers หรือ legacy rollover ยังแยกต่างหาก หาก Ollama ไม่ตอบจริงและไม่มี Error เมื่อเลือก 0 งานอาจรอจนผู้ใช้กด Stop
 
 Profile ใหม่ใช้ `Data/SessionGroups/<id>/B/c` (Chromium); Profile เดิมยังคงใช้พาธเดิม ไม่ย้าย/รวมอัตโนมัติ. Native Window แสดง Ready หรือ Path too long พร้อมความยาวจริงและ safe budget 185 อักขระก่อนเปิด Browser. หากยาวเกิน ระบบใช้ Drive เสมือนชั่วคราว (SUBST) ที่ว่าง เชื่อมถึง Data เดิมโดยไม่ย้าย Profile และแสดง Short alias available / in use พร้อมความยาวพาธใช้งานจริง; หากสร้างไม่ได้จะแจ้งสาเหตุโดยตรง. Nori ลบเฉพาะ Drive ที่ตรวจสอบว่าเป็นของตนหลังปิด Browser ทั้งหมดหรือ Stop-Nori.
+
+## HTTPS ในเครือข่าย LAN และ Voice Input
+
+Nori ยังใช้ HTTP เป็นค่าเริ่มต้น การใช้ไมโครโฟนจากเครื่องอื่นใน LAN ต้องใช้ HTTPS ที่เบราว์เซอร์เชื่อถือจริง โดยไม่ต้องปิดระบบรักษาความปลอดภัย ตั้งค่าใน Config/Local.cmd แล้ว Restart Nori
+
+- `NORI_HTTPS_ENABLED` เปิด HTTPS บนพอร์ตเดิม ค่าเริ่มต้น 0: `set "NORI_HTTPS_ENABLED=1"`
+- `NORI_HTTPS_CERT_FILE` ใบรับรองเซิร์ฟเวอร์: `set "NORI_HTTPS_CERT_FILE=Data\TLS\server.pem"`
+- `NORI_HTTPS_KEY_FILE` กุญแจส่วนตัว: `set "NORI_HTTPS_KEY_FILE=Data\TLS\server-key.pem"`
+- `NORI_HTTPS_CA_FILE` ใบรับรอง CA สำหรับตรวจสอบตัวตน: `set "NORI_HTTPS_CA_FILE=Data\TLS\ca.pem"`
+
+รัน `UtilityScripts\Generate-Nori-LAN-Certificate.cmd 192.168.1.162` โดยแทน IP ให้ตรงกับ NORI_HOST จากนั้นติดตั้งเฉพาะ ca.pem เป็น CA ที่เชื่อถือในเครื่องลูกข่ายด้วยตนเอง เก็บ server-key.pem ไว้ในเครื่องเจ้าของเท่านั้น ห้ามแจกไฟล์ Data/TLS ใน release หากใบรับรองไม่ถูกต้อง Nori จะไม่เปิดหรือย้อนกลับเป็น HTTP อัตโนมัติ ส่วน ChatGPT-MCP แยก listener ตามเดิม
+
+ใน Settings → Voice Input เปิดการใช้งาน เลือก Provider / Model และกำหนดช่วงหยุดพูด 0.5–5 วินาที (ค่าเริ่มต้น 1.5) หรือปิด Auto Stop กดไมโครโฟนเพื่อเริ่มและกดหยุดอีกครั้ง ข้อความถอดเสียงจะไปอยู่ในช่องพิมพ์ให้แก้เอง ไม่ส่งอัตโนมัติ ไม่บันทึกเสียง หากใช้ Ollama Remote เสียงจะส่งไปยัง Ollama endpoint ที่ตั้งไว้เท่านั้น สำหรับ LocalONNX นำไฟล์ model.int8.onnx จาก [Paxa PoopeyASR 50M](https://huggingface.co/paxalabs/paxa-poopeyasr-50m) ที่ได้รับสิทธิ์เองมาไว้ใน `Data/Models/LocalONNX/paxa-poopeyasr-50m/model.int8.onnx` (config.json ที่ตรงรุ่นถ้าจำเป็น) ตัว Nori ไม่ดาวน์โหลดหรือยอมรับเงื่อนไขให้ผู้ใช้ โมเดลนี้ใช้ถอดเสียง ไม่ใช่โมเดลแชท
+
+Reasoning Effort จะแสดงทุกหน้าที่เกี่ยวข้องกับการเลือกโมเดล และเป็นสีจางเมื่อไม่รองรับ ใช้ค่าที่ Provider รองรับเท่านั้น ค่า Default เป็นค่าเริ่มต้นจาก Provider การตั้งค่า Supervisor/Worker แยกเป็นอิสระจาก Conversation และยังคงอยู่เมื่อสลับ Role Configuration

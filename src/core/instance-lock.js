@@ -6,6 +6,8 @@ import crypto from 'node:crypto';
 // NORI_DATA_DIR so every launcher for this folder shares the same gate.
 export function acquireInstanceLock({
   root,
+  scheme='http',
+  tlsCaFile=null,
   pid=process.pid,
   processExists=(id)=>{try{process.kill(id,0);return true;}catch(error){return error.code==='EPERM';}}
 }={}) {
@@ -21,7 +23,8 @@ export function acquireInstanceLock({
   const record={
     pid,root:installationRoot,token,createdAt:new Date().toISOString(),
     shutdownToken:process.env.NORI_SHUTDOWN_TOKEN||null,
-    url:'http://'+(host==='::1'?'[::1]':host)+':'+port
+    tlsCaFile:scheme==='https'?tlsCaFile:null,
+    url:scheme+'://'+(host==='::1'?'[::1]':host)+':'+port
   };
 
   const readRecord=()=>{

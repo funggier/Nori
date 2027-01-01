@@ -30,6 +30,9 @@ jobs:
       - name: Install WebAccess test dependencies
         working-directory: Plugins/WebAccess/vendor
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Install Voice Input native ONNX Runtime
+        working-directory: src/core/voice-input/vendor
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Run complete test suite
         run: npm test
       - name: Verify Windows process-tree shutdown

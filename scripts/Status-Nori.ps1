@@ -19,8 +19,8 @@ if($status.running){
       $basic='nori:'+$secret
       $headers['Authorization']='Basic '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($basic))
     }
-    $response=Invoke-RestMethod -Uri ($status.record.url+'/api/health') -Headers $headers -TimeoutSec 2 -UseBasicParsing
-    if($response.ok -and [int]$response.processId -eq [int]$status.record.processId){Write-Host "[Nori] API: HEALTHY (version=$($response.version))"}
+    $response=Invoke-NoriApiJson -Url ($status.record.url+'/api/health') -Headers $headers -TimeoutSec 2 -CaFile ([string]$status.record.tlsCaFile)
+    if(Test-NoriApiIdentity $response ([int]$status.record.processId)){Write-Host "[Nori] API: HEALTHY (version=$($response.version))"}
     else{Write-Warning '[Nori] API responded but not healthy'}
   } catch {Write-Warning "[Nori] API not reachable: $($_.Exception.Message)"}
 } else {

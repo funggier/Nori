@@ -5,6 +5,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
+import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
 import {createApp} from '../src/server.js';
 import {openCurrentGroupMenu} from './workspace-navigation-test-helpers.mjs';
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -13,7 +14,7 @@ const require=createRequire(path.join(repo,'Plugins','WebAccess','vendor','packa
 const {chromium}=require('playwright-core');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-ui-'));
 const analysisGate=Promise.withResolvers(),entered=Promise.withResolvers();
-const backend={base:'mock://roles',models:async()=>['talk','analysis','worker'].map(id=>({id,name:id})),async chat(options){
+const backend={base:'mock://roles',models:async()=>['talk','analysis','worker'].map(id=>({id,name:id})),reasoningEfforts:async model=>model==='worker'?[]:['medium','high'],async chat(options){
  if(options.model==='analysis'){entered.resolve();await analysisGate.promise;return JSON.stringify({summary:'Role UI verified',work:[]});}
  if(options.model==='talk'){options.onToken?.('ROLE_CHAT_REPLY');return 'ROLE_CHAT_REPLY';}return 'unexpected';
 }};
@@ -21,7 +22,7 @@ const app=createApp({dataDir:path.join(temp,'Data'),modelBackend:backend,enableS
 let browser;
 const wait=async(fn,description)=>{for(let i=0;i<200;i++){if(await fn())return;await new Promise(r=>setTimeout(r,30));}throw Error('Timed out: '+description);};
 try{
- await new Promise(res=>app.server.listen(0,'127.0.0.1',res));const base='http://127.0.0.1:'+app.server.address().port;
+ await listenFetchSafe(app.server);const base='http://127.0.0.1:'+app.server.address().port;
  const {group}=await (await fetch(base+'/api/groups',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Role UI'})})).json();
  app.store.updateSession(group.id,group.rootSessionId,{model:'worker'});
  browser=await chromium.launchPersistentContext(path.join(temp,'Profile'),{headless:true,args:['--no-first-run','--disable-extensions']});
@@ -39,13 +40,13 @@ try{
   for(const [key,value] of Object.entries(choices)){
    const el=page.locator('#'+prefix+'RoleModel_'+key);
    assert.equal(await el.isVisible(),true);
-   assert.equal(await el.inputValue(),value);
+   assert.equal(await el.inputValue(),value);const ef=page.locator('#'+prefix+'RoleEffort_'+key);assert.equal(await ef.isVisible(),true);
   }
  };
  await page.locator('#defaultRoleModel_understanding').waitFor({state:'visible'});
  for(const [key,value] of Object.entries(choices))await page.locator('#defaultRoleModel_'+key).selectOption(value);
- await checkFields('default');
- await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.working==='worker','defaults saved while unified');
+ await checkFields('default');await page.locator('#defaultRoleEffort_understanding').selectOption('medium');assert.equal(await page.locator('#defaultRoleEffort_working').isDisabled(),true);
+ await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.working==='worker','defaults saved while unified');assert.equal(app.store.getRoleDefaults().roleConfiguration.reasoningEfforts.understanding,'medium');
  for(const mode of ['split_conversation','split_all','unified']){
   await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Role Configuration Default',exact:true}).click();
   await checkFields('default');await page.locator('#defaultRoleMode').selectOption(mode);
@@ -54,7 +55,7 @@ try{
  assert.equal(app.store.getWorkspace(group.id).roleConfiguration.mode,'unified');
  await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();
  for(const [key,value] of Object.entries(choices))await page.locator('#groupRoleModel_'+key).selectOption(value);
- await checkFields('group');await page.locator('#dialogSave').click();await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.working==='worker','group role choices saved while unified');
+ await checkFields('group');await page.locator('#groupRoleEffort_understanding').selectOption('high');assert.equal(await page.locator('#groupRoleEffort_working').isDisabled(),true);await page.locator('#dialogSave').click();await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.working==='worker','group role choices saved while unified');assert.equal(app.store.getWorkspace(group.id).roleConfiguration.reasoningEfforts.understanding,'high');
  for(const mode of ['split_conversation','unified']){
   await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();await checkFields('group');
   await page.locator('#groupRoleMode').selectOption(mode);await page.locator('#dialogSave').click();
@@ -67,7 +68,7 @@ try{
  assert.equal(await page.locator('#groupExecutionMode').inputValue(),'single');
  await page.locator('#dialogSave').click();await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.mode==='split_all','group roles saved');
  await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='worker'&&!document.querySelector('#modelSelect').disabled&&!document.querySelector('#modelProvider').disabled&&!document.querySelector('#messageInput').disabled);
- await page.locator('#modelSelect').selectOption('talk');await wait(()=>app.store.getSession(group.id,group.rootSessionId).model==='talk','chat model selected in split mode');
+ assert.equal(await page.locator('#reasoningEffort').isVisible(),true);assert.equal(await page.locator('#reasoningEffort').isDisabled(),true);await page.locator('#modelSelect').selectOption('talk');await wait(()=>app.store.getSession(group.id,group.rootSessionId).model==='talk','chat model selected in split mode');await page.locator('#reasoningEffort').selectOption('medium');await wait(()=>app.store.getSession(group.id,group.rootSessionId).reasoningEffort==='medium','chat effort persisted');
  await page.locator('#messageInput').fill('First conversation input');await page.locator('#sendBtn').click();await entered.promise;
  await page.waitForFunction(()=>document.querySelector('#messages')?.textContent.includes('ROLE_CHAT_REPLY')&&!document.querySelector('#messageInput').disabled);
  await page.locator('#messageInput').fill('Second conversation input');await page.locator('#sendBtn').click();

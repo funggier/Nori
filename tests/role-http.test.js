@@ -10,9 +10,9 @@ const waitFor=async fn=>{for(let i=0;i<300;i++){const v=await fn();if(v)return v
 test('HTTP split Conversation responds while separate Understanding is blocked, persists roles and summary',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-http-'));
  const gate=Promise.withResolvers(),entered=Promise.withResolvers(),calls=[];
- const modelBackend={base:'mock://roles',models:async()=>['talk','talk2','analyze','work'].map(id=>({id,name:id})),
+ const modelBackend={base:'mock://roles',models:async()=>['talk','talk2','analyze','work'].map(id=>({id,name:id})),reasoningEfforts:async()=>['low','medium','high'],
  async chat(options){
-  calls.push({model:options.model,format:!!options.format,system:options.messages[0]?.content});
+  calls.push({model:options.model,format:!!options.format,system:options.messages[0]?.content,reasoningEffort:options.reasoningEffort});
   if(options.model==='analyze'&&options.messages[0].content.includes('Role Understanding')){
    entered.resolve();await gate.promise;return JSON.stringify({summary:'remember both messages',work:[]});
   }
@@ -24,21 +24,21 @@ test('HTTP split Conversation responds while separate Understanding is blocked, 
  await listenFetchSafe(app.server);
  const g=app.store.createGroup('Roles');app.store.ensureRootSession(g.id);app.store.activateSessionExecution(g.id);
  const root=app.store.getGroup(g.id).rootSessionId;app.store.updateSession(g.id,root,{model:'talk'});
- app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_all',understanding:'analyze',working:'work'}});
+ app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_all',understanding:'analyze',working:'work',reasoningEfforts:{understanding:'medium',working:'low'}}});
  const base='http://127.0.0.1:'+app.server.address().port+'/api';
- async function post(content,model='talk'){const result=await fetch(base+'/groups/'+g.id+'/sessions/'+root+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content,requestId:crypto.randomUUID(),model,useTools:true})});const text=await result.text();assert.equal(result.status,200);assert.match(text,/event: done/);}
+ async function post(content,model='talk',reasoningEffort='high'){const result=await fetch(base+'/groups/'+g.id+'/sessions/'+root+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content,requestId:crypto.randomUUID(),model,reasoningEffort,useTools:true})});const text=await result.text();assert.equal(result.status,200);assert.match(text,/event: done/);}
  // The real global physical scheduler must be explicitly enabled; Group's
  // ordinary Subagent Single setting must not serialize separate role lanes.
  app.ollama.update({expectedRevision:0,provider:'scheduler',scheduler:{mode:'provider_parallel',capacities:{ollama:3}}});
  await post('first message');await entered.promise;
- const changed=await fetch(base+'/groups/'+g.id+'/sessions/'+root,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({model:'talk2'})});
+ const changed=await fetch(base+'/groups/'+g.id+'/sessions/'+root,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({model:'talk2',reasoningEffort:'low'})});
  assert.equal(changed.status,200,await changed.text());
  assert.equal(app.store.getSession(g.id,root).model,'talk2');
- await post('second message','talk2');
+ await post('second message','talk2','low');
  assert.equal(app.store.roleJournal(g.id).view().through,0);gate.resolve();
  await waitFor(()=>app.store.roleJournal(g.id).view().through===4);
  await waitFor(async()=>((await app.memory.read(g.id)).understanding.current_state.includes('remember both messages')));
- assert.equal(calls.filter(c=>c.model==='talk').length,1);assert.equal(calls.filter(c=>c.model==='talk2').length,1);
+ assert.equal(calls.filter(c=>c.model==='talk').length,1);assert.equal(calls.filter(c=>c.model==='talk2').length,1);assert.equal(calls.find(c=>c.model==='talk').reasoningEffort,'high');assert.equal(calls.find(c=>c.model==='talk2').reasoningEffort,'low');assert.equal(calls.find(c=>c.model==='analyze'&&c.format).reasoningEffort,'medium');
  assert.equal(calls.some(c=>c.model==='work'),false);
  const response=await fetch(base+'/groups/'+g.id+'/roles');assert.equal(response.status,200);const roles=await response.json();
  assert.equal(roles.configuration.mode,'split_all');assert.deepEqual(roles.models,{conversation:'talk2',understanding:'analyze',working:'work'});assert.equal(roles.status.understanding.pending,0);
@@ -54,9 +54,9 @@ for(const roleMode of ['split_all','split_conversation'])test(roleMode+': Workin
  const readSchema={name:'read_text_file',description:'Read exact text',inputSchema:{type:'object',properties:{path:{type:'string'}},required:['path']},metadata:{family:'filesystem',safety:'read-only'}};
  const adapter={async listLocalComputerTools(){return [writeSchema,readSchema]},async invokeLocalComputer(name,args){if(name==='write_file')writes++;return handlers.get(name)(args);}};
  const tool=(name,args)=>({content:'',tool_calls:[{function:{name,arguments:args}}]});
- const modelBackend={base:'mock://roles',models:async()=>['talk','analyze','work'].map(id=>({id,name:id})),
+ const modelBackend={base:'mock://roles',models:async()=>['talk','analyze','work'].map(id=>({id,name:id})),reasoningEfforts:async()=>['low','medium','high'],
   async chat(options){
-   const system=options.messages[0]?.content??'';calls.push({model:options.model,system,format:!!options.format});
+   const system=options.messages[0]?.content??'';calls.push({model:options.model,system,format:!!options.format,reasoningEffort:options.reasoningEffort});
    if(system.includes('Nori Role Understanding')){
     const p=JSON.parse(options.messages[1].content);return JSON.stringify({summary:'Maintain file request and result',work:p.events.filter(e=>e.kind==='user'&&e.content.includes('create exact file')).map(e=>({sourceIds:[e.id],content:'Create exact file '+target}))});
    }
@@ -79,7 +79,7 @@ for(const roleMode of ['split_all','split_conversation'])test(roleMode+': Workin
   await listenFetchSafe(app.server);const g=app.store.createGroup('Working Role');app.store.ensureRootSession(g.id);app.store.activateSessionExecution(g.id);
   const sid=app.store.getGroup(g.id).rootSessionId;app.store.updateSession(g.id,sid,{model:'talk'});
   app.store.setPluginAccess(g.id,'LocalComputer',true,0);app.store.setPluginPermission(g.id,'LocalComputer','allow',1,true);
-  app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:roleMode,understanding:'analyze',working:'work'}});
+  app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:roleMode,understanding:'analyze',working:'work',reasoningEfforts:{understanding:'medium',working:'low'}}});
   app.ollama.update({expectedRevision:0,provider:'scheduler',scheduler:{mode:'provider_parallel',capacities:{ollama:3}}});
   const url='http://127.0.0.1:'+app.server.address().port+'/api/groups/'+g.id+'/sessions/'+sid+'/chat';
   const reply=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'create exact file '+target,requestId:crypto.randomUUID(),model:'talk'})});
@@ -88,7 +88,7 @@ for(const roleMode of ['split_all','split_conversation'])test(roleMode+': Workin
   assert.equal(job.status,'completed',JSON.stringify(app.store.messages(g.id,app.store.getGroup(g.id).roleWorkingSessionId,10)));
   assert.equal(fs.readFileSync(target,'utf8'),'role fixture exact');assert.equal(writes,1);
   await waitFor(()=>app.store.messages(g.id,sid,20).find(m=>m.coreRoleReport));
-  assert.equal(calls.filter(c=>c.system.includes('pre-action Understanding Analysis module')).every(c=>c.model==='analyze'),true);
+  assert.equal(calls.filter(c=>c.system.includes('pre-action Understanding Analysis module')).every(c=>c.model==='analyze'&&c.reasoningEffort==='medium'),true);assert.ok(calls.some(c=>c.model===(roleMode==='split_all'?'work':'analyze')&&!c.format&&c.reasoningEffort===(roleMode==='split_all'?'low':'medium')));
   assert.equal(calls.filter(c=>c.model===(roleMode==='split_all'?'work':'analyze')).some(c=>!c.format),true); if(roleMode==='split_conversation')assert.equal(calls.some(c=>c.model==='work'),false,'Saved dedicated Worker must not run in two-model mode');
   assert.match(app.store.messages(g.id,sid,20).find(m=>m.coreRoleReport).content,/Working ticket completed/);
   assert.equal(app.store.roleJournal(g.id).view().work.length,1);

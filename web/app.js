@@ -1,3 +1,4 @@
+import {createVoiceComposer,mountVoiceSettings} from './voice-input.js';
 import {createAttachmentComposer,disposeAttachmentViews,renderCodeBlocks,renderMessageAttachments,renderGroupArchive,renderGroupOutputs} from './attachment-ui.js';
 
 import {createSkillPicker} from './skill-picker.js';
@@ -38,6 +39,7 @@ const fileDraft=createAttachmentComposer({
   canChange:()=>state.viewReady&&(!isExternalControlMode()||!!state.sessionId)&&!state.stopPending&&!state.steeringPending&&(!state.busy||!!state.chatStopUrl),
   onChange:enableControls,onError:toast
 });
+const voiceComposer=createVoiceComposer({button:$('voiceInputBtn'),status:$('voiceInputStatus'),input:ui.input,canRecord:()=>!ui.input.disabled&&!state.stopPending&&!state.steeringPending,notify:toast});
 let groupFilesRequest=0;
 function openGroupFiles(gid){
   const group=state.groups.find(item=>item.id===gid);
@@ -156,7 +158,7 @@ function surfaceNav(mode,scope){
    }
  }else if(scope?.kind==='global'){
    add('Providers',openSettings);add('Role Configuration Default',openRoleDefaults);add('Generation Process Scheduler',openModelScheduler);
-   add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
+   add('Voice Input',openVoiceInputSettings);add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
  }else if(scope?.kind==='group'){
    add('Group Settings',()=>openGroupSettings(scope.gid));add('Plugins & Permissions',()=>openPluginSettings(scope.gid));
    add('Group Status',()=>openWorkspaceStatus(scope.gid));add('Group Files',()=>openGroupFiles(scope.gid));add('NoriComputer',()=>openNoriComputer(scope.gid));
@@ -221,6 +223,31 @@ const providerName=id=>state.providers.find(item=>item.id===id)?.label||
   ({ollama:'Ollama',openrouter:'OpenRouter',opencode:'OpenCode',chatgpt:'ChatGPT'})[id]||id;
 const modelCountText=({modelCount})=>modelCount+' โมเดล';
 const effortLabels={default:'Provider default',low:'Low',medium:'Medium',high:'High',xhigh:'Extra High'};
+function modelEffortField(id,{model,initial='default',think=()=>true,locked=()=>false}){
+ const select=document.createElement('select');select.id=id;select.setAttribute('aria-label','Reasoning effort');
+ const title=document.createElement('small');title.className='hint';title.textContent='Reasoning Effort';
+ let selected=initial||'default',choices=[],serial=0,loading=false,knownModel='';
+ function render(note=''){
+  select.replaceChildren();for(const value of ['default',...choices]){
+   const opt=document.createElement('option');opt.value=value;opt.textContent=effortLabels[value];select.append(opt);
+  }
+  select.value=choices.includes(selected)?selected:'default';
+  select.disabled=locked()||loading||!think()||!choices.length;select.title=note||(!think()?'Thinking is off':!choices.length?'This model does not support configurable Effort.':'Reasoning Effort');
+  select.setAttribute('aria-description',select.title);
+ }
+ async function refresh({reset=false}={}){
+  const id=++serial,m=model()||'';if(reset&&knownModel&&knownModel!==m)selected='default';knownModel=m;choices=[];loading=!!m&&think();render(loading?'Checking model capability...':'');
+  if(!loading)return;
+  try{
+   const item=state.models.find(v=>v.id===m);const levels=item?.reasoningEfforts??(await api('/api/models/reasoning-efforts?model='+encodeURIComponent(m))).reasoningEfforts;
+   if(id!==serial)return;choices=Array.isArray(levels)?levels.filter(v=>v!=='default'&&Object.hasOwn(effortLabels,v)):[];
+   if(selected!=='default'&&!choices.includes(selected))selected='default';
+  }catch{if(id!==serial)return;choices=[];}
+  finally{if(id===serial){loading=false;render();}}
+ }
+ select.onchange=()=>{selected=select.value;};render();
+ return {select,title,refresh,value:()=>!think()?'default':selected,sync:()=>render()};
+}
 const effortBox=$('reasoningEffort');
 let selectedEffort='default',supportedEfforts=[],effortRequest=0,effortLoading=false;
 const effortResetNotice='ใช้ Provider default เพราะระดับ Reasoning effort เดิมใช้กับโมเดลหรือ Think mode ที่เลือกไม่ได้';
@@ -238,8 +265,7 @@ function showEffortOptions(note){
 async function refreshEfforts({resetOnSwitch=false}={}){
   if(isExternalControlMode()){
     ++effortRequest;supportedEfforts=[];effortLoading=false;
-    const blank=document.createElement('option');blank.value='';blank.textContent='';
-    effortBox.replaceChildren(blank);effortBox.value='';
+    showEffortOptions('External Intelligence controls model reasoning; Effort is unavailable.');
     enableControls();return;
   }
   const request=++effortRequest,model=ui.select.value;
@@ -294,7 +320,7 @@ function enableControls() {
   $('modelProvider').title=inherited?(state.modelPolicy?.mainExternal?'Single: shared Group native worker model':'Single: inherits Main Chat provider and model'):'';
   ui.select.title=inherited?(state.preferredModel?(state.modelPolicy?.mainExternal?'Single: Group native worker model':'Single: inherits Main Chat model'):(state.modelPolicy?.mainExternal?'Choose a native Group worker model in Group Settings':'Single: choose the model in Main Chat first')):'';
   $('thinkMode').disabled=!ready||externalMode||state.busy||selected?.reasoningAvailable===false;
-  effortBox.disabled=!ready||externalMode||state.busy||effortLoading||!supportedEfforts.length||$('thinkMode').value==='off';
+  effortBox.disabled=!ready||externalMode||state.busy||roleWorking||effortLoading||!supportedEfforts.length||$('thinkMode').value==='off';
   const tools=$('agentTools');
   tools.checked=externalMode?true:state.preferredUseTools;
   tools.disabled=!ready||externalMode||state.busy||selected?.toolsAvailable===false;
@@ -302,6 +328,7 @@ function enableControls() {
     'ให้ Nori ใช้เครื่องมือตามสิทธิ์ของ Workspace';
   $('refreshModels').disabled=!ready||externalMode||state.busy;
   $('attachFiles').disabled=!ready||(externalMode&&!state.sessionId)||roleWorking||state.stopPending||state.steeringPending;
+  voiceComposer.setScope(state.groupId,state.sessionId);
   fileDraft.setScope(state.groupId,state.sessionId);
   fileDraft.render();
   const hasInput=hasChatInput();
@@ -1148,6 +1175,7 @@ async function openSessionSettings(gid,sid){
  const request=surfaceEpoch;const {session:s}=await api('/api/groups/'+gid+'/sessions/'+sid);if(request!==surfaceEpoch)return;
  if(s.coreRole==='working')return openGroupSettings(gid);
  const inherited=!!s.modelPolicy?.inherited,active=['running','pending_approval'].includes(s.status);
+ let sessionEffort;
  let selectedProvider=s.externalIntelligenceProvider==='chatgpt-mcp'?'chatgpt-mcp':s.provider||'ollama';
  openSessionPage(gid,sid,'Session Settings · '+s.title,c=>{
   const note=document.createElement('p');note.className='hint';note.textContent=inherited?(s.modelPolicy?.mainExternal?'Single: uses the shared native Group worker model; ChatGPT-MCP controls Main only.':'Single: model inherits Main. Other Session settings are independent.'):scopedGroup(gid)?'These controls affect only this Session.':'Legacy Session: shared Workspace policy is managed in Group Settings.';
@@ -1167,6 +1195,9 @@ async function openSessionSettings(gid,sid){
   provider.disabled=inherited||active||!scopedGroup(gid);provider.onchange=()=>{models('');};models(s.model);
   const think=document.createElement('select');think.id='sessionSettingsThink';for(const value of ['auto','on','off']){const o=document.createElement('option');o.value=value;o.textContent=value;think.append(o);}think.value=s.thinkMode||'auto';
   const thinking=document.createElement('label');thinking.textContent='Thinking';thinking.append(think);c.append(thinking);
+   const effort=sessionEffort=modelEffortField('sessionSettingsEffort',{model:()=>model.value,think:()=>think.value!=='off',locked:()=>active||!scopedGroup(gid)||provider.value==='chatgpt-mcp',initial:s.reasoningEffort});
+   const effortLabel=document.createElement('label');effortLabel.textContent='Reasoning Effort';effortLabel.append(effort.select);c.append(effortLabel);
+   provider.addEventListener('change',()=>void effort.refresh({reset:true}));model.addEventListener('change',()=>void effort.refresh({reset:true}));think.addEventListener('change',()=>void effort.refresh());void effort.refresh();
   const tools=document.createElement('input');tools.type='checkbox';tools.id='sessionSettingsTools';tools.checked=s.useTools!==false;
   const toolLabel=document.createElement('label');toolLabel.textContent='Tools (shared Group permissions)';toolLabel.append(tools);c.append(toolLabel);
   const window=input('Context window (empty = runtime)',s.contextWindow??'');window.el.id='sessionSettingsWindow';window.el.type='number';window.el.min='1024';window.el.max='262144';c.append(window.wrapper);
@@ -1174,7 +1205,7 @@ async function openSessionSettings(gid,sid){
   if(active)panelLine(c,'Status','Running — stop or wait before changing Session settings');
  },!active&&scopedGroup(gid)?async()=>{
   const provider=$('sessionSettingsProvider').value,model=$('sessionSettingsModel').value;
-  const desired={thinkMode:$('sessionSettingsThink').value,useTools:$('sessionSettingsTools').checked,contextWindow:$('sessionSettingsWindow').value?Number($('sessionSettingsWindow').value):null};
+  const desired={thinkMode:$('sessionSettingsThink').value,reasoningEffort:provider==='chatgpt-mcp'?'default':sessionEffort.value(),useTools:$('sessionSettingsTools').checked,contextWindow:$('sessionSettingsWindow').value?Number($('sessionSettingsWindow').value):null};
   if(!inherited){
    if(provider!=='chatgpt-mcp'&&!model)throw Error('Choose a model');
    desired.externalIntelligenceProvider=provider==='chatgpt-mcp'?'chatgpt-mcp':'none';
@@ -1716,7 +1747,10 @@ function roleConfigurationFields(prefix,config={mode:'unified'}){
     if(preferred&&!list.some(m=>m.id===preferred)){const option=document.createElement('option');option.value=preferred;option.textContent=preferred+' · unavailable';model.append(option);}
     model.value=preferred;
    };
-   populate(initial);provider.onchange=()=>populate();const note=document.createElement('small');note.className='hint';wrapper.append(provider,model,note);panel.append(wrapper);controls[key]={wrapper,provider,model,note};
+   populate(initial);
+    const effort=modelEffortField(prefix+'RoleEffort_'+key,{model:()=>model.value,initial:config.reasoningEfforts?.[key]||'default'});
+    provider.onchange=()=>{populate();void effort.refresh({reset:true});};model.onchange=()=>{void effort.refresh({reset:true});};
+    const note=document.createElement('small');note.className='hint';wrapper.append(provider,model,effort.title,effort.select,note);panel.append(wrapper);controls[key]={wrapper,provider,model,note,effort};void effort.refresh();
  }
  const sync=()=>{
    const split=mode.value!=='unified',three=mode.value==='split_all';
@@ -1725,8 +1759,8 @@ function roleConfigurationFields(prefix,config={mode:'unified'}){
  };
  mode.onchange=sync;sync();
  return {panel,value(){
-   const current={mode:mode.value,providers:{}};
-   for(const [key,{provider,model}] of Object.entries(controls)){current[key]=model.value;current.providers[key]=provider.value;}
+   const current={mode:mode.value,providers:{},reasoningEfforts:{}};
+   for(const [key,{provider,model,effort}] of Object.entries(controls)){current[key]=model.value;current.providers[key]=provider.value;current.reasoningEfforts[key]=effort.value();}
    if(mode.value!=='unified'&&(!current.understanding||mode.value==='split_all'&&!current.working))throw Error('Choose a native model for each active role');
    return current;
  }};
@@ -1745,7 +1779,7 @@ async function openGroupSettings(gid){
   ]);
   const main=group.sessionExecution==='scoped'?(await api('/api/groups/'+gid+'/sessions/'+group.rootSessionId)).session:null;
   if(request!==surfaceEpoch)return;
-  const roleFields=roleConfigurationFields('group',policy.roleConfiguration);
+  const roleFields=roleConfigurationFields('group',policy.roleConfiguration);let groupEffortControl;
   openGroupPage(gid,'Group Settings · '+group.name,c=>{
       const goal=input('เป้าหมาย',group.goal,true);goal.el.id='editGroupGoal';
       const groupRules=input('Group Agent Rules · กฎของพื้นที่ทำงาน',policy.agentRules||'',true);
@@ -1804,8 +1838,11 @@ async function openGroupSettings(gid){
         thinkSelect.append(entry);
       }
       thinkSelect.value=policy.thinkMode||'auto';thinkPolicy.append(thinkSelect);
-      executionMode.onchange=syncSubagentMode;
-      if(scoped)syncSubagentMode();
+       const groupEffort=groupEffortControl=modelEffortField('groupWorkspaceEffort',{model:()=>modelPolicy.el.value.trim(),think:()=>thinkSelect.value!=='off',locked:()=>modelPolicy.el.disabled,initial:policy.reasoningEffort});
+       const groupEffortLabel=document.createElement('label');groupEffortLabel.textContent=scoped?'Default Subagent Effort':'Reasoning Effort';groupEffortLabel.append(groupEffort.select);
+       defaultProvider?.addEventListener('change',()=>void groupEffort.refresh({reset:true}));modelPolicy.el.addEventListener('change',()=>void groupEffort.refresh({reset:true}));thinkSelect.addEventListener('change',()=>void groupEffort.refresh());void groupEffort.refresh();
+      executionMode.onchange=()=>{syncSubagentMode();groupEffort.sync();};
+      if(scoped){syncSubagentMode();groupEffort.sync();}
       const windowPolicy=input(scoped?'Default Subagent Context Window (ว่าง = Runtime)':'Context Window (เว้นว่างเพื่อใช้ Ollama Runtime)',policy.contextWindow===null?'':String(policy.contextWindow));
       windowPolicy.el.id='groupWorkspaceWindow';windowPolicy.el.inputMode='numeric';
       const roundsPolicy=input('จำนวนรอบ Agent สูงสุดต่อข้อความ',String(policy.agentRoundLimit??''));
@@ -1830,7 +1867,7 @@ async function openGroupSettings(gid){
       });
       const permissions=btn('Plugin Settings · SessionGroup','secondary',()=>openPluginSettings(gid));
       c.append(goal.wrapper,groupRules.wrapper);if(scoped)c.append(roleFields.panel);c.append(execution,modelPolicy.wrapper,
-        toolsPolicy,thinkPolicy,roundsPolicy.wrapper,toolCallsPolicy.wrapper,
+        toolsPolicy,thinkPolicy,groupEffortLabel,roundsPolicy.wrapper,toolCallsPolicy.wrapper,
         windowPolicy.wrapper,continuity,inspectProgress,permissions);
       if(!scoped&&state.scopedSessionsEnabled)c.append(btn('เปิดใช้ Main Chat และ Subagent','secondary',async()=>{
         try{
@@ -1846,7 +1883,7 @@ async function openGroupSettings(gid){
     const desired={agentRules:$('groupAgentRules').value,
       model:group.sessionExecution==='scoped'&&$('groupExecutionMode').value==='single'&&!mainExternal?policy.model:$('groupWorkspaceModel').value.trim(),useTools:$('groupWorkspaceTools').checked,
       ...(group.sessionExecution==='scoped'?{executionMode:$('groupExecutionMode').value,roleConfiguration:roleFields.value()}:{}),
-      thinkMode:$('groupWorkspaceThink').value,
+      thinkMode:$('groupWorkspaceThink').value,reasoningEffort:$('groupWorkspaceThink').value==='off'?'default':group.sessionExecution==='scoped'&&$('groupExecutionMode').value==='single'&&!mainExternal?policy.reasoningEffort:groupEffortControl.value(),
       contextWindow:$('groupWorkspaceWindow').value.trim()?Number($('groupWorkspaceWindow').value):null,
       agentRoundLimit:readWorkspaceLimit($('groupWorkspaceAgentRoundLimit')),
       agentToolCallLimit:readWorkspaceLimit($('groupWorkspaceAgentToolCallLimit'))};
@@ -1965,6 +2002,10 @@ async function openWorkCheckpoints(gid){
 }
 // Profile records are inspected through NoriCortex; Core owns all updates.
 
+async function openVoiceInputSettings(){
+ const {settings}=await api('/api/voice-input/settings');const catalog=await api('/api/voice-input/models');let read;
+ openGlobalPage('Voice Input',content=>{read=mountVoiceSettings(content,settings,catalog);},async()=>{const result=await api('/api/voice-input/settings','PUT',read());voiceComposer.setSettings(result.settings);},'Save');
+}
 async function openSettings(){
   const {settings}=await api('/api/providers/settings');
   openGlobalPage('Settings',content=>{
@@ -3320,4 +3361,4 @@ setInterval(async()=>{
   }catch{/* The next read can recover status without changing Core. */}
   finally{scopedStatusRefresh=false;}
 },1800);
-(async()=>{try{await refreshGroups();await refreshModels();await showSession();await restoreChat();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();
+(async()=>{try{void api('/api/voice-input/settings').then(r=>voiceComposer.setSettings(r.settings)).catch(()=>{});await refreshGroups();await refreshModels();await showSession();await restoreChat();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();

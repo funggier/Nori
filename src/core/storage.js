@@ -177,18 +177,19 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
     return ownPolicy(group,root,defaults);
   };
   const singleNativeModel=(defaults,root)=>root.externalIntelligenceProvider==='chatgpt-mcp'?(defaults.model||root.model):defaults.roleConfiguration.mode!=='unified'?defaults.roleConfiguration.understanding:root.model;
-  const effectiveChildPolicy=(defaults,p,root)=>{
+  const effectiveChildPolicy=(defaults,p,root,session)=>{
     if(!root)return p;
     if(defaults.executionMode!=='parallel'){const model=singleNativeModel(defaults,root);return {...p,model,
-      externalIntelligenceProvider:'none',reasoningEffort:p.model===model?p.reasoningEffort:defaultReasoningEffort};}
+      externalIntelligenceProvider:'none',reasoningEffort:p.thinkMode==='off'?defaultReasoningEffort:p.model===model?p.reasoningEffort:session?.inheritedReasoningEffort?.model===model?session.inheritedReasoningEffort.value:defaults.model===model?defaults.reasoningEffort:defaults.roleConfiguration.mode!=='unified'?defaults.roleConfiguration.reasoningEfforts?.understanding||defaultReasoningEffort:root.reasoningEffort||defaultReasoningEffort};}
     return {...p,model:p.model||defaults.model||root.model,externalIntelligenceProvider:'none'};
   };
   const projectSession=(group,session,defaults)=>{
     const own=ownPolicy(group,session,defaults),child=scoped(group)&&session.id!==group.rootSessionId;
     const root=child?rootPolicy(group,defaults):null,managed=child&&group.roleWorkingSessionId===session.id&&session.coreRole==='working';
+    const roleEffort=defaults.roleConfiguration.reasoningEfforts?.[defaults.roleConfiguration.mode==='split_all'?'working':'understanding']||defaultReasoningEffort;
     const p=managed&&defaults.roleConfiguration.mode!=='unified'
-      ?{...own,model:defaults.roleConfiguration.mode==='split_all'?defaults.roleConfiguration.working:defaults.roleConfiguration.understanding,externalIntelligenceProvider:'none',reasoningEffort:defaultReasoningEffort}
-      :effectiveChildPolicy(defaults,own,root);
+      ?{...own,model:defaults.roleConfiguration.mode==='split_all'?defaults.roleConfiguration.working:defaults.roleConfiguration.understanding,externalIntelligenceProvider:'none',reasoningEffort:roleEffort,thinkMode:roleEffort===defaultReasoningEffort?own.thinkMode:'auto'}
+      :effectiveChildPolicy(defaults,own,root,session);
     const inherited=child&&!managed&&defaults.executionMode!=='parallel';
     const modelPolicy=child?{inherited,executionMode:defaults.executionMode,externalAllowed:false,mainExternal:root.externalIntelligenceProvider==='chatgpt-mcp',...(managed?{coreRole:'working'}:{})}:null;
     return {...session,model:p.model,provider:providerForModel(p.model),useTools:p.useTools,
@@ -552,13 +553,16 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
           if(requested.externalIntelligenceProvider==='chatgpt-mcp')throw httpError('ChatGPT-MCP is a Main/root external controller, not a Subagent provider',409);
           if(s.coreRole==='working'&&group.roleWorkingSessionId===sid){
             if(Object.hasOwn(requested,'model')&&requested.model!==(defaults.roleConfiguration.mode==='split_conversation'?defaults.roleConfiguration.understanding:defaults.roleConfiguration.working))throw httpError('Set the Working model in Role Configuration',409);
+            if(Object.hasOwn(requested,'reasoningEffort'))delete requested.reasoningEffort;
             delete requested.model;delete requested.externalIntelligenceProvider;
           }else if(defaults.executionMode!=='parallel'){
             const inherited=singleNativeModel(defaults,root);
             if(Object.hasOwn(requested,'model')&&requested.model!==inherited)throw httpError('Single Child inherits the shared native model',409);
             // Matching effective selection must not overwrite dormant Parallel model.
             delete requested.model;delete requested.externalIntelligenceProvider;
-            if(Object.hasOwn(requested,'reasoningEffort')&&before.model!==inherited)delete requested.reasoningEffort;
+            if(Object.hasOwn(requested,'reasoningEffort')&&before.model!==inherited){
+              s.inheritedReasoningEffort={model:inherited,value:validateReasoningEffort(requested.reasoningEffort,{think:(requested.thinkMode??before.thinkMode)!=='off'})};delete requested.reasoningEffort;
+            }
           }
           if(before.externalIntelligenceProvider!=='none')requested.externalIntelligenceProvider='none';
         }else if((Object.hasOwn(requested,'model')&&requested.model!==before.model||Object.hasOwn(requested,'externalIntelligenceProvider')&&requested.externalIntelligenceProvider!==before.externalIntelligenceProvider)&&

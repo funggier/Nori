@@ -67,7 +67,9 @@ if($lan){
   }
 }
 $serverHost=if($env:NORI_HOST -eq '::1'){'[::1]'}else{$env:NORI_HOST}
-$healthUrl="http://${serverHost}:$env:NORI_PORT/api/health"
+$scheme=Get-NoriScheme
+$tlsCaFile=if($scheme -eq "https"){Get-NoriTlsCaFile}else{$null}
+$healthUrl="${scheme}://${serverHost}:$env:NORI_PORT/api/health"
 $healthHeaders=@{}
 if($lan){
   $basic='nori:'+$env:NORI_LAN_PASSWORD
@@ -110,7 +112,7 @@ for($i=0;$i -lt 30;$i++){
   $shell=Get-CimInstance Win32_Process -Filter "ProcessId=$($launcher.Id)" -ErrorAction SilentlyContinue
   if(!$shell){break}
   try {
-    $ping=Invoke-RestMethod -Uri $healthUrl -Headers $healthHeaders -TimeoutSec 1 -UseBasicParsing
+    $ping=Invoke-NoriApiJson -Url $healthUrl -Headers $healthHeaders -TimeoutSec 1 -CaFile $tlsCaFile
     if($ping.ok -and [string]::Equals([string]$ping.instanceRoot.TrimEnd('\'),[string]$NoriRoot.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)){
       $childPid=[int]$ping.processId
       if($childPid -lt 1){continue}
@@ -121,7 +123,7 @@ for($i=0;$i -lt 30;$i++){
       $created=$live.CreationDate.ToUniversalTime().ToString('o')
       $record=[pscustomobject]@{
         processId=$childPid;executablePath=[IO.Path]::GetFullPath($env:NORI_LAUNCH_NODE);createdUtc=$created;root=$NoriRoot;server=$NoriServer;shutdownToken=$shutdownToken
-        url="http://${serverHost}:$portNumber";createdAt=(Get-Date).ToUniversalTime().ToString('o')
+        url="${scheme}://${serverHost}:$portNumber";tlsCaFile=$tlsCaFile;createdAt=(Get-Date).ToUniversalTime().ToString('o')
       }
       Write-NoriState $record
       Write-Host "[Nori] STARTED (PID $childPid)."
@@ -130,7 +132,8 @@ for($i=0;$i -lt 30;$i++){
         Write-Host "[Nori] LAN login user: nori"
         if(Test-Path -LiteralPath $lanSecretFile){Write-Host "[Nori] LAN password file: $lanSecretFile"}
         else{Write-Host "[Nori] LAN password: NORI_LAN_PASSWORD from Config/Local.cmd or environment"}
-        Write-Warning "HTTP Basic on LAN is NOT encrypted. Use a trusted private network; do not port-forward to Internet."
+        if($scheme -eq "http"){Write-Warning "HTTP Basic on LAN is NOT encrypted. Use a trusted private network; do not port-forward to Internet."}
+        else{Write-Host "[Nori] HTTPS enabled. Clients must trust the configured CA and use the certificate hostname/IP."}
       }
       Write-Host "[Nori] Data: $NoriData"
       Write-Host "[Nori] Log: $logOut"
@@ -141,7 +144,7 @@ for($i=0;$i -lt 30;$i++){
 # A concurrent start may have won the installation lock after our first check.
 # Reconcile against the verified installation identity before reporting failure.
 $existing=Read-NoriStatus
-if($existing.running -and [int]$existing.record.processId -ne [int]$launcher.Id){
+if($existing.running -and [int]$existing.instance.ParentProcessId -ne [int]$launcher.Id -and [int]$existing.record.processId -ne [int]$launcher.Id){
   if(!(Test-Path -LiteralPath $NoriState -PathType Leaf)){Write-NoriState $existing.record}
   Write-Host "[Nori] Already running (PID $($existing.record.processId)); duplicate launch prevented."
   Write-Host "[Nori] URL: $($existing.record.url)"

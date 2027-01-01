@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {normalizeProgress,explicitConversationOnly} from './role-supervision.js';
+import {validateReasoningEffort} from './reasoning-effort.js';
 
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const validModel=(value,role)=>{
@@ -15,9 +16,10 @@ export function normalizeRoleConfiguration(value={},previous={}) {
  // v0.47.21 stored the two-model Supervisor in "working". Migrate that
  // legacy shape without replacing a separately saved dedicated Worker.
  const legacyCombined=value.mode==='split_conversation'&&Object.hasOwn(value,'conversation')&&!Object.hasOwn(value,'understanding')&&Object.hasOwn(value,'working');
- const config={mode},providers={};
+ const config={mode},providers={},reasoningEfforts={};
  const validProviders=new Set(['ollama','chatgpt','openrouter','opencode']);
  if(value.providers!==undefined&&(!value.providers||typeof value.providers!=='object'||Array.isArray(value.providers)))throw fail('Invalid role providers');
+ if(value.reasoningEfforts!==undefined&&(!value.reasoningEfforts||typeof value.reasoningEfforts!=='object'||Array.isArray(value.reasoningEfforts)||Object.keys(value.reasoningEfforts).some(key=>!['understanding','working'].includes(key))))throw fail('Invalid role reasoning efforts');
  // Chat owns the Conversation selection. Legacy conversation values are intentionally ignored.
  for(const role of ['understanding','working']){
   const field=legacyCombined&&role==='understanding'?'working':role;
@@ -28,8 +30,11 @@ export function normalizeRoleConfiguration(value={},previous={}) {
   // Complete model identifiers already encode their provider. Remember a
   // provider-only choice as well when a model is not yet selected.
   if(!config[role]&&provider!==undefined)providers[role]=provider;
+  const effort=Object.hasOwn(value.reasoningEfforts??{},role)?validateReasoningEffort(value.reasoningEfforts[role]):config[role]===previous[role]?validateReasoningEffort(previous.reasoningEfforts?.[role]):'default';
+  if(config[role]&&effort!=='default')reasoningEfforts[role]=effort;
  }
  if(Object.keys(providers).length)config.providers=providers;
+ if(Object.keys(reasoningEfforts).length)config.reasoningEfforts=reasoningEfforts;
  if(mode!=='unified')for(const role of mode==='split_all'?['understanding','working']:['understanding']){
   if(!config[role])throw fail('Select a native model for '+role);
  }

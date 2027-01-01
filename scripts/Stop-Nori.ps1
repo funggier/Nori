@@ -223,7 +223,11 @@ if($status.record.shutdownToken){
       $basic='nori:'+$secret
       $headers['Authorization']='Basic '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($basic))
     }
-    $response=Invoke-RestMethod -Method Post -Uri ($base.TrimEnd('/')+'/api/shutdown') -Headers $headers -TimeoutSec 4 -UseBasicParsing
+    $healthHeaders=@{}
+    if($headers.ContainsKey('Authorization')){$healthHeaders['Authorization']=$headers['Authorization']}
+    $health=Invoke-NoriApiJson -Url ($base.TrimEnd('/')+'/api/health') -Headers $healthHeaders -TimeoutSec 2 -CaFile ([string]$status.record.tlsCaFile)
+    if(!(Test-NoriApiIdentity $health ([int]$status.record.processId))){throw 'Nori API identity did not match the verified installation.'}
+    $response=Invoke-NoriApiJson -Method Post -Url ($base.TrimEnd('/')+'/api/shutdown') -Headers $headers -TimeoutSec 4 -CaFile ([string]$status.record.tlsCaFile)
     if($response.ok -and $response.shutdown -in @('accepted','already_requested')){
       $shutdownMode='graceful'
       Write-Host '[Nori] Graceful shutdown requested; waiting for Browser, Plugin and Runtime cleanup...'

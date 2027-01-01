@@ -1,5 +1,13 @@
 import {validateImageRequest} from './core/provider-images.js';
 import http from 'node:http';
+import https from 'node:https';
+import {primaryTlsOptions} from './core/lan-https.js';
+import {createVoiceInputService} from './core/voice-input/index.js';
+import {MAX_WAV_BYTES} from './core/voice-input/wav.js';
+async function voicePayload(req){
+ if(Number(req.headers['content-length'])>MAX_WAV_BYTES)throw requestError('Voice recording exceeds the maximum size',413);
+ const chunks=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>MAX_WAV_BYTES)throw requestError('Voice recording exceeds the maximum size',413);chunks.push(chunk);}return Buffer.concat(chunks,bytes);
+}
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -188,7 +196,7 @@ async function sysPrompt(store, groupId, memory, durable, workspaceKnowledge, pl
     !memory?.available()&&legacy.nextSteps.length?'Legacy next steps: '+legacy.nextSteps.join('; '):''
   ].filter(Boolean).join('\n\n');
 }
-export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, executionRuntimeDir=path.join(projectDir,'Runtime','Execution'), chatgptMcpTunnelSettings, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, coreManagedMemory = enableUnderstandingLifecycle, enableScopedSessions = false, enableChatGPTMcp = process.env.NORI_CHATGPT_MCP_ENABLED === '1', lanPassword = process.env.NORI_LAN_PASSWORD } = {}) {
+export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(projectDir, 'Data'), pluginDir = path.join(projectDir, 'Plugins'), webDir = path.join(projectDir, 'web'), ollamaUrl, modelBackend, openRouterKey, openRouterFetch, openCodeKey, openCodeFetch, chatGPTFetch, toolAdapter, creativeAdapter, webSearchImpl, webFetchImpl, webBrowserAdapter, webHtmlExtractor, webEnv, searxngRuntime, attachmentRuntimeDir=path.join(projectDir,'Runtime','Attachments'), attachmentMaxBytes, executionRuntimeDir=path.join(projectDir,'Runtime','Execution'), chatgptMcpTunnelSettings, enableAutomaticMemory = true, enableUnderstandingLifecycle = true, coreManagedMemory = enableUnderstandingLifecycle, enableScopedSessions = false, enableChatGPTMcp = process.env.NORI_CHATGPT_MCP_ENABLED === '1', lanPassword = process.env.NORI_LAN_PASSWORD, primaryTLS={scheme:'http',options:null}, voiceInputService, voiceFetchImpl=fetch } = {}) {
   const store = createStore(dataDir,{coreManagedMemory,coreManagedContinuation:enableUnderstandingLifecycle});
   const workingPlans=createWorkingPlans({store});
   const chatgptMcpSettingsFile=path.join(store.baseDir,'Runtime','ChatGPT-MCP-Tunnel','connection.json');
@@ -200,6 +208,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const chatGPTAuth=createChatGPTAuth({dataDir,fetchImpl:chatGPTFetch,canChange:canChangeChatGPT});
   const models=createModelProviders({store,ollama:modelBackend,ollamaUrl,openRouterKey,openRouterFetch,
     openCodeKey,openCodeFetch,chatGPTAuth,chatGPTFetch});
+  const voiceInput=voiceInputService??createVoiceInputService({dataDir,ollamaBase:()=>models.base,fetchImpl:voiceFetchImpl});
+  let voiceClosePromise;const closeVoice=()=>voiceClosePromise??=Promise.resolve().then(()=>voiceInput.close());
   const plugins = createPluginRegistry(pluginDir);
   const pluginAccessForUi=access=>resolvePluginAccess(access,plugins.discover());
   const executionWorkspace=enableUnderstandingLifecycle?createExecutionWorkspace({store,projectDir,runtimeRoot:executionRuntimeDir,attachments}):null;
@@ -590,6 +600,18 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             return {reasoningEffort:'default',reasoningEffortReset:true};
           return {reasoningEffort:validateReasoningEffort(effort,{think,supported})};
         }
+        async function validateRoleEfforts(current,choice){
+          if(!choice)return choice;
+          const normalized=normalizeRoleConfiguration(choice,current);
+          for(const role of ['understanding','working']){
+            if(!Object.hasOwn(choice.reasoningEfforts??{},role))continue;
+            const desired=choice.reasoningEfforts[role];
+            if(desired==='default')continue;
+            if(!normalized[role])throw requestError('Choose a native model before setting role Effort');
+            await reasoningSelection(normalized[role],'auto',desired,{explicit:true});
+          }
+          return choice;
+        }
         async function reasoningPatch(current,body){
           if(!body||typeof body!=='object'||Array.isArray(body))throw requestError('Invalid settings');
           if(!Object.hasOwn(body,'reasoningEffort')&&!Object.hasOwn(body,'model')&&!Object.hasOwn(body,'thinkMode'))
@@ -600,7 +622,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             {explicit:Object.hasOwn(body,'reasoningEffort')});
           return {patch:{...body,reasoningEffort},reset:!!reasoningEffortReset};
         }
-    return {chatGPTAccount,allowChatGPT,assertChatGPTAccess,requestChat,effortsFor,reasoningSelection,reasoningPatch};
+    return {chatGPTAccount,allowChatGPT,assertChatGPTAccess,requestChat,effortsFor,reasoningSelection,reasoningPatch,validateRoleEfforts};
   }
         async function deliverChatInput(gid,requestId,body,delegation=null){
           const content=typeof body.content==='string'?body.content.trim():'';
@@ -831,8 +853,11 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     const generate=async(model,messages,opts={})=>{
       const role=opts.format?'understanding':'conversation',provider=providerForModel(model),started=performance.now(),usage={};let reported=false,input=null,requests=0,status='failed';
       const root=store.getSession(gid,sid);
+      const configured=role==='understanding'?store.getWorkspace(gid).roleConfiguration.reasoningEfforts?.understanding||'default':root.reasoningEffort||'default';
+      const selectedThink=role==='understanding'?(configured==='default'?'off':'auto'):root.thinkMode;
+      const {reasoningEffort}=await holder.auth.reasoningSelection(model,selectedThink,configured,{signal:opts.signal});
       try{
-        const value=await holder.auth.requestChat({...opts,model,sessionId:sid,
+        const value=await holder.auth.requestChat({...opts,reasoningEffort,...(role==='understanding'&&reasoningEffort!=='default'?{think:undefined}:{}),model,sessionId:sid,
           ...(provider==='ollama'&&Number.isInteger(root.contextWindow)?{numCtx:root.contextWindow}:{}),
           messages:await prepared(model,messages,opts.signal),scheduling:{groupId:gid,mode:'parallel',lane:roleLane(gid,role)},
           onInputMetrics:x=>{input=x;opts.onInputMetrics?.(x);},onRequest:(...a)=>{requests++;opts.onRequest?.(...a);},
@@ -992,12 +1017,15 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     const intent={content,model:body.model,thinkMode:body.thinkMode,reasoningEffort:body.reasoningEffort,useTools:body.useTools,maxTokens:body.maxTokens,taskId:body.taskId,attachmentIds:ids};
     const old=chatTickets.findRequest(gid,requestId,intent);if(old)return json(res,200,{ticket:old,replayed:true});
     if(active.has(gid+':'+sid)||runtimeClosing||deletingGroups.has(gid))throw requestError('Conversation is already responding or Nori is stopping',409);
+    const thinkMode=body.thinkMode??root.thinkMode;
+    if(!['auto','on','off'].includes(thinkMode))throw requestError('Invalid thinking mode');
+    const {reasoningEffort}=await authContext.reasoningSelection(model,thinkMode,body.reasoningEffort??root.reasoningEffort,{explicit:body.reasoningEffort!==undefined});
     const refs=attachments.shareable(gid,sid,ids),roles=await recoverRoleState(gid,authContext);
     if(active.has(gid+':'+sid))throw requestError('Conversation is already responding',409);
     const {ticket,created}=chatTickets.accept(gid,sid,requestId,intent,{executionModel:model});if(!created)return json(res,200,{ticket,replayed:true});
     const abort=new AbortController(),steering=createChatSteering(),key=gid+':'+sid;
     const started=performance.now(),running={groupId:gid,sessionId:sid,requestId,attemptId:ticket.attemptId,abort,steering,roleConversation:true,childWaiters:new Set()};
-    store.updateSession(gid,sid,{model,status:'running'});active.set(key,abort);activeTickets.set(ticket.id,running);autoMemory.chatStarted();
+    store.updateSession(gid,sid,{model,thinkMode,reasoningEffort,status:'running'});active.set(key,abort);activeTickets.set(ticket.id,running);autoMemory.chatStarted();
     let assistant=null;
     try{
       const user=store.addMessage(gid,sid,'user',content||'[Attachment]',{chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,coreRoleEvent:true,...(refs.length?{attachments:refs}:{})});
@@ -1746,7 +1774,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
                   const hasImages=options.messages.some(message=>message.attachments?.some(file=>file.kind==='image'));
                   const analysisVision=hasImages?await models.visionAvailable(analysisModel,options.signal):false;
                   const prepared=await attachments.prepareMessages(gid,options.messages,{provider:providerForModel(analysisModel),vision:analysisVision,signal:options.signal});
-                  const generated=await suspension.watchGeneration(abort.signal,signal=>trackedChat({...options,messages:prepared,reasoningEffort:'default',signal:AbortSignal.any([signal,options.signal??abort.signal])},'understanding_analysis'));
+                  const intendedEffort=delegation?.roleWork?store.getWorkspace(gid).roleConfiguration.reasoningEfforts?.understanding||'default':'default';
+                   const {reasoningEffort:analysisEffort}=await reasoningSelection(analysisModel,intendedEffort==='default'?'off':'auto',intendedEffort,{signal:options.signal});
+                   const generated=await suspension.watchGeneration(abort.signal,signal=>trackedChat({...options,messages:prepared,reasoningEffort:analysisEffort,...(analysisEffort!=='default'?{think:undefined}:{}),signal:AbortSignal.any([signal,options.signal??abort.signal])},'understanding_analysis'));
                   return generated;
                 };
                 const initialAnalysisOptions={chat:analysisChat,model:selectedModel,sessionId:sid,
@@ -2461,6 +2491,22 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           }
         }
         if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: appVersion, processId: process.pid, instanceRoot: projectDir, api: true, ollama: models.base || 'backend-adapter' });
+        if(route==='/api/voice-input/settings'){
+          if(req.method==='GET')return json(res,200,{settings:voiceInput.getSettings()});
+          if(req.method==='PUT')return json(res,200,{settings:voiceInput.updateSettings(await payload(req,4096))});
+        }
+        if(req.method==='GET'&&route==='/api/voice-input/models')return json(res,200,await voiceInput.catalog());
+        if(req.method==='POST'&&route==='/api/voice-input/transcribe'){
+          if(!isLoopbackHost(remoteAddress)&&!req.socket.encrypted)throw requestError('Voice Input requires HTTPS on LAN or localhost',403);
+          if(req.headers.origin&&new URL(req.headers.origin).protocol!==(req.socket.encrypted?'https:':'http:'))throw requestError('Origin scheme does not match the connection',403);
+          if(!voiceInput.getSettings().enabled)throw requestError('Voice Input is disabled',403);
+          if(!['audio/wav','audio/x-wav'].includes(String(req.headers['content-type']||'').split(';')[0].trim().toLowerCase()))throw requestError('Expected audio/wav',415);
+          const controller=new AbortController(),cancel=()=>controller.abort();
+          res.once('close',cancel);req.once('aborted',cancel);
+          try{const wav=await voicePayload(req);const result=await voiceInput.transcribe({wav,signal:controller.signal});if(!res.destroyed)return json(res,200,result);}
+          finally{res.removeListener('close',cancel);req.removeListener('aborted',cancel);}
+          return;
+        }
         if(req.method==='GET'&&route==='/api/models'){
           const catalog=await models.catalog({refresh:url.searchParams.get('refresh')==='1',allowChatGPT});
           catalog.providers.push({id:'chatgpt-mcp',label:'ChatGPT-MCP',available:chatgptMcp.enabled(),online:chatgptMcp.enabled(),modelCount:0,
@@ -2512,7 +2558,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             ...(unavailableModels.length?{unavailableModelCount:unavailableModels.length}:{})});
         }
         if(route==='/api/roles/defaults'&&req.method==='GET')return json(res,200,{defaults:store.getRoleDefaults()});
-        if(route==='/api/roles/defaults'&&req.method==='PUT')return json(res,200,{defaults:store.updateRoleDefaults(await payload(req))});
+        if(route==='/api/roles/defaults'&&req.method==='PUT'){const body=await payload(req);await authContext.validateRoleEfforts(store.getRoleDefaults().roleConfiguration,body?.roleConfiguration);return json(res,200,{defaults:store.updateRoleDefaults(body)});}
         const rolesMatch=route.match(/^\/api\/groups\/([0-9a-f-]+)\/roles(?:\/(stop|resume))?$/i);
         if(rolesMatch&&req.method==='GET'&&!rolesMatch[2])return json(res,200,roleStatusView(rolesMatch[1]));
         if(rolesMatch&&req.method==='POST'&&rolesMatch[2]){
@@ -2534,6 +2580,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(body.roleConfiguration&&normalizeRoleConfiguration(body.roleConfiguration,store.getWorkspace(gid).roleConfiguration).mode!=='unified'&&!scopedExecution(gid))throw requestError('Activate scoped SessionGroup execution before selecting split roles',409);
           if([...active.keys()].some(k=>k.startsWith(gid+':'))||autoRollover.isBusy(gid)||safeRollover.isBusy(gid))
             throw requestError('SessionGroup is currently active; update its policy after the current work finishes',409);
+          await authContext.validateRoleEfforts(store.getWorkspace(gid).roleConfiguration,body.roleConfiguration);
           const {patch,reset}=await reasoningPatch(store.getWorkspace(gid),body);
           if([...active.keys()].some(k=>k.startsWith(gid+':'))||autoRollover.isBusy(gid)||safeRollover.isBusy(gid))
             throw requestError('SessionGroup is currently active; update its policy after the current work finishes',409);
@@ -3530,7 +3577,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     } catch (e) { if (!res.headersSent) json(res, e.status || 500, { error: e.message }); else { evt(res, 'error', { error: e.message }); res.end(); } }
     finally { releaseMutation?.(); }
   };
-  server=http.createServer((req,res)=>handleRequest(req,res,server));
+  server=primaryTLS.scheme==='https'?https.createServer(primaryTLS.options,(req,res)=>handleRequest(req,res,server)):http.createServer((req,res)=>handleRequest(req,res,server));
 async function connectConfiguredChatGPTMcpTunnel({retryStartup=false}={}){
     if(runtimeClosing||!chatgptMcp.enabled())return null;
     if(chatgptMcpAutoConnectPromise)return chatgptMcpAutoConnectPromise;
@@ -3650,6 +3697,7 @@ async function bindChatGPTMcpListener(port=0){
       // Headless child Chats are not HTTP requests. Stop and join them before
       // closing provider, broker and memory connections.
       for(const request of mcpRequests)request.abort();
+      await Promise.allSettled([closeVoice()]);
       const rolesClosed=Promise.allSettled([...roleCoordinators.values()].map(h=>h.coordinator.close()));
       for(const run of headlessRuns)run.abort?.abort();
       const workspaceClosed=Promise.allSettled([executionWorkspace?.close()]);
@@ -3691,6 +3739,7 @@ async function bindChatGPTMcpListener(port=0){
   const nativeBrowserStreamResponses=new Set();
   const nativeServerClose=server.close.bind(server);
   server.close=function(callback){
+    void closeVoice().catch(error=>console.error('[Nori] Voice cleanup:',error.message));
     for(const res of nativeBrowserStreamResponses)res.end();nativeBrowserStreamResponses.clear();
     const afterRuntime=error=>{
       void closeRuntime().then(()=>{
@@ -3710,22 +3759,23 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const port = Number(process.env.NORI_PORT || '8787');
   try { validateBindHost(host,process.env.NORI_LAN_PASSWORD); }
   catch(error){ console.error('[Nori]',error.message); process.exit(2); }
-  let instanceLock;
+  let instanceLock,tls;
   try {
-    instanceLock=acquireInstanceLock({root:projectDir});
+    tls=primaryTlsOptions({env:process.env,projectDir});
+    instanceLock=acquireInstanceLock({root:projectDir,scheme:tls.scheme,tlsCaFile:tls.scheme==='https'?path.resolve(projectDir,process.env.NORI_HTTPS_CA_FILE||'Data/TLS/ca.pem'):null});
     process.once('exit',instanceLock.release);
   } catch(error) {
     console.error('[Nori]',error.message);
     process.exit(error.code==='NORI_INSTANCE_ALREADY_RUNNING'?0:2);
   }
-  const { server, ollama, upgradeControl } = createApp({enableScopedSessions:process.env.NORI_SCOPED_SESSIONS!=='0'});
+  const { server, ollama, upgradeControl } = createApp({enableScopedSessions:process.env.NORI_SCOPED_SESSIONS!=='0',primaryTLS:tls});
   // Only a directly spawning experimental Manager with a private Node IPC
   // channel can request drain/resume. There is no HTTP upgrade endpoint.
   attachExperimentalUpgradeIpc({control:upgradeControl});
   server.on('error', err => { console.error('[Nori]', err.message); process.exitCode = 1; });
   server.listen(port, host, () => {
-    console.log('[Nori] Web UI: http://' + host + ':' + server.address().port);
-    if(host!=='localhost'&&host!=='127.0.0.1'&&host!=='::1')console.log('[Nori] Private LAN: browser username nori. Trusted LAN only; HTTP is not encrypted.');
+    console.log('[Nori] Web UI: '+tls.scheme+'://' + (host.includes(':')?'['+host+']':host) + ':' + server.address().port);
+    if(host!=='localhost'&&host!=='127.0.0.1'&&host!=='::1')console.log('[Nori] Private LAN: browser username nori. '+(tls.scheme==='https'?'HTTPS enabled; trust your configured local CA.':'Trusted LAN only; HTTP is not encrypted.'));
     console.log('[Nori] Ollama: ' + ollama.base);
     console.log('[Nori] Data: ' + path.resolve(process.env.NORI_DATA_DIR || path.join(projectDir, 'Data')));
   });

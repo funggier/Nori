@@ -37,6 +37,8 @@ try{
   }
   Push-Location -LiteralPath $relocated
   $pushRelocatedRoot=$true
+  & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\voice-input-core.test.js') (Join-Path $relocated 'tests\voice-input-http.test.js') (Join-Path $relocated 'tests\lan-https.test.js') (Join-Path $relocated 'tests\role-settings.test.js')
+  if($LASTEXITCODE -ne 0){throw 'Relocated native Voice Input, TLS or Effort tests failed'}
   & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\nori-cortex-core.test.js') (Join-Path $relocated 'tests\cortex-model-policy.test.js') (Join-Path $relocated 'tests\workspace-learning.test.js') (Join-Path $relocated 'tests\nori-computer.test.js') (Join-Path $relocated 'tests\nori-computer-input.test.js') (Join-Path $relocated 'tests\nori-computer-http.test.js') (Join-Path $relocated 'tests\nori-computer-mcp.test.js') (Join-Path $relocated 'tests\small-context-efficiency.test.js') (Join-Path $relocated 'tests\subagent-admission-review.test.js') (Join-Path $relocated 'tests\execution-round-adaptation.test.js')
   if($LASTEXITCODE -ne 0){throw "Relocated NoriCortex Core and model policy smoke failed (exit $LASTEXITCODE)"}
   & $node --test (Join-Path $relocated 'tests\ollama-utility-scripts.test.js') (Join-Path $relocated 'tests\model-scheduler.test.js')
