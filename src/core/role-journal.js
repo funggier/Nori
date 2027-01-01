@@ -8,18 +8,37 @@ const validModel=(value,role)=>{
  if(typeof value!=='string'||!value.trim()||value.length>200||/^chatgpt-mcp(?:$|:)/i.test(value.trim()))throw fail('Select a native model for '+role);
  return value.trim();
 };
-export function normalizeRoleConfiguration(value={}) {
+export function normalizeRoleConfiguration(value={},previous={}) {
  if(!value||typeof value!=='object'||Array.isArray(value))throw fail('Invalid role configuration');
- const mode=value.mode??'unified';
+ const mode=value.mode??previous.mode??'unified';
  if(!['unified','split_conversation','split_all'].includes(mode))throw fail('Invalid role configuration mode');
- if(mode==='unified')return {mode};
- const conversation=validModel(value.conversation,'conversation'),working=validModel(value.working,'working');
- return {mode,conversation,working,...(mode==='split_all'?{understanding:validModel(value.understanding,'understanding')}:{})};
+ // v0.47.21 stored the two-model Supervisor in "working". Migrate that
+ // legacy shape without replacing a separately saved dedicated Worker.
+ const legacyCombined=value.mode==='split_conversation'&&Object.hasOwn(value,'conversation')&&!Object.hasOwn(value,'understanding')&&Object.hasOwn(value,'working');
+ const config={mode},providers={};
+ const validProviders=new Set(['ollama','chatgpt','openrouter','opencode']);
+ if(value.providers!==undefined&&(!value.providers||typeof value.providers!=='object'||Array.isArray(value.providers)))throw fail('Invalid role providers');
+ // Chat owns the Conversation selection. Legacy conversation values are intentionally ignored.
+ for(const role of ['understanding','working']){
+  const field=legacyCombined&&role==='understanding'?'working':role;
+  const selected=legacyCombined&&role==='working'?previous.working:Object.hasOwn(value,field)?value[field]:previous[role];
+  if(selected!==undefined&&selected!=='')config[role]=validModel(selected,role);
+  const provider=legacyCombined&&role==='working'?previous.providers?.working:Object.hasOwn(value.providers??{},field)?value.providers[field]:previous.providers?.[role];
+  if(provider!==undefined&&!validProviders.has(provider))throw fail('Invalid native provider for '+role);
+  // Complete model identifiers already encode their provider. Remember a
+  // provider-only choice as well when a model is not yet selected.
+  if(!config[role]&&provider!==undefined)providers[role]=provider;
+ }
+ if(Object.keys(providers).length)config.providers=providers;
+ if(mode!=='unified')for(const role of mode==='split_all'?['understanding','working']:['understanding']){
+  if(!config[role])throw fail('Select a native model for '+role);
+ }
+ return config;
 }
 export function resolveRoleModels(config,unifiedModel) {
  const p=normalizeRoleConfiguration(config);
  return p.mode==='unified'?{conversation:unifiedModel,understanding:unifiedModel,working:unifiedModel}:
-  {conversation:p.conversation,understanding:p.mode==='split_all'?p.understanding:p.working,working:p.working};
+  {conversation:unifiedModel,understanding:p.understanding,working:p.mode==='split_all'?p.working:p.understanding};
 }
 const clone=value=>structuredClone(value);
 const kinds=new Set(['user','conversation','work']);

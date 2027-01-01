@@ -85,12 +85,12 @@ test('HTTP Supervisor corrects invalid source and publishes evidence-bound repor
   return 'Worker';
  }};
  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend:backend,toolAdapter:adapter,enableScopedSessions:true,enableAutomaticMemory:false});
- try{await listenFetchSafe(app.server);const g=app.store.createGroup('Supervisor HTTP');app.store.ensureRootSession(g.id);app.store.activateSessionExecution(g.id);const sid=app.store.getGroup(g.id).rootSessionId;
+ try{await listenFetchSafe(app.server);const g=app.store.createGroup('Supervisor HTTP');app.store.ensureRootSession(g.id);app.store.activateSessionExecution(g.id);const sid=app.store.getGroup(g.id).rootSessionId;app.store.updateSession(g.id,sid,{model:'talk'});
  app.store.setPluginAccess(g.id,'LocalComputer',true,0);app.store.setPluginPermission(g.id,'LocalComputer','allow',1,true);
  app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_all',conversation:'talk',understanding:'supervisor',working:'worker'}});
  app.ollama.update({expectedRevision:0,provider:'scheduler',scheduler:{mode:'provider_parallel',capacities:{ollama:3}}});
  const base='http://127.0.0.1:'+app.server.address().port+'/api';
- const response=await fetch(base+'/groups/'+g.id+'/sessions/'+sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'Create the exact fixture file',requestId:crypto.randomUUID(),model:'worker'})});
+ const response=await fetch(base+'/groups/'+g.id+'/sessions/'+sid+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'Create the exact fixture file',requestId:crypto.randomUUID(),model:'talk'})});
  const wire=await response.text();assert.match(wire,/not yet verified/);assert.doesNotMatch(wire,/has been created and verified/);
  try{await wait(()=>app.store.roleJournal(g.id).view().work.some(j=>j.status==='completed'));}catch(error){console.log('DEBUG_SUPERVISOR_HTTP',JSON.stringify({view:app.store.roleJournal(g.id).view(),formats,handlerCalls,workerSteps,roles:await(await fetch(base+'/groups/'+g.id+'/roles')).json()}));throw error;}
  if(!fs.existsSync(target))console.log('GUIDE_DEBUG',JSON.stringify({view:app.store.roleJournal(g.id).view(),handlerCalls,workerSteps,formats}));assert.equal(fs.readFileSync(target,'utf8'),'fixture');assert.deepEqual(handlerCalls,['write_file','read_text_file']);

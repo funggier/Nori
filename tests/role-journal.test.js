@@ -8,9 +8,11 @@ function fixture(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-'
 test('legacy is unified and split role choices are independent of subagents',()=>{
  assert.equal(normalizeRoleConfiguration().mode,'unified');
  assert.deepEqual(resolveRoleModels(normalizeRoleConfiguration(), 'local:4b'),{conversation:'local:4b',understanding:'local:4b',working:'local:4b'});
- assert.deepEqual(resolveRoleModels(normalizeRoleConfiguration({mode:'split_conversation',conversation:'tiny:2b',working:'openrouter://example'}),'local:4b'),{conversation:'tiny:2b',understanding:'openrouter://example',working:'openrouter://example'});
- assert.deepEqual(resolveRoleModels(normalizeRoleConfiguration({mode:'split_all',conversation:'tiny:2b',understanding:'opencode://a',working:'openrouter://b'}),'local:4b'),{conversation:'tiny:2b',understanding:'opencode://a',working:'openrouter://b'});
- assert.throws(()=>normalizeRoleConfiguration({mode:'split_all',conversation:'chatgpt-mcp',understanding:'a',working:'b'}),/native/i);
+ assert.deepEqual(resolveRoleModels(normalizeRoleConfiguration({mode:'split_conversation',conversation:'tiny:2b',working:'openrouter://example'}),'local:4b'),{conversation:'local:4b',understanding:'openrouter://example',working:'openrouter://example'});
+ assert.deepEqual(resolveRoleModels(normalizeRoleConfiguration({mode:'split_all',conversation:'tiny:2b',understanding:'opencode://a',working:'openrouter://b'}),'local:4b'),{conversation:'local:4b',understanding:'opencode://a',working:'openrouter://b'});
+ assert.throws(()=>normalizeRoleConfiguration({mode:'split_all',understanding:'chatgpt-mcp',working:'b'}),/native/i);
+ assert.deepEqual(normalizeRoleConfiguration({mode:'split_conversation',understanding:'a',providers:{conversation:'chatgpt',working:'opencode'}}),{mode:'split_conversation',understanding:'a',providers:{working:'opencode'}});
+ assert.deepEqual(normalizeRoleConfiguration({mode:'split_all',understanding:'a',working:'b'}),{mode:'split_all',understanding:'a',working:'b'});
  assert.throws(()=>normalizeRoleConfiguration({mode:'split_all',conversation:'a',working:'b'}),/understanding/i);
 });
 test('a sealed ordered tail is fixed by the understanding claim; new replies remain pending',t=>{

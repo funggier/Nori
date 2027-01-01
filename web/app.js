@@ -279,7 +279,7 @@ function renderGenerationQueue(value){
  label.textContent=!active?'':value.state==='queued'?' · รอคิวโมเดล ('+(reasons[value.reason]||value.pool)+(value.model?' · '+value.model:'')+')':' · กำลังประมวลผลโมเดล ('+value.pool+')';
 }
 function enableControls() {
-  const ready = state.viewReady&&!providerChangePending,externalMode=isExternalControlMode(),roleWorking=state.coreRole==='working',splitMain=state.roleRoutingMode&&state.roleRoutingMode!=='unified';
+  const ready = state.viewReady&&!providerChangePending,externalMode=isExternalControlMode(),roleWorking=state.coreRole==='working';
   const selected=state.models.find(model=>model.id===ui.select.value);
   const modelAvailable=!!selected;
   ui.input.disabled=!ready||(externalMode&&!state.sessionId)||roleWorking;
@@ -290,7 +290,7 @@ function enableControls() {
   if(externalOption)externalOption.disabled=!state.providers.find(p=>p.id==='chatgpt-mcp')?.available;
   $('modelProvider').disabled=!ready||state.busy||inherited||roleWorking||!state.providers.length;
   const canBrowseModels=state.models.some(model=>model.provider===state.modelBackendProvider);
-  ui.select.disabled=!ready||externalMode||state.busy||inherited||roleWorking||splitMain||!canBrowseModels;
+  ui.select.disabled=!ready||externalMode||state.busy||inherited||roleWorking||!canBrowseModels;
   $('modelProvider').title=inherited?(state.modelPolicy?.mainExternal?'Single: shared Group native worker model':'Single: inherits Main Chat provider and model'):'';
   ui.select.title=inherited?(state.preferredModel?(state.modelPolicy?.mainExternal?'Single: Group native worker model':'Single: inherits Main Chat model'):(state.modelPolicy?.mainExternal?'Choose a native Group worker model in Group Settings':'Single: choose the model in Main Chat first')):'';
   $('thinkMode').disabled=!ready||externalMode||state.busy||selected?.reasoningAvailable===false;
@@ -1699,16 +1699,16 @@ function roleConfigurationFields(prefix,config={mode:'unified'}){
    const o=document.createElement('option');o.value=value;o.textContent=label;mode.append(o);
  }
  mode.value=config.mode||'unified';modeField.append(mode);panel.append(modeField);
- const hint=document.createElement('small');hint.className='hint';hint.textContent='One model does all roles. Two models: Conversation plus Supervisor who can work or delegate. Three models: Supervisor controls a dedicated Worker and may add SubAgents. Subagent Model Execution and Generation Process Scheduler govern additional workers. Text only; voice deferred.';panel.append(hint);
+ const hint=document.createElement('small');hint.className='hint';hint.textContent='The Provider / Model selected in Chat performs all roles in one-model mode and Conversation only in two- and three-model modes. The two settings below are remembered in every mode. Subagent Model Execution and Generation Process Scheduler govern additional workers. Text only; voice deferred.';panel.append(hint);
  const controls={};
- for(const [key,title] of [['conversation','Conversation'],['understanding','Understanding / Supervisor'],['working','Working']]){
+ for(const [key,title] of [['understanding','Understander + Supervisor + Worker'],['working','Worker Main Subagent']]){
    const wrapper=document.createElement('label');wrapper.textContent=title+' Provider / Model';
    const provider=document.createElement('select'),model=document.createElement('select');
    provider.id=prefix+'RoleProvider_'+key;model.id=prefix+'RoleModel_'+key;
    const native=state.providers.filter(p=>p.id!=='chatgpt-mcp');
    for(const p of native){const option=document.createElement('option');option.value=p.id;option.textContent=p.label;provider.append(option);}
    const initial=config[key]||'',known=state.models.find(m=>m.id===initial);
-   provider.value=known?.provider||native.find(p=>initial.startsWith(p.id+'://'))?.id||'ollama';
+   provider.value=known?.provider||native.find(p=>initial.startsWith(p.id+'://'))?.id||config.providers?.[key]||'ollama';
    const populate=(preferred='')=>{
     model.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='Choose a model';model.append(empty);
     const list=state.models.filter(m=>m.provider===provider.value);
@@ -1716,20 +1716,20 @@ function roleConfigurationFields(prefix,config={mode:'unified'}){
     if(preferred&&!list.some(m=>m.id===preferred)){const option=document.createElement('option');option.value=preferred;option.textContent=preferred+' · unavailable';model.append(option);}
     model.value=preferred;
    };
-   populate(initial);provider.onchange=()=>populate();wrapper.append(provider,model);panel.append(wrapper);controls[key]={wrapper,model};
+   populate(initial);provider.onchange=()=>populate();const note=document.createElement('small');note.className='hint';wrapper.append(provider,model,note);panel.append(wrapper);controls[key]={wrapper,provider,model,note};
  }
  const sync=()=>{
-   controls.conversation.wrapper.hidden=mode.value==='unified';
-   controls.working.wrapper.hidden=mode.value==='unified';
-   controls.understanding.wrapper.hidden=mode.value!=='split_all';
-   controls.working.wrapper.firstChild.textContent=mode.value==='split_conversation'?'Understanding / Supervisor + Working Provider / Model':'Dedicated Worker / SubAgent Provider / Model';
+   const split=mode.value!=='unified',three=mode.value==='split_all';
+   controls.understanding.note.textContent='Understands, supervises and works in two-model mode; understands and supervises only in three-model mode. '+(split?'Active.':'Saved, not active.');
+   controls.working.note.textContent='Work only. Used in three-model mode. '+(three?'Active.':'Saved, not active.');
  };
  mode.onchange=sync;sync();
- return {panel,value(){const current={mode:mode.value};if(mode.value!=='unified'){
-   current.conversation=controls.conversation.model.value;current.working=controls.working.model.value;
-   if(mode.value==='split_all')current.understanding=controls.understanding.model.value;
-   if(!current.conversation||!current.working||mode.value==='split_all'&&!current.understanding)throw Error('Choose a native model for each configured role');
- }return current;}};
+ return {panel,value(){
+   const current={mode:mode.value,providers:{}};
+   for(const [key,{provider,model}] of Object.entries(controls)){current[key]=model.value;current.providers[key]=provider.value;}
+   if(mode.value!=='unified'&&(!current.understanding||mode.value==='split_all'&&!current.working))throw Error('Choose a native model for each active role');
+   return current;
+ }};
 }
 async function openRoleDefaults(){
  const {defaults}=await api('/api/roles/defaults');
@@ -2718,7 +2718,6 @@ $('modelProvider').onchange=async()=>{
   if(providerChangePending||state.modelPolicy?.inherited)return;
   const gid=state.groupId,sid=state.sessionId;
   const selected=$('modelProvider').value;
-  if(state.roleRoutingMode&&state.roleRoutingMode!=='unified'&&selected!=='chatgpt-mcp'&&selected!==state.modelBackendProvider){setComposerModel(state.preferredModel,state.modelBackendProvider);toast('Choose the Conversation model in Group Role Configuration');return;}
   if(state.modelPolicy&&selected==='chatgpt-mcp'){setComposerModel(state.preferredModel,state.modelBackendProvider);return;}
   const previous={provider:state.modelProvider,external:state.externalIntelligenceProvider,model:state.preferredModel,backend:state.modelBackendProvider,think:state.preferredThinkMode,useTools:state.preferredUseTools};
   if(selected==='chatgpt-mcp'){

@@ -986,7 +986,9 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     const root=store.getSession(gid,sid),requestId=body.requestId??crypto.randomUUID(),content=String(body.content??'').trim(),ids=attachmentIds(body.attachmentIds);
     if((!content&&!ids.length)||content.length>20000)throw requestError('Provide a message or an attachment');
     if(root.externalIntelligenceProvider==='chatgpt-mcp')throw requestError('ChatGPT-MCP Main is an external controller',409);
-    const roleModels=roleGroupModels(gid),model=roleModels.conversation,provider=providerForModel(model);
+    const model=String(body.model||root.model||'').trim(),provider=providerForModel(model);
+    if(!model||model.length>200||/^chatgpt-mcp(?:$|:)/i.test(model))throw requestError('Select a native Chat model first');
+    authContext.assertChatGPTAccess(model);
     const intent={content,model:body.model,thinkMode:body.thinkMode,reasoningEffort:body.reasoningEffort,useTools:body.useTools,maxTokens:body.maxTokens,taskId:body.taskId,attachmentIds:ids};
     const old=chatTickets.findRequest(gid,requestId,intent);if(old)return json(res,200,{ticket:old,replayed:true});
     if(active.has(gid+':'+sid)||runtimeClosing||deletingGroups.has(gid))throw requestError('Conversation is already responding or Nori is stopping',409);
@@ -995,7 +997,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
     const {ticket,created}=chatTickets.accept(gid,sid,requestId,intent,{executionModel:model});if(!created)return json(res,200,{ticket,replayed:true});
     const abort=new AbortController(),steering=createChatSteering(),key=gid+':'+sid;
     const started=performance.now(),running={groupId:gid,sessionId:sid,requestId,attemptId:ticket.attemptId,abort,steering,roleConversation:true,childWaiters:new Set()};
-    active.set(key,abort);activeTickets.set(ticket.id,running);autoMemory.chatStarted();store.updateSession(gid,sid,{status:'running'});
+    store.updateSession(gid,sid,{model,status:'running'});active.set(key,abort);activeTickets.set(ticket.id,running);autoMemory.chatStarted();
     let assistant=null;
     try{
       const user=store.addMessage(gid,sid,'user',content||'[Attachment]',{chatTicketId:ticket.id,chatAttemptId:ticket.attemptId,coreRoleEvent:true,...(refs.length?{attachments:refs}:{})});
@@ -2529,7 +2531,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         if(groupPolicyMatch&&req.method==='PUT'){
           const gid=groupPolicyMatch[1],body=await payload(req);
           if(roleBusy(gid))throw requestError('SessionGroup roles are active; finish or pause before changing settings',409);
-          if(body.roleConfiguration&&normalizeRoleConfiguration(body.roleConfiguration).mode!=='unified'&&!scopedExecution(gid))throw requestError('Activate scoped SessionGroup execution before selecting split roles',409);
+          if(body.roleConfiguration&&normalizeRoleConfiguration(body.roleConfiguration,store.getWorkspace(gid).roleConfiguration).mode!=='unified'&&!scopedExecution(gid))throw requestError('Activate scoped SessionGroup execution before selecting split roles',409);
           if([...active.keys()].some(k=>k.startsWith(gid+':'))||autoRollover.isBusy(gid)||safeRollover.isBusy(gid))
             throw requestError('SessionGroup is currently active; update its policy after the current work finishes',409);
           const {patch,reset}=await reasoningPatch(store.getWorkspace(gid),body);
@@ -3238,7 +3240,10 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
           if(active.has(key))throw requestError('Cannot change a Session while Chat is active',409);
           const body=await payload(req),current=store.getSession(gid,sid);
           if(current.coreRole==='working')throw requestError('Set Working role options in Group Settings',409);
-          if(current.sessionRole==='root'&&roleBusy(gid))throw requestError('Finish active roles before changing Main settings',409);
+          // Changing the native Chat model while the separate background roles run
+          // does not alter their routing. A running Conversation remains pinned.
+          const chatModelOnly=current.sessionRole==='root'&&current.roleRoutingMode!=='unified'&&current.roleRoutingMode&&current.externalIntelligenceProvider!=='chatgpt-mcp'&&body&&Object.hasOwn(body,'model')&&Object.keys(body).every(k=>['model','reasoningEffort'].includes(k));
+          if(current.sessionRole==='root'&&roleBusy(gid)&&!chatModelOnly)throw requestError('Finish active roles before changing Main settings',409);
           const scopedSession=scopedExecution(gid);
           const workspacePatch=body&&workspacePolicyFields.some(field=>Object.hasOwn(body,field));
           if(scopedSession&&['agentRules','agentRoundLimit','agentToolCallLimit','executionMode','roleConfiguration'].some(field=>Object.hasOwn(body,field)))

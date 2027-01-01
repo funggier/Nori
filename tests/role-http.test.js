@@ -10,38 +10,42 @@ const waitFor=async fn=>{for(let i=0;i<300;i++){const v=await fn();if(v)return v
 test('HTTP split Conversation responds while separate Understanding is blocked, persists roles and summary',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-http-'));
  const gate=Promise.withResolvers(),entered=Promise.withResolvers(),calls=[];
- const modelBackend={base:'mock://roles',models:async()=>['talk','analyze','work'].map(id=>({id,name:id})),
+ const modelBackend={base:'mock://roles',models:async()=>['talk','talk2','analyze','work'].map(id=>({id,name:id})),
  async chat(options){
   calls.push({model:options.model,format:!!options.format,system:options.messages[0]?.content});
   if(options.model==='analyze'&&options.messages[0].content.includes('Role Understanding')){
    entered.resolve();await gate.promise;return JSON.stringify({summary:'remember both messages',work:[]});
   }
-  if(options.model==='talk'){options.onToken?.('reply');return 'reply';}
+  if(['talk','talk2'].includes(options.model)){options.onToken?.('reply');return 'reply';}
   return 'unexpected';
  }};
  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend,enableScopedSessions:true,enableAutomaticMemory:false});
  try{
  await listenFetchSafe(app.server);
  const g=app.store.createGroup('Roles');app.store.ensureRootSession(g.id);app.store.activateSessionExecution(g.id);
- const root=app.store.getGroup(g.id).rootSessionId;app.store.updateSession(g.id,root,{model:'work'});
- app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_all',conversation:'talk',understanding:'analyze',working:'work'}});
+ const root=app.store.getGroup(g.id).rootSessionId;app.store.updateSession(g.id,root,{model:'talk'});
+ app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_all',understanding:'analyze',working:'work'}});
  const base='http://127.0.0.1:'+app.server.address().port+'/api';
- async function post(content){const result=await fetch(base+'/groups/'+g.id+'/sessions/'+root+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content,requestId:crypto.randomUUID(),model:'work',useTools:true})});const text=await result.text();assert.equal(result.status,200);assert.match(text,/event: done/);}
+ async function post(content,model='talk'){const result=await fetch(base+'/groups/'+g.id+'/sessions/'+root+'/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content,requestId:crypto.randomUUID(),model,useTools:true})});const text=await result.text();assert.equal(result.status,200);assert.match(text,/event: done/);}
  // The real global physical scheduler must be explicitly enabled; Group's
  // ordinary Subagent Single setting must not serialize separate role lanes.
  app.ollama.update({expectedRevision:0,provider:'scheduler',scheduler:{mode:'provider_parallel',capacities:{ollama:3}}});
- await post('first message');await entered.promise;await post('second message');
+ await post('first message');await entered.promise;
+ const changed=await fetch(base+'/groups/'+g.id+'/sessions/'+root,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({model:'talk2'})});
+ assert.equal(changed.status,200,await changed.text());
+ assert.equal(app.store.getSession(g.id,root).model,'talk2');
+ await post('second message','talk2');
  assert.equal(app.store.roleJournal(g.id).view().through,0);gate.resolve();
  await waitFor(()=>app.store.roleJournal(g.id).view().through===4);
  await waitFor(async()=>((await app.memory.read(g.id)).understanding.current_state.includes('remember both messages')));
- assert.equal(calls.filter(c=>c.model==='talk').length,2);
+ assert.equal(calls.filter(c=>c.model==='talk').length,1);assert.equal(calls.filter(c=>c.model==='talk2').length,1);
  assert.equal(calls.some(c=>c.model==='work'),false);
  const response=await fetch(base+'/groups/'+g.id+'/roles');assert.equal(response.status,200);const roles=await response.json();
- assert.equal(roles.configuration.mode,'split_all');assert.equal(roles.status.understanding.pending,0);
+ assert.equal(roles.configuration.mode,'split_all');assert.deepEqual(roles.models,{conversation:'talk2',understanding:'analyze',working:'work'});assert.equal(roles.status.understanding.pending,0);
  }finally{gate.resolve();if(app.server.listening)await new Promise(done=>app.server.close(done));for(const key of ['autoMemory','autoRollover','groupContinuity','memory','tools','creativeTools','webTools','epiweaveBroker'])await app[key]?.close?.();fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
 });
 
-test('Working role dispatches actual file write through existing Core broker, not Conversation; result is delivered and not repeated',async t=>{
+for(const roleMode of ['split_all','split_conversation'])test(roleMode+': Working role dispatches actual file write through existing Core broker, not Conversation; result is delivered and not repeated',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-work-')),target=path.join(dir,'created.txt'),calls=[],handlers=new Map();
  const {registerFilesystemTools}=await import('../Plugins/LocalComputer/vendor/modules/filesystem.mjs');
  registerFilesystemTools({tool(name,_description,_schema,handler){handlers.set(name,handler);}},{allowedDirectories:[dir],fullMachineAccess:false});
@@ -73,19 +77,19 @@ test('Working role dispatches actual file write through existing Core broker, no
  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend,toolAdapter:adapter,enableScopedSessions:true,enableAutomaticMemory:false});
  try{
   await listenFetchSafe(app.server);const g=app.store.createGroup('Working Role');app.store.ensureRootSession(g.id);app.store.activateSessionExecution(g.id);
-  const sid=app.store.getGroup(g.id).rootSessionId;app.store.updateSession(g.id,sid,{model:'unrelated-main-default'});
+  const sid=app.store.getGroup(g.id).rootSessionId;app.store.updateSession(g.id,sid,{model:'talk'});
   app.store.setPluginAccess(g.id,'LocalComputer',true,0);app.store.setPluginPermission(g.id,'LocalComputer','allow',1,true);
-  app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_all',conversation:'talk',understanding:'analyze',working:'work'}});
+  app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:roleMode,understanding:'analyze',working:'work'}});
   app.ollama.update({expectedRevision:0,provider:'scheduler',scheduler:{mode:'provider_parallel',capacities:{ollama:3}}});
   const url='http://127.0.0.1:'+app.server.address().port+'/api/groups/'+g.id+'/sessions/'+sid+'/chat';
-  const reply=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'create exact file '+target,requestId:crypto.randomUUID(),model:'work'})});
+  const reply=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({content:'create exact file '+target,requestId:crypto.randomUUID(),model:'talk'})});
   assert.match(await reply.text(),/event: done/);
   const job=await waitFor(()=>app.store.roleJournal(g.id).view().work.find(j=>['completed','failed','paused','cancelled','interrupted'].includes(j.status)));
   assert.equal(job.status,'completed',JSON.stringify(app.store.messages(g.id,app.store.getGroup(g.id).roleWorkingSessionId,10)));
   assert.equal(fs.readFileSync(target,'utf8'),'role fixture exact');assert.equal(writes,1);
   await waitFor(()=>app.store.messages(g.id,sid,20).find(m=>m.coreRoleReport));
   assert.equal(calls.filter(c=>c.system.includes('pre-action Understanding Analysis module')).every(c=>c.model==='analyze'),true);
-  assert.equal(calls.filter(c=>c.model==='work').some(c=>!c.format),true);
+  assert.equal(calls.filter(c=>c.model===(roleMode==='split_all'?'work':'analyze')).some(c=>!c.format),true); if(roleMode==='split_conversation')assert.equal(calls.some(c=>c.model==='work'),false,'Saved dedicated Worker must not run in two-model mode');
   assert.match(app.store.messages(g.id,sid,20).find(m=>m.coreRoleReport).content,/Working ticket completed/);
   assert.equal(app.store.roleJournal(g.id).view().work.length,1);
  }finally{if(app.server.listening)await new Promise(done=>app.server.close(done));for(const key of ['autoMemory','autoRollover','groupContinuity','memory','tools','creativeTools','webTools','epiweaveBroker'])await app[key]?.close?.();fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
@@ -95,7 +99,7 @@ test('restart restores sealed root input and reconciles an orphan Working admiss
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nori-role-recovery-')),data=path.join(dir,'Data');
  const {createStore}=await import('../src/core/storage.js');
  const store=createStore(data,{coreManagedMemory:true});const g=store.createGroup('Recovery');store.ensureRootSession(g.id);store.activateSessionExecution(g.id);
- const sid=store.getGroup(g.id).rootSessionId;store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_all',conversation:'talk',understanding:'analyze',working:'work'}});
+ const sid=store.getGroup(g.id).rootSessionId;store.updateSession(g.id,sid,{model:'talk'});store.updateWorkspace(g.id,{expectedRevision:store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_all',conversation:'talk',understanding:'analyze',working:'work'}});
  const before=store.addMessage(g.id,sid,'user','first task',{coreRoleEvent:true});
  const journal=store.roleJournal(g.id);journal.append({id:before.id,kind:'user',content:before.content});
  const c=journal.claimUnderstanding();journal.commitUnderstanding(c,{summary:'persisted understanding',work:[{sourceIds:[before.id],content:'first task'}]});
@@ -133,7 +137,7 @@ test('Split Conversation live user input interrupts only the draft, seals both i
  const app=createApp({dataDir:path.join(dir,'Data'),modelBackend,enableScopedSessions:true,enableAutomaticMemory:false});
  try{
   await listenFetchSafe(app.server);const g=app.store.createGroup('Live Roles');app.store.ensureRootSession(g.id);app.store.activateSessionExecution(g.id);
-  const sid=app.store.getGroup(g.id).rootSessionId;
+  const sid=app.store.getGroup(g.id).rootSessionId;app.store.updateSession(g.id,sid,{model:'talk'});
   app.store.updateWorkspace(g.id,{expectedRevision:app.store.getWorkspace(g.id).revision,roleConfiguration:{mode:'split_conversation',conversation:'talk',working:'background'}});
   app.ollama.update({expectedRevision:0,provider:'scheduler',scheduler:{mode:'provider_parallel',capacities:{ollama:2}}});
   const base='http://127.0.0.1:'+app.server.address().port+'/api/groups/'+g.id,requestId=crypto.randomUUID();

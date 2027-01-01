@@ -123,7 +123,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
         if(!['single','parallel'].includes(value))throw httpError('Invalid Group execution mode');
         patch.executionMode=value;
       }else if(key==='roleConfiguration'){
-        patch.roleConfiguration=normalizeRoleConfiguration(value);
+        patch.roleConfiguration=normalizeRoleConfiguration(value,before.roleConfiguration);
       }else if(key==='agentRules'){
         if(typeof value!=='string'||value.length>4000)throw httpError('Group rules must be 0-4000 characters');
         patch.agentRules=value.trim();
@@ -176,7 +176,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
     if(!root)throw httpError('Scoped root Session is missing',409);
     return ownPolicy(group,root,defaults);
   };
-  const singleNativeModel=(defaults,root)=>root.externalIntelligenceProvider==='chatgpt-mcp'?(defaults.model||root.model):defaults.roleConfiguration.mode==='split_all'?defaults.roleConfiguration.understanding:defaults.roleConfiguration.mode==='split_conversation'?defaults.roleConfiguration.working:root.model;
+  const singleNativeModel=(defaults,root)=>root.externalIntelligenceProvider==='chatgpt-mcp'?(defaults.model||root.model):defaults.roleConfiguration.mode!=='unified'?defaults.roleConfiguration.understanding:root.model;
   const effectiveChildPolicy=(defaults,p,root)=>{
     if(!root)return p;
     if(defaults.executionMode!=='parallel'){const model=singleNativeModel(defaults,root);return {...p,model,
@@ -187,8 +187,8 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
     const own=ownPolicy(group,session,defaults),child=scoped(group)&&session.id!==group.rootSessionId;
     const root=child?rootPolicy(group,defaults):null,managed=child&&group.roleWorkingSessionId===session.id&&session.coreRole==='working';
     const p=managed&&defaults.roleConfiguration.mode!=='unified'
-      ?{...own,model:defaults.roleConfiguration.working,externalIntelligenceProvider:'none',reasoningEffort:defaultReasoningEffort}
-      :!child&&scoped(group)&&own.externalIntelligenceProvider!=='chatgpt-mcp'&&defaults.roleConfiguration.mode!=='unified'?{...own,model:defaults.roleConfiguration.conversation,reasoningEffort:defaultReasoningEffort}:effectiveChildPolicy(defaults,own,root);
+      ?{...own,model:defaults.roleConfiguration.mode==='split_all'?defaults.roleConfiguration.working:defaults.roleConfiguration.understanding,externalIntelligenceProvider:'none',reasoningEffort:defaultReasoningEffort}
+      :effectiveChildPolicy(defaults,own,root);
     const inherited=child&&!managed&&defaults.executionMode!=='parallel';
     const modelPolicy=child?{inherited,executionMode:defaults.executionMode,externalAllowed:false,mainExternal:root.externalIntelligenceProvider==='chatgpt-mcp',...(managed?{coreRole:'working'}:{})}:null;
     return {...session,model:p.model,provider:providerForModel(p.model),useTools:p.useTools,
@@ -223,7 +223,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
     updateRoleDefaults({expectedRevision,roleConfiguration}={}){
       const before=this.getRoleDefaults();
       if(expectedRevision!==before.revision)throw httpError('Role defaults revision conflict',409);
-      const next={revision:before.revision+1,roleConfiguration:normalizeRoleConfiguration(roleConfiguration),updatedAt:now()};
+      const next={revision:before.revision+1,roleConfiguration:normalizeRoleConfiguration(roleConfiguration,before.roleConfiguration),updatedAt:now()};
       writeJson(roleDefaultsPath,next);return next;
     },
     roleJournal(gid){const directory=groupPath(gid);if(!roleJournals.has(gid))roleJournals.set(gid,createRoleJournal(path.join(directory,'RoleExecution')));return roleJournals.get(gid);},
@@ -374,7 +374,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
       } else {
         if(group.roleWorkingSessionState==='ready')throw httpError('Working Core role Session record is missing',409);
         const stage=path.join(root,'.working-role-'+id+'-'+crypto.randomUUID());
-        try{materializeSession(gid,id,stage,'Working',policy.roleConfiguration.working,{coreRole:'working'});fs.renameSync(stage,destination);}
+        try{materializeSession(gid,id,stage,'Working',policy.roleConfiguration.mode==='split_all'?policy.roleConfiguration.working:policy.roleConfiguration.understanding,{coreRole:'working'});fs.renameSync(stage,destination);}
         finally{if(fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:true});}
       }
       group.roleWorkingSessionState='ready';group.updatedAt=now();writeJson(file,group);
@@ -551,7 +551,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
           const root=rootPolicy(group,defaults);
           if(requested.externalIntelligenceProvider==='chatgpt-mcp')throw httpError('ChatGPT-MCP is a Main/root external controller, not a Subagent provider',409);
           if(s.coreRole==='working'&&group.roleWorkingSessionId===sid){
-            if(Object.hasOwn(requested,'model')&&requested.model!==defaults.roleConfiguration.working)throw httpError('Set the Working model in Role Configuration',409);
+            if(Object.hasOwn(requested,'model')&&requested.model!==(defaults.roleConfiguration.mode==='split_conversation'?defaults.roleConfiguration.understanding:defaults.roleConfiguration.working))throw httpError('Set the Working model in Role Configuration',409);
             delete requested.model;delete requested.externalIntelligenceProvider;
           }else if(defaults.executionMode!=='parallel'){
             const inherited=singleNativeModel(defaults,root);
@@ -562,7 +562,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
           }
           if(before.externalIntelligenceProvider!=='none')requested.externalIntelligenceProvider='none';
         }else if((Object.hasOwn(requested,'model')&&requested.model!==before.model||Object.hasOwn(requested,'externalIntelligenceProvider')&&requested.externalIntelligenceProvider!==before.externalIntelligenceProvider)&&
-          (defaults.executionMode!=='parallel'||Object.hasOwn(requested,'externalIntelligenceProvider'))&&
+          ((defaults.executionMode!=='parallel'&&defaults.roleConfiguration.mode==='unified')||Object.hasOwn(requested,'externalIntelligenceProvider')||before.externalIntelligenceProvider==='chatgpt-mcp')&&
           this.listSessions(gid).some(child=>child.id!==sid&&['running','pending_approval'].includes(child.status)))
           throw httpError('Wait for active Child Sessions before changing the inherited root model or channel',409);
         const patch=checkPolicyChanges(before,requested);

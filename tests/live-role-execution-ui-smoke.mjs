@@ -32,21 +32,54 @@ try{
  await page.locator('#schedulerMode').selectOption('provider_parallel');await page.locator('#schedulerCapacity_ollama').fill('3');await page.locator('#schedulerOllamaPerModel').fill('3');
  await page.locator('#dialogSave').click();await wait(()=>app.store.readModelProviderSettings().scheduler?.ollamaPerModel===3,'Ollama same-model capacity');
  await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Role Configuration Default',exact:true}).click();
- await page.locator('#defaultRoleMode').selectOption('split_conversation');await page.locator('#defaultRoleModel_conversation').selectOption('talk');await page.locator('#defaultRoleModel_working').selectOption('worker');
- await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.mode==='split_conversation','defaults saved');
+ const choices={understanding:'analysis',working:'worker'};
+ const checkFields=async prefix=>{
+  const panel=page.locator('.roleConfigurationPanel');await panel.waitFor({state:'visible'});
+  assert.deepEqual(await panel.locator('label').evaluateAll(xs=>xs.slice(1).map(x=>x.firstChild.textContent.trim())),['Understander + Supervisor + Worker Provider / Model','Worker Main Subagent Provider / Model']);
+  for(const [key,value] of Object.entries(choices)){
+   const el=page.locator('#'+prefix+'RoleModel_'+key);
+   assert.equal(await el.isVisible(),true);
+   assert.equal(await el.inputValue(),value);
+  }
+ };
+ await page.locator('#defaultRoleModel_understanding').waitFor({state:'visible'});
+ for(const [key,value] of Object.entries(choices))await page.locator('#defaultRoleModel_'+key).selectOption(value);
+ await checkFields('default');
+ await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.working==='worker','defaults saved while unified');
+ for(const mode of ['split_conversation','split_all','unified']){
+  await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Role Configuration Default',exact:true}).click();
+  await checkFields('default');await page.locator('#defaultRoleMode').selectOption(mode);
+  await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.mode===mode,'default mode saved');
+ }
  assert.equal(app.store.getWorkspace(group.id).roleConfiguration.mode,'unified');
- await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();await page.locator('#groupRoleMode').selectOption('split_all');
- await page.locator('#groupRoleModel_conversation').selectOption('talk');await page.locator('#groupRoleModel_understanding').selectOption('analysis');await page.locator('#groupRoleModel_working').selectOption('worker');
- assert.equal(await page.locator('#groupRoleProvider_conversation option[value="chatgpt-mcp"]').count(),0);
+ await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();
+ for(const [key,value] of Object.entries(choices))await page.locator('#groupRoleModel_'+key).selectOption(value);
+ await checkFields('group');await page.locator('#dialogSave').click();await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.working==='worker','group role choices saved while unified');
+ for(const mode of ['split_conversation','unified']){
+  await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();await checkFields('group');
+  await page.locator('#groupRoleMode').selectOption(mode);await page.locator('#dialogSave').click();
+  await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.mode===mode,'group mode saved');
+  await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='worker'&&!document.querySelector('#modelSelect').disabled);
+ }
+ await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='worker'&&!document.querySelector('#modelSelect').disabled);
+ await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();await checkFields('group');await page.locator('#groupRoleMode').selectOption('split_all');
+ assert.equal(await page.locator('#groupRoleProvider_understanding option[value="chatgpt-mcp"]').count(),0);
  assert.equal(await page.locator('#groupExecutionMode').inputValue(),'single');
  await page.locator('#dialogSave').click();await wait(()=>app.store.getWorkspace(group.id).roleConfiguration.mode==='split_all','group roles saved');
- await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='talk'&&document.querySelector('#modelSelect').disabled&&!document.querySelector('#messageInput').disabled);
+ await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='worker'&&!document.querySelector('#modelSelect').disabled&&!document.querySelector('#modelProvider').disabled&&!document.querySelector('#messageInput').disabled);
+ await page.locator('#modelSelect').selectOption('talk');await wait(()=>app.store.getSession(group.id,group.rootSessionId).model==='talk','chat model selected in split mode');
  await page.locator('#messageInput').fill('First conversation input');await page.locator('#sendBtn').click();await entered.promise;
  await page.waitForFunction(()=>document.querySelector('#messages')?.textContent.includes('ROLE_CHAT_REPLY')&&!document.querySelector('#messageInput').disabled);
  await page.locator('#messageInput').fill('Second conversation input');await page.locator('#sendBtn').click();
  await page.waitForFunction(()=>document.querySelector('#messages')?.textContent.split('ROLE_CHAT_REPLY').length>=3);
  assert.equal(app.store.roleJournal(group.id).view().through,0);
- if(!await page.locator('#activityPane').isVisible())await page.locator('#activityToggle').click();await page.locator('#roleExecutionStatus').waitFor({state:'visible'});assert.match(await page.locator('#roleExecutionItems').innerText(),/Understanding.*running/);
+ if(!await page.locator('#activityPane').isVisible())await page.locator('#activityToggle').click();
+ const roleSnapshot=await (await fetch(base+'/api/groups/'+group.id+'/roles')).json();
+ assert.equal(roleSnapshot.status.understanding.state,'running');assert.equal(roleSnapshot.models.conversation,'talk');
+ // The visible pane can still contain an earlier idle snapshot until its next real status poll.
+ // Keep the Understanding gate closed until the actual browser renders both fresh values.
+ await page.waitForFunction(()=>{const pane=document.querySelector('#roleExecutionStatus'),items=document.querySelector('#roleExecutionItems');return pane&&!pane.hidden&&items&&[...items.children].some(row=>/Understanding.*running/.test(row.innerText))&&[...items.children].some(row=>/Conversation/.test(row.innerText)&&row.querySelector('small')?.textContent==='talk');});
+ assert.match(await page.locator('#roleExecutionItems').innerText(),/Understanding.*running/);
  analysisGate.resolve();await wait(()=>app.store.roleJournal(group.id).view().through===4,'understanding catches up');
  await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#modelSelect')?.value==='talk');
  assert.equal(app.store.getWorkspace(group.id).executionMode,'single');assert.deepEqual(errors,[]);
