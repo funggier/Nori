@@ -35,3 +35,9 @@ test('provider-specific HTTP model upload, preview, confirmed install and uninst
 });
 
  test('uninstall refuses unmanaged extra files inside installed ONNX package',async t=>{const {createONNXPackages}=await import('../src/core/voice-input/onnx-packages.js');const dir=temporary(t);const file=path.join(dir,'test.onnxmodel');fs.writeFileSync(file,fixture());const manager=createONNXPackages({dataDir:dir}),p=await manager.inspect(file);await manager.install(file,{sha256:p.sha256});const folder=path.dirname(path.dirname(manager.resolve(p.id).graph)),extra=path.join(folder,'user-notes.txt');fs.writeFileSync(extra,'keep me');await assert.rejects(manager.uninstall(p.id),/unknown|unmanaged/i);assert.equal(fs.readFileSync(extra,'utf8'),'keep me');fs.rmSync(extra);await manager.uninstall(p.id);});
+
+
+test('LocalONNX installs and removes data packages after deep portable relocation',async t=>{
+ const {createONNXPackages}=await import('../src/core/voice-input/onnx-packages.js');const dir=temporary(t),file=path.join(dir,'test.onnxmodel'),dataDir=path.join(dir,...Array.from({length:3},(_,i)=>`relocated Data ${i} ${'x'.repeat(70)}`));fs.writeFileSync(file,fixture());
+ const manager=createONNXPackages({dataDir}),p=await manager.inspect(file);await manager.install(file,{sha256:p.sha256});const graph=manager.resolve(p.id).graph;assert.ok(graph.length>260);assert.equal(fs.readFileSync(graph,'utf8'),'synthetic test fixture');await manager.uninstall(p.id);assert.deepEqual(manager.list(),[]);
+});

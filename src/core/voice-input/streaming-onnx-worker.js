@@ -14,7 +14,9 @@ try{
  const opts={executionProviders:['cpu'],graphOptimizationLevel:'all',intraOpNumThreads:Math.min(6,os.availableParallelism()),interOpNumThreads:1};
  if(workerData.adapter==='visai-openspeech-ctc-stream-v1'){
   const spec=JSON.parse(fs.readFileSync(workerData.spec,'utf8')),vocab=readSentencePieces(fs.readFileSync(workerData.tokenizer));
-  reader=await ort.InferenceSession.create(workerData.frontend,opts);step=await ort.InferenceSession.create(workerData.graph,opts);
+  // Installed graphs are self-contained. On Windows, ORT's native filename loader may reject relocated long paths; Node reads those paths safely.
+  const loadGraph=file=>ort.InferenceSession.create(process.platform==='win32'&&file.length>=240?fs.readFileSync(file):file,opts);
+  reader=await loadGraph(workerData.frontend);step=await loadGraph(workerData.graph);
   const cache=['sub0','sub1','sub2','k_cache','v_cache','kv_len','conv'];
   if(!sig(reader,['audio','audio_lens'],['mel','mel_lens'])||!sig(step,['mel','n_valid','pos',...cache],['enc','ctc_ids','n_out',...cache.map(n=>'new_'+n)]))throw Error('Unexpected VISAI streaming graph signature');
   openStream=()=>createVisaiStream({spec,vocab,frontend:reader,encoder:step,encoderMeta:step.inputMetadata,tensor});
