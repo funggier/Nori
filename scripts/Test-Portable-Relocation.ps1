@@ -45,6 +45,8 @@ try{
   if($LASTEXITCODE-ne0){throw 'Relocated portable Node/npm failed'}
   & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\onnx-model-packages.test.js') (Join-Path $relocated 'tests\localpython-voice.test.js') (Join-Path $relocated 'tests\voice-input-core.test.js') (Join-Path $relocated 'tests\voice-input-http.test.js') (Join-Path $relocated 'tests\read-aloud-core.test.js') (Join-Path $relocated 'tests\read-aloud-http.test.js') (Join-Path $relocated 'tests\notescript-http.test.js') (Join-Path $relocated 'tests\notescript-tools.test.js') (Join-Path $relocated 'tests\lan-https.test.js') (Join-Path $relocated 'tests\role-settings.test.js')
   if($LASTEXITCODE -ne 0){throw 'Relocated native Voice Input, TLS or Effort tests failed'}
+  & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\role-continuity.test.js') (Join-Path $relocated 'tests\role-http.test.js') (Join-Path $relocated 'tests\model-package-batch.test.js') (Join-Path $relocated 'tests\read-aloud-controls.test.js')
+  if($LASTEXITCODE-ne 0){throw 'Relocated role continuity, model batches, or TTS controls failed'}
   & $node --test --test-concurrency=1 (Join-Path $relocated 'tests\nori-cortex-core.test.js') (Join-Path $relocated 'tests\cortex-model-policy.test.js') (Join-Path $relocated 'tests\workspace-learning.test.js') (Join-Path $relocated 'tests\nori-computer.test.js') (Join-Path $relocated 'tests\nori-computer-input.test.js') (Join-Path $relocated 'tests\nori-computer-http.test.js') (Join-Path $relocated 'tests\nori-computer-mcp.test.js') (Join-Path $relocated 'tests\small-context-efficiency.test.js') (Join-Path $relocated 'tests\subagent-admission-review.test.js') (Join-Path $relocated 'tests\execution-round-adaptation.test.js')
   if($LASTEXITCODE -ne 0){throw "Relocated NoriCortex Core and model policy smoke failed (exit $LASTEXITCODE)"}
   & $node --test (Join-Path $relocated 'tests\ollama-utility-scripts.test.js') (Join-Path $relocated 'tests\model-scheduler.test.js')
@@ -150,10 +152,30 @@ try{
           if($LASTEXITCODE-ne 0){throw 'Relocated deep native Chromium alias qualification failed'}
         }
       }
+      if($env:NORI_TEST_LOCALPYTHON_MODEL -and $env:NORI_TEST_TTS_MODEL){
+        foreach($speechSmoke in @('live-voice-input-ui-smoke.mjs','live-model-package-ui-smoke.mjs','live-localpython-model-ui-smoke.mjs','live-read-aloud-real-ui-smoke.mjs','live-read-aloud-controls-real.mjs','live-mixed-python-model-ui-smoke.mjs')){
+          & $node (Join-Path $relocated ('tests\'+$speechSmoke))
+          if($LASTEXITCODE-ne 0){throw "Relocated real speech/model UI $speechSmoke failed"}
+        }
+        'RELOCATED_REAL_SPEECH_AND_MIXED_MODEL_UI_PASS'
+      }
     }finally{Pop-Location}
   }
   Pop-Location
   $pushRelocatedRoot=$false
+  if($env:NORI_TEST_PAXA_MODEL -and $env:NORI_TEST_TTS_MODEL -and $env:NORI_TEST_THAI_WAV){
+    & $node (Join-Path $relocated 'tests\portable-speech-migration-smoke.mjs') prepare
+    if($LASTEXITCODE-ne 0){throw 'Pre-consent native Paxa or post-consent TTS failed'}
+    $movedAgain=Join-Path $destination 'Moved Nori After Installing Speech Models'
+    Move-Item -LiteralPath $relocated -Destination $movedAgain
+    $relocated=$movedAgain
+    $node=Join-Path $relocated 'Runtime\node.exe'
+    & $node (Join-Path $relocated 'tests\portable-speech-migration-smoke.mjs') verify
+    if($LASTEXITCODE-ne 0){throw 'Installed speech models failed after whole-folder relocation'}
+    & $node (Join-Path $relocated 'tests\portable-speech-migration-smoke.mjs') copy-data
+    if($LASTEXITCODE-ne 0){throw 'Data-only copy speech inference failed'}
+    'INSTALLED_SPEECH_WHOLE_FOLDER_AND_DATA_COPY_PASS'
+  }
   $data=Join-Path $relocated 'Data\Global\EpiWeave\epiweave.sqlite'
   if(-not(Test-Path -LiteralPath $data)){throw 'Relocated Global Knowledge SQLite not created in portable Data'}
   & (Join-Path $relocated 'scripts\Test-Portable-Stop-Move-Delete.ps1') -PortableRoot $relocated

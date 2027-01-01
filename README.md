@@ -20,10 +20,11 @@ The experimental **ChatGPT-MCP External Intelligence bridge** exposes a separate
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is public; bundled components retain their own licenses.
 
-## Status — v0.47.22 (Windows x64)
+## Status — v0.47.29 (Windows x64)
 
 Start locally with `Start-Nori.cmd`. For a trusted LAN setup, configure your own address, port and password; the retired `Start-Nori-8898.cmd` is not included. See [Config and LAN Guide (Thai)](docs/CONFIG_TH.md). For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
 
+- **v0.47.29 (Role Continuity & Local Runtime Models)** Ordered role handoffs, runtime-grounded direct answers, recoverable work, independent role resource controls, a unified local model manager and precise Read Aloud tuning. [Thai release notes](docs/RELEASE_NOTES_v0.47.29_TH.md).
 - **v0.47.28 (Pinned portable Node/npm)** Complete matching Node.js/npm runtime with isolated process and workspace environments. [Thai release notes](docs/RELEASE_NOTES_v0.47.28_TH.md).
 - **v0.47.27 (NoteScript Play)** Original NoteScript v0.4.3 piano, Markdown playback, and CreativeApps deterministic music tools. [Thai release notes](docs/RELEASE_NOTES_v0.47.27_TH.md).
 - **v0.47.26 (Read Aloud and model residency)** Optional server-side streaming speech, LocalPython TTS packages and independent STT/TTS model residency. [Thai release notes](docs/RELEASE_NOTES_v0.47.26_TH.md).
