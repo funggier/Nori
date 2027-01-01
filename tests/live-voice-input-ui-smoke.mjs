@@ -2,7 +2,7 @@ import fs from 'node:fs';import os from 'node:os';import path from 'node:path';i
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');process.env.PLAYWRIGHT_BROWSERS_PATH=path.join(repo,'Runtime','Browsers');
 const {chromium}=createRequire(path.join(repo,'Plugins','WebAccess','vendor','package.json'))('playwright-core');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'nori-voice-ui-'));let settings={enabled:false,provider:'localonnx',model:'paxa-poopeyasr-50m',autoStop:true,silenceSeconds:1.5},recordings=[];
-const voiceInputService={getSettings:()=>settings,updateSettings:patch=>(settings={...settings,...patch}),catalog:async()=>({providers:[{id:'localonnx',label:'LocalONNX',models:[{id:'paxa-poopeyasr-50m',label:'Paxa',available:true}]}]}),transcribe:async({wav})=>{recordings.push(wav);return{text:'Synthetic voice draft'}},close:async()=>{}};
+const voiceInputService={getSettings:()=>settings,updateSettings:patch=>(settings={...settings,...patch}),catalog:async()=>({providers:[{id:'localonnx',label:'LocalONNX',models:[{id:'paxa-poopeyasr-50m',label:'Paxa',available:true},{id:'missing-model',label:'Missing',available:false}]}]}),transcribe:async({wav})=>{recordings.push(wav);return{text:'Synthetic voice draft'}},close:async()=>{}};
 const backend={base:'mock://voice',models:async()=>[{id:'talk',name:'talk'}]};
 const app=createApp({dataDir:temp,voiceInputService,modelBackend:backend,enableScopedSessions:true,enableAutomaticMemory:false});let browser;
 try{
@@ -13,7 +13,7 @@ try{
  await page.goto(base,{waitUntil:'domcontentloaded'});await page.locator('.groupTitle').filter({hasText:'Voice UI'}).click();await page.waitForFunction(()=>!document.querySelector('#messageInput').disabled);
  assert.equal(await page.locator('#voiceInputBtn').isVisible(),false);
  await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Voice Input',exact:true}).click();
- await page.locator('#voiceInputEnabled').check();await page.locator('#voiceInputAutoStop').uncheck();await page.locator('#dialogSave').click();
+ assert.deepEqual(await page.locator('#voiceInputModel option').evaluateAll(opts=>opts.map(o=>o.value)),['paxa-poopeyasr-50m']);assert.equal(await page.locator('#voiceInputSilence').getAttribute('type'),'range');assert.equal(await page.locator('#voiceInputSilence').getAttribute('min'),'.5');assert.equal(await page.locator('#voiceInputSilence').getAttribute('max'),'5');assert.deepEqual(await page.locator('#dialogContent input,#dialogContent select').evaluateAll(els=>els.map(e=>e.id)),['voiceInputEnabled','voiceInputAutoStop','voiceInputSilence','voiceInputKeepLoaded','voiceInputProvider','voiceInputModel']);await page.locator('#voiceInputEnabled').check();await page.locator('#voiceInputAutoStop').uncheck();assert.equal(await page.locator('#voiceInputSilence').isDisabled(),true);await page.locator('#dialogSave').click();
  await page.locator('#voiceInputBtn').waitFor({state:'visible'});assert.equal(settings.enabled,true);assert.equal(settings.autoStop,false);
  await page.locator('#messageInput').fill('Existing draft:');await page.locator('#voiceInputBtn').click();await page.getByText('Listening…',{exact:true}).waitFor();await page.waitForTimeout(700);
  await page.locator('#voiceInputBtn').click();await page.waitForFunction(()=>document.querySelector('#messageInput').value==='Existing draft: Synthetic voice draft');

@@ -66,21 +66,28 @@ export function createVoiceComposer({button,status,input,canRecord,notify}){
  window.addEventListener('pagehide',cancel);
  return {setScope(gid,sid){const next=JSON.stringify([gid,sid]);if(next!==scope){scope=next;cancel();}else if(run&&!canRecord())cancel();render();},setSettings(value){settings={...settings,...value};if(!settings.enabled)cancel();render();},render,cancel};
 }
+export function availableSpeechModels(provider){return (provider?.models||[]).filter(m=>m.available===true);}
 export function mountVoiceSettings(content,settings,catalog){
  const label=(name,control)=>{const wrapper=document.createElement('label');wrapper.textContent=name;wrapper.append(control);content.append(wrapper);return control;};
  const checkbox=(id,value)=>Object.assign(document.createElement('input'),{type:'checkbox',id,checked:value});
  const enabled=label('Enable Voice Input',checkbox('voiceInputEnabled',settings.enabled));
+ const autoStop=label('Stop after silence',checkbox('voiceInputAutoStop',settings.autoStop));
+ const timeout=label('Silence delay (seconds)',Object.assign(document.createElement('input'),{id:'voiceInputSilence',type:'range',min:'.5',max:'5',step:'.1',value:settings.silenceSeconds}));
+ const value=document.createElement('output');value.htmlFor='voiceInputSilence';timeout.parentNode.append(value);
+ const renderDelay=()=>{value.textContent=Number(timeout.value).toFixed(1)+' s';timeout.disabled=!autoStop.checked;};autoStop.onchange=renderDelay;timeout.oninput=renderDelay;renderDelay();
+ const keep=label('Keep model loaded',checkbox('voiceInputKeepLoaded',settings.keepLoaded));const residency=document.createElement('p');residency.id='voiceResidency';residency.className='hint';content.append(residency);
  const provider=label('Voice Input Provider',Object.assign(document.createElement('select'),{id:'voiceInputProvider'}));
  const model=label('Voice Input Model',Object.assign(document.createElement('select'),{id:'voiceInputModel'}));
  const reason=document.createElement('p');reason.className='muted';content.append(reason);
- const autoStop=label('Stop after silence',checkbox('voiceInputAutoStop',settings.autoStop));
- const keep=label('Keep model loaded',checkbox('voiceInputKeepLoaded',settings.keepLoaded));const residency=document.createElement('p');residency.id='voiceResidency';residency.className='hint';content.append(residency);
- const timeout=label('Silence delay (seconds)',Object.assign(document.createElement('input'),{id:'voiceInputSilence',type:'number',min:'.5',max:'5',step:'.1',value:settings.silenceSeconds}));
  const note=document.createElement('p');note.textContent='Dictation inserts editable text into the current Chat draft. Send manually. No recordings are saved. LAN microphone access requires trusted HTTPS.';note.className='muted';content.append(note);
  const option=(id,text)=>Object.assign(document.createElement('option'),{value:id,textContent:text});
- for(const p of catalog.providers||[])provider.append(option(p.id,p.label));provider.value=settings.provider;
- const renderModels=selected=>{const p=catalog.providers.find(p=>p.id===provider.value);model.replaceChildren();for(const m of p?.models||[]){const o=option(m.id,m.label+(m.available?'':' (unavailable)'));o.title=m.reason||'';model.append(o);}if(selected&&!Array.from(model.options).some(o=>o.value===selected))model.append(option(selected,selected+' (unavailable)'));if(selected)model.value=selected;renderReason();};
- const renderReason=()=>{const p=catalog.providers.find(p=>p.id===provider.value),m=p?.models?.find(m=>m.id===model.value);reason.textContent=m?.reason||p?.error||(!model.value?'No compatible model found.':'');keep.disabled=p?.keepLoadedSupported===false;keep.title=keep.disabled?'External Ollama server manages model residency.':'Load selected local model and keep it ready while enabled.';};
- provider.onchange=()=>renderModels('');model.onchange=renderReason;autoStop.onchange=()=>timeout.disabled=!autoStop.checked;timeout.disabled=!autoStop.checked;renderModels(settings.model);
- return ()=>({enabled:enabled.checked,provider:provider.value,model:model.value,autoStop:autoStop.checked,keepLoaded:keep.checked,silenceSeconds:Number(timeout.value)});
+ const providers=catalog.providers||[];
+ for(const p of providers){const o=option(p.id,p.label);o.disabled=!availableSpeechModels(p).length;provider.append(o);}
+ const available=providers.filter(p=>availableSpeechModels(p).length);
+ if(!available.length){provider.append(option('','No provider with ready models'));provider.value='';provider.disabled=true;}
+ else provider.value=available.some(p=>p.id===settings.provider)?settings.provider:available[0].id;
+ const renderReason=()=>{const p=providers.find(p=>p.id===provider.value),m=availableSpeechModels(p).find(m=>m.id===model.value);reason.textContent=m?.reason||p?.error||(!model.value?'Install a compatible speech recognition model first.':'');keep.disabled=p?.keepLoadedSupported===false||!model.value;keep.title=p?.keepLoadedSupported===false?'External Ollama server manages model residency.':'Load selected local model and keep it ready while enabled.';enabled.disabled=!model.value;if(!model.value)enabled.checked=false;};
+ const renderModels=selected=>{const p=providers.find(p=>p.id===provider.value);model.replaceChildren();for(const m of availableSpeechModels(p)){const o=option(m.id,m.label);o.title=m.reason||'';model.append(o);}if(!model.options.length){const o=option('','No ready model');o.disabled=true;model.append(o);model.value='';model.disabled=true;}else{model.disabled=false;if(selected&&Array.from(model.options).some(o=>o.value===selected))model.value=selected;}renderReason();};
+ provider.onchange=()=>renderModels('');model.onchange=renderReason;renderModels(settings.model);
+ return ()=>({enabled:enabled.checked,provider:provider.value||settings.provider,model:model.value,autoStop:autoStop.checked,keepLoaded:keep.checked,silenceSeconds:Number(timeout.value)});
 }

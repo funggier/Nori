@@ -144,6 +144,7 @@ function syncSurface(){
 }
 function closeSurface(){
  const d=$('dialog');surfaceEpoch++;disposeModelPackagePage();disposeModelPackagePage=()=>{};disposeComputerPanel();parkUnderstanding();
+ $('noteScriptFrame')?.remove();
  if(d.open)d.close();
  syncSurface();
 }
@@ -163,7 +164,7 @@ function surfaceNav(mode,scope){
    }
  }else if(scope?.kind==='global'){
    add('Providers',openSettings);add('Role Configuration Default',openRoleDefaults);add('Generation Process Scheduler',openModelScheduler);
-   add('Voice Input',openVoiceInputSettings);add('LocalPython Models',()=>openModelPackages('localpython'));add('LocalONNX Models',()=>openModelPackages('localonnx'));add('Read Aloud',openReadAloudSettings);add('LocalPython TTS Models',()=>openModelPackages('localpython-tts'));add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
+   add('Voice Input',openVoiceInputSettings);add('Local Runtime Models',()=>openModelPackages('localpython-models'));add('Read Aloud',openReadAloudSettings);add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
  }else if(scope?.kind==='group'){
    add('Group Settings',()=>openGroupSettings(scope.gid));add('Plugins & Permissions',()=>openPluginSettings(scope.gid));
    add('Group Status',()=>openWorkspaceStatus(scope.gid));add('Group Files',()=>openGroupFiles(scope.gid));add('NoriComputer',()=>openNoriComputer(scope.gid));
@@ -2009,7 +2010,7 @@ async function openWorkCheckpoints(gid){
 // Profile records are inspected through NoriCortex; Core owns all updates.
 
 async function openModelPackages(provider){
- const epoch=surfaceEpoch,data=await api('/api/model-packages/'+provider);if(surfaceEpoch!==epoch)return;openGlobalPage(provider==='localpython'?'LocalPython Models':provider==='localpython-tts'?'LocalPython TTS Models':'LocalONNX Models',content=>{disposeModelPackagePage=mountModelPackagePage({content,provider,initial:data,api,notify:toast});});
+ const epoch=surfaceEpoch,data=await api('/api/model-packages/'+provider);if(surfaceEpoch!==epoch)return;openGlobalPage('Local Runtime Models',content=>{disposeModelPackagePage=mountModelPackagePage({content,provider,initial:data,api,notify:toast,openProvider:id=>{surfaceEpoch++;void openModelPackages(id).catch(e=>toast(e.message));}});});
 }
 function watchVoiceResidency(route,id){const epoch=surfaceEpoch;let busy=false;const refresh=async()=>{if(surfaceEpoch!==epoch||!$('dialog').open){clearInterval(timer);return;}if(busy)return;busy=true;try{const {residency}=await api(route);const el=$(id);if(el&&surfaceEpoch===epoch&&residency)el.textContent='Model status: '+(residency.state||'unknown')+(residency.model?' · '+residency.model:'')+(residency.error?' · '+residency.error:residency.reason?' · '+residency.reason:'');}catch{}finally{busy=false;}};const timer=setInterval(refresh,1800);void refresh();}
 async function openReadAloudSettings(){const [{settings},catalog]=await Promise.all([api('/api/read-aloud/settings'),api('/api/read-aloud/models')]);let read;openGlobalPage('Read Aloud',content=>{read=mountReadAloudSettings(content,settings,catalog);},async()=>{const result=await api('/api/read-aloud/settings','PUT',read());readAloudClient.setSettings(result.settings);},'Save');watchVoiceResidency('/api/read-aloud/status','readAloudResidency');}
@@ -3374,5 +3375,7 @@ setInterval(async()=>{
 },1800);
 (async()=>{try{void api('/api/voice-input/settings').then(r=>voiceComposer.setSettings(r.settings)).catch(()=>{});void api('/api/read-aloud/settings').then(r=>readAloudClient.setSettings(r.settings)).catch(()=>{});await refreshGroups();await refreshModels();await showSession();await restoreChat();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();
 
+// NoteScript opens within Nori; the sidebar and current chat stay available.
+$('noteScriptMode').onclick=event=>{event.preventDefault();openSurface('page','NoteScript',content=>{const frame=document.createElement('iframe');frame.id='noteScriptFrame';frame.title='NoteScript Play';frame.src='/notescript/';content.append(frame);});};
 // NoteScript availability is metadata only; do not start its worker from the chat.
 fetch("/notescript/status").then(r=>r.ok?r.json():null).then(s=>{const link=document.getElementById("noteScriptMode");if(link&&s?.available)link.hidden=false;}).catch(()=>{});

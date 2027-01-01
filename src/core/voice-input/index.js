@@ -15,7 +15,7 @@ function normalize(value,previous=VOICE_DEFAULTS){
  if(Object.hasOwn(value,'provider')){if(!['localonnx','localpython','ollama'].includes(value.provider))throw fail('Invalid voice provider');if(value.provider!==next.provider){next.provider=value.provider;next.model=value.provider==='localonnx'?VOICE_DEFAULTS.model:'';}}
  if(Object.hasOwn(value,'model')){if(typeof value.model!=='string'||value.model.length>200||/[\u0000-\u001f]/.test(value.model))throw fail('Invalid voice model');next.model=value.model.trim();}
  if(Object.hasOwn(value,'silenceSeconds')){if(typeof value.silenceSeconds!=='number'||!Number.isFinite(value.silenceSeconds)||value.silenceSeconds<.5||value.silenceSeconds>5)throw fail('Silence timeout must be 0.5–5 seconds');next.silenceSeconds=value.silenceSeconds;}
- if(next.provider==='localonnx'&&next.model!==VOICE_DEFAULTS.model&&!/^[a-z][a-z0-9-]{1,63}@(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(next.model))throw fail('Select an installed LocalONNX model');
+ if(next.provider==='localonnx'&&next.model&&next.model!==VOICE_DEFAULTS.model&&!/^[a-z][a-z0-9-]{1,63}@(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(next.model))throw fail('Select an installed LocalONNX model');
  return next;
 }
 function safeBase(ollamaBase){

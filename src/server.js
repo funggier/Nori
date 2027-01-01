@@ -4,6 +4,7 @@ import https from 'node:https';
 import {primaryTlsOptions} from './core/lan-https.js';
 import {createVoiceInputService} from './core/voice-input/index.js';
 import {createModelPackageImports} from './core/voice-input/model-imports.js';
+import {createPythonPackageCatalog} from './core/voice-input/python-package-catalog.js';
 import {createLocalPython} from './core/voice-input/localpython.js';
 import {LOCALPYTHON_RUNTIME_TERMS} from './core/voice-input/runtime-terms.js';
 import {createLocalPythonTTS} from './core/voice-input/localpython-tts.js';
@@ -221,7 +222,8 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   const tts=readAloudProvider??createLocalPythonTTS({dataDir,runtimeProvider:sharedPython});
   readAloud=createReadAloud({dataDir,provider:tts});
   const noteScript=createNoteScript({dataDir});
-  const modelImports=createModelPackageImports({dataDir,managerFor:provider=>provider==='localpython-tts'?{...tts,provisionRuntime:(source,options)=>sharedPython.provisionRuntime(source,options)}:voiceInput.modelPackages(provider)});
+  const mixedPython=createPythonPackageCatalog(sharedPython,tts);
+  const modelImports=createModelPackageImports({dataDir,managerFor:provider=>provider==='localpython-models'?mixedPython:provider==='localpython-tts'?{...tts,provisionRuntime:(source,options)=>sharedPython.provisionRuntime(source,options)}:voiceInput.modelPackages(provider)});
   let voiceClosePromise;const closeVoice=()=>voiceClosePromise??=Promise.allSettled([noteScript.close(),readAloud.close(),voiceInput.close(),modelImports.close(),...(voiceInput.modelPackages?[]:[sharedPython.close()])]);
   const plugins = createPluginRegistry(pluginDir);
   const pluginAccessForUi=access=>resolvePluginAccess(access,plugins.discover());
@@ -2474,7 +2476,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
       const url = new URL(req.url, 'http://localhost');
       const route = url.pathname;
       if(route==='/notescript/status'&&req.method==='GET')return json(res,200,noteScript.status());
-      if(route==='/notescript/'||route.startsWith('/notescript/ui/')){if(req.method!=='GET')return json(res,404,{error:'Not found'});const asset=noteScript.asset(route==='/notescript/'?'index.html':route.slice('/notescript/ui/'.length));if(!asset)return json(res,404,{error:'NoteScript asset not found'});res.writeHead(200,{'content-type':asset.type,'content-length':asset.bytes.length,'cache-control':'no-store'});return res.end(asset.bytes);}
+      if(route==='/notescript/'||route.startsWith('/notescript/ui/')){if(req.method!=='GET')return json(res,404,{error:'Not found'});const asset=noteScript.asset(route==='/notescript/'?'index.html':route.slice('/notescript/ui/'.length));if(!asset)return json(res,404,{error:'NoteScript asset not found'});if(asset.type.startsWith('text/html'))res.setHeader('Content-Security-Policy',String(res.getHeader('Content-Security-Policy')).replace("frame-ancestors 'none'","frame-ancestors 'self'"));res.writeHead(200,{'content-type':asset.type,'content-length':asset.bytes.length,'cache-control':'no-store'});return res.end(asset.bytes);}
       if(route.startsWith('/notescript/v1/')){const result=await noteScript.request(req.method,route.slice('/notescript'.length),Object.fromEntries(url.searchParams),req.method==='POST'?await payload(req,2*1024*1024+4096):{});if(result.bytes){const data=Buffer.from(result.bytes);res.writeHead(result.status,{'content-type':result.type,'content-length':data.length,'cache-control':'no-store'});return res.end(data);}return json(res,result.status,result.data);}
       if(route==='/mcp/chatgpt'){
         if(!isLoopbackHost(listener.address()?.address))return json(res,404,{error:'Not found'});
@@ -2568,24 +2570,25 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             const b=await payload(req,4096);return json(res,200,{cancelled:readAloud.cancel(b.jobId,b.clientId)});
           }
         }
-        const packRoute=/^\/api\/model-packages\/(localonnx|localpython|localpython-tts)(?:\/(inspect|upload|install|cancel|uninstall|provision))?$/.exec(route);
+        const packRoute=/^\/api\/model-packages\/(localonnx|localpython|localpython-tts|localpython-models)(?:\/(inspect|upload|install|install-batch|cancel|uninstall|provision))?$/.exec(route);
         if(packRoute){
           const [,provider,operation]=packRoute;
-          if(req.method==='GET'&&!operation){const result=await modelImports.describe(provider);return json(res,200,{...result,...(['localpython','localpython-tts'].includes(provider)?{bundledRuntimeAvailable:fs.existsSync(path.join(projectDir,'Runtime','LocalPython','runtime-manifest.json')),runtimeTerms:LOCALPYTHON_RUNTIME_TERMS}:{})});}
+          if(req.method==='GET'&&!operation){const result=await modelImports.describe(provider);return json(res,200,{...result,...(['localpython','localpython-tts','localpython-models'].includes(provider)?{bundledRuntimeAvailable:fs.existsSync(path.join(projectDir,'Runtime','LocalPython','runtime-manifest.json')),runtimeTerms:LOCALPYTHON_RUNTIME_TERMS}:{})});}
           if(req.method==='POST'&&operation){
             if(!isLoopbackHost(remoteAddress)&&!req.socket.encrypted)throw requestError('Model package management requires trusted HTTPS on LAN or localhost',403);
             if(req.headers.origin&&new URL(req.headers.origin).protocol!==(req.socket.encrypted?'https:':'http:'))throw requestError('Origin scheme does not match connection',403);
             if(operation==='upload'){
               if(String(req.headers['content-type']||'').split(';')[0]!=='application/octet-stream')throw requestError('Expected binary model package',415);
               const controller=new AbortController(),cancel=()=>controller.abort();res.once('close',cancel);req.once('aborted',cancel);
-              try{const result=await modelImports.upload(provider,req,String(req.headers['x-nori-filename']||''),req.headers['content-length'],controller.signal);if(!res.destroyed)return json(res,200,result);}
+              try{const result=await modelImports.upload(provider,req,String(req.headers['x-nori-filename']||''),req.headers['content-length'],controller.signal,{retain:req.headers['x-nori-retain-preview']==='1'});if(!res.destroyed)return json(res,200,result);}
               finally{res.removeListener('close',cancel);req.removeListener('aborted',cancel);}return;
             }
             const body=await payload(req,16384);
             if((operation==='inspect'||operation==='provision'&&body.bundled!==true)&&!localClient)throw requestError('Select a server-local path on the Nori host itself, or use package upload',403);
-            if(operation==='inspect')return json(res,200,await modelImports.inspectLocal(provider,body.path));
+            if(operation==='inspect')return json(res,200,await modelImports.inspectLocal(provider,body.path,{retain:body.retain===true}));
             if(operation==='provision')return json(res,200,await modelImports.provision(provider,body.bundled===true?path.join(projectDir,'Runtime','LocalPython'):body.path,body.bundled===true,body.acceptedRuntimeTerms));
             if(operation==='install')return json(res,200,await modelImports.install(provider,body.token,body.trustExternalCode));
+            if(operation==='install-batch')return json(res,200,await modelImports.installBatch(provider,body.items,body.trustExternalCode));
             if(operation==='cancel')return json(res,200,modelImports.cancel(provider,body.token));
             if(operation==='uninstall')return json(res,200,await modelImports.uninstall(provider,body.model));
           }
