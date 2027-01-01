@@ -2583,7 +2583,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
               try{const result=await modelImports.upload(provider,req,String(req.headers['x-nori-filename']||''),req.headers['content-length'],controller.signal,{retain:req.headers['x-nori-retain-preview']==='1'});if(!res.destroyed)return json(res,200,result);}
               finally{res.removeListener('close',cancel);req.removeListener('aborted',cancel);}return;
             }
-            const body=await payload(req,16384);
+            const body=await payload(req,operation==='install-batch'?65536:16384);
             if((operation==='inspect'||operation==='provision'&&body.bundled!==true)&&!localClient)throw requestError('Select a server-local path on the Nori host itself, or use package upload',403);
             if(operation==='inspect')return json(res,200,await modelImports.inspectLocal(provider,body.path,{retain:body.retain===true}));
             if(operation==='provision')return json(res,200,await modelImports.provision(provider,body.bundled===true?path.join(projectDir,'Runtime','LocalPython'):body.path,body.bundled===true,body.acceptedRuntimeTerms));
