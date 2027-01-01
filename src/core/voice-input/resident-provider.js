@@ -132,7 +132,8 @@ export function attachLocalPythonResident(base,{dataDir,kind}){
   finally{release(ctl)}
  };
  else provider.synthesizeChunks=async function* (opts){
-  const speed=opts.speed===undefined?1:opts.speed;if(typeof speed!=='number'||!Number.isFinite(speed)||speed<0.5||speed>1.5)throw fail('TTS speed must be between 0.5 and 1.5',400);
+  const speed=opts.speed===undefined?1:opts.speed,seed=opts.seed===undefined?100:opts.seed;if(typeof speed!=='number'||!Number.isFinite(speed)||speed<0.5||speed>5)throw fail('TTS speed must be between 0.5 and 5.0',400);
+  if(!Number.isSafeInteger(seed)||seed<0||seed>2147483647)throw fail('Invalid TTS seed',400);
   const ctl=claim(),signal=opts.signal?AbortSignal.any([ctl.signal,opts.signal]):ctl.signal;let session,inFlight=false,detached=false;
   const onAbort=()=>{
    if(session&&inFlight)retire(session).then(()=>release(ctl)).catch(()=>{});
@@ -145,9 +146,11 @@ export function attachLocalPythonResident(base,{dataDir,kind}){
    for await(const text of opts.textSegments){
     if(signal.aborted)throw abortError();
     if(typeof text!=='string'||!text.trim()||Array.from(text).length>5000||Buffer.byteLength(JSON.stringify({text}))>19000)throw fail('Invalid speech segment',400);
-    inFlight=true;const r=await session.request({text,newJob,speed},signal);inFlight=false;newJob=false;
+    const controls=opts.controlsForSegment?.(),effectiveSpeed=controls?.speed??speed,effectiveSeed=controls?.seed??seed;
+    if(!Number.isFinite(effectiveSpeed)||effectiveSpeed<.5||effectiveSpeed>5||!Number.isSafeInteger(effectiveSeed)||effectiveSeed<0||effectiveSeed>2147483647)throw fail('Invalid TTS speed or seed',400);
+    inFlight=true;const r=await session.request({text,newJob,speed:effectiveSpeed,seed:effectiveSeed},signal);inFlight=false;newJob=false;
     const pcm=Buffer.from(r.pcm,'base64');if(!Number.isInteger(r.sampleRate)||r.sampleRate<8000||r.sampleRate>96000||!pcm.length||pcm.length%2||pcm.length>32_000_000)throw fail('Invalid TTS audio',502);
-    yield {sampleRate:r.sampleRate,pcm};
+    yield {sampleRate:r.sampleRate,pcm,...(controls?{speechControls:controls}:{})};
    }
   }catch(e){if(session&&!detached)await retire(session);throw e}
   finally{signal.removeEventListener('abort',onAbort);if(signal.aborted&&session&&inFlight&&!detached)await retire(session);release(ctl)}

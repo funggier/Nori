@@ -303,3 +303,11 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 
 .runtimeModelTabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}.runtimeModelGrid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;align-items:start}.runtimeModelColumn{min-width:0;padding:16px}.runtimeModelCard{padding:12px;margin:10px 0;overflow-wrap:anywhere}.runtimeModelDrop{display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;border:1px dashed currentColor;border-radius:8px;padding:24px;min-height:100px}.runtimeModelDrop input{max-width:100%}.runtimeModelColumn p{overflow-wrap:anywhere}#voiceInputSilence+output{font-variant-numeric:tabular-nums;margin-left:8px}@media(max-width:760px){.runtimeModelGrid{grid-template-columns:1fr}}
 #dialog[data-surface=page] #dialogContent:has(#noteScriptFrame){max-width:none;padding:0;overflow:hidden;display:flex;min-height:0}#noteScriptFrame{width:100%;height:100%;flex:1;min-height:0;border:0;background:#0b0d12}
+/* Voice controls: paired slider/numeric controls, compact even in narrow panes. */
+.readAloudTuning{display:flex;flex-direction:column;gap:12px}
+.readAloudControlRow{display:grid;grid-template-columns:minmax(90px,145px) minmax(70px,1fr) 90px 28px;align-items:center;gap:10px}
+.readAloudControlRow label{margin:0}
+#dialogContent .readAloudControlRow input[type=range]{padding:0;width:100%;min-width:0;accent-color:#83b8f5}
+#dialogContent .readAloudControlRow input[type=number]{width:100%;min-width:0;box-sizing:border-box;padding:7px}
+.readAloudUnit{font-size:11px;color:#aab2bf}
+@media(max-width:600px){.readAloudControlRow{grid-template-columns:minmax(64px,100px) minmax(55px,1fr) 72px 18px;gap:5px}}

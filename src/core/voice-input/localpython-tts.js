@@ -70,8 +70,9 @@ export function createLocalPythonTTS({dataDir,runtimeProvider}={}){
    return exclusive(async signal=>{await ensure();const src=await localFile(file),stage=await fs.mkdtemp(path.join(root,'.tts-stage-'));try{const copy=path.join(stage,'package.lpmodel');await fs.copyFile(src,copy);if(signal.aborted)throw abort();return await single('install',['--archive',copy,'--sha256',sha256.toLowerCase()],signal);}finally{await fs.rm(stage,{recursive:true,force:true})}});
   },
   async uninstall(model){return exclusive(signal=>single('uninstall',modelArgs(model),signal));},
-  async *synthesizeChunks({model,voice,textSegments,speed=1,signal}={}){
-   if(typeof speed!=='number'||!Number.isFinite(speed)||speed<0.5||speed>1.5)throw fail('TTS speed must be between 0.5 and 1.5');
+  async *synthesizeChunks({model,voice,textSegments,speed=1,seed=100,controlsForSegment,signal}={}){
+   if(typeof speed!=='number'||!Number.isFinite(speed)||speed<0.5||speed>5)throw fail('TTS speed must be between 0.5 and 5.0');
+   if(!Number.isSafeInteger(seed)||seed<0||seed>2147483647)throw fail('Invalid TTS seed');
    const args=modelArgs(model);if(typeof voice!=='string'||!(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(voice)))throw fail('Select a valid voice');
    const ctl=claim(),combined=signal?AbortSignal.any([signal,ctl.signal]):ctl.signal;let h=null,acquired=false,cleanupPromise;
    const cleanup=()=>cleanupPromise??=(async()=>{if(h)await h.cleanup();if(acquired){alias.release();acquired=false;}release(ctl);})();
@@ -87,13 +88,15 @@ export function createLocalPythonTTS({dataDir,runtimeProvider}={}){
     const reader=lines(h.child.stdout,44_000_000)[Symbol.asyncIterator]();
     for await(const segment of textSegments){
       if(combined.aborted)throw abort();if(typeof segment!=='string'||!segment.trim()||Array.from(segment).length>5000)throw fail('Invalid speech segment');
-      const req=JSON.stringify({text:segment,speed})+'\n';if(Buffer.byteLength(req)>19000)throw fail('Speech segment exceeds worker protocol bound');
+      const controls=controlsForSegment?.(),effectiveSpeed=controls?.speed??speed,effectiveSeed=controls?.seed??seed;
+      if(!Number.isFinite(effectiveSpeed)||effectiveSpeed<.5||effectiveSpeed>5||!Number.isSafeInteger(effectiveSeed)||effectiveSeed<0||effectiveSeed>2147483647)throw fail('Invalid TTS speed or seed');
+      const req=JSON.stringify({text:segment,speed:effectiveSpeed,seed:effectiveSeed})+'\n';if(Buffer.byteLength(req)>19000)throw fail('Speech segment exceeds worker protocol bound');
       if(!h.child.stdin.write(req,'utf8'))await once(h.child.stdin,'drain',{signal:combined});
       const timer=setTimeout(()=>h.terminate(),600000);let next;try{next=await reader.next()}finally{clearTimeout(timer)}
       if(combined.aborted)throw abort();if(next.done)throw fail('TTS worker ended unexpectedly',502);const res=JSON.parse(next.value);
       if(res.ok!==true)throw fail(String(res.error||'TTS failed').slice(0,500),422);
       const pcm=Buffer.from(res.pcm,'base64');if(!Number.isInteger(res.sampleRate)||res.sampleRate<8000||res.sampleRate>96000||!pcm.length||pcm.length%2||pcm.length>32_000_000)throw fail('Invalid TTS audio',502);
-      yield {sampleRate:res.sampleRate,pcm};
+      yield {sampleRate:res.sampleRate,pcm,...(controls?{speechControls:controls}:{})};
     }
     h.child.stdin.end();const timer=setTimeout(()=>h.terminate(),10000);try{const code=await h.done;if(code!==0)throw fail('TTS worker shutdown failed',502)}finally{clearTimeout(timer)}
    }finally{combined.removeEventListener('abort',onAbort);await cleanup();}

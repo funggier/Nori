@@ -1,26 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {voiceSettings,processVoicePCM} from './voice-controls.js';
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
-export const READ_ALOUD_DEFAULTS=Object.freeze({enabled:false,autoRead:false,keepLoaded:false,provider:'localpython',model:'',voice:'',speed:1,volume:1});
-function validateSettings(patch,old){
+export const READ_ALOUD_DEFAULTS=Object.freeze({enabled:false,autoRead:false,keepLoaded:false,provider:'localpython',model:'',voice:'',...voiceSettings()});
+function validateSettings(patch,old,options={}){
  if(!patch||typeof patch!=='object'||Array.isArray(patch))throw fail('Invalid Read Aloud settings');
  const next={...old};for(const k of ['enabled','autoRead','keepLoaded'])if(Object.hasOwn(patch,k)){if(typeof patch[k]!=='boolean')throw fail('Invalid '+k);next[k]=patch[k];}
  if(Object.hasOwn(patch,'provider')){if(patch.provider!=='localpython')throw fail('Unsupported speech provider');next.provider=patch.provider;}
  for(const k of ['model','voice'])if(Object.hasOwn(patch,k)){if(typeof patch[k]!=='string'||patch[k].length>200||/[\u0000-\u001f]/.test(patch[k]))throw fail('Invalid '+k);next[k]=patch[k];}
- for(const [k,min,max] of [['speed',.5,1.5],['volume',0,1]])if(Object.hasOwn(patch,k)){if(!Number.isFinite(patch[k])||patch[k]<min||patch[k]>max)throw fail('Invalid '+k);next[k]=patch[k];}
- return next;
+ return voiceSettings(patch,next,options);
 }
 export function speechSegments(value,max=260){
  const cleaned=String(value||'').replace(/\x60{3}[\s\S]*?\x60{3}/g,' ').replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/https?:\/\/\S+/g,' ').replace(/^[\s]*[>#*-]+\s*/gm,'').replace(/[\x60*_~]/g,'').replace(/\s+/g,' ').trim();
  if(!cleaned)return [];
- const sentences=Array.from(new Intl.Segmenter('th',{granularity:'sentence'}).segment(cleaned),x=>x.segment.trim()),out=[];let buffer='';
- const append=text=>{if(!text)return;if(buffer&&buffer.length+1+text.length>max){out.push(buffer);buffer='';}buffer+=(buffer?' ':'')+text;};
- for(let sentence of sentences){if(sentence.length<=max){append(sentence);continue;}if(buffer){out.push(buffer);buffer='';}let current='';for(const {segment} of new Intl.Segmenter('th',{granularity:'word'}).segment(sentence)){if(current.length+segment.length>max&&current.trim()){out.push(current.trim());current='';}if(segment.length>max){const chars=Array.from(segment);let part='';for(const ch of chars){if(part.length+ch.length>max){out.push(part);part='';}part+=ch;}current+=part;}else current+=segment;}if(current.trim())append(current.trim());}
- if(buffer)out.push(buffer);return out;
+ const sentences=Array.from(new Intl.Segmenter('th',{granularity:'sentence'}).segment(cleaned),x=>x.segment.trim()),out=[];
+ for(let sentence of sentences){if(sentence.length<=max){if(sentence)out.push(sentence);continue;}let current='';for(const {segment} of new Intl.Segmenter('th',{granularity:'word'}).segment(sentence)){if(current.length+segment.length>max&&current.trim()){out.push(current.trim());current='';}if(segment.length>max){const chars=Array.from(segment);let part='';for(const ch of chars){if(part.length+ch.length>max){out.push(part);part='';}part+=ch;}current+=part;}else current+=segment;}if(current.trim())out.push(current.trim());}
+ return out;
 }
 export function createReadAloud({dataDir,provider}={}){
- const file=path.join(dataDir,'Global','read-aloud.json');let settings={...READ_ALOUD_DEFAULTS};try{settings=validateSettings(JSON.parse(fs.readFileSync(file,'utf8')),settings);}catch(e){if(e.code!=='ENOENT')throw fail('Invalid persisted Read Aloud configuration',500);}
+ const file=path.join(dataDir,'Global','read-aloud.json');let settings={...READ_ALOUD_DEFAULTS};try{settings=validateSettings(JSON.parse(fs.readFileSync(file,'utf8')),settings,{migrate:true});}catch(e){if(e.code!=='ENOENT')throw fail('Invalid persisted Read Aloud configuration',500);}
  const subscribers=new Map(),seen=new Set(),queue=[];let active=null,pump=null,closed=false;
  const configured=()=>settings.enabled&&!!settings.model&&!!settings.voice;
  let residencyChain=Promise.resolve(),residencyRevision=0,residencyError=null;
@@ -35,11 +34,14 @@ export function createReadAloud({dataDir,provider}={}){
     await residencyChain;if(ctl.signal.aborted)continue;
     if(job.settings.keepLoaded&&provider.setKeepLoaded)await provider.setKeepLoaded(true,{model:job.settings.model,voice:job.settings.voice});if(ctl.signal.aborted)continue;
     emit(job,{type:'start',manual:job.manual,speed:job.settings.speed,volume:job.settings.volume});started=true;
-    let index=0;for await(const {sampleRate,pcm} of provider.synthesizeChunks({model:job.settings.model,voice:job.settings.voice,textSegments:job.segments,speed:job.settings.speed,signal:ctl.signal})){
+    let index=0;for await(const {sampleRate,pcm,speechControls} of provider.synthesizeChunks({model:job.settings.model,voice:job.settings.voice,textSegments:job.segments,speed:job.settings.speed,seed:job.settings.seed,controlsForSegment:()=>({...settings}),signal:ctl.signal})){
       if(ctl.signal.aborted)break;
       if(!Number.isSafeInteger(sampleRate)||sampleRate<8000||sampleRate>96000||!Buffer.isBuffer(pcm)||!pcm.length||pcm.length%2||pcm.length>32_000_000)throw fail('Invalid TTS PCM frame',502);
-      // Broadcast bounded frames as they become available; no receiver means no copy/storage.
-      if(job.receivers.size)for(let off=0;off<pcm.length;off+=65536)emit(job,{type:'chunk',index:index++,sampleRate,pcm:pcm.subarray(off,off+65536)});
+      // Adjust the whole sentence before dividing it into stream frames. The
+      // provider supplies the settings sampled when it began that sentence.
+      // Legacy/custom providers can keep the original job-wide snapshot.
+      const processed=processVoicePCM(pcm,sampleRate,speechControls?voiceSettings(speechControls,job.settings,{migrate:true}):job.settings);
+      if(job.receivers.size)for(let off=0;off<processed.length;off+=65536)emit(job,{type:'chunk',index:index++,sampleRate,pcm:processed.subarray(off,off+65536)});
     }
     emit(job,{type:'end',cancelled:ctl.signal.aborted});
    }catch(e){if(ctl.signal.aborted){if(started)emit(job,{type:'end',cancelled:true});}else emit(job,{type:'error',message:String(e.message||'Speech synthesis failed').slice(0,300)});}

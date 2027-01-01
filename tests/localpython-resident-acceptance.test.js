@@ -34,7 +34,7 @@ test('real independent resident STT and TTS, reuse, abort, unload', {timeout:900
    const speedText='สวัสดีครับ วันนี้อากาศดีมาก';
    const slow=await speak(t,speedText,0.5),fast=await speak(t,speedText,1.5);
    assert.ok(slow.pcm.length>fast.pcm.length);console.log('RESIDENT SPEED 0.5/1.5',slow.pcm.length,fast.pcm.length);
-   await assert.rejects(tts.synthesizeChunks({...t,textSegments:[speedText],speed:1.6}).next(),/speed/);
+   await assert.rejects(tts.synthesizeChunks({...t,textSegments:[speedText],speed:5.1}).next(),/speed/);
    const pausedCtl=new AbortController(),paused=tts.synthesizeChunks({...t,textSegments:['ทดสอบการยกเลิก','ไม่ต้องเล่นต่อ'],signal:pausedCtl.signal});
    assert.ok((await paused.next()).value.pcm.length);pausedCtl.abort();await paused.return();
    assert.equal((await tts.describe()).resident.workerPid,tpid);console.log('PAUSED ABORT KEEPS IDLE TTS');
