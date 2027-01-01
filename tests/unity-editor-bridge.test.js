@@ -94,3 +94,44 @@ test('Unity startup Safe Mode is discovered before the bridge and recovered only
  assert.ok(inspections>=4);assert.equal(gatewayQueries,0,"Exact Core tool discovery and execution do not start the VGate catalog");
  const outcome=inspectToolOutcome({pluginId:'CreativeApps',toolName:'creative_unity_editor_recover_startup',execution:accepted}).outcome;assert.equal(outcome.executionState,'running');assert.equal(storedToolOutcome(outcome).observeWith,'creative_unity_editor_status');
 });
+test('recognized Unity startup dialog recovery is bound to the safe action and fresh identity',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-unity-startup-actions-'));
+ fs.mkdirSync(path.join(root,'Assets'));fs.mkdirSync(path.join(root,'ProjectSettings'));fs.writeFileSync(path.join(root,'ProjectSettings','ProjectVersion.txt'),'m_EditorVersion: 6000.6.7f1');
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const base={pid:4321,processStartUtc:'2026-12-31T11:00:00Z',windowHandle:'12345',buttonHandle:'67890'};
+ let live,actions=[];
+ const probe=async({action,expected})=>{if(action==='inspect')return live;actions.push({action,expected});return {status:action==='restart_standard_user'?'standard_user_restart_requested':'scene_backups_keep_requested',dispatched:true,pid:base.pid};};
+ const call=(name,args={})=>invokeUnityEditorTool(name,{projectPath:root,...args},{startupProbe:probe});
+ for(const [status,action] of [['admin_privileges_dialog','restart_standard_user'],['scene_backup_dialog','keep_scene_backups']]){
+  live={...base,status};
+  const observed=(await call('creative_unity_editor_status')).structuredContent;
+  assert.equal(observed.status,status);assert.match(observed.startup.observationId,/^[a-f0-9]{64}$/);
+  const id=observed.startup.observationId;
+  live={...base,status:status==='admin_privileges_dialog'?'scene_backup_dialog':'admin_privileges_dialog'};
+  const stale=await call('creative_unity_editor_recover_startup',{observationId:id});
+  assert.equal(stale.structuredContent.dispatched,false);assert.equal(actions.length,status==='admin_privileges_dialog'?0:1);
+  live={...base,status};
+  const recovered=await call('creative_unity_editor_recover_startup',{observationId:id});
+  assert.equal(recovered.isError,false);assert.equal(recovered.structuredContent.canBuild,false);assert.equal(actions.at(-1).action,action);
+  assert.equal(inspectToolOutcome({pluginId:'CreativeApps',toolName:'creative_unity_editor_recover_startup',execution:{success:true,result:recovered}}).outcome.executionState,'running');
+ }
+});
+test('Unity dedicated launch requests standard desktop shell with exact executable and project; no readiness assertion',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'nori-unity-standard-launch-'));
+ fs.mkdirSync(path.join(root,'Assets'));fs.mkdirSync(path.join(root,'ProjectSettings'));fs.writeFileSync(path.join(root,'ProjectSettings','ProjectVersion.txt'),'m_EditorVersion: 6000.6.7f1');
+ const exe=path.join(root,'Unity.exe');fs.writeFileSync(exe,'fixture');
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ let calls=[];
+ const probe=async input=>{calls.push(input);return {status:'editor_launch_requested',dispatched:true};};
+ const invoke=(args)=>invokeUnityEditorTool('creative_unity_editor_open',{projectPath:root,...args},{startupProbe:probe});
+ const wrong=await invoke({editorPath:path.join(root,'other.exe')});assert.equal(wrong.isError,true);assert.equal(calls.length,0);
+ const ask=await invoke({editorPath:exe});assert.equal(ask.isError,false);assert.equal(ask.structuredContent.canBuild,false);assert.equal(calls[0].action,'launch_standard_user');assert.equal(calls[0].editorPath,fs.realpathSync(exe));
+ assert.equal(inspectToolOutcome({pluginId:'CreativeApps',toolName:'creative_unity_editor_open',execution:{success:true,result:ask}}).outcome.executionState,'running');
+});
+
+import {probeUnityStartup} from '../src/core/unity-startup-probe.js';
+test('real Windows startup probe runs its packaged script without hitting the command-line size limit', {skip:process.platform!=='win32'}, async()=>{
+ const projectPath=path.join(os.tmpdir(),'nori-no-unity-process-'+crypto.randomUUID());
+ const result=await probeUnityStartup({projectPath});
+ assert.equal(result.status,'no_matching_editor');assert.equal(result.dispatched,false);
+});

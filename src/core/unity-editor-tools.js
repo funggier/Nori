@@ -9,9 +9,10 @@ const template=fs.readFileSync(fileURLToPath(new URL('./unity/NoriUnityEditorBri
 const rootField={type:'string',description:'Exact absolute Unity project directory containing Assets and ProjectSettings/ProjectVersion.txt.'};
 const schema=(extra={})=>({type:'object',properties:{projectPath:rootField,...extra},required:['projectPath'],additionalProperties:false});
 export const unityEditorTools=[
+ {name:'creative_unity_editor_open',description:'Open the exact Unity project using the specified absolute Unity.exe through the existing Windows desktop shell as a standard user. Do not launch Unity through a generic elevated shell. If an exact editor is already opening/open, inspect its status instead. Admission is not readiness; use creative_unity_editor_status. No elevation, no generic input.',inputSchema:{...schema({editorPath:{type:'string',description:'Exact absolute path to installed Unity.exe'}}),required:['projectPath','editorPath']},metadata:{family:'unity-editor-readiness',safety:'application-change'}},
  {name:'creative_unity_editor_install_bridge',description:'Explicitly install the Nori Editor-only refresh bridge into this exact Unity project. No network, no application launch, no game code changes; refuses to overwrite different source. One initial Unity import may be needed. Read creative_unity_editor_status to verify ready.',inputSchema:schema(),metadata:{family:'unity-editor-readiness',safety:'application-configuration'}},
- {name:'creative_unity_editor_status',description:'Read exact Unity project editor heartbeat and optional request receipt. No model, focus, script execution, or mutation. Distinguishes not_installed, waiting_for_editor, editor_offline, ready, compiling, compile_error, interrupted and requested. When the bridge is unavailable, checks the exact Windows Unity project for native alert text and button labels, and reports a bounded observationId only for recognized Safe Mode. No buttons are clicked by status. ready for a request requires actual editor receipt; do not infer build readiness from admission.',inputSchema:schema({requestId:{type:'string',description:'Exact requestId from creative_unity_editor_refresh; omit for live editor status.'}}),metadata:{family:'unity-editor-readiness',safety:'read-only'}},
- {name:'creative_unity_editor_recover_startup',description:'Enter Safe Mode only for the exact Windows Unity project and recognized Enter Safe Mode? compilation error dialog from creative_unity_editor_status. Requires the fresh observationId; revalidates process creation identity, dialog and button before invoking Enter Safe Mode. Never clicks Ignore, Quit, unknown dialogs, or generic desktop input. Admission is not build readiness; inspect status again and repair compiler errors.',inputSchema:{...schema({observationId:{type:'string',pattern:'^[a-f0-9]{64}$',description:'Exact fresh startup.observationId returned by project status.'}}),required:['projectPath','observationId']},metadata:{family:'unity-editor-readiness',safety:'application-change'}},
+ {name:'creative_unity_editor_status',description:'Read exact Unity project editor heartbeat and optional request receipt. No model, focus, script execution, or mutation. Distinguishes not_installed, waiting_for_editor, editor_offline, ready, compiling, compile_error, interrupted and requested. When the bridge is unavailable, checks the exact Windows Unity project for native alert text and button labels, and reports a bounded observationId only for recognized Safe Mode, Administrator Privileges Detected or Scene Backup Detected safe recovery actions. No buttons are clicked by status. ready for a request requires actual editor receipt; do not infer build readiness from admission.',inputSchema:schema({requestId:{type:'string',description:'Exact requestId from creative_unity_editor_refresh; omit for live editor status.'}}),metadata:{family:'unity-editor-readiness',safety:'read-only'}},
+ {name:'creative_unity_editor_recover_startup',description:'Apply only the recognized safe recovery for the exact Windows Unity project: Enter Safe Mode, Restart as Standard User or Keep Backups, as reported by creative_unity_editor_status. Requires the fresh observationId; revalidates process creation identity, dialog and button before invoking Enter Safe Mode. Never clicks Ignore, Ignore Warning, Delete, Quit, unknown dialogs, or generic desktop input. Admission is not build readiness; inspect status again and repair compiler errors.',inputSchema:{...schema({observationId:{type:'string',pattern:'^[a-f0-9]{64}$',description:'Exact fresh startup.observationId returned by project status.'}}),required:['projectPath','observationId']},metadata:{family:'unity-editor-readiness',safety:'application-change'}},
  {name:'creative_unity_editor_refresh',description:'Queue a Refresh/Compile in the exact running Unity Editor through its project-local Nori bridge (not Windows keyboard). Returns an admitted requestId, not completed. Defaults to requesting actual C# compilation and domain reload; poll creative_unity_editor_status with exact requestId before Build. Refuses if editor unavailable, playing, busy, or another request is pending.',inputSchema:schema({forceCompile:{type:'boolean',description:'Default true; request script compilation after asset refresh.'}}),metadata:{family:'unity-editor-readiness',safety:'application-change'}}
 ];
 const names=new Set(unityEditorTools.map(x=>x.name));
@@ -76,10 +77,11 @@ function receipt(root,id,live){
  return p?.requestId===id&&p.protocol===1?{status:'requested',requestId:id,instanceId:p.instanceId,editorStatus:live.status,canBuild:false}:
   {status:'unknown_request',requestId:id,editorStatus:live.status,canBuild:false};
 }
-const startupObservationId=(root,probe)=>crypto.createHash('sha256').update(JSON.stringify([root,probe.pid,probe.processStartUtc,probe.windowHandle,probe.buttonHandle])).digest('hex');
-const safeProbeIdentity=p=>p?.status==='safe_mode_dialog'&&Number.isSafeInteger(p.pid)&&p.pid>0&&typeof p.processStartUtc==='string'&&Number.isFinite(Date.parse(p.processStartUtc))&&
+const startupActions={safe_mode_dialog:['enter_safe_mode','safe_mode_enter_requested','Enter Safe Mode'],admin_privileges_dialog:['restart_standard_user','standard_user_restart_requested','Restart as Standard User'],scene_backup_dialog:['keep_scene_backups','scene_backups_keep_requested','Keep Backups']};
+const startupObservationId=(root,probe)=>crypto.createHash('sha256').update(JSON.stringify([root,probe.status,probe.pid,probe.processStartUtc,probe.windowHandle,probe.buttonHandle])).digest('hex');
+const safeProbeIdentity=p=>Object.hasOwn(startupActions,p?.status)&&Number.isSafeInteger(p.pid)&&p.pid>0&&typeof p.processStartUtc==='string'&&Number.isFinite(Date.parse(p.processStartUtc))&&
   /^-?\d{1,16}$/.test(p.windowHandle||'')&&p.windowHandle!=='0'&&/^-?\d{1,16}$/.test(p.buttonHandle||'')&&p.buttonHandle!=='0';
-const startupStatuses=new Set(['safe_mode_dialog','safe_mode_editor','unknown_dialog','editor_identity_ambiguous','startup_editor_observed','startup_probe_unavailable']);
+const startupStatuses=new Set([...Object.keys(startupActions),'safe_mode_editor','unknown_dialog','editor_identity_ambiguous','startup_editor_observed','startup_probe_unavailable']);
 async function inspectStartup(root,probe){
  let p;try{p=await probe({projectPath:root,action:'inspect'});}catch{p={status:'startup_probe_unavailable'};}
  if(!startupStatuses.has(p?.status))return null;
@@ -90,10 +92,10 @@ async function inspectStartup(root,probe){
   text:Array.isArray(d.text)?d.text.filter(x=>typeof x==='string').slice(0,8).map(x=>x.slice(0,1500)):[],
   buttons:Array.isArray(d.buttons)?d.buttons.filter(b=>b&&typeof b.label==='string').slice(0,12).map(b=>({label:b.label.slice(0,120),enabled:b.enabled===true})):[]
  })):[];
- return {status:p.status==='safe_mode_dialog'&&!observation?'unknown_dialog':p.status,
+ return {status:Object.hasOwn(startupActions,p.status)&&!observation?'unknown_dialog':p.status,
    ...(Number.isSafeInteger(p.pid)&&p.pid>0?{pid:p.pid}:{}),
    errors,dialogs,...(typeof p.logStatus==='string'?{logStatus:p.logStatus.slice(0,60)}:{}),
-   ...(observation?{observationId:observation}:{}),
+   ...(observation?{observationId:observation,recoveryAction:startupActions[p.status][2]}:{}),
    ...(observation?{identity:{pid:p.pid,processStartUtc:p.processStartUtc,windowHandle:p.windowHandle,buttonHandle:p.buttonHandle}}:{})};
 }
 async function withStartup(root,base,probe,failed=false){
@@ -101,25 +103,42 @@ async function withStartup(root,base,probe,failed=false){
  const startup=await inspectStartup(root,probe);
  if(!startup)return result(base,failed);
  const {identity,...visible}=startup;
- const actionable=['safe_mode_dialog','safe_mode_editor','unknown_dialog','editor_identity_ambiguous'].includes(startup.status);
+ const actionable=[...Object.keys(startupActions),'safe_mode_editor','unknown_dialog','editor_identity_ambiguous'].includes(startup.status);
  return result({...base,...(actionable?{status:startup.status,bridgeStatus:base.status}:{}),startup:visible,canBuild:false},failed);
 }
 async function recoverStartup(root,input,probe){
  if(typeof input.observationId!=='string'||!/^[a-f0-9]{64}$/.test(input.observationId))return result({status:'invalid_arguments',canBuild:false},true);
  const current=await inspectStartup(root,probe);
  if(!current?.identity||current.observationId!==input.observationId)return result({status:'startup_observation_changed',canBuild:false,message:'Inspect the exact project again; the known dialog is absent or changed.'},true);
- let receipt;
- try{receipt=await probe({projectPath:root,action:'enter_safe_mode',expected:current.identity});}catch{receipt={status:'startup_action_uncertain',dispatched:null};}
- if(receipt?.status==='safe_mode_enter_requested'&&receipt.dispatched===true&&receipt.pid===current.identity.pid)
-  return result({status:receipt.status,dispatched:true,pid:receipt.pid,canBuild:false,message:'Enter Safe Mode invoked. Check editor status and compilation; no build readiness claimed.'});
+ let receipt;const [action,accepted,label]=startupActions[current.status];
+ try{receipt=await probe({projectPath:root,action,expected:current.identity});}catch{receipt={status:'startup_action_uncertain',dispatched:null};}
+ if(receipt?.status===accepted&&receipt.dispatched===true&&receipt.pid===current.identity.pid)
+  return result({status:receipt.status,dispatched:true,pid:receipt.pid,canBuild:false,message:label+' invoked. Check exact editor status; no build readiness claimed.'});
  const noEffect=receipt?.dispatched===false&&['startup_observation_changed','startup_action_unavailable','unknown_dialog','editor_identity_ambiguous','no_matching_editor','startup_editor_observed','safe_mode_editor'].includes(receipt.status);
  return result({status:noEffect?receipt.status:'startup_action_uncertain',dispatched:noEffect?false:null,canBuild:false,message:noEffect?'No recognized action dispatched. Inspect the current project.':'Action may have occurred. Inspect editor status; do not blindly retry.'},true);
 }
+const launchPending=new Map();
+async function openEditor(root,input,probe){
+ let editorPath;
+ try{
+  if(typeof input.editorPath!=='string'||!path.isAbsolute(input.editorPath)||path.basename(input.editorPath).toLowerCase()!=='unity.exe'||!regular(input.editorPath))throw error('Exact installed Unity.exe required');
+  editorPath=fs.realpathSync(input.editorPath);
+ }catch(e){return result({status:'invalid_arguments',canBuild:false,message:String(e.message).slice(0,350)},true);}
+ const key=process.platform==='win32'?root.toLowerCase():root,now=Date.now();
+ for(const [k,v] of launchPending)if(now-v>20000)launchPending.delete(k);
+ if(launchPending.has(key))return result({status:'startup_action_unavailable',canBuild:false,message:'Editor launch already requested; inspect exact project before retrying.'},true);
+ launchPending.set(key,now);
+ let p;try{p=await probe({projectPath:root,action:'launch_standard_user',editorPath});}catch{p={status:'startup_action_uncertain',dispatched:null};}
+ if(p?.status==='editor_launch_requested'&&p.dispatched===true)return result({status:p.status,dispatched:true,canBuild:false,message:'Unity launch requested through the standard desktop shell; inspect editor status.'});
+ if(p?.dispatched===false){launchPending.delete(key);return result({status:p.status,dispatched:false,canBuild:false,message:'Unity launch not dispatched. Inspect the exact project and desktop status.'},true);}
+ return result({status:'startup_action_uncertain',dispatched:null,canBuild:false,message:'Launch may have occurred; inspect exact project, do not blindly retry.'},true);
+}
 export function invokeUnityEditorTool(name,input,{startupProbe=probeUnityStartup}={}){
  let root;try{root=project(input);}catch(e){return result({status:'invalid_project',canBuild:false,message:String(e.message).slice(0,350)},true);}
- const allowed=new Set(['projectPath',...(name==='creative_unity_editor_status'?['requestId']:name==='creative_unity_editor_refresh'?['forceCompile']:name==='creative_unity_editor_recover_startup'?['observationId']:[])]);
+ const allowed=new Set(['projectPath',...(name==='creative_unity_editor_status'?['requestId']:name==='creative_unity_editor_refresh'?['forceCompile']:name==='creative_unity_editor_recover_startup'?['observationId']:name==='creative_unity_editor_open'?['editorPath']:[])]);
  if(Object.keys(input).some(key=>!allowed.has(key)))return result({status:'invalid_arguments',canBuild:false,message:'Unexpected Unity Editor tool argument'},true);
  if(name==='creative_unity_editor_recover_startup')return recoverStartup(root,input,startupProbe);
+ if(name==='creative_unity_editor_open')return openEditor(root,input,startupProbe);
  const state=bridge(root);
  if(name==='creative_unity_editor_install_bridge'){
   if(state==='bridge_conflict')return result({status:state,message:'Existing editor source differs. Preserve it; no overwrite.'},true);
