@@ -1,5 +1,5 @@
 const boundedText=(value,max=240)=>typeof value==='string'?value.trim().slice(0,max):'';
-const validProvider=value=>['ollama','openrouter','opencode','chatgpt'].includes(value)?value:undefined;
+const validProvider=value=>['ollama','openrouter','opencode','chatgpt','llamacpp'].includes(value)?value:undefined;
 
 // Persist only meaningful, user-visible status milestones. Streaming tokens and
 // high-frequency projections remain live; their authoritative records are

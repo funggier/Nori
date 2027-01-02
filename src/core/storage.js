@@ -791,7 +791,7 @@ export function createStore(baseDir,{coreManagedMemory=false,coreManagedContinua
         ...(validId(entry.attemptId)?{attemptId:entry.attemptId}:{}),
         ...(validId(entry.messageId)?{messageId:entry.messageId}:{}),
         ...(entry.source==='chatgpt-mcp'?{source:'chatgpt-mcp'}:{}),
-        ...(['ollama','openrouter','opencode','chatgpt'].includes(entry.provider)?{provider:entry.provider}:{}),
+        ...(['ollama','openrouter','opencode','chatgpt','llamacpp'].includes(entry.provider)?{provider:entry.provider}:{}),
         ...(typeof entry.model==='string'&&entry.model.trim()?{model:clean(entry.model,200)}:{}),
         ...(entry.intelligence==='ChatGPT'?{intelligence:'ChatGPT'}:{}),
         ...(validId(entry.externalRequestId)?{externalRequestId:entry.externalRequestId}:{}),

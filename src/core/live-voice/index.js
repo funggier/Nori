@@ -6,7 +6,7 @@ import {nativeSTSEndpoint} from './native-sts.js';
 
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const RATE=16000,MAX_UTTERANCE=120*RATE,MAX_FRAME=3200,PREROLL=6400,IDLE_MS=30000;
-export const LIVE_VOICE_DEFAULTS=Object.freeze({enabled:false,mode:'cascade',stsProvider:'llamacpp',stsEndpoint:'http://127.0.0.1:8080',stsModel:'',sttProvider:'localonnx',sttModel:'',language:'th',silenceSeconds:1,sttKeepLoaded:false,ttsProvider:'localpython',ttsModel:'',ttsVoice:'',ttsKeepLoaded:false,bargeIn:true,...voiceSettings()});
+export const LIVE_VOICE_DEFAULTS=Object.freeze({enabled:false,agentEnabled:false,mode:'cascade',stsProvider:'llamacpp',stsEndpoint:'http://127.0.0.1:8080',stsModel:'',sttProvider:'localonnx',sttModel:'',language:'th',silenceSeconds:1,sttKeepLoaded:false,ttsProvider:'localpython',ttsModel:'',ttsVoice:'',ttsKeepLoaded:false,bargeIn:true,...voiceSettings()});
 function normalize(patch,previous=LIVE_VOICE_DEFAULTS){
  if(!patch||typeof patch!=='object'||Array.isArray(patch))throw fail('Invalid LiveTalk settings');
  const next={...previous};
@@ -14,7 +14,7 @@ function normalize(patch,previous=LIVE_VOICE_DEFAULTS){
  if(Object.hasOwn(patch,'stsProvider')){if(patch.stsProvider!=='llamacpp')throw fail('Unsupported native STS provider');next.stsProvider=patch.stsProvider;}
  if(Object.hasOwn(patch,'stsEndpoint'))next.stsEndpoint=nativeSTSEndpoint(patch.stsEndpoint);
  if(Object.hasOwn(patch,'stsModel')){if(typeof patch.stsModel!=='string'||patch.stsModel.length>240||/[\x00-\x1f]/.test(patch.stsModel))throw fail('Invalid native STS model');next.stsModel=patch.stsModel.trim();}
- for(const k of ['enabled','sttKeepLoaded','ttsKeepLoaded','bargeIn'])if(Object.hasOwn(patch,k)){if(typeof patch[k]!=='boolean')throw fail('Invalid '+k);next[k]=patch[k];}
+ for(const k of ['enabled','agentEnabled','sttKeepLoaded','ttsKeepLoaded','bargeIn'])if(Object.hasOwn(patch,k)){if(typeof patch[k]!=='boolean')throw fail('Invalid '+k);next[k]=patch[k];}
  for(const k of ['sttModel','ttsModel','ttsVoice'])if(Object.hasOwn(patch,k)){if(typeof patch[k]!=='string'||patch[k].length>200||/[\x00-\x1f]/.test(patch[k]))throw fail('Invalid '+k);next[k]=patch[k].trim();}
  for(const [k,choices] of [['sttProvider',['localonnx','localpython','ollama']],['ttsProvider',['localpython']]])if(Object.hasOwn(patch,k)){if(!choices.includes(patch[k]))throw fail('Unsupported '+k);next[k]=patch[k];}
  if(Object.hasOwn(patch,'language')){if(typeof patch.language!=='string'||!/^(auto|[a-z]{2,3}(?:-[A-Za-z]{2,8})?)$/.test(patch.language))throw fail('Invalid recognition language');next.language=patch.language;}
@@ -26,7 +26,7 @@ function speech(pcm){
  let energy=0;for(let i=0;i<pcm.length;i+=2){const x=pcm.readInt16LE(i)/32768;energy+=x*x;}
  return Math.sqrt(energy/(pcm.length/2))>=.012;
 }
-export function createLiveVoice({dataDir,validateScope,resolveAdapter,resolveNativeAdapter,onNativeAudio=()=>{},onNativeTurn=()=>{},onBarge=()=>{},onClose=()=>{},now=Date.now}={}){
+export function createLiveVoice({dataDir,validateScope,resolveAdapter,resolveNativeAdapter,resolveAgentAdapter,onNativeAudio=()=>{},onNativeTurn=()=>{},onBarge=()=>{},onClose=()=>{},keepLeaseAlive=()=>false,now=Date.now}={}){
  if(!dataDir||typeof validateScope!=='function'||typeof resolveAdapter!=='function')throw TypeError('LiveTalk needs scope and streaming adapter');
  const file=path.join(dataDir,'Global','live-voice.json');let settings={...LIVE_VOICE_DEFAULTS},closed=false;
  try{settings=normalize(JSON.parse(fs.readFileSync(file,'utf8')));}catch(e){if(e.code!=='ENOENT')throw fail('Invalid persisted LiveTalk settings',500);}
@@ -41,16 +41,18 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,resolveNat
   await Promise.allSettled([Promise.resolve().then(()=>stream?.cancel?.()),cancelNative(r),Promise.resolve().then(()=>r.adapter?.close?.()),Promise.resolve().then(()=>onClose({id:r.id,gid:r.gid,sid:r.sid})),job?.promise]);
   return true;
  }
- const expire=setInterval(()=>{for(const r of leases.values())if(!r.busy&&!r.nativeJob&&now()-r.lastAt>IDLE_MS)void stop(r.id);},5000);expire.unref?.();
- async function start({gid,sid,authContext}={}){
-  if(closed||!settings.enabled)throw fail('LiveTalk is disabled',409);
-  if(settings.mode==='sts'){if(!settings.stsModel||typeof resolveNativeAdapter!=='function')throw fail('Select an available native STS model',409);}
+ const expire=setInterval(()=>{for(const r of leases.values()){if(keepLeaseAlive({id:r.id,gid:r.gid,sid:r.sid,kind:r.kind})){r.lastAt=now();continue;}if(!r.busy&&!r.nativeJob&&now()-r.lastAt>IDLE_MS)void stop(r.id);}},5000);expire.unref?.();
+ async function start({gid,sid,authContext,kind='talk'}={}){
+  if(!['talk','agent'].includes(kind))throw fail('Invalid live conversation kind');
+  if(closed||!(kind==='agent'?settings.agentEnabled:settings.enabled))throw fail(kind==='agent'?'LiveAgent is disabled':'LiveTalk is disabled',409);
+  if(kind==='agent'){if(!settings.stsModel||typeof resolveAgentAdapter!=='function')throw fail('Select a verified native LiveAgent model',409);}
+  else if(settings.mode==='sts'){if(!settings.stsModel||typeof resolveNativeAdapter!=='function')throw fail('Select an available native STS model',409);}
   else if(!settings.sttModel||!settings.ttsModel||!settings.ttsVoice)throw fail('Select installed speech recognition and speech output models',409);
-  await validateScope({gid,sid});
-  if(closed||!settings.enabled)throw fail('LiveTalk is disabled',409);
+  await validateScope({gid,sid,kind});
+  if(closed||!(kind==='agent'?settings.agentEnabled:settings.enabled))throw fail('Live conversation is disabled',409);
   if(groups.has(gid)||leases.size>=8)throw fail('A LiveTalk session is already active or capacity is reached',409);
-  const id=crypto.randomUUID(),r={id,gid,sid,authContext,settings:{...settings},nativeJob:null,nativeTurn:null,abort:new AbortController(),seq:-1,lastAck:null,lastHash:'',lastAt:now(),busy:true,stopped:false};reset(r);leases.set(id,r);groups.set(gid,id);
-  try{const adapter=await (r.settings.mode==='sts'?resolveNativeAdapter(r.settings,r.abort.signal,{gid,sid,authContext}):resolveAdapter(r.settings,r.abort.signal));if(r.stopped){await adapter?.close?.();throw fail('LiveTalk lease expired',409);}if(!adapter||typeof adapter.open!=='function')throw fail('Selected model has no streaming adapter',409);r.adapter=adapter;r.busy=false;return {id,gid,sid,mode:r.settings.mode,phase:'listening',maxFrameSamples:MAX_FRAME};}
+  const id=crypto.randomUUID(),r={id,gid,sid,kind,authContext,settings:{...settings,...(kind==='agent'?{mode:'agent'}:{})},nativeJob:null,nativeTurn:null,abort:new AbortController(),seq:-1,lastAck:null,lastHash:'',lastAt:now(),busy:true,stopped:false};reset(r);leases.set(id,r);groups.set(gid,id);
+  try{const adapter=await (kind==='agent'?resolveAgentAdapter(r.settings,r.abort.signal,{gid,sid,authContext}):r.settings.mode==='sts'?resolveNativeAdapter(r.settings,r.abort.signal,{gid,sid,authContext}):resolveAdapter(r.settings,r.abort.signal));if(r.stopped){await adapter?.close?.();throw fail('LiveTalk lease expired',409);}if(!adapter||typeof adapter.open!=='function')throw fail('Selected model has no streaming adapter',409);r.adapter=adapter;r.busy=false;return {id,gid,sid,kind,mode:r.settings.mode,phase:'listening',maxFrameSamples:MAX_FRAME};}
   catch(e){await stop(id);throw e;}
  }
  async function frame(id,seq,pcm){
@@ -63,7 +65,7 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,resolveNat
   if(seq!==r.seq+1)throw fail('Out-of-order frame sequence',409);
   r.busy=true;r.lastAt=now();
   try{
-   await validateScope({gid:r.gid,sid:r.sid});r.abort.signal.throwIfAborted();
+   await validateScope({gid:r.gid,sid:r.sid,kind:r.kind});r.abort.signal.throwIfAborted();
    const samples=pcm.length/2,active=speech(pcm);let final,barge=false;
    if(r.settings.mode==='sts'&&r.nativeJob){
     if(active&&r.settings.bargeIn){await cancelNative(r);barge=true;}
@@ -107,7 +109,7 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,resolveNat
      }else{
       const result=await r.stream.finalize();r.abort.signal.throwIfAborted();
       const text=typeof result?.text==='string'?result.text.trim().slice(0,20000):'';
-      reset(r);if(spill.length){r.pre=[Buffer.from(spill)];r.preSamples=spill.length/2;r.carrySpeech=active;}if(text)final={id:crypto.randomUUID(),text,gid:r.gid,sid:r.sid};
+      reset(r);if(spill.length){r.pre=[Buffer.from(spill)];r.preSamples=spill.length/2;r.carrySpeech=active;}if(text)final={id:crypto.randomUUID(),text,gid:r.gid,sid:r.sid,...(r.kind==='agent'?{model:'llamacpp://'+r.settings.stsModel,kind:'agent'}:{})};
      }
     }
    }
@@ -120,7 +122,7 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,resolveNat
    fs.mkdirSync(path.dirname(file),{recursive:true});const tmp=file+'.'+crypto.randomUUID()+'.tmp';try{fs.writeFileSync(tmp,JSON.stringify(next,null,2)+'\n',{mode:0o600});fs.renameSync(tmp,file);}finally{fs.rmSync(tmp,{force:true});}
    const changed=Object.keys(next).some(k=>next[k]!==settings[k]);settings=next;if(changed)for(const r of leases.values())void stop(r.id);return {...settings};},
   start,frame,stop,
-  active(gid,sid){const r=leases.get(groups.get(gid));return r?.sid===sid&&!r.stopped?{id:r.id,gid:r.gid,sid:r.sid,settings:{...r.settings},nativeBusy:!!(r.nativeJob||r.stream)}:null;},
+  active(gid,sid){const r=leases.get(groups.get(gid));return r?.sid===sid&&!r.stopped?{id:r.id,gid:r.gid,sid:r.sid,kind:r.kind,settings:{...r.settings},nativeBusy:!!(r.nativeJob||r.stream)}:null;},
   assertLease(id){const r=get(id);return {id:r.id,gid:r.gid,sid:r.sid};},
   async close(){closed=true;clearInterval(expire);await Promise.allSettled([...leases.keys()].map(stop));}
  };

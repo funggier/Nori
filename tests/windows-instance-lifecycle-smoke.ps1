@@ -41,7 +41,13 @@ try{
   $otherServer=Join-Path $otherRoot 'src\server.js'
   New-Item -ItemType Directory -Force -Path (Split-Path $otherServer),(Split-Path $otherLock)|Out-Null
   Set-Content -LiteralPath $otherServer -Value '// independent installation fixture'
-  $otherProcess=Start-Process -FilePath $node -ArgumentList @('-e','setInterval(()=>{},1000)',('"'+$otherServer+'"')) -WindowStyle Hidden -PassThru
+  # A genuinely independent installation has its own bundled executable.
+  # Using the tested installation's node.exe would deliberately make the
+  # other fixture an installation-owned process for Stop-Nori.
+  $otherNode=Join-Path $otherRoot 'Runtime\node.exe'
+  New-Item -ItemType Directory -Force -Path (Split-Path $otherNode)|Out-Null
+  Copy-Item -LiteralPath $node -Destination $otherNode -Force
+  $otherProcess=Start-Process -FilePath $otherNode -ArgumentList @('-e','setInterval(()=>{},1000)',('"'+$otherServer+'"')) -WindowStyle Hidden -PassThru
   $otherLive=$null
   for($i=0;$i -lt 50;$i++){
     $otherLive=Get-CimInstance Win32_Process -Filter "ProcessId=$($otherProcess.Id)" -ErrorAction SilentlyContinue

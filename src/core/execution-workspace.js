@@ -192,7 +192,13 @@ export function createExecutionWorkspace({store,projectDir,runtimeRoot=path.join
   const env={};for(const key of ['SystemRoot','WINDIR','ComSpec','PATHEXT','OS','PROCESSOR_ARCHITECTURE']){const value=Object.entries(process.env).find(([k])=>k.toLowerCase()===key.toLowerCase())?.[1];if(value)env[key]=value;}
   env.SystemRoot=env.SystemRoot||runtimeEnv;
   env.Path=[...new Set([...runtimeDescriptors.map(r=>path.dirname(r.executable)),path.join(runtimeEnv,'System32'),runtimeEnv])].join(path.delimiter);
-  const home=walk(p.scratch,['RuntimeHome'],{create:true}),temp=walk(home,['Temp'],{create:true});
+  const home=walk(p.scratch,['RuntimeHome'],{create:true});
+  // npm on Windows can spin inside native temp-path handling when TEMP is
+  // deeply nested (reproduced with the pinned npm 11.16.0 at 220+ characters).
+  // Keep only disposable temp files directly under the owning Session instead
+  // of adding another RuntimeHome level. HOME and npm's cache/config/prefix
+  // remain in their original per-session directory, preserving existing state.
+  const temp=process.platform==='win32'?walk(path.dirname(p.scratch),['Temp'],{create:true}):walk(home,['Temp'],{create:true});
   Object.assign(env,{HOME:home,USERPROFILE:home,APPDATA:home,LOCALAPPDATA:home,TEMP:temp,TMP:temp,
     NORI_WORKSPACE:p.base,NORI_GROUP_WORKSPACE:p.shared,NORI_SESSION_WORKSPACE:p.scratch});
   return portableNodeEnvironment({projectDir,dataDir:store.baseDir,env,workspaceHome:home}).env;

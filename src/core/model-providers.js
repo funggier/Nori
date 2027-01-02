@@ -10,7 +10,8 @@ const definitions={
   ollama:{label:'Ollama',prefix:''},
   openrouter:{label:'OpenRouter',prefix:'openrouter://',key:'openrouterKey',create:createOpenRouter},
   opencode:{label:'OpenCode',prefix:'opencode://',key:'opencodeKey',create:createOpenCode},
-  chatgpt:{label:'ChatGPT',prefix:'chatgpt://'}
+  chatgpt:{label:'ChatGPT',prefix:'chatgpt://'},
+  llamacpp:{label:'llama.cpp (local audio)',prefix:'llamacpp://'}
 };
 const ids=Object.keys(definitions);
 const hosted=ids.filter(id=>definitions[id].key);
@@ -24,7 +25,7 @@ export const shouldDisableToolCalling=info=>info?.toolsAvailable===false;
 // A fixed outer wall-clock deadline can expire during healthy slow generation
 // or while queued before the model even receives the request. Keep cancellation.
 export function foregroundModelSignal(model,signal){
-  if(providerForModel(model)==='ollama')return signal;
+  if(['ollama','llamacpp'].includes(providerForModel(model)))return signal;
   const deadline=AbortSignal.timeout(120000);
   return signal?AbortSignal.any([signal,deadline]):deadline;
 }
@@ -41,7 +42,7 @@ function validateOllamaUrl(value){
 }
 
 export function createModelProviders({
-  store,ollama,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch,chatGPTAuth,chatGPTFetch
+  store,ollama,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch,chatGPTAuth,chatGPTFetch,nativeAgentProvider
 }){
   const environment={
     ollamaUrl:ollamaUrl||process.env.NORI_OLLAMA_URL||defaultOllamaUrl,
@@ -53,7 +54,7 @@ export function createModelProviders({
   let settings=store.readModelProviderSettings(),adapters;
   function load(){
     const customOllama=settings.ollamaUrl;
-    adapters={ollama:customOllama?createOllama(customOllama):ollama||createOllama(environment.ollamaUrl),chatgpt};
+    adapters={ollama:customOllama?createOllama(customOllama):ollama||createOllama(environment.ollamaUrl),chatgpt,llamacpp:nativeAgentProvider??{configured:false}};
     for(const id of hosted){
       const {key,create}=definitions[id];
       adapters[id]=create({apiKey:settings[key]??environment[key],fetchImpl:fetchers[id]});
@@ -72,10 +73,11 @@ export function createModelProviders({
     return scheduler.generate({provider:id,model:name,profile:schedulerSettings(settings.scheduler),groupId,groupMode,lane,signal,onState:onSchedulingState,
       run:()=>adapter.chat({...providerOptions,signal,model:name})});
   }
-  const definitionsForUi=({allowChatGPT=true}={})=>ids.map(id=>{
+  const visibleIds=()=>ids.filter(id=>id!=='llamacpp'||adapters.llamacpp.configured);
+  const definitionsForUi=({allowChatGPT=true}={})=>visibleIds().map(id=>{
     const configured=id==='ollama'||adapters[id].configured;
     const available=configured&&(id!=='chatgpt'||allowChatGPT);
-    const reason=id==='chatgpt'?(allowChatGPT?'เชื่อมบัญชี ChatGPT ใน Settings':
+    const reason=id==='llamacpp'?'Configure a verified native STS model in LiveTalk Settings':id==='chatgpt'?(allowChatGPT?'เชื่อมบัญชี ChatGPT ใน Settings':
       'เปิดการใช้ผ่าน LAN ใน Settings บนเครื่องที่รัน Nori'):'ตั้ง API key ใน Settings';
     return {id,label:providerLabel(id),available,...(!available?{reason}:{})};
   });
@@ -133,7 +135,7 @@ export function createModelProviders({
   }
 
   async function catalog(options){
-    const entries=await Promise.all(ids.map(id=>inspect(id,options)));
+    const entries=await Promise.all(visibleIds().map(id=>inspect(id,options)));
     const online=entries.some(item=>item.online);
     return {provider:'ollama',online,models:entries.flatMap(item=>item.models),
       unavailableModels:entries.flatMap(item=>item.unavailableModels),
@@ -163,8 +165,12 @@ export function createModelProviders({
     return scheduler.generate({provider,model:name,profile:schedulerSettings(settings.scheduler),groupId,groupMode,lane:'image-generation',signal,onState:onSchedulingState,
       run:()=>adapter.generateImage({...input,model:name,signal})});
   }
+  async function nativeAudio({operation,model,signal,scheduling,onSchedulingState,...input}){
+    const {id,adapter,name}=adapterFor(model);if(id!=='llamacpp'||!['transcribe','speak'].includes(operation)||typeof adapter[operation]!=='function')throw error('Select an available native audio model',409);
+    return scheduler.generate({provider:id,model:name,profile:schedulerSettings(settings.scheduler),groupId:scheduling?.groupId??null,groupMode:'single',lane:'native-audio',signal,onState:onSchedulingState,run:()=>adapter[operation]({...input,model:name,signal})});
+  }
   return {
-    imageModels,generateImage,
+    nativeAudio,imageModels,generateImage,
     get base(){return adapters.ollama.base;},
     visible,update,definitionsForUi,inspect,catalog,
     async models(){return (await catalog()).models;},

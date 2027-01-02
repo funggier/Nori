@@ -9,7 +9,7 @@ $ErrorActionPreference='Stop'
 $workspace=Join-Path $env:TEMP ('nori-portable-lifecycle-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $workspace|Out-Null
 $started=$false;$root=$null
-$oldPort=$env:NORI_PORT;$oldData=$env:NORI_DATA_DIR
+$oldPort=$env:NORI_PORT;$oldData=$env:NORI_DATA_DIR;$oldMcpEnabled=$env:NORI_CHATGPT_MCP_ENABLED
 function Invoke-NoriCmd([string]$scriptName) {
   # Launch the .cmd in a separate OS process. Directly piping a .cmd through
   # a PowerShell pipeline can wait for its background Node descendant.
@@ -69,6 +69,8 @@ try{
   $socket=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,0)
   $socket.Start();$port=$socket.LocalEndpoint.Port;$socket.Stop()
   $env:NORI_PORT=[string]$port;Remove-Item Env:NORI_DATA_DIR -ErrorAction SilentlyContinue
+  # The isolated smoke needs a real External Intelligence save through Core, not a retired direct-memory write.
+  $env:NORI_CHATGPT_MCP_ENABLED='1'
   Push-Location $root
   try{
     Invoke-NoriCmd 'Start-Nori.cmd'
@@ -136,8 +138,31 @@ try{
     }catch{if($_.Exception.Response.StatusCode.value__ -eq 403){$blocked=$true}}
     if(-not $blocked){throw 'Relocated Web Reader did not block localhost SSRF attempt'}
     $uri="http://127.0.0.1:$port/api/groups/$($group.id)/understanding"
-    $saved=(Invoke-RestMethod -Uri $uri -Method Put -Headers $headers -Body '{"expectedRevision":0,"summary":"Memory from relocated folder","decisions":["Portable SQLite"],"facts":[],"nextSteps":[]}' -TimeoutSec 5).understanding
-    if($saved.revision -ne 1){throw 'OngoingUnderstanding failed to save revision in relocated copy'}
+    # Core-owned memory deliberately rejects direct operator writes.
+    $directDenied=$false
+    try {
+      $null=Invoke-RestMethod -Uri $uri -Method Put -Headers $headers -Body '{"expectedRevision":0,"summary":"Memory from relocated folder","decisions":["Portable SQLite"],"facts":[],"nextSteps":[]}' -TimeoutSec 5
+    }catch { if($_.Exception.Response.StatusCode.value__ -eq 403){$directDenied=$true}else{throw} }
+    if(-not $directDenied){throw 'Core-owned Understanding unexpectedly allowed direct operator writes'}
+    $sid=[string]$group.rootSessionId
+    if(-not $sid){throw 'Relocated runtime did not create the scoped root Session'}
+    $sessionUri="http://127.0.0.1:$port/api/groups/$($group.id)/sessions/$sid"
+    $selected=(Invoke-RestMethod -Uri $sessionUri -Method Patch -Headers $headers -Body '{"externalIntelligenceProvider":"chatgpt-mcp"}' -TimeoutSec 5).session
+    if($selected.externalIntelligenceProvider -ne 'chatgpt-mcp'){throw 'External Intelligence was not selected for the isolated root'}
+    $mcpHeaders=@{'Content-Type'='application/json';Accept='application/json, text/event-stream'}
+    $rpcBody=@{jsonrpc='2.0';id=1;method='tools/call';params=@{name='nori_read_understanding';arguments=@{groupId=$group.id;sessionId=$sid}}}|ConvertTo-Json -Depth 8
+    $mcpUri="http://127.0.0.1:$port/mcp/chatgpt"
+    $read=Invoke-RestMethod -Uri $mcpUri -Method Post -Headers $mcpHeaders -Body $rpcBody -TimeoutSec 10
+    if($read.result.isError -or $read.error){throw "MCP read failed: $($read|ConvertTo-Json -Depth 8 -Compress)"}
+    $record=$read.result.content[0].text|ConvertFrom-Json
+    if($record.revision -ne 0){throw "Unexpected initial Understanding revision $($record.revision)"}
+    $saveArgs=@{groupId=$group.id;sessionId=$sid;expectedRevision=0;confirmed=$true;changeReason='Portable lifecycle evidence';understanding=@{goal='Portable memory validation';requirements=@();decisions=@('Portable SQLite');current_state='Memory from relocated folder';open_questions=@();next_steps=@();evidence=@()}}
+    $rpcBody=@{jsonrpc='2.0';id=2;method='tools/call';params=@{name='nori_save_understanding';arguments=$saveArgs}}|ConvertTo-Json -Depth 10
+    $write=Invoke-RestMethod -Uri $mcpUri -Method Post -Headers $mcpHeaders -Body $rpcBody -TimeoutSec 15
+    if($write.result.isError -or $write.error){throw "MCP save failed: $($write|ConvertTo-Json -Depth 8 -Compress)"}
+    $saved=$write.result.content[0].text|ConvertFrom-Json
+    if($saved.revision -ne 1){throw 'OngoingUnderstanding failed to save revision through Core in relocated copy'}
+    Write-Output 'CORE_MANAGED_MEMORY_MCP_SAVE_PASS directPutDenied=true revision=1'
     $sqlite=Join-Path $root ("Data\SessionGroups\$($group.id)\OngoingUnderstanding\understanding.sqlite")
     if(-not (Test-Path -LiteralPath $sqlite)){throw 'Portable SQLite database is not located under extracted folder'}
     $verify=(Invoke-RestMethod -Uri ("$uri/verify") -TimeoutSec 5).verification
@@ -173,6 +198,8 @@ try{
     $movedRecord=Get-Content -LiteralPath (Join-Path $root 'Data\Runtime\nori-process.json') -Raw|ConvertFrom-Json
     $movedHealth=Invoke-RestMethod -Uri ("http://127.0.0.1:$port/api/health") -TimeoutSec 5
     if(-not ($movedHealth.ok -and $movedHealth.processId -eq $movedRecord.processId)){throw 'Nori failed to launch from the moved path'}
+    $movedMemory=(Invoke-RestMethod -Uri ("$uri/versioned") -TimeoutSec 5).record
+    if($movedMemory.revision -ne 1 -or $movedMemory.understanding.current_state -ne 'Memory from relocated folder'){throw 'Core memory was not preserved after moving the extracted folder'}
     Invoke-NoriCmd 'Stop-Nori.cmd'
     $started=$false
     Invoke-NoriCmd 'Status-Nori.cmd'
@@ -204,5 +231,6 @@ set "NORI_LAN_PASSWORD="
   }
   if($null -eq $oldPort){Remove-Item Env:NORI_PORT -ErrorAction SilentlyContinue}else{$env:NORI_PORT=$oldPort}
   if($null -eq $oldData){Remove-Item Env:NORI_DATA_DIR -ErrorAction SilentlyContinue}else{$env:NORI_DATA_DIR=$oldData}
+  if($null -eq $oldMcpEnabled){Remove-Item Env:NORI_CHATGPT_MCP_ENABLED -ErrorAction SilentlyContinue}else{$env:NORI_CHATGPT_MCP_ENABLED=$oldMcpEnabled}
   Remove-Item -LiteralPath $workspace -Recurse -Force -ErrorAction SilentlyContinue
 }

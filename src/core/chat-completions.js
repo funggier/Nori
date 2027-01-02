@@ -92,9 +92,10 @@ async function readStream(response,{onToken,onThinking,onUsage,onFinish},{label,
   throw fail(label+' ปิดการเชื่อมต่อก่อนส่งคำตอบครบ');
 }
 
-export function createChatCompletions({base,label,apiKey,fetchImpl=fetch,statusMessages={}}){
+export function createChatCompletions({base,label,apiKey,fetchImpl=fetch,statusMessages={},localNoAuth=false}){
   const key=asText(apiKey).trim();
-  const configured=!!key&&key!=='REPLACE_WITH_YOUR_OWN_KEY';
+  if(localNoAuth){const u=new URL(base);if(u.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(u.hostname)||u.username||u.password||u.pathname!=='/'||u.search||u.hash||!u.port)throw fail('Unauthenticated local model endpoint must use loopback',400);}
+  const configured=localNoAuth||!!key&&key!=='REPLACE_WITH_YOUR_OWN_KEY';
   const httpError=code=>{
     const number=Number(code);
     const status=Number.isInteger(number)&&number>=400&&number<600?number:502;
@@ -109,9 +110,10 @@ export function createChatCompletions({base,label,apiKey,fetchImpl=fetch,statusM
     try{
       onRequest?.();
       const response=await fetchImpl(base+route,{method:body?'POST':'GET',redirect:'error',
-        headers:{Authorization:'Bearer '+key,...(body?{'Content-Type':'application/json'}:{}),...headers},
+        headers:{...(localNoAuth?{}:{Authorization:'Bearer '+key}),...(body?{'Content-Type':'application/json'}:{}),...headers},
         ...(body?{body:JSON.stringify(body)}:{}),signal:combined});
       if(!response.ok){
+        if(localNoAuth&&response.status===400){const detail=await response.json().catch(()=>null);const excess=String(detail?.error?.message||'').match(/request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)/i);if(excess)throw fail('Native model context too small: '+excess[1]+' input tokens exceed '+excess[2]+' available; increase the local runner context',400);}
         await response.body?.cancel().catch(()=>{});
         throw httpError(response.status);
       }

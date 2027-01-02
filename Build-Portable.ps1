@@ -1,14 +1,19 @@
 param(
   [string]$OutputDir = (Join-Path $PSScriptRoot 'dist'),
   [string]$NodeExe = '',
+  [string]$NodeDistributionRoot = '',
   [switch]$NoZip
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (-not $NodeExe) {
-  $candidate = Get-Command node.exe -ErrorAction SilentlyContinue
-  if (-not $candidate) { throw 'node.exe not found. Build requires Node.js 24+ or pass -NodeExe.' }
-  $NodeExe = $candidate.Source
+  $bundled = Join-Path $root 'Runtime\node.exe'
+  if (Test-Path -LiteralPath $bundled -PathType Leaf) { $NodeExe = $bundled }
+  else {
+    $candidate = Get-Command node.exe -ErrorAction SilentlyContinue
+    if (-not $candidate) { throw 'Pinned Node distribution not found. Provide -NodeExe and -NodeDistributionRoot.' }
+    $NodeExe = $candidate.Source
+  }
 }
 $NodeExe = [System.IO.Path]::GetFullPath($NodeExe)
 if (-not (Test-Path -LiteralPath $NodeExe -PathType Leaf)) { throw "Node binary missing: $NodeExe" }
@@ -16,6 +21,12 @@ if (-not (Test-Path -LiteralPath $NodeExe -PathType Leaf)) { throw "Node binary 
 if ($LASTEXITCODE -ne 0) { throw 'Selected Node runtime cannot execute' }
 $nodeMajor = [int]((& $NodeExe -p 'process.versions.node').Split('.')[0])
 if ($nodeMajor -lt 24) { throw 'Nori OngoingUnderstanding uses node:sqlite. Portable Runtime must be Node.js 24+.' }
+# Verify the complete pinned Node/npm distribution before packaging, even if the system has npm.
+if (-not $NodeDistributionRoot) { $NodeDistributionRoot = Split-Path -Parent $NodeExe }
+$NodeDistributionRoot = (Resolve-Path -LiteralPath $NodeDistributionRoot).Path
+$npmCli = Join-Path $NodeDistributionRoot 'node_modules\npm\bin\npm-cli.js'
+& $NodeExe (Join-Path $root 'scripts\verify-portable-node-runtime.mjs') --distribution $NodeDistributionRoot
+if ($LASTEXITCODE -ne 0) { throw 'Pinned Node/npm distribution verification failed. Supply the complete official distribution matching scripts/node-runtime-lock.json.' }
 $buildRoot = [System.IO.Path]::GetFullPath($OutputDir)
 $stage = Join-Path $buildRoot 'Nori-Portable-Windows-x64'
 $manifest = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
@@ -32,27 +43,27 @@ $vendor = Join-Path $root 'Plugins\LocalComputer\vendor'
 if ((Test-Path -LiteralPath (Join-Path $vendor 'package-lock.json')) -and -not (Test-Path -LiteralPath (Join-Path $vendor 'node_modules\@modelcontextprotocol\sdk'))) {
   Write-Host '[Nori] Installing copied MIT LConnect Plugin dependencies for build...'
   Push-Location $vendor
-  try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Local Computer dependencies could not be installed'} }
+  try { & $NodeExe $npmCli ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Local Computer dependencies could not be installed'} }
   finally { Pop-Location }
 }
 $creativeVendor = Join-Path $root 'Plugins\CreativeApps\vendor'
 if ((Test-Path -LiteralPath (Join-Path $creativeVendor 'package-lock.json')) -and -not (Test-Path -LiteralPath (Join-Path $creativeVendor 'node_modules\@modelcontextprotocol\client'))) {
   Write-Host '[Nori] Installing copied MIT VGate Creative Apps Plugin production dependencies...'
   Push-Location $creativeVendor
-  try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Creative Apps MCP dependencies could not be installed'} }
+  try { & $NodeExe $npmCli ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Creative Apps MCP dependencies could not be installed'} }
   finally { Pop-Location }
 }
 $webVendor = Join-Path $root 'Plugins\WebAccess\vendor'
 if ((Test-Path -LiteralPath (Join-Path $webVendor 'package-lock.json')) -and -not (Test-Path -LiteralPath (Join-Path $webVendor 'node_modules\playwright-core\package.json'))) {
   Write-Host '[Nori] Installing Web Access Readability/Playwright Core production dependencies...'
   Push-Location $webVendor
-  try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Web Access dependencies installation failed'} }
+  try { & $NodeExe $npmCli ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Web Access dependencies installation failed'} }
   finally { Pop-Location }
 }
 $voiceVendor=Join-Path $root 'src\core\voice-input\vendor'
 if(-not(Test-Path -LiteralPath (Join-Path $voiceVendor 'node_modules\onnxruntime-node\package.json'))){
   Push-Location $voiceVendor
-  try { & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Voice Input native dependencies installation failed'} } finally {Pop-Location}
+  try { & $NodeExe $npmCli ci --omit=dev --ignore-scripts --no-audit --no-fund; if($LASTEXITCODE -ne 0){throw 'Voice Input native dependencies installation failed'} } finally {Pop-Location}
 }
 $items = @('src','web','Plugins','Config','docs','scripts','tests','UtilityScripts','third_party','LICENSE','NOTICE','THIRD_PARTY_LICENSES.md','package.json','README.md','Start-Nori.cmd','Stop-Nori.cmd','Status-Nori.cmd','Start-Nori-8898.cmd','Build-Portable.ps1','.gitignore','.gitattributes')
 foreach($item in $items) {
@@ -72,6 +83,10 @@ $requiredPortable=@(
   'src\core\agent.js',
   'src\core\tool-catalog.js',
   'src\core\model-providers.js',
+  'src\core\live-voice\native-sts.js',
+  'src\core\live-voice\native-agent-provider.js',
+  'tests\native-liveagent-http.test.js',
+  'tests\live-agent-ui-smoke.mjs',
   'src\core\ollama.js',
   'src\core\durable-tasks.js',
   'src\core\understanding\lifecycle.js',
@@ -163,6 +178,9 @@ $licensedNodeVersion = (Get-Content -LiteralPath $nodeVersionFile -Raw).Trim()
 $actualNodeVersion = (& $NodeExe --version).Trim()
 if ($actualNodeVersion -ne $licensedNodeVersion) { throw "Bundled Node.js version $actualNodeVersion differs from licensed version $licensedNodeVersion. Update third_party/nodejs/LICENSE from the official matching Node.js tag and the VERSION file before building." }
 Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $runtimeDir 'LICENSE-Node.js.txt') -Force
+& (Join-Path $root 'scripts\Copy-PortableNpm.ps1') -NodeDistributionRoot $NodeDistributionRoot -PortableRoot $stage
+& (Join-Path $runtimeDir 'node.exe') (Join-Path $stage 'scripts\verify-portable-node-runtime.mjs') --portable $stage
+if ($LASTEXITCODE -ne 0) { throw 'Packaged pinned Node/npm verification failed' }
 $tunnelRuntime = Join-Path $runtimeDir 'Tunnel'
 & (Join-Path $root 'scripts\Build-TunnelClient-Runtime.ps1') -Destination $tunnelRuntime | Out-Host
 if (-not (Test-Path -LiteralPath (Join-Path $tunnelRuntime 'tunnel-client.exe') -PathType Leaf)) { throw 'Pinned OpenAI tunnel-client runtime was not built.' }
@@ -210,7 +228,11 @@ $safeSuspensionTests=@(
   'chatgpt-mcp-tunnel-settings.test.js',
   'stop-nori-complete-shutdown.test.js',
   'instance-lock.test.js',
-  'chatgpt-mcp-tunnel-http.test.js'
+  'chatgpt-mcp-tunnel-http.test.js',
+  'native-livetalk-http.test.js',
+  'native-liveagent-http.test.js',
+  'native-agent-provider.test.js',
+  'localpython-alias-guard.test.js'
 ) | ForEach-Object {Join-Path $stage ('tests\'+$_)}
 & (Join-Path $runtimeDir 'node.exe') --test --test-concurrency=1 @safeSuspensionTests
 if($LASTEXITCODE -ne 0){throw 'Packaged Safe Suspension, Tool Discovery or Browser lifecycle regression failed'}
@@ -242,6 +264,8 @@ try{
     if($LASTEXITCODE -ne 0){throw 'Packaged Context and Model Tool Calling UI smoke test failed'}
   }finally{Pop-Location}
 }finally{$env:PLAYWRIGHT_BROWSERS_PATH=$previousPlaywrightBrowsersPath}
+& (Join-Path $runtimeDir 'node.exe') (Join-Path $stage 'tests\portable-node-npm-smoke.mjs') $stage
+if ($LASTEXITCODE -ne 0) { throw 'Packaged offline Node/npm and workspace smoke failed' }
 $privateData=@(Get-ChildItem -LiteralPath (Join-Path $stage 'Data') -File -Recurse -Force -ErrorAction SilentlyContinue)
 if($privateData.Count){throw 'Packaged Data contains files after acceptance test; refusing to distribute'}
 if (-not $NoZip) {

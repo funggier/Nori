@@ -57,11 +57,15 @@ export function createAliasManager({dataDir,ops=realOps}){
    if(owned){const s=inspect();if(!s.ready)throw fail(s.reason);return s.root}
    let s=inspect();if(!s.ready)throw fail(s.reason);
    if(readRecord(dataDir)){releaseStaleAlias({dataDir,ops});s=inspect();if(!s.ready)throw fail(s.reason)}
-   const drive=s.root.slice(0,2),record={version:1,drive,target:dataDir,pid:process.pid,token:randomUUID()};
+   // A process can still hold a drive-relative model path even when its SUBST
+   // mapping is gone. Never claim that drive for another installation.
+   const mapped=ops.list(),drive=candidates.find(d=>!mapped.has(d)&&!ops.occupied(d)&&!ops.consumers(d));
+   if(!drive)throw fail('No free Windows drive letter without an existing LocalPython model consumer');
+   const record={version:1,drive,target:dataDir,pid:process.pid,token:randomUUID()};
    fs.mkdirSync(path.dirname(recordPath(dataDir)),{recursive:true});
    fs.writeFileSync(recordPath(dataDir),JSON.stringify(record),{flag:'wx'});
    // Confirm the drive did not become occupied between the read-only check and reservation.
-   if(ops.list().has(drive)||ops.occupied(drive)){removeRecord(dataDir,record.token);throw fail('Short LocalPython alias drive became occupied; try again')}
+   if(ops.list().has(drive)||ops.occupied(drive)||ops.consumers(drive)){removeRecord(dataDir,record.token);throw fail('Short LocalPython alias drive became occupied; try again')}
    try{ops.map(drive,dataDir)}catch(e){removeRecord(dataDir,record.token);throw fail('Could not create short LocalPython alias: '+e.message)}
    if(!same(ops.list().get(drive),dataDir))throw fail('Short LocalPython alias does not point to this Data directory');
    owned=record;return drive+'\\'

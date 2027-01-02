@@ -25,7 +25,7 @@ function persistCurrentView(){
 }
 const isExternalControlMode=()=>state.externalIntelligenceProvider==='chatgpt-mcp';
 let providerChangePending=false;
-let liveTalkNormalProvider=null;
+let liveTalkNormalProvider=null,liveAgentPrevious=null;
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), pause:$('pauseBtn'), select:$('modelSelect'), toast:$('toast')};
 const composerDraftKey=(gid,sid)=>'nori.composerDraft.'+(gid||'workspace')+'.'+(sid||'none');
 function persistComposerDraft(){
@@ -339,7 +339,7 @@ function enableControls() {
   const externalOption=Array.from($('modelProvider').options).find(o=>o.value==='chatgpt-mcp');
   if(externalOption)externalOption.disabled=!state.providers.find(p=>p.id==='chatgpt-mcp')?.available;
   if(liveTalkNormalProvider!==null&&liveTalkNormalProvider!==state.groupId+':'+state.sessionId)liveTalkNormalProvider=null;
-  $('chatMode').disabled=!ready;
+  $('chatMode').disabled=!ready||state.busy;
   $('modelProvider').disabled=!ready||state.busy||inherited||roleWorking||!state.providers.length;
   const canBrowseModels=state.models.some(model=>model.provider===state.modelBackendProvider);
   ui.select.disabled=!ready||externalMode||state.busy||inherited||roleWorking||!canBrowseModels;
@@ -355,7 +355,7 @@ function enableControls() {
   $('refreshModels').disabled=!ready||externalMode||state.busy;
   $('attachFiles').disabled=!ready||(externalMode&&!state.sessionId)||roleWorking||state.stopPending||state.steeringPending;
   voiceComposer.setScope(state.groupId,state.sessionId);
-  liveVoiceClient.setScope({gid:state.groupId,sid:state.sessionId,eligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&['split_conversation','split_all'].includes(state.roleRoutingMode),ready:ready&&modelAvailable&&!externalMode,transportReady:ready&&!externalMode,thinking:state.busy,model:ui.select.value});
+  liveVoiceClient.setScope({gid:state.groupId,sid:state.sessionId,eligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&['split_conversation','split_all'].includes(state.roleRoutingMode),ready:ready&&modelAvailable&&!externalMode,transportReady:ready&&!externalMode,agentEligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&scopedGroup(state.groupId)&&!['split_conversation','split_all'].includes(state.roleRoutingMode),agentReady:ready&&!externalMode&&modelAvailable&&selected?.provider==='llamacpp'&&!state.busy,thinking:state.busy,model:ui.select.value});
   fileDraft.setScope(state.groupId,state.sessionId);
   fileDraft.render();
   const hasInput=hasChatInput();
@@ -930,10 +930,12 @@ function renderComposerProviders(){
  const choices=state.providers.length?state.providers:[{id:'ollama',label:'Ollama',available:false}];
  for(const p of choices){
   if((state.modelPolicy||liveVoiceClient.isLive())&&p.id==='chatgpt-mcp')continue;
+  if(liveVoiceClient.agentMode()&&p.id!=='llamacpp')continue;
   const option=document.createElement('option');option.value=p.id;option.textContent=p.label;option.disabled=p.id==='chatgpt-mcp'&&!p.available;menu.append(option);
  }
 }
 function setComposerModel(preferred='',provider='ollama'){
+  if(liveVoiceClient.agentMode()){provider='llamacpp';preferred=liveVoiceClient.nativeModel()?'llamacpp://'+liveVoiceClient.nativeModel():'';}
   renderComposerProviders();
   const externalMode=isExternalControlMode();
   const known=state.models.find(model=>model.id===preferred);
@@ -2049,7 +2051,7 @@ async function openModelPackages(provider){
 }
 function watchVoiceResidency(route,id){const epoch=surfaceEpoch;let busy=false;const refresh=async()=>{if(surfaceEpoch!==epoch||!$('dialog').open){clearInterval(timer);return;}if(busy)return;busy=true;try{const {residency}=await api(route);const el=$(id);if(el&&surfaceEpoch===epoch&&residency)el.textContent='Model status: '+(residency.state||'unknown')+(residency.model?' · '+residency.model:'')+(residency.error?' · '+residency.error:residency.reason?' · '+residency.reason:'');}catch{}finally{busy=false;}};const timer=setInterval(refresh,1800);void refresh();}
 async function openReadAloudSettings(){const [{settings},catalog]=await Promise.all([api('/api/read-aloud/settings'),api('/api/read-aloud/models')]);let read;openGlobalPage('Read Aloud',content=>{read=mountReadAloudSettings(content,settings,catalog);},async()=>{const result=await api('/api/read-aloud/settings','PUT',read());readAloudClient.setSettings(result.settings);},'Save');watchVoiceResidency('/api/read-aloud/status','readAloudResidency');}
-async function openLiveVoiceSettings(){const [{settings},catalog]=await Promise.all([api('/api/live-voice/settings'),api('/api/live-voice/models')]);let read;openGlobalPage('LiveTalk',content=>{read=mountLiveVoiceSettings(content,settings,catalog,mountReadAloudSettings,endpoint=>api('/api/live-voice/native-models?endpoint='+encodeURIComponent(endpoint)));},async()=>{const result=await api('/api/live-voice/settings','PUT',read());liveVoiceClient.setSettings(result.settings);},'Save');}
+async function openLiveVoiceSettings(){const [{settings},catalog]=await Promise.all([api('/api/live-voice/settings'),api('/api/live-voice/models')]);let read;openGlobalPage('LiveTalk',content=>{read=mountLiveVoiceSettings(content,settings,catalog,mountReadAloudSettings,endpoint=>api('/api/live-voice/native-models?endpoint='+encodeURIComponent(endpoint)));},async()=>{const result=await api('/api/live-voice/settings','PUT',read());liveVoiceClient.setSettings(result.settings);await refreshModels({refresh:true});},'Save');}
 async function openVoiceInputSettings(){
  const [{settings},catalog]=await Promise.all([api('/api/voice-input/settings'),api('/api/voice-input/models')]);let read;
  openGlobalPage('Voice Input',content=>{read=mountVoiceSettings(content,settings,catalog);},async()=>{const result=await api('/api/voice-input/settings','PUT',read());voiceComposer.setSettings(result.settings);},'Save');watchVoiceResidency('/api/voice-input/status','voiceResidency');
@@ -2333,6 +2335,7 @@ async function openChatGPTSettings(){
 }
 
 async function openProviderSettings(provider){
+  if(provider==='llamacpp')return openLiveVoiceSettings();
   if(provider==='chatgpt')return openChatGPTSettings();
   let {settings}=await api('/api/providers/settings');
   const cloud=provider!=='ollama';
@@ -2809,6 +2812,16 @@ async function saveExternalIntelligenceProvider(value){
 $('chatMode').addEventListener('change',async()=>{
   const gid=state.groupId,sid=state.sessionId,key=gid+':'+sid;
   if(!state.viewReady||providerChangePending)return;
+  const agent=liveVoiceClient.agentMode();
+  if(agent||liveAgentPrevious?.key===key){
+    const prior=liveAgentPrevious?.key===key?liveAgentPrevious:{key,external:state.externalIntelligenceProvider,model:state.preferredModel,backend:state.modelBackendProvider};
+    const current=()=>gid===state.groupId&&sid===state.sessionId;providerChangePending=true;enableControls();try{
+      const chosen=agent?state.models.find(m=>m.id==='llamacpp://'+liveVoiceClient.nativeModel()):null;
+      const patch=agent?{externalIntelligenceProvider:'none',...(chosen?{model:chosen.id}:{})}:{externalIntelligenceProvider:prior.external,...(prior.model?{model:prior.model}:{})};
+      const result=await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',patch);if(!current())return;
+      liveAgentPrevious=agent?prior:null;state.externalIntelligenceProvider=result.session.externalIntelligenceProvider;selectedEffort=result.session.reasoningEffort||'default';setComposerModel(agent?(chosen?.id||''):prior.model,agent?'llamacpp':prior.backend);
+    }catch(e){if(current()){liveAgentPrevious=null;$('chatMode').value='normal';setComposerModel(prior.model,prior.backend);toast(e.message);}}finally{providerChangePending=false;if(current()){liveVoiceClient.render();enableControls();renderContextUsage(null);}}return;
+  }
   const live=liveVoiceClient.isLive();
   const restore=!live&&liveTalkNormalProvider===key&&!state.busy;
   if(!live&&!restore){liveTalkNormalProvider=null;renderComposerProviders();$('modelProvider').value=state.modelProvider;enableControls();return;}
@@ -3160,7 +3173,7 @@ async function sendMessage(voice=null){
   if(isExternalControlMode())return sendExternalInput();
   if(state.stopPending||!state.viewReady)return;
   if(state.busy)return sendChatInput(voice);
-  const draft=ui.input.value,content=voice?.text??draft.trim(),model=ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
+  const draft=ui.input.value,content=voice?.text??draft.trim(),model=voice?.model||ui.select.value,thinkMode=$('thinkMode').value,useTools=$('agentTools').checked;
   const picked=voice?[]:fileDraft.snapshot();
   if((!content&&!picked.length)||(!state.sessionId&&!state.groupId&&!state.models.some(choice=>choice.id===model)))return;
   let gid=state.groupId,sid=state.sessionId;

@@ -1,0 +1,40 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';import os from 'node:os';import {createApp} from '../src/server.js';import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';import {createLiveVoice} from '../src/core/live-voice/index.js';
+const wait=async fn=>{for(let i=0;i<300;i++){const x=await fn();if(x)return x;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
+test('LiveAgent uses same native model for microphone, Unified Core tool and speech; split role denied',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'nori-liveagent-http-')),model='LFM3-Audio-2B-Q4_K_M.gguf',providerModel='llamacpp://'+model;const nativeCalls=[],toolsCalled=[];
+ const plugins=path.join(dir,'Plugins','LocalComputer');await fs.mkdir(plugins,{recursive:true});await fs.writeFile(path.join(plugins,'plugin.json'),JSON.stringify({id:'LocalComputer',name:'Local Computer',version:'1',description:'Read computer files',capabilities:{skill:true,tools:true}}));await fs.writeFile(path.join(plugins,'skill.md'),'# Local Computer\nRead local folders using list_directory.');
+ const nativeSTSRuntime={catalog:async()=>({available:true,models:[{id:model,label:model,available:true,audioInput:true,audioOutput:true,context:8192}]}),transcribe:async(settings)=>{nativeCalls.push(['asr',settings.stsModel]);return {text:'Inspect the current folder'};},speak:async(settings,text,{onAudio})=>{nativeCalls.push(['speech',settings.stsModel,text]);onAudio(Buffer.alloc(2400),24000);return {audioBytes:2400};}};
+ const nativeAgentFetchImpl=async(url,options)=>{const req=JSON.parse(options.body);nativeCalls.push(['chat',req.model]);const prompt=req.messages.map(m=>m.content).join('\n');if(prompt.includes('pre-action Understanding Analysis module'))return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify({interpretation:'Inspect the folder',goal:'Inspect the folder',context:'User requested read-only folder inspection',uncertainty:'',approach:'Use directory read',continuation:false,answerFirst:false,workIntent:'new',evidenceRequired:true})}}]}),{status:200});const n=req.messages.filter(m=>m.role==='tool').length;let call=null;const defs=[['nori_find_plugins',{query:'Local Computer'}],['nori_read_skill',{pluginId:'LocalComputer'}],['nori_find_tools',{query:'list_directory'}],['nori_use_tool',{name:'list_directory',arguments:{path:'.'}}]];
+ if(req.tools?.length&&n<defs.length)call={id:'tool-'+n,type:'function',function:{name:defs[n][0],arguments:JSON.stringify(defs[n][1])}};
+ const payload={choices:[{finish_reason:call?'tool_calls':'stop',message:{content:call?null:'Directory inspected with verified tool.',...(call?{tool_calls:[call]}:{})}}]};return new Response(JSON.stringify(payload),{status:200,headers:{'content-type':'application/json'}});};
+ const toolAdapter={listLocalComputerTools:async()=>[{name:'list_directory',description:'List local directory contents',inputSchema:{type:'object',properties:{path:{type:'string'}}},metadata:{family:'filesystem',safety:'read'}}],invokeLocalComputer:async(name,args)=>{toolsCalled.push({name,args});return {isError:false,content:[{type:'text',text:'verified-test.txt'}]}}};
+ const app=createApp({dataDir:path.join(dir,'Data'),pluginDir:path.join(dir,'Plugins'),enableScopedSessions:true,enableUnderstandingLifecycle:true,enableAutomaticMemory:false,nativeSTSRuntime,nativeAgentFetchImpl,toolAdapter,modelBackend:{base:'mock://other',models:async()=>[{id:'other',name:'other'}],chat:async()=>{throw Error('Wrong model');}}});
+ t.after(async()=>{if(app.server.listening)await new Promise(r=>app.server.close(r));await fs.rm(dir,{recursive:true,force:true});});
+ await listenFetchSafe(app.server);const base='http://127.0.0.1:'+app.server.address().port,api=(url,method='GET',body)=>fetch(base+url,{method,headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+ const {group}=await(await api('/api/groups','POST',{name:'LiveAgent test'})).json(),gid=group.id,sid=group.rootSessionId;
+ app.store.updateSession(gid,sid,{model:providerModel});const v='/api/live-voice';
+ assert.equal((await api(v+'/settings','PUT',{agentEnabled:true,stsModel:model,language:'en',silenceSeconds:.6})).status,200);
+ const available=await(await api('/api/models')).json();assert.ok(available.models.some(m=>m.id===providerModel&&m.provider==='llamacpp'));
+ app.store.updateWorkspace(gid,{expectedRevision:app.store.getWorkspace(gid).revision,roleConfiguration:{mode:'split_conversation',understanding:'other'}});
+ assert.equal((await api(v+'/start','POST',{gid,sid,kind:'agent'})).status,409);
+ app.store.updateWorkspace(gid,{expectedRevision:app.store.getWorkspace(gid).revision,roleConfiguration:{mode:'unified'}});
+ app.store.setPluginAccess(gid,'LocalComputer',true,0);app.store.setPluginPermission(gid,'LocalComputer','allow',1,true);
+ const start=await api(v+'/start','POST',{gid,sid,kind:'agent'});assert.equal(start.status,200,await start.clone().text());const {id}=await start.json();
+ const sound=Buffer.alloc(6400);for(let i=0;i<sound.length;i+=2)sound.writeInt16LE(5000,i);
+ const frame=(seq,p)=>api(v+'/'+id+'/frame','POST',{seq,pcm:p.toString('base64')});
+ await frame(0,sound);await frame(1,Buffer.alloc(6400));await frame(2,Buffer.alloc(6400));const {final}=await(await frame(3,Buffer.alloc(6400))).json();assert.equal(final.model,providerModel);assert.equal(final.text,'Inspect the current folder');
+ const other=await api('/api/groups/'+gid+'/sessions/'+sid+'/chat','POST',{content:final.text,model:'other',requestId:final.id});assert.equal(other.status,409);
+ const chat=await api('/api/groups/'+gid+'/sessions/'+sid+'/chat','POST',{content:final.text,model:final.model,requestId:final.id,useTools:true,thinkMode:'off'});const result=await chat.text();assert.match(result,/event: done/);assert.match(result,/event: tool_result/);assert.equal(toolsCalled.length,1);
+ await wait(()=>nativeCalls.find(c=>c[0]==='speech'));assert.ok(nativeCalls.some(c=>c[0]==='asr'));assert.ok(nativeCalls.some(c=>c[0]==='chat'));assert.ok(nativeCalls.every(c=>c[1]===model));assert.equal(app.store.messages(gid,sid,50).filter(m=>m.role==='user'&&m.content===final.text).length,1);
+ await api(v+'/'+id+'/stop','POST',{});
+});
+
+test('Long Unified work keeps the exact LiveAgent lease alive until idle, without retaining an abandoned idle lease',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'nori-agent-lease-'));let now=0,busy=true;
+ t.mock.timers.enable({apis:['setInterval']});const a=createLiveVoice({dataDir:dir,now:()=>now,validateScope:()=>{},resolveAdapter:async()=>{},resolveAgentAdapter:async()=>({open:async()=>({push:async()=>{},finalize:async()=>({text:'done'}),cancel:async()=>{}})}),keepLeaseAlive:({kind})=>kind==='agent'&&busy});
+ t.after(async()=>{await a.close();await fs.rm(dir,{recursive:true,force:true});});
+ a.updateSettings({agentEnabled:true,stsModel:'LFM3-Audio-2B-Q4_K_M.gguf'});const {id}=await a.start({gid:'group',sid:'root',kind:'agent'});
+ now=60000;t.mock.timers.tick(5000);assert.equal(a.assertLease(id).id,id);
+ busy=false;now=65000;t.mock.timers.tick(5000);assert.equal(a.assertLease(id).id,id);
+ now=100001;t.mock.timers.tick(5000);assert.throws(()=>a.assertLease(id),/expired|not found/i);
+});

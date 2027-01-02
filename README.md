@@ -20,10 +20,11 @@ The experimental **ChatGPT-MCP External Intelligence bridge** exposes a separate
 
 Copied MIT components retain their original licenses: Local Computer (LConnect), Creative Apps (VGate), and OngoingUnderstanding. Bundled Node.js and npm dependencies keep their own licenses, documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [docs/DEPENDENCY_LICENSES.md](docs/DEPENDENCY_LICENSES.md). See [คำอธิบาย License ภาษาไทย](docs/LICENSING_TH.md). The repository is public; bundled components retain their own licenses.
 
-## Status — v0.47.31 (Windows x64)
+## Status — v0.47.32 (Windows x64)
 
 Start locally with `Start-Nori.cmd`. For a trusted LAN setup, configure your own address, port and password; the retired `Start-Nori-8898.cmd` is not included. See [Config and LAN Guide (Thai)](docs/CONFIG_TH.md). For safe shutdown before moving or deleting the Portable folder, run `Stop-Nori.cmd` and wait for `STOPPED successfully`. See [Portable Shutdown Guide (Thai)](docs/PORTABLE_SHUTDOWN_TH.md).
 
+- **v0.47.32 (LiveTalk and LiveAgent)** Adds mode-first switching from ChatGPT-MCP, optional native speech-to-speech using an independently running loopback llama.cpp server, one-model LiveAgent with the existing Unified Core and tool broker, shared speech model residency, and capability metadata fixes. Native audio models are not bundled; the experimentally verified LFM3-Audio-2B model speaks English (Thai not verified). [Thai release notes](docs/RELEASE_NOTES_v0.47.32_TH.md).
 - **v0.47.31 (Native ONNX dictation)** Adds typed, local-only whole-utterance Thai speech recognition adapters for VISAI OpenSpeech Flash, Pathumma FastConformer RNN-T and Typhoon ASR (offline export). No third-party Python worker is needed; streaming Live Voice remains a separate capability. [Thai release notes](docs/RELEASE_NOTES_v0.47.31_TH.md).
 - **v0.47.30 (Live Voice)** Continuous local streaming speech recognition and speech output in native two/three-model Main Chat; same Core, ordered final input, interrupt spoken replies without stopping work, independent voice settings. VISAI streaming CPU model tested with Thai speech and real browser audio. [Thai guide](docs/LIVE_VOICE_TH.md) · [Thai release notes](docs/RELEASE_NOTES_v0.47.30_TH.md).
 - **v0.47.29 (Role Continuity & Local Runtime Models)** Ordered role handoffs, runtime-grounded direct answers, recoverable work, independent role resource controls, a unified local model manager and precise Read Aloud tuning. [Thai release notes](docs/RELEASE_NOTES_v0.47.29_TH.md).
