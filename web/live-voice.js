@@ -1,5 +1,5 @@
 // Continuous capture and PCM transport. No recording is stored or sent to a
-// model except through the authenticated, explicitly opened Live Voice lease.
+// model except through the authenticated, explicitly opened LiveTalk lease.
 export function createPCMFramer(rate,emit){
  if(!Number.isFinite(rate)||rate<8000||rate>192000)throw Error('Unsupported microphone sample rate');
  const size=2560,step=rate/16000;let offset=0,next=0,previous=0,frame=new Int16Array(size),used=0;
@@ -21,7 +21,7 @@ export function createLiveVoiceClient({mode,button,status,caption,api,notify,onF
   if(mode.value==='live'&&mode.options[1].disabled){mode.value='normal';if(run)void stop();}
   const live=mode.value==='live';
   button.hidden=!live;button.disabled=!live||(!run&&(!scope.ready||!scope.model||!supported()));
-  button.textContent=run?'■':'🎙';button.title=!supported()?'Live Voice requires trusted HTTPS or localhost':run?'Stop Live Voice':'Start Live Voice';
+  button.textContent=run?'■':'🎙';button.title=!supported()?'LiveTalk requires trusted HTTPS or localhost':run?'Stop LiveTalk':'Start LiveTalk';
   button.setAttribute('aria-label',button.title);
   status.hidden=!live;status.textContent=run?(run.speaking?'Speaking':run.phase==='Listening'&&scope.thinking?'Thinking':run.phase):'Stopped';
   caption.hidden=!live||!run?.partial;caption.textContent=run?.partial||'';
@@ -42,7 +42,7 @@ export function createLiveVoiceClient({mode,button,status,caption,api,notify,onF
    const start=Math.max(r.output.currentTime+.025,r.nextTime);r.nextTime=start+buffer.duration;source.start(start);
    source.onended=()=>{r.sources.delete(source);if(!r.sources.size&&r.ended){r.speaking=false;render();}};
   }else if(event.type==='end'&&r.job===event.jobId){if(event.cancelled)cancelPlayback(r);r.ended=true;if(!r.sources.size)r.speaking=false;render();}
-  else if(event.type==='error'){cancelPlayback(r);notify(event.message||'Live Voice speech failed');render();}
+  else if(event.type==='error'){cancelPlayback(r);notify(event.message||'LiveTalk speech failed');render();}
  }
  const base64=buffer=>btoa(String.fromCharCode(...new Uint8Array(buffer)));
  async function drain(r){
@@ -73,7 +73,7 @@ export function createLiveVoiceClient({mode,button,status,caption,api,notify,onF
     r.events.onopen=()=>{clearTimeout(timer);resolve();};
     r.events.onerror=()=>{clearTimeout(timer);reject(Error('Voice stream disconnected'));fail(r,Error('Voice stream disconnected'));};
     r.events.onmessage=e=>{try{audio(r,JSON.parse(e.data));}catch(error){fail(r,error);}};
-    r.abort.signal.addEventListener('abort',()=>{clearTimeout(timer);reject(Error('Live Voice stopped'));},{once:true});
+    r.abort.signal.addEventListener('abort',()=>{clearTimeout(timer);reject(Error('LiveTalk stopped'));},{once:true});
    });
    if(run!==r)return;
    // Do not open the microphone until the model and receiver are ready: browsers may begin consuming audio as soon as getUserMedia resolves.
@@ -98,7 +98,7 @@ export function mountLiveVoiceSettings(content,settings,catalog,mountTTS){
  const toggle=(id,value)=>Object.assign(document.createElement('input'),{id,type:'checkbox',checked:!!value});
  const select=(id)=>Object.assign(document.createElement('select'),{id});
  const option=(value,text)=>Object.assign(document.createElement('option'),{value,textContent:text});
- const enabled=field('Enable Live Voice',toggle('liveVoiceEnabled',settings.enabled));
+ const enabled=field('Enable LiveTalk',toggle('liveVoiceEnabled',settings.enabled));
  const sttKeep=field('Keep recognition model loaded',toggle('liveVoiceSttKeepLoaded',settings.sttKeepLoaded));
  const barge=field('Allow interrupting spoken replies',toggle('liveVoiceBargeIn',settings.bargeIn!==false));
  const silence=field('End-of-turn silence (seconds)',Object.assign(document.createElement('input'),{id:'liveVoiceSilence',type:'range',min:'.5',max:'2',step:'.1',value:settings.silenceSeconds??1}));const delay=document.createElement('output');silence.parentNode.append(delay);silence.oninput=()=>delay.textContent=Number(silence.value).toFixed(1)+' s';silence.oninput();
@@ -113,11 +113,11 @@ export function mountLiveVoiceSettings(content,settings,catalog,mountTTS){
  }
  function languages(){language.replaceChildren(option('auto','Auto'));const m=providers.find(p=>p.id===provider.value)?.models.find(x=>x.id===model.value);for(const l of m?.package?.languages||['th','en'])language.append(option(l,l==='th'?'Thai':l==='en'?'English':l));language.value=[...language.options].some(o=>o.value===settings.language)?settings.language:'auto';}
  provider.onchange=models;model.onchange=languages;models();
- const heading=document.createElement('h3');heading.textContent='Live Voice speech output';content.append(heading);
+ const heading=document.createElement('h3');heading.textContent='LiveTalk speech output';content.append(heading);
  const section=document.createElement('div');content.append(section);
  const readTTS=mountTTS(section,{...settings,enabled:true,autoRead:false,keepLoaded:settings.ttsKeepLoaded,provider:settings.ttsProvider,model:settings.ttsModel,voice:settings.ttsVoice},catalog.tts||{models:[]});
  for(const id of ['readAloudEnabled','readAloudAuto'])section.querySelector('#'+id)?.parentElement.remove();
- const note=document.createElement('p');note.className='hint';note.textContent='Live Voice works only in native two- or three-model Main Chat. It uses genuine installed streaming speech recognition; recordings are never saved. Local TTS shares the same runtime with Read Aloud.';content.append(note);
+ const note=document.createElement('p');note.className='hint';note.textContent='LiveTalk works only in native two- or three-model Main Chat. It uses genuine installed streaming speech recognition; recordings are never saved. Local TTS shares the same runtime with Read Aloud.';content.append(note);
  const render=()=>{const ready=!!model.value&&!!section.querySelector('#readAloudModel')?.value&&!!section.querySelector('#readAloudVoice')?.value;enabled.disabled=!ready;if(!ready)enabled.checked=false;};content.addEventListener('change',render);render();
  return ()=>{const t=readTTS();return {enabled:enabled.checked,sttKeepLoaded:sttKeep.checked,bargeIn:barge.checked,silenceSeconds:Number(silence.value),sttProvider:provider.value||settings.sttProvider,sttModel:model.value,language:language.value,ttsProvider:t.provider,ttsModel:t.model,ttsVoice:t.voice,ttsKeepLoaded:t.keepLoaded,speed:t.speed,gainDb:t.gainDb,pitchSemitones:t.pitchSemitones,bassDb:t.bassDb,trebleDb:t.trebleDb,formantPreserve:t.formantPreserve,seed:t.seed};};
 }

@@ -15,22 +15,22 @@ try{
  browser=await chromium.launchPersistentContext(path.join(temp,'Profile'),{headless:true,args:['--no-first-run','--disable-extensions','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+wav]});
  const page=browser.pages()[0]||await browser.newPage();page.setDefaultTimeout(20000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(base,{waitUntil:'domcontentloaded'});await page.locator('.groupTitle').filter({hasText:'Live UI'}).click();await page.waitForFunction(()=>!document.querySelector('#messageInput').disabled);
- assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),true);
- await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Live Voice',exact:true}).click();await page.locator('#liveVoiceEnabled').check();await page.locator('#liveVoiceSilence').fill('0.6');await page.locator('#dialogSave').click();
+ assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),true);assert.equal(await page.locator('#chatMode option[value=live]').textContent(),'LiveTalk');
+ await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'LiveTalk',exact:true}).click();await page.getByText('Enable LiveTalk',{exact:true}).waitFor();await page.getByRole('heading',{name:'LiveTalk speech output'}).waitFor();await page.locator('#liveVoiceEnabled').check();await page.locator('#liveVoiceSilence').fill('0.6');await page.locator('#dialogSave').click();
  assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),true);
  for(const mode of ['split_conversation','split_all']){
   app.store.updateWorkspace(gid,{expectedRevision:app.store.getWorkspace(gid).revision,roleConfiguration:{mode,understanding:'analysis',working:'worker'}});
   await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>!document.querySelector('#chatMode option[value=live]').disabled&&!document.querySelector('#modelSelect').disabled);
   await page.locator('#chatMode').selectOption('live');await page.locator('#messageInput').fill('Typed draft must stay untouched');
-  const before=finals;await page.locator('#liveVoiceBtn').click();
+  const before=finals;assert.equal(await page.locator('#liveVoiceBtn').getAttribute('aria-label'),'Start LiveTalk');await page.locator('#liveVoiceBtn').click();await page.getByRole('button',{name:'Stop LiveTalk',exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('#liveVoiceCaption').textContent==='Fixture partial');
   await page.waitForFunction(n=>document.querySelector('#messages').textContent.includes('Live voice fixture final '+n),before+1);
   await page.waitForFunction(()=>document.querySelector('#messages').textContent.includes('LIVE_REPLY'));
   await page.locator('#liveVoiceBtn').click();await page.waitForFunction(()=>document.querySelector('#liveVoiceStatus').textContent==='Stopped');
-  assert.equal(await page.locator('#messageInput').inputValue(),'Typed draft must stay untouched');
+  assert.equal(await page.locator('#liveVoiceBtn').getAttribute('aria-label'),'Start LiveTalk');assert.equal(await page.locator('#messageInput').inputValue(),'Typed draft must stay untouched');
   const messages=app.store.messages(gid,sid,100).filter(m=>m.role==='user'&&m.content==='Live voice fixture final '+(before+1));assert.equal(messages.length,1);
   await page.locator('#chatMode').selectOption('normal');assert.equal(await page.locator('#liveVoiceBtn').isVisible(),false);
  }
  assert.equal(leaseCount,2);assert.equal(closes,2);assert.ok(speech>=2);assert.deepEqual(errors,[]);
- console.log('LIVE_VOICE_UI_FIXTURE_PASS continuous mic, real browser transport, one final per role mode, independent settings, draft preserved, scoped TTS, stop');
+ console.log('LIVE_VOICE_UI_FIXTURE_PASS LiveTalk labels, continuous mic, real browser transport, one final per role mode, independent settings, draft preserved, scoped TTS, stop');
 }finally{await browser?.close();await new Promise(r=>app.server.close(r));fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:150});}

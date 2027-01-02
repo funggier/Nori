@@ -40,7 +40,7 @@ export function createStreamingONNXRuntime({packages}={}){
  }
  async function configure(settings){desired={...settings};retain=!!(settings.enabled&&settings.sttKeepLoaded&&settings.sttProvider==='localonnx'&&settings.sttModel);if(leased)return;if(!retain){await dispose(current);return;}if(catalog().some(m=>m.id===settings.sttModel&&m.available))await load(settings.sttModel);else await dispose(current);}
  return {catalog,status,acquire,configure,
-  async unload(model){if(leased&&current?.model===model)throw fail('Stop active Live Voice before removing this model',409);if(current?.model===model)await dispose(current);},
+  async unload(model){if(leased&&current?.model===model)throw fail('Stop active LiveTalk before removing this model',409);if(current?.model===model)await dispose(current);},
   async close(){closed=true;retain=false;leased=false;await dispose(current);}
  };
 }

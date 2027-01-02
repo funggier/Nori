@@ -231,12 +231,12 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
   liveVoice=createLiveVoice({dataDir,
     validateScope:({gid,sid})=>{
       const group=store.getGroup(gid),session=store.getSession(gid,sid);
-      if(!scopedExecution(gid)||group.rootSessionId!==sid||session.sessionRole==='child'||session.externalIntelligenceProvider==='chatgpt-mcp'||store.getWorkspace(gid).roleConfiguration.mode==='unified'||runtimeClosing||deletingGroups.has(gid))throw requestError('Live Voice requires native two- or three-model Root Session',409);
+      if(!scopedExecution(gid)||group.rootSessionId!==sid||session.sessionRole==='child'||session.externalIntelligenceProvider==='chatgpt-mcp'||store.getWorkspace(gid).roleConfiguration.mode==='unified'||runtimeClosing||deletingGroups.has(gid))throw requestError('LiveTalk requires native two- or three-model Root Session',409);
     },
     resolveAdapter:async(settings,signal)=>{
       await liveResidency;
       const description=await tts.describe();
-      if(!description.models?.some(m=>m.id===settings.ttsModel&&m.available&&m.voices?.some(v=>v.id===settings.ttsVoice)))throw requestError('Choose an available Live Voice TTS voice',409);
+      if(!description.models?.some(m=>m.id===settings.ttsModel&&m.available&&m.voices?.some(v=>v.id===settings.ttsVoice)))throw requestError('Choose an available LiveTalk TTS voice',409);
       return liveRuntime.acquire(settings,signal);
     },
     onBarge:({id})=>readAloud.cancelLive(id),
@@ -2589,7 +2589,7 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
         }
         if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true, version: appVersion, processId: process.pid, instanceRoot: projectDir, api: true, ollama: models.base || 'backend-adapter' });
                 if(route.startsWith('/api/live-voice/')){
-          if(!isLoopbackHost(remoteAddress)&&!req.socket.encrypted)throw requestError('Live Voice requires trusted HTTPS on LAN or localhost',403);
+          if(!isLoopbackHost(remoteAddress)&&!req.socket.encrypted)throw requestError('LiveTalk requires trusted HTTPS on LAN or localhost',403);
           if(req.headers.origin&&new URL(req.headers.origin).protocol!==(req.socket.encrypted?'https:':'http:'))throw requestError('Origin scheme does not match connection',403);
           if(req.method==='GET'&&route==='/api/live-voice/settings')return json(res,200,{settings:liveVoice.getSettings()});
           if(req.method==='PUT'&&route==='/api/live-voice/settings'){const settings=liveVoice.updateSettings(await payload(req,4096));configureLive(settings);return json(res,200,{settings});}
@@ -2601,13 +2601,13 @@ export function createApp({ dataDir = process.env.NORI_DATA_DIR || path.join(pro
             const [,id,op]=voiceRoute;
             if(op==='frame'&&req.method==='POST'){
               const b=await payload(req,12000);
-              if(typeof b.pcm!=='string'||b.pcm.length>8536||!/^[A-Za-z0-9+/]*={0,2}$/.test(b.pcm))throw requestError('Invalid Live Voice PCM frame');
-              const pcm=Buffer.from(b.pcm,'base64');if(pcm.toString('base64')!==b.pcm)throw requestError('Invalid Live Voice PCM encoding');
+              if(typeof b.pcm!=='string'||b.pcm.length>8536||!/^[A-Za-z0-9+/]*={0,2}$/.test(b.pcm))throw requestError('Invalid LiveTalk PCM frame');
+              const pcm=Buffer.from(b.pcm,'base64');if(pcm.toString('base64')!==b.pcm)throw requestError('Invalid LiveTalk PCM encoding');
               return json(res,200,await liveVoice.frame(id,b.seq,pcm));
             }
             if(op==='stop'&&req.method==='POST')return json(res,200,{stopped:await liveVoice.stop(id)});
             if(op==='events'&&req.method==='GET'){
-              liveVoice.assertLease(id);if(liveVoiceResponses.has(id))throw requestError('Live Voice already has a connected receiver',409);
+              liveVoice.assertLease(id);if(liveVoiceResponses.has(id))throw requestError('LiveTalk already has a connected receiver',409);
               res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'});
               liveVoiceResponses.set(id,res);
               const detach=readAloud.subscribe(id,event=>{

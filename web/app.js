@@ -55,7 +55,7 @@ async function submitLiveVoice(final){
   // Only an unadmitted final falls back to the original Session's editable draft.
   const append=old=>old+(old&&!/\s$/.test(old)?' ':'')+final.text;
   try{if(current()){ui.input.value=append(ui.input.value);persistComposerDraft();enableControls();}else{const key=composerDraftKey(final.gid,final.sid);sessionStorage.setItem(key,append(sessionStorage.getItem(key)||''));}}catch{}
-  toast('Live Voice final not sent automatically; kept in its Chat draft.');return;
+  toast('LiveTalk final not sent automatically; kept in its Chat draft.');return;
  }
  if(state.busy)await sendChatInput(final);else void sendMessage(final);
 }
@@ -179,7 +179,7 @@ function surfaceNav(mode,scope){
    }
  }else if(scope?.kind==='global'){
    add('Providers',openSettings);add('Role Configuration Default',openRoleDefaults);add('Generation Process Scheduler',openModelScheduler);
-   add('Voice Input',openVoiceInputSettings);add('Live Voice',openLiveVoiceSettings);add('Local Runtime Models',()=>openModelPackages('localpython-models'));add('Read Aloud',openReadAloudSettings);add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
+   add('Voice Input',openVoiceInputSettings);add('LiveTalk',openLiveVoiceSettings);add('Local Runtime Models',()=>openModelPackages('localpython-models'));add('Read Aloud',openReadAloudSettings);add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
  }else if(scope?.kind==='group'){
    add('Group Settings',()=>openGroupSettings(scope.gid));add('Plugins & Permissions',()=>openPluginSettings(scope.gid));
    add('Group Status',()=>openWorkspaceStatus(scope.gid));add('Group Files',()=>openGroupFiles(scope.gid));add('NoriComputer',()=>openNoriComputer(scope.gid));
@@ -2045,7 +2045,7 @@ async function openModelPackages(provider){
 }
 function watchVoiceResidency(route,id){const epoch=surfaceEpoch;let busy=false;const refresh=async()=>{if(surfaceEpoch!==epoch||!$('dialog').open){clearInterval(timer);return;}if(busy)return;busy=true;try{const {residency}=await api(route);const el=$(id);if(el&&surfaceEpoch===epoch&&residency)el.textContent='Model status: '+(residency.state||'unknown')+(residency.model?' · '+residency.model:'')+(residency.error?' · '+residency.error:residency.reason?' · '+residency.reason:'');}catch{}finally{busy=false;}};const timer=setInterval(refresh,1800);void refresh();}
 async function openReadAloudSettings(){const [{settings},catalog]=await Promise.all([api('/api/read-aloud/settings'),api('/api/read-aloud/models')]);let read;openGlobalPage('Read Aloud',content=>{read=mountReadAloudSettings(content,settings,catalog);},async()=>{const result=await api('/api/read-aloud/settings','PUT',read());readAloudClient.setSettings(result.settings);},'Save');watchVoiceResidency('/api/read-aloud/status','readAloudResidency');}
-async function openLiveVoiceSettings(){const [{settings},catalog]=await Promise.all([api('/api/live-voice/settings'),api('/api/live-voice/models')]);let read;openGlobalPage('Live Voice',content=>{read=mountLiveVoiceSettings(content,settings,catalog,mountReadAloudSettings);},async()=>{const result=await api('/api/live-voice/settings','PUT',read());liveVoiceClient.setSettings(result.settings);},'Save');}
+async function openLiveVoiceSettings(){const [{settings},catalog]=await Promise.all([api('/api/live-voice/settings'),api('/api/live-voice/models')]);let read;openGlobalPage('LiveTalk',content=>{read=mountLiveVoiceSettings(content,settings,catalog,mountReadAloudSettings);},async()=>{const result=await api('/api/live-voice/settings','PUT',read());liveVoiceClient.setSettings(result.settings);},'Save');}
 async function openVoiceInputSettings(){
  const [{settings},catalog]=await Promise.all([api('/api/voice-input/settings'),api('/api/voice-input/models')]);let read;
  openGlobalPage('Voice Input',content=>{read=mountVoiceSettings(content,settings,catalog);},async()=>{const result=await api('/api/voice-input/settings','PUT',read());voiceComposer.setSettings(result.settings);},'Save');watchVoiceResidency('/api/voice-input/status','voiceResidency');

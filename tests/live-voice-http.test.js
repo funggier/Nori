@@ -14,7 +14,7 @@ test('HTTP Live Voice rejects unified or invalid root, then streams partial and 
  const settings={enabled:true,sttProvider:'localonnx',sttModel:'stream',ttsProvider:'localpython',ttsModel:'voice',ttsVoice:'th',silenceSeconds:.6};
  assert.equal((await api(v+'/settings','PUT',settings)).status,200);
  const {group}=await(await api('/api/groups','POST',{name:'Live test'})).json(),gid=group.id,sid=group.rootSessionId;
- assert.equal((await api(v+'/start','POST',{gid,sid})).status,409);
+ const denied=await api(v+'/start','POST',{gid,sid});assert.equal(denied.status,409);assert.match(await denied.text(),/LiveTalk requires native two- or three-model Root Session/);
  const w=await(await api('/api/groups/'+gid+'/workspace')).json();
  const config={...w.workspace.roleConfiguration,mode:'split_conversation',understanding:'analysis'};
  const res=await api('/api/groups/'+gid+'/workspace','PUT',{expectedRevision:w.workspace.revision,roleConfiguration:config});assert.equal(res.status,200,await res.text());

@@ -7,7 +7,7 @@ const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const RATE=16000,MAX_UTTERANCE=120*RATE,MAX_FRAME=3200,PREROLL=6400,IDLE_MS=30000;
 export const LIVE_VOICE_DEFAULTS=Object.freeze({enabled:false,sttProvider:'localonnx',sttModel:'',language:'th',silenceSeconds:1,sttKeepLoaded:false,ttsProvider:'localpython',ttsModel:'',ttsVoice:'',ttsKeepLoaded:false,bargeIn:true,...voiceSettings()});
 function normalize(patch,previous=LIVE_VOICE_DEFAULTS){
- if(!patch||typeof patch!=='object'||Array.isArray(patch))throw fail('Invalid Live Voice settings');
+ if(!patch||typeof patch!=='object'||Array.isArray(patch))throw fail('Invalid LiveTalk settings');
  const next={...previous};
  for(const k of ['enabled','sttKeepLoaded','ttsKeepLoaded','bargeIn'])if(Object.hasOwn(patch,k)){if(typeof patch[k]!=='boolean')throw fail('Invalid '+k);next[k]=patch[k];}
  for(const k of ['sttModel','ttsModel','ttsVoice'])if(Object.hasOwn(patch,k)){if(typeof patch[k]!=='string'||patch[k].length>200||/[\x00-\x1f]/.test(patch[k]))throw fail('Invalid '+k);next[k]=patch[k].trim();}
@@ -22,11 +22,11 @@ function speech(pcm){
  return Math.sqrt(energy/(pcm.length/2))>=.012;
 }
 export function createLiveVoice({dataDir,validateScope,resolveAdapter,onBarge=()=>{},onClose=()=>{},now=Date.now}={}){
- if(!dataDir||typeof validateScope!=='function'||typeof resolveAdapter!=='function')throw TypeError('Live Voice needs scope and streaming adapter');
+ if(!dataDir||typeof validateScope!=='function'||typeof resolveAdapter!=='function')throw TypeError('LiveTalk needs scope and streaming adapter');
  const file=path.join(dataDir,'Global','live-voice.json');let settings={...LIVE_VOICE_DEFAULTS},closed=false;
- try{settings=normalize(JSON.parse(fs.readFileSync(file,'utf8')));}catch(e){if(e.code!=='ENOENT')throw fail('Invalid persisted Live Voice settings',500);}
+ try{settings=normalize(JSON.parse(fs.readFileSync(file,'utf8')));}catch(e){if(e.code!=='ENOENT')throw fail('Invalid persisted LiveTalk settings',500);}
  const leases=new Map(),groups=new Map();
- const get=id=>{const r=leases.get(id);if(!r||r.stopped)throw fail('Live Voice lease expired or not found',404);return r;};
+ const get=id=>{const r=leases.get(id);if(!r||r.stopped)throw fail('LiveTalk lease expired or not found',404);return r;};
  function reset(r){r.stream=null;r.utterance=0;r.quiet=0;r.pre=[];r.preSamples=0;r.partial='';r.carrySpeech=false;}
  async function stop(id){
   const r=leases.get(id);if(!r||r.stopped)return false;r.stopped=true;r.abort.abort();leases.delete(id);if(groups.get(r.gid)===id)groups.delete(r.gid);
@@ -36,13 +36,13 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,onBarge=()
  }
  const expire=setInterval(()=>{for(const r of leases.values())if(!r.busy&&now()-r.lastAt>IDLE_MS)void stop(r.id);},5000);expire.unref?.();
  async function start({gid,sid}={}){
-  if(closed||!settings.enabled)throw fail('Live Voice is disabled',409);
+  if(closed||!settings.enabled)throw fail('LiveTalk is disabled',409);
   if(!settings.sttModel||!settings.ttsModel||!settings.ttsVoice)throw fail('Select installed speech recognition and speech output models',409);
   await validateScope({gid,sid});
-  if(closed||!settings.enabled)throw fail('Live Voice is disabled',409);
-  if(groups.has(gid)||leases.size>=8)throw fail('A Live Voice session is already active or capacity is reached',409);
+  if(closed||!settings.enabled)throw fail('LiveTalk is disabled',409);
+  if(groups.has(gid)||leases.size>=8)throw fail('A LiveTalk session is already active or capacity is reached',409);
   const id=crypto.randomUUID(),r={id,gid,sid,settings:{...settings},abort:new AbortController(),seq:-1,lastAck:null,lastHash:'',lastAt:now(),busy:true,stopped:false};reset(r);leases.set(id,r);groups.set(gid,id);
-  try{const adapter=await resolveAdapter(r.settings,r.abort.signal);if(r.stopped){await adapter?.close?.();throw fail('Live Voice lease expired',409);}if(!adapter||typeof adapter.open!=='function')throw fail('Selected model has no streaming adapter',409);r.adapter=adapter;r.busy=false;return {id,gid,sid,phase:'listening',maxFrameSamples:MAX_FRAME};}
+  try{const adapter=await resolveAdapter(r.settings,r.abort.signal);if(r.stopped){await adapter?.close?.();throw fail('LiveTalk lease expired',409);}if(!adapter||typeof adapter.open!=='function')throw fail('Selected model has no streaming adapter',409);r.adapter=adapter;r.busy=false;return {id,gid,sid,phase:'listening',maxFrameSamples:MAX_FRAME};}
   catch(e){await stop(id);throw e;}
  }
  async function frame(id,seq,pcm){
@@ -62,7 +62,7 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,onBarge=()
     else{
      if(r.settings.bargeIn){barge=true;await onBarge({id:r.id,gid:r.gid,sid:r.sid});}
      const stream=await r.adapter.open({language:r.settings.language,signal:r.abort.signal});
-     if(r.stopped){await stream.cancel?.();throw fail('Live Voice lease expired',409);}r.stream=stream;
+     if(r.stopped){await stream.cancel?.();throw fail('LiveTalk lease expired',409);}r.stream=stream;
      for(const pre of r.pre){await r.stream.push(pre);r.utterance+=pre.length/2;}
      r.pre=[];r.preSamples=0;r.carrySpeech=false;
     }
@@ -83,7 +83,7 @@ export function createLiveVoice({dataDir,validateScope,resolveAdapter,onBarge=()
  }
  return {
   getSettings:()=>({...settings}),
-  updateSettings(patch){if(closed)throw fail('Live Voice closed',503);const next=normalize(patch,settings);
+  updateSettings(patch){if(closed)throw fail('LiveTalk closed',503);const next=normalize(patch,settings);
    fs.mkdirSync(path.dirname(file),{recursive:true});const tmp=file+'.'+crypto.randomUUID()+'.tmp';try{fs.writeFileSync(tmp,JSON.stringify(next,null,2)+'\n',{mode:0o600});fs.renameSync(tmp,file);}finally{fs.rmSync(tmp,{force:true});}
    const changed=Object.keys(next).some(k=>next[k]!==settings[k]);settings=next;if(changed)for(const r of leases.values())void stop(r.id);return {...settings};},
   start,frame,stop,

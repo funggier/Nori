@@ -26,7 +26,7 @@ try{
  await page.goto(base,{waitUntil:'domcontentloaded'});await page.locator('.groupTitle').filter({hasText:'Real Live Voice'}).click();
  await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Local Runtime Models',exact:true}).click();await page.locator('#acceptLocalPythonRuntimeTerms').check();await page.getByText('LocalPython runtime ready.',{exact:true}).waitFor();
  await page.locator('#modelPackagePicker').setInputFiles(pack);await page.locator('#trustModelWorker').check();await page.locator('#installModelPackage').click();await page.getByText('ID: makham-paradee@1.0.0',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Live Voice',exact:true}).click();
+ await page.getByRole('button',{name:'LiveTalk',exact:true}).click();
  await page.locator('#liveVoiceSttModel').selectOption(installed.id);await page.locator('#readAloudModel').selectOption('makham-paradee@1.0.0');await page.locator('#readAloudVoice').selectOption('paradee_thai');await page.locator('#liveVoiceSttKeepLoaded').check();await page.locator('#readAloudKeepLoaded').check();await page.locator('#liveVoiceEnabled').check();await page.locator('#dialogSave').click();
  await page.waitForFunction(()=>!document.querySelector('#chatMode option[value=live]').disabled);
  await page.locator('#chatMode').selectOption('live');await page.locator('#messageInput').fill('Preserved draft');await page.locator('#liveVoiceBtn').click();
