@@ -78,12 +78,13 @@ def synth(root,m,folder,voice,resident=False):
     with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,cwd=str(root),env=env,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as worker:
         try:
             seq=0
-            def request(text,speed=1.0,seed=100):
+            def request(text,speed=1.0,seed=100,voice_id=voice):
+                if voice_id not in {x["id"] for x in m["engine"]["voices"]}: raise ValueError("unknown voice")
                 if type(speed) not in (int,float) or not 0.5<=speed<=5.0: raise ValueError('TTS speed must be between 0.5 and 5.0')
                 if type(seed) is not int or not 0<=seed<=2147483647: raise ValueError('Invalid TTS seed')
                 nonlocal seq
                 seq+=1
-                req={"version":1,"method":"synthesize","request_id":seq,"text":text,"voice_id":voice,"speed":speed,"seed":seed}
+                req={"version":1,"method":"synthesize","request_id":seq,"text":text,"voice_id":voice_id,"speed":speed,"seed":seed}
                 worker.stdin.write(json.dumps(req,ensure_ascii=False,separators=(",",":")).encode()+b"\n");worker.stdin.flush()
                 res=worker.stdout.readline(44_000_001)
                 if not res or len(res)>44_000_000 or not res.endswith(b"\n"): raise ValueError("invalid worker response")
@@ -111,7 +112,7 @@ def synth(root,m,folder,voice,resident=False):
                     current,installed=find(root,m["package"]["id"],m["package"]["version"])
                     if canonical(current)!=approved: raise ValueError("installed model changed")
                     verify(root,current,installed)
-                pcm=request(text,msg.get('speed',1.0),msg.get('seed',100))
+                pcm=request(text,msg.get('speed',1.0),msg.get('seed',100),msg.get('voice',voice) if resident else voice)
                 reply({"ok":True,"sampleRate":rate,"pcm":base64.b64encode(pcm).decode("ascii")})
                 del pcm,text,msg,line
         finally:

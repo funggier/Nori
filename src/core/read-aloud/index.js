@@ -46,7 +46,7 @@ export function createReadAloud({dataDir,provider}={}){
     }
     emit(job,{type:'end',cancelled:ctl.signal.aborted});
    }catch(e){if(ctl.signal.aborted){if(started)emit(job,{type:'end',cancelled:true});}else emit(job,{type:'error',message:String(e.message||'Speech synthesis failed').slice(0,300)});}
-   finally{active=null;if(residencyDirty||job.live)syncResidency();}
+   finally{active=null;if(residencyDirty||job.live||liveResident)syncResidency();}
   }
  }).finally(()=>{pump=null;if(queue.length&&!closed)launch();});}
  function add(message,manual,receivers,override=null,live=null){const segments=speechSegments(message.content);if(!segments.length)return null;const job={id:crypto.randomUUID(),message:{id:message.id,gid:message.gid,sid:message.sid},segments,settings:{...(override||settings)},manual,live,receivers,controller:new AbortController()};queue.push(job);launch();return job.id;}

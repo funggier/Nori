@@ -86,20 +86,31 @@ function spawnResident(root,kind,selected){
 }
 
 /** Wrap lazy model provider with independent optional resident lifecycle. */
-export function attachLocalPythonResident(base,{dataDir,kind}){
+export function attachLocalPythonResident(base,{dataDir,kind,spawnSession=spawnResident}){
  const root=path.resolve(dataDir,'ModelPackages','LocalPython');let keep=false,current=null,desired=null,active=null,closed=false;
  function claim(){if(closed)throw fail('LocalPython provider closed',503);if(active)throw fail('LocalPython '+kind+' is busy');const ctl=new AbortController();active=ctl;return ctl}
  function release(ctl){if(active===ctl)active=null}
  async function retire(session=current){if(!session)return;await session.stop();if(current===session)current=null}
  async function ensure(selected,signal){
   if(signal?.aborted)throw abortError();
-  if(current?.ready&&current.selected.model===selected.model&&current.selected.voice===selected.voice)return current;
+  // TTS voices are request-level settings; model identity—not voice—is
+  // the resident worker identity. Keep the warm worker across voice changes.
+  if(current?.ready&&current.selected.model===selected.model){
+   if(kind==='tts'){
+    if(!current.voiceIds.has(selected.voice))throw fail('Selected TTS voice is unavailable',422);
+    current.selected.voice=selected.voice;
+   }
+   return current;
+  }
   await retire();if(signal?.aborted)throw abortError();
   const inventory=await base.describe();
-  if(!inventory.runtimeReady||!inventory.models.some(m=>m.id===selected.model&&m.available&&m.trusted))throw fail('Selected approved LocalPython model is unavailable',422);
+  const installed=inventory.models.find(m=>m.id===selected.model&&m.available&&m.trusted);
+  if(!inventory.runtimeReady||!installed)throw fail('Selected approved LocalPython model is unavailable',422);
+  const voiceIds=kind==='tts'?new Set((installed.voices||[]).map(v=>v.id)):null;
+  if(voiceIds&&!voiceIds.has(selected.voice))throw fail('Selected TTS voice is unavailable',422);
   await fs.mkdir(path.join(root,'cache','temp'),{recursive:true});await fs.mkdir(path.join(root,'data'),{recursive:true});
   if(signal?.aborted)throw abortError();
-  const session=spawnResident(root,kind,selected);current=session;
+  const session=spawnSession(root,kind,selected);session.voiceIds=voiceIds;current=session;
   try{await session.initialize(signal);return session}
   catch(e){await retire(session);throw e}
  }
@@ -148,7 +159,7 @@ export function attachLocalPythonResident(base,{dataDir,kind}){
     if(typeof text!=='string'||!text.trim()||Array.from(text).length>5000||Buffer.byteLength(JSON.stringify({text}))>19000)throw fail('Invalid speech segment',400);
     const controls=opts.controlsForSegment?.(),effectiveSpeed=controls?.speed??speed,effectiveSeed=controls?.seed??seed;
     if(!Number.isFinite(effectiveSpeed)||effectiveSpeed<.5||effectiveSpeed>5||!Number.isSafeInteger(effectiveSeed)||effectiveSeed<0||effectiveSeed>2147483647)throw fail('Invalid TTS speed or seed',400);
-    inFlight=true;const r=await session.request({text,newJob,speed:effectiveSpeed,seed:effectiveSeed},signal);inFlight=false;newJob=false;
+    inFlight=true;const r=await session.request({text,newJob,voice:selected.voice,speed:effectiveSpeed,seed:effectiveSeed},signal);inFlight=false;newJob=false;
     const pcm=Buffer.from(r.pcm,'base64');if(!Number.isInteger(r.sampleRate)||r.sampleRate<8000||r.sampleRate>96000||!pcm.length||pcm.length%2||pcm.length>32_000_000)throw fail('Invalid TTS audio',502);
     yield {sampleRate:r.sampleRate,pcm,...(controls?{speechControls:controls}:{})};
    }
