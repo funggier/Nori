@@ -13,17 +13,17 @@ export function createPCMFramer(rate,emit){
   offset+=samples.length;
  }};
 }
-export function createLiveVoiceClient({mode,button,status,caption,api,notify,onFinal,onMode}){
+export function createLiveVoiceClient({mode,button,status,caption,api,notify,onFinal,onNativeCommitted,onMode}){
  let settings={enabled:false},scope={gid:null,sid:null,eligible:false,ready:false,model:''},run=null;
  const supported=()=>window.isSecureContext&&!!navigator.mediaDevices?.getUserMedia&&!!window.AudioContext&&!!window.AudioWorkletNode;
  function render(){
   mode.options[1].disabled=!scope.eligible||!settings.enabled;
   if(mode.value==='live'&&mode.options[1].disabled){mode.value='normal';if(run)void stop();}
   const live=mode.value==='live';
-  button.hidden=!live;button.disabled=!live||(!run&&(!scope.ready||!scope.model||!supported()));
+  button.hidden=!live;button.disabled=!live||(!run&&(!(settings.mode==='sts'?scope.transportReady:scope.ready)||!(settings.mode==='sts'?settings.stsModel:scope.model)||!supported()));
   button.textContent=run?'■':'🎙';button.title=!supported()?'LiveTalk requires trusted HTTPS or localhost':run?'Stop LiveTalk':'Start LiveTalk';
   button.setAttribute('aria-label',button.title);
-  status.hidden=!live;status.textContent=run?(run.speaking?'Speaking':run.phase==='Listening'&&scope.thinking?'Thinking':run.phase):'Stopped';
+  status.hidden=!live;status.title=settings.mode==='sts'?'Native STS: '+String(settings.stsModel||'No model selected').split(/[\\/]/).at(-1):'STT + TTS';status.textContent=run?(run.speaking?'Speaking':run.phase==='Listening'&&scope.thinking?'Thinking':run.phase):'Stopped';
   caption.hidden=!live||!run?.partial;caption.textContent=run?.partial||'';
   onMode?.(live);
  }
@@ -33,6 +33,7 @@ export function createLiveVoiceClient({mode,button,status,caption,api,notify,onF
  function fail(r,e){if(run!==r)return;notify(e.message||String(e));void stop();}
  function audio(r,event){
   if(run!==r)return;
+  if(event.type==='native-committed'){void Promise.resolve(onNativeCommitted?.(event)).catch(e=>notify(e.message));return;}
   if(event.type==='start'){r.job=event.jobId;r.speaking=true;r.ended=false;render();}
   else if(event.type==='chunk'&&r.job===event.jobId){
    if(r.output.state!=='running')return;
@@ -53,13 +54,13 @@ export function createLiveVoiceClient({mode,button,status,caption,api,notify,onF
    if(run!==r)return;
    if(ack.seq!==seq)throw Error('Invalid voice frame acknowledgement');
    if(ack.barge&&r.speaking)cancelPlayback(r);
-   r.partial=ack.partial||'';r.phase=ack.phase==='recognizing'?'Recognizing':'Listening';
+   r.partial=ack.partial||'';r.phase=ack.phase==='recognizing'?'Recognizing':ack.phase==='thinking'?'Thinking':'Listening';
    if(ack.final){r.phase='Thinking';r.partial='';void Promise.resolve(onFinal(ack.final)).catch(e=>notify(e.message));}
    render();
   }}catch(e){fail(r,e);}finally{r.draining=false;}
  }
  async function start(){
-  if(run||mode.value!=='live'||!scope.ready||!scope.eligible||!supported())return;
+  if(run||mode.value!=='live'||!(settings.mode==='sts'?scope.transportReady:scope.ready)||!scope.eligible||!supported())return;
   const r={...scope,phase:'Opening microphone',seq:0,queue:[],partial:'',abort:new AbortController(),sources:new Set(),nextTime:0,job:null,speaking:false};run=r;render();
   try{
    r.output=new AudioContext();r.input=new AudioContext();await Promise.all([r.output.resume(),r.input.resume(),r.input.audioWorklet.addModule('/voice-input-worklet.js')]);
@@ -91,14 +92,28 @@ export function createLiveVoiceClient({mode,button,status,caption,api,notify,onF
  }
  mode.addEventListener('change',()=>{if(mode.value!=='live')void stop();render();});
  button.addEventListener('click',()=>run?void stop():void start());window.addEventListener('pagehide',()=>{void stop();});
- return {setScope(value){const changed=value.gid!==scope.gid||value.sid!==scope.sid||value.model!==scope.model;if(changed&&run)void stop();if(value.gid!==scope.gid||value.sid!==scope.sid)mode.value='normal';scope=value;render();},setSettings(value){const changed=JSON.stringify(settings)!==JSON.stringify(value);settings={...value};if(changed&&run)void stop();render();},isLive:()=>mode.value==='live',active:()=>!!run,stop,render};
+ return {setScope(value){const changed=value.gid!==scope.gid||value.sid!==scope.sid||(settings.mode!=='sts'&&value.model!==scope.model);if(changed&&run)void stop();if(value.gid!==scope.gid||value.sid!==scope.sid)mode.value='normal';scope=value;render();},setSettings(value){const changed=JSON.stringify(settings)!==JSON.stringify(value);settings={...value};if(changed&&run)void stop();render();},isLive:()=>mode.value==='live',nativeMode:()=>mode.value==='live'&&settings.mode==='sts',nativeModel:()=>settings.stsModel,active:()=>!!run,stop,render};
 }
-export function mountLiveVoiceSettings(content,settings,catalog,mountTTS){
+export function mountLiveVoiceSettings(content,settings,catalog,mountTTS,refreshSTS){
  const field=(title,node)=>{const label=document.createElement('label');label.textContent=title;label.append(node);content.append(label);return node;};
  const toggle=(id,value)=>Object.assign(document.createElement('input'),{id,type:'checkbox',checked:!!value});
  const select=(id)=>Object.assign(document.createElement('select'),{id});
  const option=(value,text)=>Object.assign(document.createElement('option'),{value,textContent:text});
  const enabled=field('Enable LiveTalk',toggle('liveVoiceEnabled',settings.enabled));
+ const mode=field('LiveTalk mode',select('liveVoiceEngineMode'));mode.append(option('cascade','STT + TTS'),option('sts','STS (native speech-to-speech)'));mode.value=settings.mode||'cascade';
+ const nativeSection=document.createElement('div');content.append(nativeSection);
+ const stsf=(title,node)=>{const label=document.createElement('label');label.textContent=title;label.append(node);nativeSection.append(label);return node;};
+ const stsProvider=stsf('STS Provider',select('liveVoiceStsProvider'));stsProvider.append(option('llamacpp','llama.cpp (local)'));
+ const stsEndpoint=stsf('STS server endpoint',Object.assign(document.createElement('input'),{id:'liveVoiceStsEndpoint',type:'text',value:settings.stsEndpoint||'http://127.0.0.1:8080'}));
+ const stsModel=stsf('STS Model',select('liveVoiceStsModel')),stsLanguage=stsf('Speech language',select('liveVoiceStsLanguage'));
+ stsLanguage.append(option('auto','Auto'),option('en','English'),option('th','Thai'));stsLanguage.value=settings.language||'auto';
+ let nativeCatalog=catalog.sts||{models:[]};
+ function nativeModels(preferred=settings.stsModel){stsModel.replaceChildren();for(const m of nativeCatalog.models||[])if(m.available)stsModel.append(option(m.id,m.label||m.id));if(!stsModel.options.length)stsModel.append(option('','No native speech-to-speech model'));stsModel.disabled=!stsModel.value;if([...stsModel.options].some(o=>o.value===preferred))stsModel.value=preferred;}
+ nativeModels();
+ const nativeRefresh=Object.assign(document.createElement('button'),{id:'liveVoiceStsRefresh',type:'button',textContent:'Refresh native models',className:'secondary'});nativeSection.append(nativeRefresh);
+ nativeRefresh.onclick=async()=>{nativeRefresh.disabled=true;try{nativeCatalog=await refreshSTS(stsEndpoint.value);nativeModels(stsModel.value);render();}catch(e){nativeCatalog={models:[],reason:e.message};nativeModels();render();}finally{nativeRefresh.disabled=false;}};
+ stsEndpoint.addEventListener('input',()=>{nativeCatalog={models:[],reason:'Refresh the model catalog after changing the endpoint.'};nativeModels();render();});
+ const nativeNote=document.createElement('p');nativeNote.className='hint';nativeNote.textContent='Native audio model handles Conversation. The same model may make a separate transcription pass to preserve the user transcript for Supervisor; no separate STT or TTS model is used. Language support depends on the model.';nativeSection.append(nativeNote);
  const availability=document.createElement('p');availability.id='liveVoiceAvailability';availability.className='hint';availability.hidden=true;availability.setAttribute('role','status');content.append(availability);
  const sttKeep=field('Keep recognition model loaded',toggle('liveVoiceSttKeepLoaded',settings.sttKeepLoaded));
  const barge=field('Allow interrupting spoken replies',toggle('liveVoiceBargeIn',settings.bargeIn!==false));
@@ -121,10 +136,13 @@ export function mountLiveVoiceSettings(content,settings,catalog,mountTTS){
  const note=document.createElement('p');note.className='hint';note.textContent='LiveTalk works only in native two- or three-model Main Chat. It uses genuine installed streaming speech recognition; recordings are never saved. Local TTS shares the same runtime with Read Aloud.';content.append(note);
  let previousReason=null;
  const render=()=>{
+  const native=mode.value==='sts';const visible=(node,show)=>{node.hidden=!show;node.style.display=show?'':'none';};visible(nativeSection,native);for(const node of [sttKeep,provider,model,language])visible(node.parentElement,!native);visible(heading,!native);visible(section,!native);
   const reasons=[];
+  if(native){if(!stsModel.value)reasons.push(nativeCatalog.reason||'No ready native speech-to-speech model. Start a compatible local server and refresh.');}else{
   if(!provider.value||!model.value)reasons.push('No ready streaming STT model. Install a streaming-capable model such as VISAI OpenSpeech Streaming INT8. Whole-utterance dictation models cannot be used for LiveTalk.');
   if(!section.querySelector('#readAloudModel')?.value)reasons.push('No ready TTS model. Install a compatible TTS package.');
   else if(!section.querySelector('#readAloudVoice')?.value)reasons.push('No ready TTS voice. Select an available voice for the chosen model.');
+  }
   const reason=reasons.join(' '),ready=!reason;enabled.disabled=!ready;
   if(!ready){enabled.checked=false;enabled.setAttribute('aria-describedby',availability.id);}else enabled.removeAttribute('aria-describedby');
   if(reason!==previousReason){
@@ -133,5 +151,5 @@ export function mountLiveVoiceSettings(content,settings,catalog,mountTTS){
    previousReason=reason;
   }
  };content.addEventListener('change',render);render();
- return ()=>{const t=readTTS();return {enabled:enabled.checked,sttKeepLoaded:sttKeep.checked,bargeIn:barge.checked,silenceSeconds:Number(silence.value),sttProvider:provider.value||settings.sttProvider,sttModel:model.value,language:language.value,ttsProvider:t.provider,ttsModel:t.model,ttsVoice:t.voice,ttsKeepLoaded:t.keepLoaded,speed:t.speed,gainDb:t.gainDb,pitchSemitones:t.pitchSemitones,bassDb:t.bassDb,trebleDb:t.trebleDb,formantPreserve:t.formantPreserve,seed:t.seed};};
+ return ()=>{const t=readTTS();return {enabled:enabled.checked,mode:mode.value,stsProvider:stsProvider.value,stsEndpoint:stsEndpoint.value,stsModel:stsModel.value||settings.stsModel||'',sttKeepLoaded:sttKeep.checked,bargeIn:barge.checked,silenceSeconds:Number(silence.value),sttProvider:provider.value||settings.sttProvider,sttModel:model.value,language:mode.value==='sts'?stsLanguage.value:language.value,ttsProvider:t.provider,ttsModel:t.model,ttsVoice:t.voice,ttsKeepLoaded:t.keepLoaded,speed:t.speed,gainDb:t.gainDb,pitchSemitones:t.pitchSemitones,bassDb:t.bassDb,trebleDb:t.trebleDb,formantPreserve:t.formantPreserve,seed:t.seed};};
 }

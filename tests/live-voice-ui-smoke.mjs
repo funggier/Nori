@@ -8,7 +8,8 @@ let leaseCount=0,finals=0,closes=0,speech=0,streamingAvailable=false,ttsModelAva
 const runtime={catalog:()=>[{id:'dictation',label:'Fixture whole-utterance dictation',available:true,streaming:false},...(streamingAvailable?[{id:'stream',label:'Fixture streaming',available:true,streaming:true,package:{languages:['th']}}]:[])],configure:async()=>{},status:()=>({state:'ready'}),unload:async()=>{},close:async()=>{},acquire:async()=>{leaseCount++;return {open:async()=>({push:async()=>({text:'Fixture partial'}),finalize:async()=>({text:'Live voice fixture final '+(++finals)}),cancel:async()=>{}}),close:async()=>{closes++;}}}};
 const tts={describe:async()=>({models:ttsModelAvailable?[{id:'voice',label:'Fixture TTS',available:true,voices:ttsVoiceAvailable?[{id:'th',label:'Thai'}]:[]}]:[]}),async *synthesizeChunks(){speech++;yield {sampleRate:24000,pcm:Buffer.alloc(2400)};},close:async()=>{}};
 const backend={base:'mock://roles',models:async()=>(nativeModelsAvailable?['talk','analysis','worker']:[]).map(id=>({id,name:id})),async chat(options){if(options.model==='analysis')return JSON.stringify({summary:'Fixture understanding',work:[]});options.onToken?.('LIVE_REPLY');return 'LIVE_REPLY';}};
-const app=createApp({dataDir:path.join(temp,'Data'),liveVoiceRuntime:runtime,readAloudProvider:tts,modelBackend:backend,enableScopedSessions:true,enableAutomaticMemory:false,enableChatGPTMcp:true});let browser;
+let stsAvailable=false,stsTurns=0;const nativeSTSRuntime={catalog:async endpoint=>({available:stsAvailable,endpoint,models:stsAvailable?[{id:'fixture-sts',label:'Fixture STS',available:true}]:[],reason:'Start native server'}),open:async(settings,{onAudio})=>({push:async()=>{},finalize:async()=>{stsTurns++;onAudio(Buffer.alloc(2400),24000);return {nativeResponseCount:1,userText:'Native speech fixture '+stsTurns,assistantText:'Native spoken answer '+stsTurns,transcriptSource:'same-model-asr'};},cancel:async()=>{}})};
+const app=createApp({nativeSTSRuntime,dataDir:path.join(temp,'Data'),liveVoiceRuntime:runtime,readAloudProvider:tts,modelBackend:backend,enableScopedSessions:true,enableAutomaticMemory:false,enableChatGPTMcp:true});let browser;
 try{
  await listenFetchSafe(app.server);const base='http://127.0.0.1:'+app.server.address().port;
  const {group}=await(await fetch(base+'/api/groups',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Live UI'})})).json();const gid=group.id,sid=group.rootSessionId;app.store.updateSession(gid,sid,{model:'talk'});
@@ -71,5 +72,19 @@ try{
  await page.locator('#chatMode').selectOption('normal');
  await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#modelProvider').disabled);
  assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'chatgpt-mcp'); assert.equal(closes,2);assert.ok(speech>=2);assert.deepEqual(errors,[]);
+ // Native STS does not depend on any cascade model or normal Conversation model.
+ stsAvailable=true;streamingAvailable=false;ttsModelAvailable=false;
+ await openLiveTalkSettings();await page.locator('#liveVoiceEngineMode').selectOption('sts');
+ assert.equal(await page.locator('#liveVoiceSttModel').isVisible(),false);assert.equal(await page.locator('#readAloudModel').isVisible(),false);
+ assert.equal(await page.locator('#liveVoiceStsModel').inputValue(),'fixture-sts');assert.equal(await enable.isDisabled(),false);
+ await enable.check();await page.locator('#liveVoiceStsLanguage').selectOption('en');await page.locator('#dialogSave').click();
+ await page.locator('#chatMode').selectOption('live');await page.waitForFunction(()=>!document.querySelector('#liveVoiceBtn').disabled);
+ await page.locator('#liveVoiceBtn').click();await page.getByRole('button',{name:'Stop LiveTalk',exact:true}).waitFor();
+ await page.waitForFunction(()=>document.querySelector('#messages').textContent.includes('Native spoken answer 1'));
+ assert.equal(app.store.messages(gid,sid,100).filter(m=>m.content==='Native speech fixture 1').length,1);
+ assert.equal(app.store.messages(gid,sid,100).filter(m=>m.content==='Native spoken answer 1').length,1);
+ assert.equal(leaseCount,2,'Native STS must not start cascade recognition');assert.equal(stsTurns,1);
+ await page.locator('#liveVoiceBtn').click();await page.waitForFunction(()=>document.querySelector('#liveVoiceStatus').textContent==='Stopped');assert.deepEqual(errors,[]);
+ console.log('NATIVE_STS_UI_FIXTURE_PASS');
  console.log('LIVE_VOICE_UI_FIXTURE_PASS LiveTalk labels and missing STT/TTS explanations, continuous mic, real browser transport, one final per role mode, independent settings, draft preserved, scoped TTS, stop');
 }finally{await browser?.close();await new Promise(r=>app.server.close(r));fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:150});}

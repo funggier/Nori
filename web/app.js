@@ -46,7 +46,7 @@ const fileDraft=createAttachmentComposer({
 });
 const voiceComposer=createVoiceComposer({button:$('voiceInputBtn'),status:$('voiceInputStatus'),input:ui.input,canRecord:()=>!ui.input.disabled&&!state.stopPending&&!state.steeringPending,notify:toast});
 const readAloudClient=createReadAloudClient({api,notify:toast});
-const liveVoiceClient=createLiveVoiceClient({mode:$('chatMode'),button:$('liveVoiceBtn'),status:$('liveVoiceStatus'),caption:$('liveVoiceCaption'),api,notify:toast,onFinal:submitLiveVoice,onMode:live=>voiceComposer.setModeAllowed(!live)});
+const liveVoiceClient=createLiveVoiceClient({mode:$('chatMode'),button:$('liveVoiceBtn'),status:$('liveVoiceStatus'),caption:$('liveVoiceCaption'),api,notify:toast,onFinal:submitLiveVoice,onNativeCommitted:event=>{if(event.groupId===state.groupId&&event.sessionId===state.sessionId)return showSession();},onMode:live=>voiceComposer.setModeAllowed(!live)});
 async function submitLiveVoice(final){
  if(!final?.text||!final.id)return;
  // Once recognition finalized, stopping the microphone does not revoke the already-finalized Chat input.
@@ -355,7 +355,7 @@ function enableControls() {
   $('refreshModels').disabled=!ready||externalMode||state.busy;
   $('attachFiles').disabled=!ready||(externalMode&&!state.sessionId)||roleWorking||state.stopPending||state.steeringPending;
   voiceComposer.setScope(state.groupId,state.sessionId);
-  liveVoiceClient.setScope({gid:state.groupId,sid:state.sessionId,eligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&['split_conversation','split_all'].includes(state.roleRoutingMode),ready:ready&&modelAvailable&&!externalMode,thinking:state.busy,model:ui.select.value});
+  liveVoiceClient.setScope({gid:state.groupId,sid:state.sessionId,eligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&['split_conversation','split_all'].includes(state.roleRoutingMode),ready:ready&&modelAvailable&&!externalMode,transportReady:ready&&!externalMode,thinking:state.busy,model:ui.select.value});
   fileDraft.setScope(state.groupId,state.sessionId);
   fileDraft.render();
   const hasInput=hasChatInput();
@@ -2049,7 +2049,7 @@ async function openModelPackages(provider){
 }
 function watchVoiceResidency(route,id){const epoch=surfaceEpoch;let busy=false;const refresh=async()=>{if(surfaceEpoch!==epoch||!$('dialog').open){clearInterval(timer);return;}if(busy)return;busy=true;try{const {residency}=await api(route);const el=$(id);if(el&&surfaceEpoch===epoch&&residency)el.textContent='Model status: '+(residency.state||'unknown')+(residency.model?' · '+residency.model:'')+(residency.error?' · '+residency.error:residency.reason?' · '+residency.reason:'');}catch{}finally{busy=false;}};const timer=setInterval(refresh,1800);void refresh();}
 async function openReadAloudSettings(){const [{settings},catalog]=await Promise.all([api('/api/read-aloud/settings'),api('/api/read-aloud/models')]);let read;openGlobalPage('Read Aloud',content=>{read=mountReadAloudSettings(content,settings,catalog);},async()=>{const result=await api('/api/read-aloud/settings','PUT',read());readAloudClient.setSettings(result.settings);},'Save');watchVoiceResidency('/api/read-aloud/status','readAloudResidency');}
-async function openLiveVoiceSettings(){const [{settings},catalog]=await Promise.all([api('/api/live-voice/settings'),api('/api/live-voice/models')]);let read;openGlobalPage('LiveTalk',content=>{read=mountLiveVoiceSettings(content,settings,catalog,mountReadAloudSettings);},async()=>{const result=await api('/api/live-voice/settings','PUT',read());liveVoiceClient.setSettings(result.settings);},'Save');}
+async function openLiveVoiceSettings(){const [{settings},catalog]=await Promise.all([api('/api/live-voice/settings'),api('/api/live-voice/models')]);let read;openGlobalPage('LiveTalk',content=>{read=mountLiveVoiceSettings(content,settings,catalog,mountReadAloudSettings,endpoint=>api('/api/live-voice/native-models?endpoint='+encodeURIComponent(endpoint)));},async()=>{const result=await api('/api/live-voice/settings','PUT',read());liveVoiceClient.setSettings(result.settings);},'Save');}
 async function openVoiceInputSettings(){
  const [{settings},catalog]=await Promise.all([api('/api/voice-input/settings'),api('/api/voice-input/models')]);let read;
  openGlobalPage('Voice Input',content=>{read=mountVoiceSettings(content,settings,catalog);},async()=>{const result=await api('/api/voice-input/settings','PUT',read());voiceComposer.setSettings(result.settings);},'Save');watchVoiceResidency('/api/voice-input/status','voiceResidency');
