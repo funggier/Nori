@@ -8,6 +8,8 @@ LiveTalk แยกจาก Voice Input หรือการพิมพ์ต�
 3. Keep recognition model loaded และ TTS Keep model loaded เป็นตัวเลือกอิสระ; LocalPython TTS ใช้ runtime ร่วมกับ Read Aloud จึงสลับโมเดลเมื่อจำเป็น ไม่อ้างว่าทุกโมเดลอยู่ใน RAM พร้อมกัน
 4. เลือก LiveTalk ที่หน้า Chat ก่อน Provider แล้วเลือก provider/model/effort ที่ใช้คุยตามปกติ กดปุ่มไมค์ครั้งเดียวเพื่อเริ่ม และกดอีกครั้งเพื่อหยุด
 
+หาก Enable LiveTalk กดไม่ได้ ระบบจะแสดงสาเหตุใต้ตัวเลือกนั้นทันที: ยังไม่มี Streaming STT ที่พร้อมใช้, ไม่มี TTS model หรือยังไม่มีเสียง (voice) ของโมเดลที่เลือก โมเดล STT แบบถอดข้อความหลังจบประโยค (whole-utterance dictation) ไม่แสดงเป็นทางเลือกสำหรับ LiveTalk ให้ติดตั้งแพ็กเกจ Streaming เช่น VISAI OpenSpeech Streaming INT8 จาก [ModelLists](https://github.com/funggier/ModelLists) แล้วเปิดหน้าตั้งค่าใหม่
+
 ## พฤติกรรม
 ข้อความระหว่างถอดเสียงเป็น partial ที่ยังไม่ส่งให้โมเดล เมื่อจบช่วงพูด (VAD และเวลาหยุดที่ตั้งไว้) Final เท่านั้นเข้าสู่แชทเดิมด้วย request/input ID ที่ใช้ใน Core ตามปกติ การพิมพ์และไฟล์แนบเดิมไม่ถูกล้างเมื่อพูด หากเปลี่ยนหน้าแชทก่อนรับคำสั่ง final ระบบเก็บข้อความที่ยังไม่ส่งไว้ใน draft ของแชทต้นทาง ไม่ย้ายไปอีก Group
 

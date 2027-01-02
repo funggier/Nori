@@ -99,6 +99,7 @@ export function mountLiveVoiceSettings(content,settings,catalog,mountTTS){
  const select=(id)=>Object.assign(document.createElement('select'),{id});
  const option=(value,text)=>Object.assign(document.createElement('option'),{value,textContent:text});
  const enabled=field('Enable LiveTalk',toggle('liveVoiceEnabled',settings.enabled));
+ const availability=document.createElement('p');availability.id='liveVoiceAvailability';availability.className='hint';availability.hidden=true;availability.setAttribute('role','status');content.append(availability);
  const sttKeep=field('Keep recognition model loaded',toggle('liveVoiceSttKeepLoaded',settings.sttKeepLoaded));
  const barge=field('Allow interrupting spoken replies',toggle('liveVoiceBargeIn',settings.bargeIn!==false));
  const silence=field('End-of-turn silence (seconds)',Object.assign(document.createElement('input'),{id:'liveVoiceSilence',type:'range',min:'.5',max:'2',step:'.1',value:settings.silenceSeconds??1}));const delay=document.createElement('output');silence.parentNode.append(delay);silence.oninput=()=>delay.textContent=Number(silence.value).toFixed(1)+' s';silence.oninput();
@@ -118,6 +119,19 @@ export function mountLiveVoiceSettings(content,settings,catalog,mountTTS){
  const readTTS=mountTTS(section,{...settings,enabled:true,autoRead:false,keepLoaded:settings.ttsKeepLoaded,provider:settings.ttsProvider,model:settings.ttsModel,voice:settings.ttsVoice},catalog.tts||{models:[]});
  for(const id of ['readAloudEnabled','readAloudAuto'])section.querySelector('#'+id)?.parentElement.remove();
  const note=document.createElement('p');note.className='hint';note.textContent='LiveTalk works only in native two- or three-model Main Chat. It uses genuine installed streaming speech recognition; recordings are never saved. Local TTS shares the same runtime with Read Aloud.';content.append(note);
- const render=()=>{const ready=!!model.value&&!!section.querySelector('#readAloudModel')?.value&&!!section.querySelector('#readAloudVoice')?.value;enabled.disabled=!ready;if(!ready)enabled.checked=false;};content.addEventListener('change',render);render();
+ let previousReason=null;
+ const render=()=>{
+  const reasons=[];
+  if(!provider.value||!model.value)reasons.push('No ready streaming STT model. Install a streaming-capable model such as VISAI OpenSpeech Streaming INT8. Whole-utterance dictation models cannot be used for LiveTalk.');
+  if(!section.querySelector('#readAloudModel')?.value)reasons.push('No ready TTS model. Install a compatible TTS package.');
+  else if(!section.querySelector('#readAloudVoice')?.value)reasons.push('No ready TTS voice. Select an available voice for the chosen model.');
+  const reason=reasons.join(' '),ready=!reason;enabled.disabled=!ready;
+  if(!ready){enabled.checked=false;enabled.setAttribute('aria-describedby',availability.id);}else enabled.removeAttribute('aria-describedby');
+  if(reason!==previousReason){
+   availability.hidden=ready;availability.replaceChildren();
+   if(!ready){const link=document.createElement('a');link.href='https://github.com/funggier/ModelLists';link.textContent='ModelLists';link.target='_blank';link.rel='noopener noreferrer';availability.append(document.createTextNode('Cannot enable LiveTalk. '+reason+' See '),link,document.createTextNode(' for model packages.'));}
+   previousReason=reason;
+  }
+ };content.addEventListener('change',render);render();
  return ()=>{const t=readTTS();return {enabled:enabled.checked,sttKeepLoaded:sttKeep.checked,bargeIn:barge.checked,silenceSeconds:Number(silence.value),sttProvider:provider.value||settings.sttProvider,sttModel:model.value,language:language.value,ttsProvider:t.provider,ttsModel:t.model,ttsVoice:t.voice,ttsKeepLoaded:t.keepLoaded,speed:t.speed,gainDb:t.gainDb,pitchSemitones:t.pitchSemitones,bassDb:t.bassDb,trebleDb:t.trebleDb,formantPreserve:t.formantPreserve,seed:t.seed};};
 }
