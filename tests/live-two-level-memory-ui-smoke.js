@@ -43,7 +43,7 @@ try{
  const history=await page.locator('#dialogContent').innerText();
  assert.match(history,/Revision 4/);assert.match(history,/Revision 3/);assert.match(history,/Revision 2/);assert.doesNotMatch(history,/Revision 1/);
  await page.locator('#dialogClose').click();
- await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
+ await page.locator('#understandingToggle').click();await page.locator('#groupMemory').click();
  await page.getByText('Project-specific concise updates',{exact:true}).waitFor();
  assert.equal(await page.locator('#profile_retention').count(),0);
  assert.equal(await page.locator('#dialogSave').isVisible(),false);

@@ -11,7 +11,8 @@ const definitions={
   openrouter:{label:'OpenRouter',prefix:'openrouter://',key:'openrouterKey',create:createOpenRouter},
   opencode:{label:'OpenCode',prefix:'opencode://',key:'opencodeKey',create:createOpenCode},
   chatgpt:{label:'ChatGPT',prefix:'chatgpt://'},
-  llamacpp:{label:'llama.cpp (local audio)',prefix:'llamacpp://'}
+  llamacpp:{label:'llama.cpp (local audio)',prefix:'llamacpp://'},
+  typhoon:{label:'Typhoon Runtime',prefix:'typhoon://'}
 };
 const ids=Object.keys(definitions);
 const hosted=ids.filter(id=>definitions[id].key);
@@ -25,7 +26,7 @@ export const shouldDisableToolCalling=info=>info?.toolsAvailable===false;
 // A fixed outer wall-clock deadline can expire during healthy slow generation
 // or while queued before the model even receives the request. Keep cancellation.
 export function foregroundModelSignal(model,signal){
-  if(['ollama','llamacpp'].includes(providerForModel(model)))return signal;
+  if(['ollama','llamacpp','typhoon'].includes(providerForModel(model)))return signal;
   const deadline=AbortSignal.timeout(120000);
   return signal?AbortSignal.any([signal,deadline]):deadline;
 }
@@ -42,7 +43,7 @@ function validateOllamaUrl(value){
 }
 
 export function createModelProviders({
-  store,ollama,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch,chatGPTAuth,chatGPTFetch,nativeAgentProvider
+  store,ollama,ollamaUrl,openRouterKey,openRouterFetch,openCodeKey,openCodeFetch,chatGPTAuth,chatGPTFetch,nativeAgentProvider,typhoonProvider
 }){
   const environment={
     ollamaUrl:ollamaUrl||process.env.NORI_OLLAMA_URL||defaultOllamaUrl,
@@ -54,7 +55,7 @@ export function createModelProviders({
   let settings=store.readModelProviderSettings(),adapters;
   function load(){
     const customOllama=settings.ollamaUrl;
-    adapters={ollama:customOllama?createOllama(customOllama):ollama||createOllama(environment.ollamaUrl),chatgpt,llamacpp:nativeAgentProvider??{configured:false}};
+    adapters={ollama:customOllama?createOllama(customOllama):ollama||createOllama(environment.ollamaUrl),chatgpt,llamacpp:nativeAgentProvider??{configured:false},typhoon:typhoonProvider??{configured:false}};
     for(const id of hosted){
       const {key,create}=definitions[id];
       adapters[id]=create({apiKey:settings[key]??environment[key],fetchImpl:fetchers[id]});
@@ -73,11 +74,11 @@ export function createModelProviders({
     return scheduler.generate({provider:id,model:name,profile:schedulerSettings(settings.scheduler),groupId,groupMode,lane,signal,onState:onSchedulingState,
       run:()=>adapter.chat({...providerOptions,signal,model:name})});
   }
-  const visibleIds=()=>ids.filter(id=>id!=='llamacpp'||adapters.llamacpp.configured);
+  const visibleIds=()=>ids.filter(id=>!['llamacpp','typhoon'].includes(id)||adapters[id].configured);
   const definitionsForUi=({allowChatGPT=true}={})=>visibleIds().map(id=>{
     const configured=id==='ollama'||adapters[id].configured;
     const available=configured&&(id!=='chatgpt'||allowChatGPT);
-    const reason=id==='llamacpp'?'Configure a verified native STS model in LiveTalk Settings':id==='chatgpt'?(allowChatGPT?'เชื่อมบัญชี ChatGPT ใน Settings':
+    const reason=id==='typhoon'?'Configure Typhoon Runtime in LiveTalk STS + LiveAgent Settings':id==='llamacpp'?'Configure a verified native STS model in LiveTalk Settings':id==='chatgpt'?(allowChatGPT?'เชื่อมบัญชี ChatGPT ใน Settings':
       'เปิดการใช้ผ่าน LAN ใน Settings บนเครื่องที่รัน Nori'):'ตั้ง API key ใน Settings';
     return {id,label:providerLabel(id),available,...(!available?{reason}:{})};
   });

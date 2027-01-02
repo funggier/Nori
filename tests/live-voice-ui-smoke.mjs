@@ -16,75 +16,56 @@ try{
  browser=await chromium.launchPersistentContext(path.join(temp,'Profile'),{headless:true,args:['--no-first-run','--disable-extensions','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+wav]});
  const page=browser.pages()[0]||await browser.newPage();page.setDefaultTimeout(20000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(base,{waitUntil:'domcontentloaded'});await page.locator('.groupTitle').filter({hasText:'Live UI'}).click();await page.waitForFunction(()=>!document.querySelector('#messageInput').disabled);
- assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),true);assert.equal(await page.locator('#chatMode option[value=live]').textContent(),'LiveTalk');
- async function openLiveTalkSettings(){await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'LiveTalk',exact:true}).click();await page.getByText('Enable LiveTalk',{exact:true}).waitFor();await page.getByRole('heading',{name:'LiveTalk speech output'}).waitFor();}
+ assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),true);assert.equal(await page.locator('#chatMode option[value=live]').textContent(),'LiveTalk STT + TTS');
+ async function openSettings(name){await page.locator('#settingsBtn').click();await page.getByRole('button',{name,exact:true}).click();}
  async function closeSettings(){await page.locator('#dialogClose').click();await page.locator('#dialog').waitFor({state:'hidden'});}
+ async function saveStay(){await page.locator('#dialogSave').click();await page.waitForFunction(()=>document.querySelector('#dialogSaveStatus')?.textContent==='Saved');assert.equal(await page.locator('#dialog').isVisible(),true);}
+ await openSettings('LiveTalk STT');await page.locator('#liveVoiceEnabled').waitFor();
+ assert.deepEqual(await page.locator('#surfaceNav .surfaceNavLabel').allTextContents(),['Main Core','Normal Mode','LiveTalk Mode','MCP Control Mode']);
  const why=page.locator('#liveVoiceAvailability'),enable=page.locator('#liveVoiceEnabled');
- await openLiveTalkSettings();assert.equal(await enable.isDisabled(),true);assert.equal(await why.count(),1,'Disabled LiveTalk must visibly explain the missing capability');assert.ok(await why.isVisible());assert.match(await why.textContent(),/No ready streaming STT model/i);assert.match(await why.textContent(),/Whole-utterance dictation/i);assert.doesNotMatch(await why.textContent(),/No ready TTS model/i);assert.equal(await page.locator('#liveVoiceSttModel option[value=dictation]').count(),0);assert.equal(await page.locator('#readAloudModel').inputValue(),'voice');assert.equal(await why.getByRole('link',{name:'ModelLists'}).getAttribute('href'),'https://github.com/funggier/ModelLists');assert.equal(await enable.getAttribute('aria-describedby'),'liveVoiceAvailability');await closeSettings();
- streamingAvailable=true;ttsModelAvailable=false;await openLiveTalkSettings();assert.equal(await enable.isDisabled(),true);assert.match(await why.textContent(),/No ready TTS model/i);assert.doesNotMatch(await why.textContent(),/No ready streaming STT model/i);await closeSettings();
- ttsModelAvailable=true;ttsVoiceAvailable=false;await openLiveTalkSettings();assert.equal(await enable.isDisabled(),true);assert.match(await why.textContent(),/No ready TTS voice/i);assert.doesNotMatch(await why.textContent(),/No ready TTS model/i);await closeSettings();
- ttsVoiceAvailable=true;await openLiveTalkSettings();assert.equal(await enable.isDisabled(),false);assert.equal(await why.isVisible(),false);await enable.check();await page.locator('#liveVoiceSilence').fill('0.6');await page.locator('#dialogSave').click();
+ assert.equal(await enable.isDisabled(),true);assert.match(await why.textContent(),/streaming-capable STT/i);assert.equal(await page.locator('#liveVoiceSttModel option[value=dictation]').count(),0);assert.equal(await page.locator('#readAloudModel').count(),0);await closeSettings();
+ streamingAvailable=true;await openSettings('LiveTalk STT');await page.locator('#liveVoiceEnabled').waitFor();assert.equal(await enable.isDisabled(),false);await enable.check();await page.locator('#liveVoiceSilence').fill('0.7');await saveStay();await page.locator('#liveVoiceSilence').fill('0.6');await saveStay();await closeSettings();
+ ttsModelAvailable=false;await openSettings('LiveTalk TTS + ReadAloud');await page.locator('#readAloudModel').waitFor();assert.equal(await page.locator('#readAloudModel').isDisabled(),true);await closeSettings();
+ ttsModelAvailable=true;ttsVoiceAvailable=false;await openSettings('LiveTalk TTS + ReadAloud');await page.locator('#readAloudVoice').waitFor();assert.equal(await page.locator('#readAloudVoice').isDisabled(),true);await closeSettings();
+ ttsVoiceAvailable=true;await openSettings('LiveTalk TTS + ReadAloud');await page.locator('#readAloudVoice').waitFor();await page.locator('#readAloudModel').selectOption('voice');await page.locator('#readAloudVoice').selectOption('th');await page.locator('#readAloudKeepLoaded').check();await saveStay();await closeSettings();
  assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),true);
  for(const mode of ['split_conversation','split_all']){
   app.store.updateWorkspace(gid,{expectedRevision:app.store.getWorkspace(gid).revision,roleConfiguration:{mode,understanding:'analysis',working:'worker'}});
   await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>!document.querySelector('#chatMode option[value=live]').disabled&&!document.querySelector('#modelSelect').disabled);
   if(mode==='split_conversation'){
-   await page.locator('#modelProvider').selectOption('chatgpt-mcp');
-   await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#modelProvider').disabled);
-   assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'chatgpt-mcp');
-   assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),false,'Normal MCP must not prevent selecting LiveTalk');
-   assert.equal(await page.locator('#liveVoiceBtn').isVisible(),false);
-   await page.locator('#chatMode').selectOption('live');
-   await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='ollama'&&!document.querySelector('#liveVoiceBtn').disabled);
-   assert.equal(await page.locator('#modelProvider option[value=chatgpt-mcp]').count(),0);
-   assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'none');
-   assert.equal(app.store.getSession(gid,sid).model,'talk');
-   assert.equal(leaseCount,0,'Selecting mode never opens microphone');
-   await page.locator('#chatMode').selectOption('normal');
-   await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#modelProvider').disabled);
-   assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'chatgpt-mcp');
-   assert.equal(await page.locator('#liveVoiceBtn').isVisible(),false);
-   await page.locator('#modelProvider').selectOption('ollama');
-   await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='ollama'&&!document.querySelector('#modelProvider').disabled);
+   await page.locator('#chatMode').selectOption('mcp');
+   await page.waitForFunction(()=>document.querySelector('#chatMode').value==='mcp'&&document.querySelector('#modelProvider').disabled);
+   assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'chatgpt-mcp');assert.equal(await page.locator('#modelProvider option[value=chatgpt-mcp]').count(),0);
+   assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),false);assert.equal(await page.locator('#liveVoiceBtn').isVisible(),false);
+   await page.locator('#chatMode').selectOption('live');await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='ollama'&&!document.querySelector('#liveVoiceBtn').disabled);
+   assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'none');assert.equal(app.store.getSession(gid,sid).model,'talk');assert.equal(leaseCount,0);
+   await page.locator('#chatMode').selectOption('normal');await page.waitForFunction(()=>document.querySelector('#chatMode').value==='normal'&&!document.querySelector('#modelProvider').disabled);
+   assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'none');assert.equal(await page.locator('#liveVoiceBtn').isVisible(),false);
   }
   await page.locator('#chatMode').selectOption('live');await page.locator('#messageInput').fill('Typed draft must stay untouched');
-  const before=finals;assert.equal(await page.locator('#liveVoiceBtn').getAttribute('aria-label'),'Start LiveTalk');await page.locator('#liveVoiceBtn').click();await page.getByRole('button',{name:'Stop LiveTalk',exact:true}).waitFor();
+  const before=finals;await page.getByRole('button',{name:'Start LiveTalk',exact:true}).click();await page.getByRole('button',{name:'Stop LiveTalk',exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('#liveVoiceCaption').textContent==='Fixture partial');
   await page.waitForFunction(n=>document.querySelector('#messages').textContent.includes('Live voice fixture final '+n),before+1);
   await page.waitForFunction(()=>document.querySelector('#messages').textContent.includes('LIVE_REPLY'));
   await page.locator('#liveVoiceBtn').click();await page.waitForFunction(()=>document.querySelector('#liveVoiceStatus').textContent==='Stopped');
-  assert.equal(await page.locator('#liveVoiceBtn').getAttribute('aria-label'),'Start LiveTalk');assert.equal(await page.locator('#messageInput').inputValue(),'Typed draft must stay untouched');
-  const messages=app.store.messages(gid,sid,100).filter(m=>m.role==='user'&&m.content==='Live voice fixture final '+(before+1));assert.equal(messages.length,1);
-  await page.locator('#chatMode').selectOption('normal');assert.equal(await page.locator('#liveVoiceBtn').isVisible(),false);
+  assert.equal(await page.locator('#messageInput').inputValue(),'Typed draft must stay untouched');
+  assert.equal(app.store.messages(gid,sid,100).filter(m=>m.role==='user'&&m.content==='Live voice fixture final '+(before+1)).length,1);
+  await page.locator('#chatMode').selectOption('normal');await page.waitForFunction(()=>document.querySelector('#chatMode').value==='normal'&&!document.querySelector('#modelProvider').disabled);
  }
- // No installed native conversation model: mode remains selectable, mic does not.
- nativeModelsAvailable=false;
- await page.locator('#modelProvider').selectOption('chatgpt-mcp');
- await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#modelProvider').disabled);
- await page.reload({waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#chatMode option[value=live]').disabled);
- await page.locator('#chatMode').selectOption('live');
- await page.waitForFunction(()=>document.querySelector('#chatMode').value==='live'&&!document.querySelector('#modelProvider').disabled);
- assert.equal(await page.locator('#modelProvider option[value=chatgpt-mcp]').count(),0);
- assert.equal(await page.locator('#liveVoiceBtn').isDisabled(),true);
- assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'none');
- assert.equal(leaseCount,2);
- await page.locator('#chatMode').selectOption('normal');
- await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#modelProvider').disabled);
- assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'chatgpt-mcp'); assert.equal(closes,2);assert.ok(speech>=2);assert.deepEqual(errors,[]);
- // Native STS does not depend on any cascade model or normal Conversation model.
+ nativeModelsAvailable=false;await page.locator('#chatMode').selectOption('mcp');await page.waitForFunction(()=>document.querySelector('#chatMode').value==='mcp'&&document.querySelector('#modelProvider').disabled);
+ await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#chatMode').value==='mcp'&&!document.querySelector('#chatMode option[value=live]').disabled);
+ await page.locator('#chatMode').selectOption('live');await page.waitForFunction(()=>document.querySelector('#chatMode').value==='live'&&!document.querySelector('#modelProvider').disabled);
+ assert.equal(await page.locator('#liveVoiceBtn').isDisabled(),true);assert.equal(leaseCount,2);
+ await page.locator('#chatMode').selectOption('normal');await page.waitForFunction(()=>document.querySelector('#chatMode').value==='normal'&&!document.querySelector('#modelProvider').disabled);assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'none');
  stsAvailable=true;streamingAvailable=false;ttsModelAvailable=false;
- await openLiveTalkSettings();await page.locator('#liveVoiceEngineMode').selectOption('sts');
- assert.equal(await page.locator('#liveVoiceSttModel').isVisible(),false);assert.equal(await page.locator('#readAloudModel').isVisible(),false);
- assert.equal(await page.locator('#liveVoiceStsModel').inputValue(),'fixture-sts');assert.equal(await enable.isDisabled(),false);
- await enable.check();await page.locator('#liveVoiceStsLanguage').selectOption('en');await page.locator('#dialogSave').click();
- await page.locator('#chatMode').selectOption('live');await page.waitForFunction(()=>!document.querySelector('#liveVoiceBtn').disabled);
- await page.locator('#liveVoiceBtn').click();await page.getByRole('button',{name:'Stop LiveTalk',exact:true}).waitFor();
+ await openSettings('LiveTalk STS + LiveAgent');await page.locator('#liveVoiceStsModel').waitFor();
+ assert.equal(await page.locator('#liveVoiceSttModel').count(),0);assert.equal(await page.locator('#readAloudModel').count(),0);
+ assert.equal(await page.locator('#liveVoiceStsModel').inputValue(),'fixture-sts');const stsEnable=page.locator('#liveVoiceStsEnabled');assert.equal(await stsEnable.isDisabled(),false);await stsEnable.check();await page.locator('#liveVoiceStsLanguage').selectOption('en');await page.locator('#liveVoiceStsSilence').fill('0.6');await saveStay();await closeSettings();
+ await page.locator('#chatMode').selectOption('live_sts');try{await page.waitForFunction(()=>!document.querySelector('#liveVoiceBtn').disabled);}catch(e){console.log('STS_UI_DIAG',JSON.stringify(await page.evaluate(()=>({mode:document.querySelector('#chatMode').value,provider:document.querySelector('#modelProvider').value,options:[...document.querySelector('#modelProvider').options].map(o=>[o.value,o.disabled]),model:document.querySelector('#modelSelect').value,models:[...document.querySelector('#modelSelect').options].map(o=>[o.value,o.disabled]),toast:document.querySelector('#toast').textContent,status:document.querySelector('#connectionText').textContent,button:document.querySelector('#liveVoiceBtn').disabled}))));console.log('STS_SESSION',JSON.stringify(app.store.getSession(gid,sid)));throw e;}assert.equal(await page.locator('#modelSelect').inputValue(),'llamacpp://fixture-sts');
+ await page.getByRole('button',{name:'Start LiveTalk',exact:true}).click();await page.getByRole('button',{name:'Stop LiveTalk',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('#messages').textContent.includes('Native spoken answer 1'));
- assert.equal(app.store.messages(gid,sid,100).filter(m=>m.content==='Native speech fixture 1').length,1);
- assert.equal(app.store.messages(gid,sid,100).filter(m=>m.content==='Native spoken answer 1').length,1);
- assert.equal(leaseCount,2,'Native STS must not start cascade recognition');assert.equal(stsTurns,1);
- await page.locator('#liveVoiceBtn').click();await page.waitForFunction(()=>document.querySelector('#liveVoiceStatus').textContent==='Stopped');assert.deepEqual(errors,[]);
+ assert.equal(app.store.messages(gid,sid,100).filter(m=>m.content==='Native speech fixture 1').length,1);assert.equal(app.store.messages(gid,sid,100).filter(m=>m.content==='Native spoken answer 1').length,1);assert.equal(leaseCount,2);assert.equal(stsTurns,1);
+ await page.locator('#liveVoiceBtn').click();await page.waitForFunction(()=>document.querySelector('#liveVoiceStatus').textContent==='Stopped');assert.deepEqual(errors,[]);assert.equal(closes,2);assert.ok(speech>=2);
  console.log('NATIVE_STS_UI_FIXTURE_PASS');
  console.log('LIVE_VOICE_UI_FIXTURE_PASS LiveTalk labels and missing STT/TTS explanations, continuous mic, real browser transport, one final per role mode, independent settings, draft preserved, scoped TTS, stop');
 }finally{await browser?.close();await new Promise(r=>app.server.close(r));fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:150});}

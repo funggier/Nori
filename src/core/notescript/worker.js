@@ -8,6 +8,7 @@ const pack=/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,119}$/u, instrument=/^(?:SFZ|SF2|SF3)
 const projectFile=name=>path.join(root,'projects',safeName(name));
 function checked(markdown){if(typeof markdown!=='string'||!markdown.trim()||Buffer.byteLength(markdown)>2*1024*1024)fail('NoteScript file must be 1 byte–2 MiB');const song=parseSong(markdown);for(const t of song.tracks){if(t.sound&&!pack.test(t.sound)||t.instrument&&!instrument.test(t.instrument))fail('Use an installed sound or instrument ID, not a file path');}
  const timeline=compileTimeline(song);const seconds=timeline.endQuarter*60/song.config.tempo;if(!Number.isFinite(seconds)||seconds>20*60||timeline.tracks.reduce((n,t)=>n+t.events.length,0)>100000)fail('Preview exceeds the 20 minute or 100,000 event limit',413);return {song,timeline,seconds};}
+function readProjectFile(name){const f=projectFile(name),dir=path.dirname(f),real=fs.realpathSync(dir);if(path.resolve(real).toLowerCase()!==path.resolve(dir).toLowerCase())fail('Linked project folders are not supported',403);const st=fs.lstatSync(f,{throwIfNoEntry:false});if(!st||!st.isFile()||st.isSymbolicLink())fail('NoteScript project file is not available',404);if(st.size>2*1024*1024)fail('Project file exceeds 2 MiB',413);const data=fs.readFileSync(f);return {name,markdown:data.toString('utf8'),bytes:data.length,sha256:createHash('sha256').update(data).digest('hex')};}
 function existing(name){const f=projectFile(name);const st=fs.lstatSync(f,{throwIfNoEntry:false});if(!st||!st.isFile()||st.isSymbolicLink())fail('NoteScript project is not available',404);checked(fs.readFileSync(f,'utf8'));return name;}
 function json(data,status=200){return {status,data};}function wav(data){return{status:200,bytes:data.buffer,type:'audio/wav'};}
 async function setup(){fs.mkdirSync(root,{recursive:true});const marker=path.join(root,'core-sounds-v0.4.3.ready');if(!fs.existsSync(marker)){
@@ -25,6 +26,8 @@ async function dispatch(method,route,q={},b={}){
  case 'GET /v1/capabilities':return json(service.capabilities());
  case 'GET /v1/projects':return json({projects:service.listProjects()});
  case 'GET /v1/project':return json(service.getProject(existing(q.project)));
+ case 'GET /v1/project-file':return json(readProjectFile(q.project));
+ case 'POST /v1/project-file/delete':{if(b.confirm!==true||typeof b.sha256!=='string'||!(/^[a-f0-9]{64}$/).test(b.sha256))fail('Confirm this exact project file before deleting');const record=readProjectFile(b.name);if(record.sha256!==b.sha256)fail('Project changed; read it again before deleting',409);fs.unlinkSync(projectFile(b.name));return json({name:b.name,deleted:true});}
  case 'GET /v1/studio/settings':return json(service.getStudioSettings());
  case 'GET /v1/sounds':return json({sounds:service.listPortableSoundsDetailed(),issues:service.listPortableSoundIssues()});
  case 'GET /v1/instruments':return json({instruments:service.listInstruments()});

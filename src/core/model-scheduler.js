@@ -1,4 +1,4 @@
-const providerIds=['ollama','openrouter','opencode','chatgpt','llamacpp'];
+const providerIds=['ollama','openrouter','opencode','chatgpt','llamacpp','typhoon'];
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 export function schedulerSettings(value={}){
  const mode=value?.mode??'single',capacities={...Object.fromEntries(providerIds.map(id=>[id,1])),...(value?.capacities??{})};

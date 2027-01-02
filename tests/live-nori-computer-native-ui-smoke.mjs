@@ -48,7 +48,7 @@ try{
  let frames=0,streams=0;page.on('request',r=>{if(r.url().endsWith('/computer/frame'))frames++;if(r.url().endsWith('/computer/stream'))streams++});
  await page.goto(base,{waitUntil:'domcontentloaded'});
  await page.locator('.groupTitle').filter({hasText:'Computer A'}).click();
- const menu=async gid=>{await page.locator('[data-group-row="'+gid+'"] .rowOptions').click();await page.locator('#rowMenu').getByRole('menuitem',{name:'NoriComputer',exact:true}).click()};
+ const menu=async gid=>{const row=page.locator('[data-group-row="'+gid+'"]');if(await row.getAttribute('data-current-group')!=='true')await row.locator('.groupTitle').click();await page.waitForFunction(id=>document.querySelector('[data-group-row="'+id+'"]')?.dataset.currentGroup==='true',gid);if(await page.locator('#openSidebar').isVisible()&&await row.isVisible())await page.locator('#openSidebar').click();await page.locator('#understandingToggle').click();await page.locator('#surfaceNav').getByRole('button',{name:'NoriComputer',exact:true}).click()};
  const frameReady=async()=>page.waitForFunction(()=>{const e=document.querySelector('#noriComputerNativeCanvas'),s=document.querySelector('#noriComputerNativeSurface');return e&&s&&!s.hidden&&e.width>500&&e.height>400});
  await menu(a.id);
  await frameReady();

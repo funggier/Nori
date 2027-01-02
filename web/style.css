@@ -317,3 +317,7 @@ dialog{width:min(520px,calc(100vw - 28px));max-height:80vh;overflow:auto;backgro
 #dialogContent .readAloudControlRow input[type=number]{width:100%;min-width:0;box-sizing:border-box;padding:7px}
 .readAloudUnit{font-size:11px;color:#aab2bf}
 @media(max-width:600px){.readAloudControlRow{grid-template-columns:minmax(64px,100px) minmax(55px,1fr) 72px 18px;gap:5px}}
+
+.surfaceNavLabel{font-size:11px;font-weight:650;letter-spacing:.045em;color:var(--muted,#a0a8b4);margin:12px 6px 3px;padding:3px 4px;border-top:1px solid var(--line,#373b43)}.surfaceNavLabel:first-child{margin-top:0;border-top:0}.surfaceNavLabel+.surfaceNavButton{margin-top:0}#dialogSaveStatus{margin-right:auto;align-self:center;font-size:13px;color:var(--muted,#a0a8b4);overflow-wrap:anywhere}#dialogSaveStatus[data-state=saved]{color:#85c9ab}#dialogSaveStatus[data-state=error]{color:#f2ad9c}
+
+.noteScriptTabs{display:flex;gap:6px;border-bottom:1px solid var(--nav-border,#343943);padding:0 0 8px}.noteScriptTabs [aria-selected=true]{background:#2b3545;color:#e7edf6;border-color:#526483}.noteScriptProjectFiles{display:flex;flex-direction:column;gap:8px;min-height:0}.noteScriptProjectFiles[hidden],#noteScriptFrame[hidden]{display:none!important}.noteScriptProjectList{display:flex;flex-wrap:wrap;gap:6px}.noteScriptProjectPreview{white-space:pre-wrap;overflow:auto;min-height:110px;background:#141920;border:1px solid #3a414b;padding:10px;border-radius:6px;user-select:text}

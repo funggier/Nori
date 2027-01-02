@@ -74,7 +74,7 @@ try{
  assert.equal(group.name,'Workspace');
  assert.deepEqual(app.store.messages(group.id,old.id).map(message=>message.content),[first,'พร้อมทำงาน']);
  assert.equal(await page.locator('.sessionItem').count(),0);
- assert.deepEqual(await page.locator('#topbar .topActions button:not(#contextUsage)').evaluateAll(items=>items.map(item=>item.id)),['understandingToggle']);
+ assert.deepEqual(await page.locator('#topbar .topActions button:not(#contextUsage)').evaluateAll(items=>items.map(item=>item.id)),['activityToggle','understandingToggle']);
 
  const prep=(data)=>fetch(url+'/api/chat/session',{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -108,7 +108,7 @@ try{
  const ticket=await app.epiweaveBroker.prepare(group.id,'epiweave_record',sample);
  assert.equal((await app.epiweaveBroker.execute(group.id,ticket.ticketId,true)).success,true);
  await page.setViewportSize({width:390,height:800});
- await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
+ await page.locator('#understandingToggle').click();await page.locator('#groupMemory').click();
  await page.waitForFunction(()=>document.querySelector('#dialogTitle')?.textContent.includes('Group Memory'));
  assert.equal(await page.locator('#dialogSave').isVisible(),false);
  await page.getByRole('button',{name:'‹ NoriCortex'}).click();

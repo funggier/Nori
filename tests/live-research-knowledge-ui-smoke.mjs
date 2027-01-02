@@ -37,7 +37,7 @@ try{
  await page.goto('http://127.0.0.1:'+app.server.address().port,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>document.querySelectorAll('.groupTitle').length===2,null,{timeout:15000});
  await page.locator('.groupTitle').filter({hasText:'Research Workspace'}).click();
- await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupKnowledge').click();
+ await page.locator('#understandingToggle').click();await page.locator('#groupKnowledge').click();
  await page.getByText('Workspace Hypotheses',{exact:true}).click();
  await page.locator('#workspaceHypothesisQuery').fill('Portable relocation');await page.locator('#workspaceHypothesisSearch').click();
  await page.waitForFunction(()=>document.querySelector('#workspaceHypothesisResults')?.textContent.includes('scope_limited'),null,{timeout:10000});
@@ -58,7 +58,7 @@ try{
  await page.getByText('Unresolved conflict in source hypothesis “Portable relocation fixture”',{exact:true}).waitFor();
  assert.doesNotMatch(await page.locator('#workspaceHypothesisResults').innerText(),/Eligible for controlled global transfer/);
  await page.locator('#dialogClose').click();
- await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupUnderstanding').click();
+ await page.locator('#understandingToggle').click();await page.locator('#groupUnderstanding').click();
  await page.getByRole('button',{name:'Research & Work History',exact:true}).click();
  await page.getByRole('button',{name:'Back to work checkpoints',exact:true}).waitFor({timeout:10000});
  await page.waitForFunction(()=>document.querySelector('#dialogContent').textContent.includes('140 input + 28 output tokens'),null,{timeout:10000});
@@ -67,7 +67,7 @@ try{
  await page.waitForFunction(()=>document.querySelector('#dialogContent').textContent.includes('Experiment 1'),null,{timeout:10000});
  await page.locator('#dialogClose').click();
  await page.locator('.groupTitle').filter({hasText:'Other Workspace'}).click();
- await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupKnowledge').click();
+ await page.locator('#understandingToggle').click();await page.locator('#groupKnowledge').click();
  await page.getByText('Workspace Hypotheses',{exact:true}).click();
  await page.locator('#workspaceHypothesisQuery').fill('Portable relocation');await page.locator('#workspaceHypothesisSearch').click();
  await page.waitForFunction(()=>document.querySelector('#workspaceHypothesisResults')?.textContent.includes('No matching hypotheses'),null,{timeout:10000});

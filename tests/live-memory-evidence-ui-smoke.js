@@ -38,7 +38,7 @@ try{
  app.store.reviewGroupMemoryEvidence(group.id,{expectedRevision:1,id:pending.entries[0].id,status:'active'});
  const g=app.store.promoteGroupMemoryEvidence(group.id,{id:pending.entries[0].id,expectedGroupRevision:2,expectedGlobalRevision:0,acknowledgeGlobalSharing:true});
  assert.equal(g.entries[0].status,'pending');assert.equal(promptEvidence(g).length,0);
- await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
+ await page.locator('#understandingToggle').click();await page.locator('#groupMemory').click();
  await page.getByText(/May prefer modular tools/).waitFor();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);
  assert.equal(await page.locator('#evidence_kind').count(),0);

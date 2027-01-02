@@ -1,0 +1,27 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
+import {createApp} from '../src/server.js';import {listenFetchSafe} from './helpers/fetch-safe-port.mjs';
+const wait=async fn=>{for(let i=0;i<300;i++){const r=await fn();if(r)return r;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
+const model='typhoon2-audio-8b-q4-cpu',selected='typhoon://'+model;
+for(const kind of ['talk','agent'])test('Typhoon '+kind+' uses explicit chat Model ID and native answer without unverified tools',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'nori-typhoon-http-'));let called=0,subs=0,control=[];
+ const backend={base:'mock://typhoon',models:async()=>[{id:'analyze',name:'analyze'}],async chat(o){if(o.messages[0]?.content.includes('Nori Role Understanding')){subs++;return JSON.stringify({summary:'Thai question',work:[]});}throw Error('Unexpected text generation');}};
+ const typhoonRuntimeOverride={catalog:async()=>({available:true,models:[{id:model,label:model,available:true,audioInput:true,audioOutput:true,conversationOnly:true,agentQualified:true,toolsAvailable:false}]}),status:async()=>({status:'ready',resident:{state:'unloaded'}}),control:async(config,action)=>{control.push([config.typhoonModel,action]);return {state:'loading'};},open:async(settings,{onAudio})=>{assert.equal(settings.typhoonModel,model);return {push:async()=>{},finalize:async()=>{called++;onAudio(Buffer.alloc(4),16000);return {userText:'สองบวกสาม',assistantText:'ห้า',nativeResponseCount:1,transcriptSource:'same-model-asr'};},cancel:async()=>{}};}};
+ const app=createApp({dataDir:dir,enableScopedSessions:true,enableAutomaticMemory:false,modelBackend:backend,typhoonRuntimeOverride,liveVoiceRuntime:{catalog:()=>[],configure:async()=>{},status:()=>({}),close:async()=>{},acquire:async()=>{throw Error('Unexpected cascade');}},readAloudProvider:{describe:async()=>({models:[]}),async *synthesizeChunks(){throw Error('Unexpected separate TTS');},close:async()=>{}}});
+ t.after(async()=>{if(app.server.listening)await new Promise(r=>app.server.close(r));await fs.rm(dir,{recursive:true,force:true});});
+ await listenFetchSafe(app.server);const base='http://127.0.0.1:'+app.server.address().port,api=(url,method='GET',body)=>fetch(base+url,{method,headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+ const {group}=await(await api('/api/groups','POST',{name:'Typhoon dialogue'})).json(),gid=group.id,sid=group.rootSessionId;app.store.updateSession(gid,sid,{model:selected});
+ if(kind==='talk')app.store.updateWorkspace(gid,{expectedRevision:app.store.getWorkspace(gid).revision,roleConfiguration:{mode:'split_conversation',understanding:'analyze'}});
+ const v='/api/live-voice';assert.equal((await api(v+'/settings','PUT',{stsProvider:'typhoon',typhoonEndpoint:'http://127.0.0.1:11445',typhoonApiKey:'a'.repeat(43),typhoonModel:model,stsEnabled:true,agentEnabled:true,stsLanguage:'th',stsSilenceSeconds:.6})).status,200);
+ const settings=await(await api(v+'/settings')).json();assert.equal(settings.settings.stsEnabled,true);assert.equal(settings.settings.sttEnabled,false);
+ const models=await(await api('/api/models')).json();assert.equal(models.models.find(m=>m.id===selected).toolsAvailable,false);
+ assert.equal((await api(v+'/typhoon/control','POST',{model,action:'load'})).status,200);assert.deepEqual(control,[[model,'load']]);
+ const start=await api(v+'/start','POST',{gid,sid,kind,mode:'sts',model:selected});assert.equal(start.status,200,await start.clone().text());const {id}=await start.json();
+ const sound=Buffer.alloc(6400);for(let i=0;i<sound.length;i+=2)sound.writeInt16LE(5000,i);
+ const frame=(seq,b)=>api(v+'/'+id+'/frame','POST',{seq,pcm:b.toString('base64')});
+ await frame(0,sound);await frame(1,Buffer.alloc(6400));await frame(2,Buffer.alloc(6400));const ack=await(await frame(3,Buffer.alloc(6400))).json();assert.equal(ack.final,undefined);
+ await wait(()=>app.store.messages(gid,sid,50).some(m=>m.content==='ห้า'));if(kind==='talk')await wait(()=>subs>0);else assert.equal(subs,0);
+ assert.equal(called,1);assert.equal(app.store.messages(gid,sid,50).filter(m=>m.content==='สองบวกสาม').length,1);assert.equal(app.store.messages(gid,sid,50).filter(m=>m.content==='ห้า').length,1);
+ await api(v+'/'+id+'/stop','POST',{});
+ assert.equal((await api('/api/read-aloud/settings','PUT',{enabled:true,model:'shared-model',voice:'one',speed:1.23,keepLoaded:true})).status,200);
+ const shared=await(await api(v+'/settings')).json();assert.equal(shared.settings.ttsModel,'shared-model');assert.equal(shared.settings.speed,1.23);assert.equal(shared.settings.ttsKeepLoaded,true);
+});

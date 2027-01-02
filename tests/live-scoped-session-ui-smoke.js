@@ -119,7 +119,7 @@ try{
  await page.locator('#dialogSave').click();
  await wait(()=>app.store.getWorkspace(gid).executionMode==='parallel'&&app.store.getWorkspace(gid).model==='mock-child','parallel catalog model saved');
  await page.waitForFunction(()=>!document.querySelector('#modelProvider').disabled);
- await page.locator('#modelProvider').selectOption('chatgpt-mcp');
+ await page.locator('#chatMode').selectOption('mcp');
  await wait(()=>app.store.getSession(gid,main).externalIntelligenceProvider==='chatgpt-mcp','external root selected');
  assert.equal(app.store.getSession(gid,child.id).externalIntelligenceProvider,'none');
  await openCurrentGroupMenu(page);
@@ -136,7 +136,7 @@ try{
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='New Subagent'&&!document.querySelector('#modelProvider').disabled);
  assert.equal(await page.locator('#modelProvider option[value="chatgpt-mcp"]').count(),0,'No external controller in child composer');
  await page.locator('.groupTitle').filter({hasText:'Scoped UI'}).click();
- await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Main'&&document.querySelector('#modelProvider').value==='chatgpt-mcp');
+ await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Main'&&document.querySelector('#chatMode').value==='mcp');
  const beforeExternal=generations;
  await page.locator('#attachmentPicker').setInputFiles({name:'external.txt',mimeType:'text/plain',buffer:Buffer.from('External attachment fixture evidence')});
  for(const text of ['External UI first message','External UI follow-up']){
@@ -173,7 +173,7 @@ try{
   await route.continue();
  };
  await page.route(providerRoute,gateProviderPatch);
- await page.locator('#modelProvider').selectOption('ollama');
+ await page.locator('#chatMode').selectOption('normal');
  await providerPatchSeen;
  try{
   assert.equal(await page.locator('#messageInput').isDisabled(),true);
@@ -190,15 +190,14 @@ try{
  await page.locator('#schedulerMode').selectOption('provider_parallel');
  await page.locator('#schedulerCapacity_ollama').fill('2');
  await page.locator('#dialogSave').click();
- await wait(()=>app.store.readModelProviderSettings().scheduler?.capacities.ollama===2,'persist global physical capacity');
+ await wait(()=>app.store.readModelProviderSettings().scheduler?.capacities.ollama===2,'persist global physical capacity');await page.waitForFunction(()=>document.querySelector('#dialogSaveStatus').textContent==='Saved');await page.locator('#dialogClose').click();
  await openCurrentGroupMenu(page);
  await page.locator('#groupSettings').click();
  await page.locator('#groupExecutionMode').selectOption('parallel');
  await page.locator('#dialogSave').click();
  await wait(()=>app.store.getWorkspace(gid).executionMode==='parallel','persist Group parallel preference');
  assert.equal(app.store.readModelProviderSettings().scheduler.mode,'provider_parallel');
- await openCurrentGroupMenu(page);
- await page.locator('#groupCortex').click();
+ await page.locator('#understandingToggle').click();
  await page.getByText('Nori manages understanding, memory and knowledge itself.',{exact:false}).waitFor();
  await page.getByRole('button',{name:'Current Understanding & Revision History'}).click();
  await page.getByText('NoriCortex · Current Understanding',{exact:true}).waitFor();

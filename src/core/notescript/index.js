@@ -1,7 +1,7 @@
 import fs from 'node:fs';import path from 'node:path';import {Worker} from 'node:worker_threads';import {randomUUID} from 'node:crypto';
 const here=new URL('./',import.meta.url),uiRoot=new URL('./vendor/src/control/ui/',here);
-const allowedGet=new Set(['/v1/health','/v1/capabilities','/v1/projects','/v1/project','/v1/studio/settings','/v1/sounds','/v1/instruments','/v1/live/status','/v1/transport/audio','/v1/audition/audio','/v1/audition/instrument']);
-const allowedPost=new Set(['/v1/projects','/v1/analyze','/v1/studio/settings','/v1/live/select','/v1/live/note-on','/v1/live/note-off','/v1/live/sustain','/v1/live/all-notes-off','/v1/live/stop','/v1/transport/cache/clear']);
+const allowedGet=new Set(['/v1/health','/v1/capabilities','/v1/projects','/v1/project','/v1/project-file','/v1/studio/settings','/v1/sounds','/v1/instruments','/v1/live/status','/v1/transport/audio','/v1/audition/audio','/v1/audition/instrument']);
+const allowedPost=new Set(['/v1/project-file/delete','/v1/projects','/v1/analyze','/v1/studio/settings','/v1/live/select','/v1/live/note-on','/v1/live/note-off','/v1/live/sustain','/v1/live/all-notes-off','/v1/live/stop','/v1/transport/cache/clear']);
 const assets=new Map([['index.html','text/html; charset=utf-8'],['app.js','text/javascript; charset=utf-8'],['keyboard.js','text/javascript; charset=utf-8'],['piano-voices.js','text/javascript; charset=utf-8'],['piano-resonance.js','text/javascript; charset=utf-8'],['style.css','text/css; charset=utf-8']]);
 export function createNoteScript({dataDir}){
  const root=path.join(dataDir,'NoteScript');let worker=null,ready=null,state='unloaded',closed=false;const pending=new Map();

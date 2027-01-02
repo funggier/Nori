@@ -1,5 +1,5 @@
 import {createVoiceComposer,mountVoiceSettings} from './voice-input.js';
-import {createLiveVoiceClient,mountLiveVoiceSettings} from './live-voice.js';
+import {createLiveVoiceClient,mountLiveVoiceSTTSettings,mountLiveVoiceSTSSettings} from './live-voice.js';
 import {mountModelPackagePage} from './model-packages-ui.js';
 import {createReadAloudClient,mountReadAloudSettings} from './read-aloud.js';
 let disposeModelPackagePage=()=>{};
@@ -11,7 +11,7 @@ import {describeTunnelStatus} from './tunnel-status-ui.js';
 import {mountNoriComputer} from './nori-computer-ui.js';
 
 const $ = id => document.getElementById(id);
-const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', modelBackendProvider:'ollama', externalIntelligenceProvider:'none', preferredThinkMode:'auto', preferredUseTools:true, online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, pausePending:false, pauseRequested:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
+const state = {groups:[], sessionLists:new Map(), groupId:null, sessionId:null, models:[], nativeVoiceCatalog:null, unavailableModelIds:new Set(), providers:[], modelProvider:'ollama', modelBackendProvider:'ollama', externalIntelligenceProvider:'none', preferredThinkMode:'auto', preferredUseTools:true, online:false, busy:false, chatStopUrl:null, chatAttemptId:null, stopPending:false, pausePending:false, pauseRequested:false, steeringPending:false, steeringDraft:null, activeBubble:null, expanded:new Set(), refreshTimer:null, messagePage:null,viewReady:false,preferredModel:''};
 const currentViewStorageKey='nori.currentView';
 const scopedGroup=gid=>state.groups.find(g=>g.id===gid)?.sessionExecution==='scoped';
 const groupMain=gid=>state.groups.find(g=>g.id===gid)?.rootSessionId||null;
@@ -68,7 +68,7 @@ function openGroupFiles(gid){
   const request=++groupFilesRequest;
   let archiveList,outputsList;
   inspectorGroup=gid;
-  openInspector('Group Files · '+group.name,content=>{
+  openInspector('GroupFile · '+group.name,content=>{
     content.classList.add('groupFilesContent');
     const archive=document.createElement('section');archive.className='groupFileSection';
     const archiveTitle=document.createElement('h3');archiveTitle.textContent='Archived Attachments';
@@ -173,17 +173,21 @@ function surfaceNav(mode,scope){
    add('Activity',setInspectorOpenActivity);
    if(gid){
      add('Cortex home',()=>openNoriCortex(gid));
-     add('Files',()=>openGroupFiles(gid));
+     add('GroupFile',()=>openGroupFiles(gid));
+     add('GroupStatus',()=>openWorkspaceStatus(gid));
      add('NoriComputer',()=>openNoriComputer(gid));
      add('Understanding',()=>gid===state.groupId?openLiveUnderstanding(gid):openCortexUnderstanding(gid,groupMain(gid)));
      add('Working Plan',()=>openWorkingPlan(gid));
    }
  }else if(scope?.kind==='global'){
-   add('Providers',openSettings);add('Role Configuration Default',openRoleDefaults);add('Generation Process Scheduler',openModelScheduler);
-   add('Voice Input',openVoiceInputSettings);add('LiveTalk',openLiveVoiceSettings);add('Local Runtime Models',()=>openModelPackages('localpython-models'));add('Read Aloud',openReadAloudSettings);add('Plugin Default',()=>openPluginSettings());add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
+   const label=text=>{const e=document.createElement('div');e.className='surfaceNavLabel';e.textContent=text;nav.append(e);};
+   label('Main Core');add('Plugin Default',()=>openPluginSettings());add('Role Configuration Default',openRoleDefaults);add('Generation Process Scheduler',openModelScheduler);add('Local Runtime Models',()=>openModelPackages('localpython-models'));
+   label('Normal Mode');add('Providers',openSettings);add('Voice Input',openVoiceInputSettings);
+   label('LiveTalk Mode');add('LiveTalk STS + LiveAgent',()=>openLiveVoiceSettings('sts'));add('LiveTalk STT',()=>openLiveVoiceSettings('stt'));add('LiveTalk TTS + ReadAloud',openReadAloudSettings);
+   label('MCP Control Mode');add('ChatGPT-MCP Tunnel',openChatGPTMcpTunnelSettings);
  }else if(scope?.kind==='group'){
    add('Group Settings',()=>openGroupSettings(scope.gid));add('Plugins & Permissions',()=>openPluginSettings(scope.gid));
-   add('Group Status',()=>openWorkspaceStatus(scope.gid));add('Group Files',()=>openGroupFiles(scope.gid));add('NoriComputer',()=>openNoriComputer(scope.gid));
+
  }else if(scope?.kind==='session'){
    add('Session Settings',()=>openSessionSettings(scope.gid,scope.sid));
    add('Group Settings',()=>openGroupSettings(scope.gid));
@@ -203,14 +207,15 @@ function openSurface(mode,title,setup,saveAction=null,saveLabel='บันทึ
  surfacePageScope=mode==='page'?scope:null;
  $('dialogTitle').textContent=title;$('dialogSave').textContent=saveLabel;
  $('dialogFooter').hidden=!saveAction;$('dialogSave').classList.toggle('hidden',!saveAction);$('dialogSave').disabled=false;
+ const saveStatus=$('dialogSaveStatus');saveStatus.textContent='';saveStatus.dataset.state='';content.oninput=()=>{if(saveStatus.dataset.state==='saved'){saveStatus.textContent='';saveStatus.dataset.state='';}};
  $('surfaceExpand').hidden=mode!=='inspector';resizeInspector.hidden=mode!=='inspector';applyInspectorWidth();
  $('surfaceExpand').textContent='↔';$('surfaceExpand').title='ขยาย Inspector';$('surfaceExpand').setAttribute('aria-pressed',String(wasExpanded));
  surfaceNav(mode,scope);
  setup(content);
  $('dialogForm').onsubmit=async event=>{
   event.preventDefault();if(!saveAction){closeSurface();return;}
-  try{$('dialogSave').disabled=true;await saveAction();if(surfaceEpoch===epoch)closeSurface();}
-  catch(e){toast(e.message);}finally{if(surfaceEpoch===epoch)$('dialogSave').disabled=false;}
+  try{$('dialogSave').disabled=true;saveStatus.textContent='Saving…';saveStatus.dataset.state='saving';await saveAction();if(surfaceEpoch===epoch){if(scope?.kind==='global'&&mode==='page'){saveStatus.textContent='Saved';saveStatus.dataset.state='saved';}else closeSurface();}}
+  catch(e){if(surfaceEpoch===epoch){saveStatus.textContent=e.message;saveStatus.dataset.state='error';}toast(e.message);}finally{if(surfaceEpoch===epoch)$('dialogSave').disabled=false;}
  };
  if(!d.open){if(mode==='modal')d.showModal();else d.show();}
  if(mode!=='modal')closeSidebar();
@@ -327,35 +332,43 @@ function renderGenerationQueue(value){
  const reasons={model_busy:'โมเดลเดียวกันกำลังทำงาน',global_slot_busy:'Single: รอช่องประมวลผล',provider_pool_busy:'รอช่องของ Provider',role_lane_busy:'Role lane busy',group_slot_busy:'รอช่องของ SessionGroup'};
  label.textContent=!active?'':value.state==='queued'?' · รอคิวโมเดล ('+(reasons[value.reason]||value.pool)+(value.model?' · '+value.model:'')+')':' · กำลังประมวลผลโมเดล ('+value.pool+')';
 }
+function composerModels(){
+  if(!liveVoiceClient.nativeMode()&&!liveVoiceClient.agentMode())return state.models;
+  const rows=new Map(state.models.filter(m=>['llamacpp','typhoon'].includes(m.provider)).map(m=>[m.id,{...m,agentQualified:true}]));
+  const cat=state.nativeVoiceCatalog;for(const m of cat?.models||[]){if(!m.available)continue;const provider=cat.id==='typhoon'?'typhoon':'llamacpp';const id=provider+'://'+m.id;
+    const prior=rows.get(id);rows.set(id,{...prior,...m,id,provider,name:m.label||m.id,nativeAudio:true,toolsAvailable:m.agentToolQualified===true||prior?.toolsAvailable===true,agentQualified:m.agentQualified===true||prior?.agentQualified===true});}
+  return [...rows.values()].filter(m=>!liveVoiceClient.agentMode()||m.agentQualified===true);
+}
+function composerProviders(){
+  const choices=[...state.providers];const cat=state.nativeVoiceCatalog;if((liveVoiceClient.nativeMode()||liveVoiceClient.agentMode())&&cat?.available&&!choices.some(p=>p.id===(cat.id||'llamacpp')))choices.push({id:cat.id||'llamacpp',label:cat.label||'llama.cpp (local audio)',available:true,online:true,modelCount:cat.models?.length||0});
+  return choices;
+}
 function enableControls() {
   const ready = state.viewReady&&!providerChangePending,externalMode=isExternalControlMode(),roleWorking=state.coreRole==='working';
-  const selected=state.models.find(model=>model.id===ui.select.value);
+  const selected=composerModels().find(model=>model.id===ui.select.value);
   const modelAvailable=!!selected;
   ui.input.disabled=!ready||(externalMode&&!state.sessionId)||roleWorking;
   ui.input.placeholder=externalMode?'ส่งข้อความไปยัง ChatGPT-MCP · รอ External Intelligence อ่าน':'Message Nori...';
   skillPicker.syncScope();
   const inherited=state.modelPolicy?.inherited===true;
-  if(!liveVoiceClient.isLive()&&!state.modelPolicy&&state.providers.some(p=>p.id==='chatgpt-mcp')&&!Array.from($('modelProvider').options).some(o=>o.value==='chatgpt-mcp')){renderComposerProviders();$('modelProvider').value=state.modelProvider;}
-  const externalOption=Array.from($('modelProvider').options).find(o=>o.value==='chatgpt-mcp');
-  if(externalOption)externalOption.disabled=!state.providers.find(p=>p.id==='chatgpt-mcp')?.available;
-  if(liveTalkNormalProvider!==null&&liveTalkNormalProvider!==state.groupId+':'+state.sessionId)liveTalkNormalProvider=null;
+  if(liveAgentPrevious&&liveAgentPrevious.key!==state.groupId+':'+state.sessionId)liveAgentPrevious=null;
   $('chatMode').disabled=!ready||state.busy;
-  $('modelProvider').disabled=!ready||state.busy||inherited||roleWorking||!state.providers.length;
-  const canBrowseModels=state.models.some(model=>model.provider===state.modelBackendProvider);
+  $('modelProvider').disabled=!ready||externalMode||state.busy||inherited||roleWorking||!state.providers.length;
+  const canBrowseModels=composerModels().some(model=>model.provider===state.modelBackendProvider);
   ui.select.disabled=!ready||externalMode||state.busy||inherited||roleWorking||!canBrowseModels;
   $('modelProvider').title=inherited?(state.modelPolicy?.mainExternal?'Single: shared Group native worker model':'Single: inherits Main Chat provider and model'):'';
   ui.select.title=inherited?(state.preferredModel?(state.modelPolicy?.mainExternal?'Single: Group native worker model':'Single: inherits Main Chat model'):(state.modelPolicy?.mainExternal?'Choose a native Group worker model in Group Settings':'Single: choose the model in Main Chat first')):'';
   $('thinkMode').disabled=!ready||externalMode||state.busy||selected?.reasoningAvailable===false;
   effortBox.disabled=!ready||externalMode||state.busy||roleWorking||effortLoading||!supportedEfforts.length||$('thinkMode').value==='off';
   const tools=$('agentTools');
-  tools.checked=externalMode?true:state.preferredUseTools;
+  tools.checked=externalMode?true:selected?.toolsAvailable===false?false:state.preferredUseTools;
   tools.disabled=!ready||externalMode||state.busy||selected?.toolsAvailable===false;
   tools.closest('label').title=externalMode?'Tools are available through ChatGPT-MCP by default':selected?.toolsAvailable===false?'โมเดลนี้ไม่รองรับ Tools':
     'ให้ Nori ใช้เครื่องมือตามสิทธิ์ของ Workspace';
   $('refreshModels').disabled=!ready||externalMode||state.busy;
   $('attachFiles').disabled=!ready||(externalMode&&!state.sessionId)||roleWorking||state.stopPending||state.steeringPending;
   voiceComposer.setScope(state.groupId,state.sessionId);
-  liveVoiceClient.setScope({gid:state.groupId,sid:state.sessionId,eligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&['split_conversation','split_all'].includes(state.roleRoutingMode),ready:ready&&modelAvailable&&!externalMode,transportReady:ready&&!externalMode,agentEligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&scopedGroup(state.groupId)&&!['split_conversation','split_all'].includes(state.roleRoutingMode),agentReady:ready&&!externalMode&&modelAvailable&&selected?.provider==='llamacpp'&&!state.busy,thinking:state.busy,model:ui.select.value});
+  liveVoiceClient.setScope({gid:state.groupId,sid:state.sessionId,eligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&['split_conversation','split_all'].includes(state.roleRoutingMode),ready:ready&&modelAvailable&&!externalMode,transportReady:ready&&!externalMode&&modelAvailable&&['llamacpp','typhoon'].includes(selected?.provider),external:externalMode,mcpEligible:!!state.groupId&&!state.modelPolicy&&(!scopedGroup(state.groupId)||state.sessionId===groupMain(state.groupId))&&!!state.providers.find(p=>p.id==='chatgpt-mcp')?.available,agentEligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&scopedGroup(state.groupId)&&!['split_conversation','split_all'].includes(state.roleRoutingMode),agentReady:ready&&!externalMode&&modelAvailable&&['llamacpp','typhoon'].includes(selected?.provider)&&!state.busy,thinking:state.busy,model:ui.select.value});
   fileDraft.setScope(state.groupId,state.sessionId);
   fileDraft.render();
   const hasInput=hasChatInput();
@@ -677,10 +690,6 @@ function renderSidebar() {
     const add=btn('+','icon addChild newSession',()=>newSession(group.id),childLabel);add.setAttribute('aria-label',childLabel);
     const options=rowOptions('group:'+group.id,'Group options: '+group.name,[
       ['Group Settings','groupSettings',()=>openGroupSettings(group.id)],
-      ['Group Files','groupFilesButton',()=>openGroupFiles(group.id)],
-      ['NoriComputer','groupComputer',()=>openNoriComputer(group.id)],
-      ['NoriCortex','groupCortex',()=>openNoriCortex(group.id)],
-      ['Group Status','groupDetails',()=>openWorkspaceStatus(group.id)],
       ['Rename Group',null,()=>renameGroup(group.id)],
       ['Delete Group','groupDelete',()=>confirmDeleteGroup(group.id),true]
     ]);
@@ -927,35 +936,36 @@ async function selectSession(gid,sid) {
 }
 function renderComposerProviders(){
  const menu=$('modelProvider');menu.replaceChildren();
- const choices=state.providers.length?state.providers:[{id:'ollama',label:'Ollama',available:false}];
+ const choices=composerProviders().length?composerProviders():[{id:'ollama',label:'Ollama',available:false}];
  for(const p of choices){
-  if((state.modelPolicy||liveVoiceClient.isLive())&&p.id==='chatgpt-mcp')continue;
-  if(liveVoiceClient.agentMode()&&p.id!=='llamacpp')continue;
+  if(p.id==='chatgpt-mcp')continue;
+  if((liveVoiceClient.agentMode()||liveVoiceClient.nativeMode())&&!['llamacpp','typhoon'].includes(p.id))continue;
   const option=document.createElement('option');option.value=p.id;option.textContent=p.label;option.disabled=p.id==='chatgpt-mcp'&&!p.available;menu.append(option);
  }
 }
 function setComposerModel(preferred='',provider='ollama'){
-  if(liveVoiceClient.agentMode()){provider='llamacpp';preferred=liveVoiceClient.nativeModel()?'llamacpp://'+liveVoiceClient.nativeModel():'';}
+  const nativeChat=liveVoiceClient.agentMode()||liveVoiceClient.nativeMode();
+  if(nativeChat&&!['llamacpp','typhoon'].includes(provider)&&! /^(llamacpp|typhoon):\/\//.test(preferred)){preferred=liveVoiceClient.defaultNativeModel()||composerModels().find(m=>['llamacpp','typhoon'].includes(m.provider))?.id||'';provider=preferred.split('://')[0]||'llamacpp';}
   renderComposerProviders();
   const externalMode=isExternalControlMode();
-  const known=state.models.find(model=>model.id===preferred);
+  const known=composerModels().find(model=>model.id===preferred);
   state.preferredModel=preferred;
-  state.modelBackendProvider=known?.provider||state.providers.find(item=>preferred.startsWith(item.id+'://'))?.id||provider||state.modelBackendProvider||'ollama';
+  state.modelBackendProvider=known?.provider||composerProviders().find(item=>preferred.startsWith(item.id+'://'))?.id||provider||state.modelBackendProvider||'ollama';
   state.modelProvider=state.externalIntelligenceProvider==='chatgpt-mcp'?'chatgpt-mcp':state.modelBackendProvider;
-  $('modelProvider').value=state.modelProvider;
-  const available=state.models.filter(model=>model.provider===state.modelBackendProvider);
+  $('modelProvider').value=state.modelBackendProvider;
+  const available=composerModels().filter(model=>model.provider===state.modelBackendProvider);
   const placeholder=document.createElement('option');
   placeholder.value='';placeholder.disabled=!externalMode;
   placeholder.textContent=available.length?'เลือกโมเดล':'ไม่มีโมเดลให้เลือก';
   ui.select.replaceChildren(placeholder);
   if(externalMode)placeholder.textContent='';
   for(const model of (externalMode?[]:available)){const option=document.createElement('option');option.value=model.id;option.textContent=model.name;ui.select.append(option);}
-  const hiddenPreferred=state.unavailableModelIds.has(preferred);
+  const hiddenPreferred=!known&&state.unavailableModelIds.has(preferred);
   if(!externalMode&&preferred&&!known&&!hiddenPreferred){const option=document.createElement('option');option.value=preferred;option.textContent=preferred.replace(/^[a-z]+:\/\//,'')+' · ใช้งานไม่ได้';option.disabled=true;ui.select.append(option);}
-  ui.select.value=externalMode?'':hiddenPreferred?'':preferred||(state.modelPolicy?.inherited?'':state.modelBackendProvider==='ollama'?available[0]?.id||'':'');
+  ui.select.value=externalMode?'':hiddenPreferred?'':preferred||(state.modelPolicy?.inherited?'':(state.modelBackendProvider==='ollama'||nativeChat)?available[0]?.id||'':'');
   if(externalMode){$('thinkMode').selectedIndex=-1;$('agentTools').checked=true;}
   else $('thinkMode').value=state.preferredThinkMode||'auto';
-  const connection=state.providers.find(item=>item.id===state.modelProvider),name=providerName(state.modelProvider);
+  const connection=composerProviders().find(item=>item.id===state.modelProvider),name=providerName(state.modelProvider);
   $('connectionDot').className='dot '+(connection?.online?'online':'offline');
   const chatGPT=state.modelBackendProvider==='chatgpt';
   const backendConnection=state.providers.find(item=>item.id===state.modelBackendProvider);
@@ -974,6 +984,7 @@ function applyComposerPolicy(policy={}){
   state.preferredUseTools=policy.useTools!==false;
   $('agentTools').checked=state.preferredUseTools;
   state.externalIntelligenceProvider=policy.externalIntelligenceProvider||'none';
+  if(!liveAgentPrevious||liveAgentPrevious.key!==state.groupId+':'+state.sessionId)$('chatMode').value=isExternalControlMode()?'mcp':'normal';
   setComposerModel(policy.model);
 }
 let transcriptView=null,sessionLoad=0;
@@ -1416,7 +1427,7 @@ async function openWorkspaceMemory(scope,gid=null){
 }
 async function openWorkspaceStatus(gid){
   const [{group},{workspace:policy},{access}]=await Promise.all([api('/api/groups/'+gid),api('/api/groups/'+gid+'/workspace'),api('/api/groups/'+gid+'/plugin-access')]);
-  inspectorGroup=gid;openInspector('Group Status · '+group.name,c=>{
+  inspectorGroup=gid;openInspector('GroupStatus · '+group.name,c=>{
     panelLine(c,'เป้าหมาย',group.goal);panelLine(c,'Model',policy.model||'Default');panelLine(c,'Context',policy.contextWindow?String(policy.contextWindow):'Model default');
     panelLine(c,'Tool use',policy.useTools===false?'OFF':'ON');panelLine(c,'Thinking',policy.thinkMode||'auto');panelLine(c,'Agent rounds',String(policy.agentRoundLimit??'Unlimited'));panelLine(c,'Tool calls',String(policy.agentToolCallLimit??'Unlimited'));
     panelLine(c,'Automatic context renewal',policy.autoRollover?.enabled===false?'OFF':'ON');
@@ -1809,12 +1820,12 @@ function roleConfigurationFields(prefix,config={mode:'unified'},fallback={}){
  }};
 }
 async function openRoleDefaults(){
- const {defaults}=await api('/api/roles/defaults');
+ let {defaults}=await api('/api/roles/defaults');
  const roleFields=roleConfigurationFields('default',defaults.roleConfiguration);
  openGlobalPage('Role Configuration Default',c=>{
    c.append(btn('< Settings','secondary compact dialogBack',()=>openSettings().catch(e=>toast(e.message))));
    const hint=document.createElement('p');hint.className='hint';hint.textContent='Defaults apply only to newly created SessionGroups. Existing Groups keep their own configuration.';c.append(hint,roleFields.panel);
- },()=>api('/api/roles/defaults','PUT',{expectedRevision:defaults.revision,roleConfiguration:roleFields.value()}));
+ },async()=>{const result=await api('/api/roles/defaults','PUT',{expectedRevision:defaults.revision,roleConfiguration:roleFields.value()});defaults=result.defaults;});
 }
 async function openGroupSettings(gid){
   const request=surfaceEpoch;const [{group},{workspace:policy,continuity:progress}]=await Promise.all([
@@ -2050,15 +2061,15 @@ async function openModelPackages(provider){
  const epoch=surfaceEpoch,data=await api('/api/model-packages/'+provider);if(surfaceEpoch!==epoch)return;openGlobalPage('Local Runtime Models',content=>{disposeModelPackagePage=mountModelPackagePage({content,provider,initial:data,api,notify:toast,openProvider:id=>{surfaceEpoch++;void openModelPackages(id).catch(e=>toast(e.message));}});});
 }
 function watchVoiceResidency(route,id){const epoch=surfaceEpoch;let busy=false;const refresh=async()=>{if(surfaceEpoch!==epoch||!$('dialog').open){clearInterval(timer);return;}if(busy)return;busy=true;try{const {residency}=await api(route);const el=$(id);if(el&&surfaceEpoch===epoch&&residency)el.textContent='Model status: '+(residency.state||'unknown')+(residency.model?' · '+residency.model:'')+(residency.error?' · '+residency.error:residency.reason?' · '+residency.reason:'');}catch{}finally{busy=false;}};const timer=setInterval(refresh,1800);void refresh();}
-async function openReadAloudSettings(){const [{settings},catalog]=await Promise.all([api('/api/read-aloud/settings'),api('/api/read-aloud/models')]);let read;openGlobalPage('Read Aloud',content=>{read=mountReadAloudSettings(content,settings,catalog);},async()=>{const result=await api('/api/read-aloud/settings','PUT',read());readAloudClient.setSettings(result.settings);},'Save');watchVoiceResidency('/api/read-aloud/status','readAloudResidency');}
-async function openLiveVoiceSettings(){const [{settings},catalog]=await Promise.all([api('/api/live-voice/settings'),api('/api/live-voice/models')]);let read;openGlobalPage('LiveTalk',content=>{read=mountLiveVoiceSettings(content,settings,catalog,mountReadAloudSettings,endpoint=>api('/api/live-voice/native-models?endpoint='+encodeURIComponent(endpoint)));},async()=>{const result=await api('/api/live-voice/settings','PUT',read());liveVoiceClient.setSettings(result.settings);await refreshModels({refresh:true});},'Save');}
+async function openReadAloudSettings(){const [{settings},catalog]=await Promise.all([api('/api/read-aloud/settings'),api('/api/read-aloud/models')]);let read;openGlobalPage('LiveTalk TTS + ReadAloud',content=>{read=mountReadAloudSettings(content,settings,catalog);},async()=>{const result=await api('/api/read-aloud/settings','PUT',read());readAloudClient.setSettings(result.settings);liveVoiceClient.setSettings((await api('/api/live-voice/settings')).settings);},'Save');watchVoiceResidency('/api/read-aloud/status','readAloudResidency');}
+async function openLiveVoiceSettings(section='sts'){const [{settings},catalog]=await Promise.all([api('/api/live-voice/settings'),api('/api/live-voice/models')]);let read;openGlobalPage(section==='sts'?'LiveTalk STS + LiveAgent':'LiveTalk STT',content=>{read=section==='sts'?mountLiveVoiceSTSSettings(content,settings,catalog,config=>api('/api/live-voice/native-models','POST',config),()=>api('/api/live-voice/typhoon/status'),(action,model)=>api('/api/live-voice/typhoon/control','POST',{action,model})):mountLiveVoiceSTTSettings(content,settings,catalog);},async()=>{const result=await api('/api/live-voice/settings','PUT',read());liveVoiceClient.setSettings(result.settings);await refreshModels({refresh:true});},'Save');}
 async function openVoiceInputSettings(){
  const [{settings},catalog]=await Promise.all([api('/api/voice-input/settings'),api('/api/voice-input/models')]);let read;
  openGlobalPage('Voice Input',content=>{read=mountVoiceSettings(content,settings,catalog);},async()=>{const result=await api('/api/voice-input/settings','PUT',read());voiceComposer.setSettings(result.settings);},'Save');watchVoiceResidency('/api/voice-input/status','voiceResidency');
 }
 async function openSettings(){
   const {settings}=await api('/api/providers/settings');
-  openGlobalPage('Settings',content=>{
+  openGlobalPage('Providers',content=>{
     const choices=document.createElement('div');choices.className='workspaceActions';
     for(const provider of settings.providers){
       choices.append(btn(provider.label,'secondary',()=>openProviderSettings(provider.id).catch(e=>toast(e.message))));
@@ -2074,7 +2085,7 @@ $('settingsBtn').onclick=()=>openSettings().catch(e=>toast(e.message));
 
 
 async function openModelScheduler(){
- const {settings}=await api('/api/providers/settings'),profile=settings.scheduler;
+ let {settings}=await api('/api/providers/settings');const profile=settings.scheduler;
  openGlobalPage('Generation Process Scheduler',c=>{
   c.append(btn('‹ Settings','secondary compact dialogBack',()=>openSettings().catch(e=>toast(e.message))));
   const note=document.createElement('p');note.className='hint';
@@ -2106,7 +2117,7 @@ async function openModelScheduler(){
    if(!Number.isInteger(n)||n<1||n>32)throw Error('Provider capacity must be 1–32');
    return [id,n];
   }));
-  await api('/api/providers/settings','PUT',{expectedRevision:settings.revision,provider:'scheduler',scheduler:{mode:$('schedulerMode').value,capacities,ollamaPerModel:$('schedulerOllamaPerModel').valueAsNumber}});
+  ({settings}=await api('/api/providers/settings','PUT',{expectedRevision:settings.revision,provider:'scheduler',scheduler:{mode:$('schedulerMode').value,capacities,ollamaPerModel:$('schedulerOllamaPerModel').valueAsNumber}}));
   toast('บันทึก Generation Process Scheduler แล้ว');
  });
 }
@@ -2335,7 +2346,7 @@ async function openChatGPTSettings(){
 }
 
 async function openProviderSettings(provider){
-  if(provider==='llamacpp')return openLiveVoiceSettings();
+  if(['llamacpp','typhoon'].includes(provider))return openLiveVoiceSettings('sts');
   if(provider==='chatgpt')return openChatGPTSettings();
   let {settings}=await api('/api/providers/settings');
   const cloud=provider!=='ollama';
@@ -2782,9 +2793,9 @@ async function refreshModels({refresh=false}={}){
   $('connectionText').textContent='กำลังตรวจการเชื่อมต่อ…';
   ui.select.disabled=true;
   try{
-    const result=await api('/api/models'+(refresh?'?refresh=1':''));
+    const [result,nativeCatalog]=await Promise.all([api('/api/models'+(refresh?'?refresh=1':'')),api('/api/live-voice/native-models').catch(()=>null)]);
     if(request!==catalogRequest)return;
-    state.models=result.models||[];
+    state.models=result.models||[];state.nativeVoiceCatalog=nativeCatalog;
     state.unavailableModelIds=new Set((result.unavailableModels||[]).map(model=>model.id));
     state.providers=result.providers||[];
     state.online=!!result.online;
@@ -2810,72 +2821,28 @@ async function saveExternalIntelligenceProvider(value){
 // provider is required by Core, while the Normal external controller can be
 // restored when returning to text. The session PATCH precedes microphone readiness.
 $('chatMode').addEventListener('change',async()=>{
-  const gid=state.groupId,sid=state.sessionId,key=gid+':'+sid;
+  const gid=state.groupId,sid=state.sessionId,key=gid+':'+sid,mode=$('chatMode').value;
   if(!state.viewReady||providerChangePending)return;
-  const agent=liveVoiceClient.agentMode();
-  if(agent||liveAgentPrevious?.key===key){
-    const prior=liveAgentPrevious?.key===key?liveAgentPrevious:{key,external:state.externalIntelligenceProvider,model:state.preferredModel,backend:state.modelBackendProvider};
-    const current=()=>gid===state.groupId&&sid===state.sessionId;providerChangePending=true;enableControls();try{
-      const chosen=agent?state.models.find(m=>m.id==='llamacpp://'+liveVoiceClient.nativeModel()):null;
-      const patch=agent?{externalIntelligenceProvider:'none',...(chosen?{model:chosen.id}:{})}:{externalIntelligenceProvider:prior.external,...(prior.model?{model:prior.model}:{})};
-      const result=await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',patch);if(!current())return;
-      liveAgentPrevious=agent?prior:null;state.externalIntelligenceProvider=result.session.externalIntelligenceProvider;selectedEffort=result.session.reasoningEffort||'default';setComposerModel(agent?(chosen?.id||''):prior.model,agent?'llamacpp':prior.backend);
-    }catch(e){if(current()){liveAgentPrevious=null;$('chatMode').value='normal';setComposerModel(prior.model,prior.backend);toast(e.message);}}finally{providerChangePending=false;if(current()){liveVoiceClient.render();enableControls();renderContextUsage(null);}}return;
-  }
-  const live=liveVoiceClient.isLive();
-  const restore=!live&&liveTalkNormalProvider===key&&!state.busy;
-  if(!live&&!restore){liveTalkNormalProvider=null;renderComposerProviders();$('modelProvider').value=state.modelProvider;enableControls();return;}
-  if(live&&!isExternalControlMode()){renderComposerProviders();$('modelProvider').value=state.modelProvider;enableControls();return;}
-  const previous={external:state.externalIntelligenceProvider,model:state.preferredModel,backend:state.modelBackendProvider};
+  const prior=liveAgentPrevious?.key===key?liveAgentPrevious:{key,external:state.externalIntelligenceProvider,model:state.preferredModel,backend:state.modelBackendProvider};
+  const native=mode==='agent'||mode==='live_sts',external=mode==='mcp';
   const current=()=>gid===state.groupId&&sid===state.sessionId;
-  const native=state.models.filter(m=>m.provider!=='chatgpt-mcp');
-  const fallback=native.find(m=>m.id===previous.model)||native.find(m=>m.provider===previous.backend)||native[0];
+  let model=prior.model,backend=prior.backend;
+  if(native){const choices=composerModels();const chosen=choices.find(m=>m.id===state.preferredModel)||choices.find(m=>m.id===liveVoiceClient.defaultNativeModel())||choices[0];model=chosen?.id||'';backend=chosen?.provider||'llamacpp';}
+  if(native||mode==='live'){liveAgentPrevious=prior;}else liveAgentPrevious=null;
   providerChangePending=true;enableControls();
   try{
-    const patch={externalIntelligenceProvider:live?'none':'chatgpt-mcp',...(live&&fallback?{model:fallback.id}:{})};
-    const result=await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',patch);
+    if(gid&&sid){const patch={externalIntelligenceProvider:external?'chatgpt-mcp':'none',...(model?{model}:{})};const result=await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',patch);if(!current())return;state.externalIntelligenceProvider=result.session.externalIntelligenceProvider;selectedEffort=result.session.reasoningEffort||'default';}
+    else if(gid){await saveExternalIntelligenceProvider(external?'chatgpt-mcp':'none');state.externalIntelligenceProvider=external?'chatgpt-mcp':'none';}
     if(!current())return;
-    liveTalkNormalProvider=live?key:null;
-    state.externalIntelligenceProvider=result.session.externalIntelligenceProvider;
-    selectedEffort=result.session.reasoningEffort||'default';
-    setComposerModel(live?(fallback?.id||''):result.session.model,fallback?.provider||previous.backend);
-    if(live&&!fallback)ui.select.value='';
-  }catch(error){
-    if(current()){
-      $('chatMode').value='normal';
-      liveTalkNormalProvider=null;
-      setComposerModel(previous.model,previous.backend);
-      toast(error.message);
-    }
-  }finally{
-    providerChangePending=false;
-    if(current()){liveVoiceClient.render();enableControls();renderContextUsage(null);}
-  }
+    setComposerModel(model,backend);if(native&&!model)ui.select.value='';
+  }catch(e){if(current()){liveAgentPrevious=null;state.externalIntelligenceProvider=prior.external;$('chatMode').value=prior.external==='chatgpt-mcp'?'mcp':'normal';setComposerModel(prior.model,prior.backend);toast(e.message);}}
+  finally{providerChangePending=false;if(current()){liveVoiceClient.render();enableControls();renderContextUsage(null);}}
 });
 $('modelProvider').onchange=async()=>{
-  if(providerChangePending||state.modelPolicy?.inherited)return;
-  const gid=state.groupId,sid=state.sessionId;
-  const selected=$('modelProvider').value;
-  if(state.modelPolicy&&selected==='chatgpt-mcp'){setComposerModel(state.preferredModel,state.modelBackendProvider);return;}
-  const previous={provider:state.modelProvider,external:state.externalIntelligenceProvider,model:state.preferredModel,backend:state.modelBackendProvider,think:state.preferredThinkMode,useTools:state.preferredUseTools};
-  if(selected==='chatgpt-mcp'){
-    state.preferredModel=ui.select.value||state.preferredModel;
-    state.preferredThinkMode=$('thinkMode').value||state.preferredThinkMode;
-    state.preferredUseTools=$('agentTools').checked;
-    state.externalIntelligenceProvider='chatgpt-mcp';
-    setComposerModel(state.preferredModel,state.modelBackendProvider);
-  }else{
-    state.externalIntelligenceProvider='none';
-    setComposerModel(selected===previous.backend?previous.model:'',selected);
-  }
-  // A native-to-native choice does not modify the external channel. A redundant Workspace PUT
-  // races the subsequent Session model PATCH through its shared policy revision.
-  if(state.externalIntelligenceProvider===previous.external){enableControls();renderContextUsage(null);return;}
-  providerChangePending=true;enableControls();
-  try{await saveExternalIntelligenceProvider(state.externalIntelligenceProvider);}
-  catch(error){if(gid===state.groupId&&sid===state.sessionId){state.externalIntelligenceProvider=previous.external;state.modelBackendProvider=previous.backend;state.preferredThinkMode=previous.think;state.preferredUseTools=previous.useTools;setComposerModel(previous.model,previous.backend);$('modelProvider').value=previous.provider;toast(error.message);}}
-  finally{providerChangePending=false;enableControls();}
-  if(gid===state.groupId&&sid===state.sessionId)renderContextUsage(null);
+  if(providerChangePending||state.modelPolicy?.inherited||isExternalControlMode())return;
+  const selected=$('modelProvider').value,previous=state.preferredModel;
+  setComposerModel(selected===state.modelBackendProvider?previous:'',selected);
+  enableControls();renderContextUsage(null);
 };
 async function saveComposerSetting(patch){
   if(!state.groupId||!state.sessionId)return false;
@@ -3461,6 +3428,19 @@ setInterval(async()=>{
 (async()=>{try{void api('/api/voice-input/settings').then(r=>voiceComposer.setSettings(r.settings)).catch(()=>{});void api('/api/live-voice/settings').then(r=>liveVoiceClient.setSettings(r.settings)).catch(()=>{});void api('/api/read-aloud/settings').then(r=>readAloudClient.setSettings(r.settings)).catch(()=>{});await refreshGroups();await refreshModels();await showSession();await restoreChat();}catch(e){toast(e.message);$('connectionText').textContent=e.message;}})();
 
 // NoteScript opens within Nori; the sidebar and current chat stay available.
-$('noteScriptMode').onclick=event=>{event.preventDefault();openSurface('page','NoteScript',content=>{const frame=document.createElement('iframe');frame.id='noteScriptFrame';frame.title='NoteScript Play';frame.src='/notescript/';content.append(frame);});};
+$('noteScriptMode').onclick=event=>{event.preventDefault();openSurface('page','NoteScript',content=>{
+ const tabs=document.createElement('div');tabs.className='noteScriptTabs';tabs.setAttribute('role','tablist');
+ const play=btn('Play','secondary compact',()=>show('play')),files=btn('ProjectFile','secondary compact',()=>show('files'));play.id='noteScriptPlayTab';files.id='noteScriptProjectFileTab';for(const button of [play,files])button.setAttribute('role','tab');tabs.append(play,files);
+ const frame=document.createElement('iframe');frame.id='noteScriptFrame';frame.title='NoteScript Play';frame.src='/notescript/';
+ const panel=document.createElement('section');panel.id='noteScriptProjectFiles';panel.className='noteScriptProjectFiles';panel.hidden=true;panel.setAttribute('role','tabpanel');
+ const title=document.createElement('h3');title.textContent='ProjectFile';const hint=document.createElement('p');hint.className='hint';hint.textContent='โน้ต .md ใน Data/NoteScript/projects · ใช้เก็บต้นฉบับที่ Nori แต่งเมื่อไม่ได้ระบุตำแหน่งอื่น และเลือกเล่นได้จาก Play';
+ const list=document.createElement('div');list.id='noteScriptProjectList';list.className='noteScriptProjectList';const status=document.createElement('p');status.id='noteScriptProjectStatus';status.className='hint';status.setAttribute('role','status');const preview=document.createElement('pre');preview.id='noteScriptProjectPreview';preview.className='noteScriptProjectPreview';preview.textContent='Select a project file to read.';let current=null,sequence=0;
+ const refresh=btn('Refresh','secondary compact',()=>loadList()),remove=btn('Delete file','secondary compact',async()=>{const record=current;if(!record||!window.confirm('Delete '+record.name+' from ProjectFile? This cannot be undone.'))return;remove.disabled=true;try{await api('/notescript/v1/project-file/delete','POST',{name:record.name,sha256:record.sha256,confirm:true});current=null;preview.textContent='Project file deleted.';await loadList();frame.src='/notescript/';status.textContent='Deleted '+record.name;}catch(e){status.textContent=e.message;remove.disabled=false;}});
+ refresh.id='noteScriptProjectRefresh';remove.id='noteScriptProjectDelete';remove.disabled=true;const actions=document.createElement('div');actions.className='workspaceActions';actions.append(refresh,remove);panel.append(title,hint,actions,status,list,preview);content.append(tabs,frame,panel);
+ async function loadList(){const id=++sequence;try{const data=await api('/notescript/v1/projects');if(id!==sequence||!panel.isConnected)return;list.replaceChildren();for(const name of data.projects||[]){const b=btn(name,'secondary compact',()=>read(name));b.dataset.projectFile=name;list.append(b);}status.textContent=(data.projects||[]).length+' project file(s)';if(current&&!(data.projects||[]).includes(current.name)){current=null;remove.disabled=true;preview.textContent='Select a project file to read.';}}catch(e){if(panel.isConnected)status.textContent=e.message;}}
+ async function read(name){const id=++sequence;current=null;remove.disabled=true;try{const d=await api('/notescript/v1/project-file?project='+encodeURIComponent(name));if(id!==sequence||!panel.isConnected)return;current=d;preview.textContent=d.markdown;remove.disabled=false;status.textContent=d.name+' · '+d.bytes+' bytes · Read-only';}catch(e){status.textContent=e.message;}}
+ function show(tab){const playing=tab==='play';frame.hidden=!playing;panel.hidden=playing;play.setAttribute('aria-selected',String(playing));files.setAttribute('aria-selected',String(!playing));if(!playing)void loadList();}
+ show('play');
+});};
 // NoteScript availability is metadata only; do not start its worker from the chat.
 fetch("/notescript/status").then(r=>r.ok?r.json():null).then(s=>{const link=document.getElementById("noteScriptMode");if(link&&s?.available)link.hidden=false;}).catch(()=>{});

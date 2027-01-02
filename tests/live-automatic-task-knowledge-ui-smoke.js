@@ -139,8 +139,7 @@ try{
  assert.equal(processEvidence('read_process_events',{session:{session_id:processSession,
   started_at:startedAt,running:false,streams_closed:true,completed_at:new Date().toISOString(),exit_code:0}},
   {session_id:processSession}),true);
- await openCurrentGroupMenu(page);
- await page.locator('#groupCortex').click();await page.locator('#groupKnowledge').click();
+ await page.locator('#understandingToggle').click();await page.locator('#groupKnowledge').click();
  await page.getByText('หลักฐาน Git / Test / Build ของ Workspace',{exact:true}).waitFor();
  await page.getByText('Test · สิ้นสุด · Exit Code 0',{exact:true}).waitFor();
  await page.getByText(committed,{exact:true}).waitFor();

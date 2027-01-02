@@ -31,7 +31,7 @@ try{
  await page.waitForFunction(()=>document.querySelector('#crumbSession')?.textContent==='Main'&&document.querySelector('#modelSelect')?.value==='worker');
  await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Generation Process Scheduler',exact:true}).click();
  await page.locator('#schedulerMode').selectOption('provider_parallel');await page.locator('#schedulerCapacity_ollama').fill('3');await page.locator('#schedulerOllamaPerModel').fill('3');
- await page.locator('#dialogSave').click();await wait(()=>app.store.readModelProviderSettings().scheduler?.ollamaPerModel===3,'Ollama same-model capacity');
+ await page.locator('#dialogSave').click();await wait(()=>app.store.readModelProviderSettings().scheduler?.ollamaPerModel===3,'Ollama same-model capacity');await page.waitForFunction(()=>document.querySelector('#dialogSaveStatus').textContent==='Saved');await page.locator('#dialogClose').click();
  await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Role Configuration Default',exact:true}).click();
  const choices={understanding:'analysis',working:'worker'};
  const settings={default:{understanding:{context:'16384',renewal:'60',tools:false,rounds:'',calls:'12'},working:{context:'',renewal:'75',tools:true,rounds:'10',calls:''}},group:{understanding:{context:'24576',renewal:'55',tools:true,rounds:'9',calls:'20'},working:{context:'49152',renewal:'80',tools:false,rounds:'',calls:'11'}}};
@@ -57,11 +57,11 @@ try{
  for(const [key,value] of Object.entries(choices))await page.locator('#defaultRoleModel_'+key).selectOption(value);
  await setRoleFields('default');const cloud=page.locator('#defaultRoleProvider_working');if(await cloud.locator('option[value=openrouter]').count()){await cloud.selectOption('openrouter');assert.equal(await page.locator('#defaultRoleContextWindow_working').isDisabled(),true);assert.equal(await page.locator('#defaultRoleContextWindow_working').inputValue(),'');await cloud.selectOption('ollama');await page.locator('#defaultRoleModel_working').selectOption('worker');}
  await checkFields('default');await page.locator('#defaultRoleEffort_understanding').selectOption('medium');assert.equal(await page.locator('#defaultRoleEffort_working').isDisabled(),true);
- await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.working==='worker','defaults saved while unified');assert.equal(app.store.getRoleDefaults().roleConfiguration.reasoningEfforts.understanding,'medium');assertRolePolicy('default');
+ await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.working==='worker','defaults saved while unified');assert.equal(app.store.getRoleDefaults().roleConfiguration.reasoningEfforts.understanding,'medium');assertRolePolicy('default');await page.waitForFunction(()=>document.querySelector('#dialogSaveStatus').textContent==='Saved');await page.locator('#dialogClose').click();
  for(const mode of ['split_conversation','split_all','unified']){
   await page.locator('#settingsBtn').click();await page.getByRole('button',{name:'Role Configuration Default',exact:true}).click();
   await checkFields('default');await page.locator('#defaultRoleMode').selectOption(mode);
-  await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.mode===mode,'default mode saved');assertRolePolicy('default');
+  await page.locator('#dialogSave').click();await wait(()=>app.store.getRoleDefaults().roleConfiguration.mode===mode,'default mode saved');assertRolePolicy('default');await page.waitForFunction(()=>document.querySelector('#dialogSaveStatus').textContent==='Saved');await page.locator('#dialogClose').click();
  }
  assert.equal(app.store.getWorkspace(group.id).roleConfiguration.mode,'unified');
  await openCurrentGroupMenu(page);await page.locator('#groupSettings').click();

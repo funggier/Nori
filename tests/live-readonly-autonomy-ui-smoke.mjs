@@ -43,13 +43,13 @@ try{
  await page.locator('#dialogClose').click();
  await openCurrentGroupMenu(page);
  for(const id of ['workspacePlugins','handoffSession','renameSession','deleteSession'])assert.equal(await page.locator('#'+id).count(),0);
- await page.locator('#groupDetails').click();
+ assert.equal(await page.locator('#groupDetails').count(),0);await page.keyboard.press('Escape');await page.locator('#understandingToggle').click();await page.locator('#surfaceNav').getByRole('button',{name:'GroupStatus',exact:true}).click();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);assert.equal(await page.locator('#dialogContent input,#dialogContent textarea,#dialogContent select').count(),0);
  await page.locator('#dialogClose').click();
- await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupMemory').click();
+ await page.locator('#understandingToggle').click();await page.locator('#groupMemory').click();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);assert.equal(await page.locator('#dialogContent input,#dialogContent textarea,#dialogContent select').count(),0);
  await page.locator('#dialogClose').click();
- await openCurrentGroupMenu(page);await page.locator('#groupCortex').click();await page.locator('#groupUnderstanding').click();
+ await page.locator('#understandingToggle').click();await page.locator('#groupUnderstanding').click();
  assert.equal(await page.locator('#dialogSave').isVisible(),false);assert.equal(await page.locator('#dialogContent textarea').count(),0);
  assert.deepEqual(errors,[]);console.log(JSON.stringify({readOnlyWorkspace:true,noManualReview:true,completeCounters:[1450,800,600,390],pageErrors:errors.length}));
 }finally{

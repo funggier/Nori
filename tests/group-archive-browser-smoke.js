@@ -100,9 +100,10 @@ async function run(){
 
     const initialGroup=await evaluate(cdp,"document.querySelector('#groups')?.innerText||''");
     assert.match(initialGroup,/Archive Browser Primary/,'primary Group should be selected');
-    await evaluate(cdp,"(()=>{document.querySelector('.groupRow[data-current-group=true] .rowOptions').click();document.querySelector('#rowMenu #groupFilesButton').click();})()");
+    const openGroupFiles=async()=>{await evaluate(cdp,"document.querySelector('#understandingToggle').click()");await waitFor(async()=>await evaluate(cdp,"[...document.querySelectorAll('#surfaceNav button')].some(b=>b.textContent==='GroupFile')"),'GroupFile should be in NoriCortex');await evaluate(cdp,"[...document.querySelectorAll('#surfaceNav button')].find(b=>b.textContent==='GroupFile').click()");};
+    await openGroupFiles();
     await waitFor(async()=>await evaluate(cdp,
-      "document.querySelector('#dialog').open && document.querySelector('#dialogTitle').textContent.includes('Group Files') && document.querySelector('#groupFilesArchiveList')?.innerText.includes('ยังไม่มีไฟล์ที่เก็บไว้ใน Group Archive')"),
+      "document.querySelector('#dialog').open && document.querySelector('#dialogTitle').textContent.includes('GroupFile') && document.querySelector('#groupFilesArchiveList')?.innerText.includes('ยังไม่มีไฟล์ที่เก็บไว้ใน Group Archive')"),
       'Group Files popup should show the empty archived attachments section');
     await waitFor(async()=>await evaluate(cdp,
       "!!document.querySelector('#groupFilesOutputsList .attachmentCard')"),
@@ -126,7 +127,8 @@ async function run(){
     assert.equal(outputs.outputs[0].archived,true);
     assert.equal(outputs.outputs[0].name,outputName);
 
-    await evaluate(cdp,"document.querySelector('#dialogClose').click();document.querySelector('.groupRow[data-current-group=true] .rowOptions').click();document.querySelector('#rowMenu #groupFilesButton').click()");
+    await evaluate(cdp,"document.querySelector('#dialogClose').click()");
+    await openGroupFiles();
     await waitFor(async()=>await evaluate(cdp,
       "!!document.querySelector('#groupFilesArchiveList .attachmentCard')"),
       'retained attachment card should render in the Group Files popup');
@@ -166,11 +168,9 @@ async function run(){
     assert.equal(fs.readFileSync(outputDownload,'utf8'),outputExpected,'downloaded Group Output bytes should match the generated file');
 
     await evaluate(cdp,"document.querySelector('#dialogClose').click()");
-    await evaluate(cdp,"(()=>{const section=[...document.querySelectorAll('.groupSection')].find(item=>item.innerText.includes('Archive Browser Secondary'));const menu=section?.querySelector('.groupRow .rowOptions');if(!menu)throw new Error('secondary Group menu not found');menu.click();})()");
-    await waitFor(async()=>await evaluate(cdp,
-      "!!document.querySelector('#rowMenu #groupFilesButton')"),
-      'secondary Group should expose its own Group Files entry');
-    await evaluate(cdp,"document.querySelector('#rowMenu #groupFilesButton').click()");
+    await evaluate(cdp,"(()=>{const section=[...document.querySelectorAll('.groupSection')].find(item=>item.innerText.includes('Archive Browser Secondary'));const title=section?.querySelector('.groupTitle');if(!title)throw new Error('secondary Group not found');title.click();})()");
+    await waitFor(async()=>await evaluate(cdp,"document.querySelector('.groupRow[data-current-group=true] .groupTitle')?.textContent.includes('Archive Browser Secondary')"),'secondary Group must be selected');
+    await openGroupFiles();
     await waitFor(async()=>await evaluate(cdp,
       "document.querySelector('#dialog').open && document.querySelector('#groupFilesArchiveList')?.innerText.includes('ยังไม่มีไฟล์ที่เก็บไว้ใน Group Archive') && document.querySelector('#groupFilesOutputsList')?.innerText.includes('ยังไม่มีไฟล์ที่สร้างใน Group')"),
       'the second Group should show its own empty Archive and Output lists');

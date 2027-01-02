@@ -176,6 +176,8 @@ export function createExecutionWorkspace({store,projectDir,runtimeRoot=path.join
     active_processes:complete?0:null,status:run.stopping?'interrupted':complete?(p.primaryExitCode===0?'completed':'failed'):
       p?.status==='launch_failed'?'launch_failed':'failed',...(error?{error_code:error.code||'runner_error'}:{})});
   try{const actual=sha(fs.readFileSync(run.script));run.record.source_changed=actual!==run.record.script_sha256;}catch{run.record.source_changed=null;}
+  // A deep-path fallback is private to this run. Do not touch ordinary Session Temp.
+  if(run.shortTemp){try{checkEntry(dataRoot,run.shortTemp,'directory');fs.rmSync(run.shortTemp,{recursive:true,force:true,maxRetries:3,retryDelay:50});run.record.temp_cleaned=true;}catch{run.record.temp_cleaned=false;}}
   try{push(run,'lifecycle',{status:run.record.status,exit_code:run.record.exit_code});saveRun(run);}finally{active.delete(run.record.session_id);run.resolve();}
  }
  async function stopRun(run){
@@ -188,17 +190,29 @@ export function createExecutionWorkspace({store,projectDir,runtimeRoot=path.join
   if(run.record.running)throw fail('Owned Workspace runner did not settle after stop',503);
   return {...view(run),termination_requested:true};
  }
- function safeEnvironment(p){
+ function safeEnvironment(p,run){
   const env={};for(const key of ['SystemRoot','WINDIR','ComSpec','PATHEXT','OS','PROCESSOR_ARCHITECTURE']){const value=Object.entries(process.env).find(([k])=>k.toLowerCase()===key.toLowerCase())?.[1];if(value)env[key]=value;}
   env.SystemRoot=env.SystemRoot||runtimeEnv;
   env.Path=[...new Set([...runtimeDescriptors.map(r=>path.dirname(r.executable)),path.join(runtimeEnv,'System32'),runtimeEnv])].join(path.delimiter);
   const home=walk(p.scratch,['RuntimeHome'],{create:true});
-  // npm on Windows can spin inside native temp-path handling when TEMP is
-  // deeply nested (reproduced with the pinned npm 11.16.0 at 220+ characters).
-  // Keep only disposable temp files directly under the owning Session instead
-  // of adding another RuntimeHome level. HOME and npm's cache/config/prefix
-  // remain in their original per-session directory, preserving existing state.
-  const temp=process.platform==='win32'?walk(path.dirname(p.scratch),['Temp'],{create:true}):walk(home,['Temp'],{create:true});
+  // The pinned Windows npm can hang with native TEMP paths above 220 characters.
+  // Keep the existing Session Temp when short; for deeper installations use a
+  // compact installation-owned, exclusive disposable Job directory. HOME and
+  // npm cache/config/prefix retain the original per-session state.
+  let temp;
+  if(process.platform==='win32'){
+    const ordinary=path.join(path.dirname(p.scratch),'Temp');
+    if(ordinary.length<210)temp=walk(path.dirname(p.scratch),['Temp'],{create:true});
+    else{
+      const parts=['Runtime','ExecTemp',run.record.session_id];
+      const short=path.join(dataRoot,...parts);
+      if(short.length>=210)throw fail('Windows Workspace temporary directory is too deep for the bundled npm runtime; relocate Nori or Data to a shorter folder',409);
+      const parent=walk(dataRoot,parts.slice(0,-1),{create:true});
+      const candidate=path.join(parent,parts.at(-1));
+      fs.mkdirSync(candidate);checkEntry(dataRoot,candidate,'directory');
+      run.shortTemp=candidate;temp=candidate;
+    }
+  }else temp=walk(home,['Temp'],{create:true});
   Object.assign(env,{HOME:home,USERPROFILE:home,APPDATA:home,LOCALAPPDATA:home,TEMP:temp,TMP:temp,
     NORI_WORKSPACE:p.base,NORI_GROUP_WORKSPACE:p.shared,NORI_SESSION_WORKSPACE:p.scratch});
   return portableNodeEnvironment({projectDir,dataDir:store.baseDir,env,workspaceHome:home}).env;
@@ -230,7 +244,7 @@ export function createExecutionWorkspace({store,projectDir,runtimeRoot=path.join
   saveRun(run);active.set(id,run);
   try{
     run.child=spawn(helper,['--owner',String(process.pid),'--cwd',cwd,'--receipt',path.join(dir,'job.json'),'--',runtime.executable,...scriptArgs],
-      {cwd:projectDir,env:safeEnvironment(p),stdio:[record.interactive?'pipe':'ignore','pipe','pipe'],windowsHide:true});
+      {cwd:projectDir,env:safeEnvironment(p,run),stdio:[record.interactive?'pipe':'ignore','pipe','pipe'],windowsHide:true});
     run.child.stdin?.on('error',()=>{});
     record.pid=run.child.pid??null;saveRun(run);
     for(const stream of ['stdout','stderr']){

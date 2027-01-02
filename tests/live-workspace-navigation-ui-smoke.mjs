@@ -63,7 +63,7 @@ try{
  assert.equal(await page.evaluate(()=>document.querySelector('#dialog').matches(':modal')),false);
  assert.equal(await page.locator('#sidebar').isVisible(),true);await screenshot('02-settings');
  await page.locator('#dialogClose').click();
- await menu(a.id,'Group Files');
+ await group(a.id).locator('.rowOptions').click();for(const name of ['Group Files','NoriComputer','NoriCortex','Group Status'])assert.equal(await page.locator('#rowMenu').getByRole('menuitem',{name,exact:true}).count(),0);await page.keyboard.press('Escape');await page.locator('#understandingToggle').click();await page.locator('#surfaceNav').getByRole('button',{name:'GroupFile',exact:true}).click();
  await page.locator('#groupFilesArchiveList').waitFor();
  assert.equal(await page.locator('#dialog').getAttribute('data-surface'),'inspector');
  assert.equal(await page.evaluate(()=>document.querySelector('#dialog').matches(':modal')),false);

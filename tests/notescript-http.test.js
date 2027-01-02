@@ -12,4 +12,11 @@ const list=await get('/notescript/v1/projects');assert.equal((await list.json())
 const audio=await get('/notescript/v1/transport/audio?project=Exercise.md');assert.equal(audio.status,200);assert.match(audio.headers.get('content-type'),/audio\/wav/);const wav=Buffer.from(await audio.arrayBuffer());assert.equal(wav.toString('ascii',0,4),'RIFF');assert.ok(wav.length>10000);assert.ok(wav.subarray(44).some(x=>x!==0));
 const audition=await get('/notescript/v1/audition/audio?pack=piano&note=60');assert.equal(audition.status,200);assert.equal(Buffer.from(await audition.arrayBuffer()).toString('ascii',0,4),'RIFF');
 assert.equal((await post('/notescript/v1/projects/delete',{project:'Exercise.md'})).status,404);assert.equal(fs.readFileSync(path.join(dir,'NoteScript','projects','Exercise.md'),'utf8'),exercise);
+const raw=await get('/notescript/v1/project-file?project=Exercise.md');assert.equal(raw.status,200);const record=await raw.json();assert.equal(record.markdown,exercise);assert.match(record.sha256,/^[a-f0-9]{64}$/);
+assert.equal((await get('/notescript/v1/project-file?project=..%2Foutside.md')).status,400);
+assert.equal((await post('/notescript/v1/project-file/delete',{name:'Exercise.md',sha256:'0'.repeat(64),confirm:true})).status,409);
+assert.equal((await post('/notescript/v1/project-file/delete',{name:'Exercise.md',sha256:record.sha256})).status,400);
+assert.equal((await post('/notescript/v1/project-file/delete',{name:'Exercise.md',sha256:record.sha256,confirm:true})).status,200);
+assert.equal(fs.existsSync(path.join(dir,'NoteScript','projects','Exercise.md')),false);
+assert.equal((await(await get('/notescript/v1/projects')).json()).projects.length,0);
 }finally{await new Promise(r=>app.server.close(r));fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:100});}});

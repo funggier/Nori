@@ -118,7 +118,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(address,{waitUntil:'domcontentloaded'});
   const provider=page.locator('#modelProvider'),models=page.locator('#modelSelect');
-  await page.waitForFunction(()=>['ollama','openrouter','opencode','chatgpt','chatgpt-mcp'].every(id=>Array.from(document.querySelector('#modelProvider')?.options??[]).some(option=>option.value===id)));
+  await page.waitForFunction(()=>['ollama','openrouter','opencode','chatgpt'].every(id=>Array.from(document.querySelector('#modelProvider')?.options??[]).some(option=>option.value===id)));assert.equal(await provider.locator('option[value=chatgpt-mcp]').count(),0);assert.equal(await page.locator('#chatMode option[value=mcp]').count(),1);
   assert.equal(await provider.inputValue(),'ollama');
   await page.locator('#settingsBtn').click();
   await page.getByRole('button',{name:'Ollama',exact:true}).click();
