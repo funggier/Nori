@@ -1,8 +1,16 @@
+function speechButtonIcon(playing){
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');
+ const path=document.createElementNS(ns,'path');
+ if(playing){path.setAttribute('d','M6 6h12v12H6z');path.setAttribute('fill','currentColor');}
+ else{path.setAttribute('d','M3 9h4l5-4v14l-5-4H3z M16 9a5 5 0 0 1 0 6 M19 6a9 9 0 0 1 0 12');path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.8');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');}
+ svg.append(path);return svg;
+}
 export function createReadAloudClient({api,notify}){
  const clientId=crypto.randomUUID?.()??Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');let settings={enabled:false,autoRead:false,volume:1},events=null,connected=false,ctx=null,gain=null,nextTime=0;
  const buttons=new Map(),jobs=new Map(),sources=new Map(),muteJobs=new Set(),finished=new Set();
  // Assignment to attributes is deliberately done through setAttribute, not DOM text HTML.
- function refresh(){for(const [key,b] of buttons){if(!b.isConnected){buttons.delete(key);continue;}const playing=[...jobs.values()].some(j=>j.messageId===key);b.hidden=!settings.enabled;b.disabled=!settings.enabled;b.textContent=playing?'■':'🔊';b.title=playing?'Stop reading':'Read aloud';b.setAttribute('aria-label',b.title);}}
+ function refresh(){for(const [key,b] of buttons){if(!b.isConnected){buttons.delete(key);continue;}const playing=[...jobs.values()].some(j=>j.messageId===key);b.hidden=!settings.enabled;b.disabled=!settings.enabled;const title=playing?'Stop reading':'Read aloud';if(b.title!==title||!b.firstElementChild)b.replaceChildren(speechButtonIcon(playing));b.title=title;b.setAttribute('aria-label',title);}}
  function stopPlayback(id){const list=sources.get(id)||[];for(const sound of list)try{sound.stop();}catch{}sources.delete(id);muteJobs.add(id);nextTime=Math.max(ctx?.currentTime||0,...[...sources.values()].flat().map(s=>s.noriEndTime||0));}
  function clearPlayback(){for(const id of sources.keys())stopPlayback(id);jobs.clear();muteJobs.clear();nextTime=0;refresh();}
  async function activate(){if(!settings.enabled)return false;try{if(!ctx||ctx.state==='closed'){ctx=new AudioContext();gain=ctx.createGain();gain.gain.value=1;gain.connect(ctx.destination);}if(ctx.state!=='running')await ctx.resume();return ctx.state==='running';}catch{return false;}}
