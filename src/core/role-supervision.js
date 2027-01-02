@@ -25,8 +25,38 @@ export function capabilityInquiryOnly(text){
  const independentAction=/(?:\b(?:please|then|also|and)\s+(?:create|write|make|build|edit|run|delete|open|test|install|execute)\b|\b(?:help me|go ahead and)\s+(?:create|write|make|build|edit|run|delete|open|test|install|execute)\b|(?:ช่วย|แล้ว(?:ก็)?|กรุณา|ลอง)\s*(?:สร้าง|เขียน|ทำ|แก้|รัน|ลบ|เปิด|ทดสอบ|ติดตั้ง|ดำเนินการ)|(?:สร้าง|เขียน|ทำ|แก้|รัน|ลบ|เปิด|ทดสอบ|ติดตั้ง)[^\n]{0,45}ให้(?:ผม|หน่อย|ที))/iu.test(value);
  return inquiry&&!independentAction;
 }
-export function supervisorSchema(claim,view,{requireReport=false}={}){
- const users=claim.events.filter(e=>e.kind==='user'&&!explicitConversationOnly(e)).map(e=>e.id),evidence=claim.events.filter(e=>['user','work_progress','work','runtime_notice'].includes(e.kind)).map(e=>e.id);
+// Follow a narrowly worded explanatory question back to the preceding user's
+// capability inquiry, not to model-authored (possibly wrong) interpretation.
+export function capabilityFollowUpQuestion(text,previous){
+ const value=String(text??'').trim();
+ if(!capabilityInquiryOnly(previous))return false;
+ return /^(?:what (?:kind|type) of [^.!?\n]{1,70}\??|what (?:does that mean|is that about)\??|(?:เป็น)?(?:สคริปต์|โค้ด|เครื่องมือ|โปรแกรม|ระบบ)?\s*(?:เกี่ยวกับอะไร|หมายถึงอะไร|ใช้ทำอะไร)(?:ครับ|คะ|ค่ะ|เหรอครับ|หรือครับ)?\s*[?？]?)$/iu.test(value);
+}
+export function capabilityAcknowledgment(text,question){
+ const value=String(text??'').trim();
+ // Small Conversation models may ignore a forced handoff schema and infer a
+ // capability from its brand/name. Only a brief checking acknowledgment is
+ // appropriate here; the Supervisor has the live catalog.
+ if(value.length<=200&&!/[\n]|(?:\b(?:can|is able to|is an? (?:app|tool))\b|เป็น(?:แอป|โปรแกรม|เครื่องมือ)|สามารถ(?:สร้าง|เขียน|รัน|แต่ง))/iu.test(value)&&/(?:\b(?:check|verify|look into|find out)\b|ตรวจสอบ|เช็ค|เช็ก|ขอดูก่อน|สอบถาม)/iu.test(value))return value;
+ return /[\u0e00-\u0e7f]/u.test(question)?'ขอผมตรวจสอบความสามารถของเครื่องมือจริงก่อนนะครับ':'Let me check the actual tool capabilities.';
+}
+// Names remain the compact inventory. Add exact short descriptions only for
+// matching tools, or a few representative families for broad capability
+// questions. Never send execution schemas or claim a tool is authorized.
+export function roleCapabilityToolDetails(list,focusText=''){
+ const families=[...new Set(list.map(t=>t.metadata?.family).filter(x=>typeof x==='string'&&x))].slice(0,32);
+ const stop=new Set(['what','which','tools','tool','can','you','your','does','that','the','and','for','have','use','using','kind','type','about','please','with','from','this','help','could','would','mean']);
+ const terms=[...new Set((String(focusText).toLowerCase().match(/[a-z][a-z0-9]{2,}/g)??[]).filter(t=>!stop.has(t)))].slice(0,24);
+ const words=t=>[t.name,t.metadata?.family].join(' ').toLowerCase().split(/[^a-z0-9]+/);
+ const named=list.filter(t=>terms.some(x=>words(t).includes(x)));
+ const matched=named.length?named:list.filter(t=>terms.some(x=>String(t.description??'').toLowerCase().split(/[^a-z0-9]+/).includes(x)));
+ const representative=[...new Map(list.filter(t=>t.description).map(t=>[t.metadata?.family??t.name,t])).values()].slice(0,4);
+ const selected=matched.length?matched.slice(0,12):representative;
+ const details=selected.filter(t=>typeof t.description==='string'&&t.description.trim()).map(t=>({name:t.name,description:bounded(t.description,matched.length?320:180),...(t.metadata?.family?{family:t.metadata.family}:{}),...(t.metadata?.safety?{safety:t.metadata.safety}:{}),...(t.metadata?.gatewayCatalogStatus?{gatewayCatalogStatus:t.metadata.gatewayCatalogStatus}:{})}));
+ return {toolFamilies:families,toolDescriptions:details,descriptionOmitted:Math.max(0,list.length-details.length)};
+}
+export function supervisorSchema(claim,view,{requireReport=false,capabilityInquiryIds=[]}={}){
+ const users=claim.events.filter(e=>e.kind==='user'&&!explicitConversationOnly(e)&&!capabilityInquiryIds.includes(e.id)).map(e=>e.id),evidence=claim.events.filter(e=>['user','work_progress','work','runtime_notice'].includes(e.kind)).map(e=>e.id);
  const active=(view.work??[]).filter(j=>j.status==='running').map(j=>j.id);
  const recoverable=(view.work??[]).filter(j=>j.status==='failed'&&j.recoveryEligible&&evidence.includes(j.reportId)&&!view.work.some(k=>k.recoveryOf===j.id)&&(!j.recoveryOf||(j.verifiedEffectCount??0)>0)).map(j=>j.id);
  const work={type:'array',...(users.length?{}:{maxItems:0}),items:{type:'object',additionalProperties:false,required:['sourceIds','content'],properties:{sourceIds:{type:'array',minItems:1,uniqueItems:true,items:strEnum(users)},content:{type:'string'}}}};

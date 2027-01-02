@@ -2,8 +2,8 @@
   "id": "CreativeApps",
   "name": "Creative Apps",
   "version": "0.1.5-nori.3",
-  "description": "Manage editor MCP connections for Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAINT. Native Krita drawing and layered export through Nori Core. Discover setup, connect, disconnect, reconnect, inspect live status, and discover editor tools without restarting Nori. เชื่อมต่อและควบคุมเครื่องมือในโปรแกรมสร้างสรรค์ผ่าน MCP.",
-  "keywords": ["editor mcp", "เชื่อมต่อ mcp", "เชื่อม mcp", "บริดจ์", "blender", "unity", "godot", "roblox studio", "monogame", "clip studio", "krita", "drawing", "layered art"],
+  "description": "Manage editor MCP connections for Blender, Unity, Godot, Roblox Studio, MonoGame and CLIP STUDIO PAINT. Native Krita drawing and layered export; NoteScript original music composition using Markdown note scores, piano playback and deterministic WAV rendering through Nori Core. Discover setup, connect, disconnect, reconnect, inspect live status, and discover editor tools without restarting Nori. เชื่อมต่อและควบคุมเครื่องมือในโปรแกรมสร้างสรรค์ผ่าน MCP.",
+  "keywords": ["editor mcp", "เชื่อมต่อ mcp", "เชื่อม mcp", "บริดจ์", "blender", "unity", "godot", "roblox studio", "monogame", "clip studio", "krita", "drawing", "layered art", "notescript", "music composition", "music notation", "piano", "wav", "แต่งเพลง", "โน้ตดนตรี"],
   "capabilities": {
     "skill": true,
     "tools": true
