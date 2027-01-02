@@ -25,6 +25,7 @@ function persistCurrentView(){
 }
 const isExternalControlMode=()=>state.externalIntelligenceProvider==='chatgpt-mcp';
 let providerChangePending=false;
+let liveTalkNormalProvider=null;
 const ui = {groups:$('groups'), messages:$('messages'), empty:$('empty'), input:$('messageInput'), send:$('sendBtn'), pause:$('pauseBtn'), select:$('modelSelect'), toast:$('toast')};
 const composerDraftKey=(gid,sid)=>'nori.composerDraft.'+(gid||'workspace')+'.'+(sid||'none');
 function persistComposerDraft(){
@@ -334,8 +335,11 @@ function enableControls() {
   ui.input.placeholder=externalMode?'ส่งข้อความไปยัง ChatGPT-MCP · รอ External Intelligence อ่าน':'Message Nori...';
   skillPicker.syncScope();
   const inherited=state.modelPolicy?.inherited===true;
+  if(!liveVoiceClient.isLive()&&!state.modelPolicy&&state.providers.some(p=>p.id==='chatgpt-mcp')&&!Array.from($('modelProvider').options).some(o=>o.value==='chatgpt-mcp')){renderComposerProviders();$('modelProvider').value=state.modelProvider;}
   const externalOption=Array.from($('modelProvider').options).find(o=>o.value==='chatgpt-mcp');
   if(externalOption)externalOption.disabled=!state.providers.find(p=>p.id==='chatgpt-mcp')?.available;
+  if(liveTalkNormalProvider!==null&&liveTalkNormalProvider!==state.groupId+':'+state.sessionId)liveTalkNormalProvider=null;
+  $('chatMode').disabled=!ready;
   $('modelProvider').disabled=!ready||state.busy||inherited||roleWorking||!state.providers.length;
   const canBrowseModels=state.models.some(model=>model.provider===state.modelBackendProvider);
   ui.select.disabled=!ready||externalMode||state.busy||inherited||roleWorking||!canBrowseModels;
@@ -351,7 +355,7 @@ function enableControls() {
   $('refreshModels').disabled=!ready||externalMode||state.busy;
   $('attachFiles').disabled=!ready||(externalMode&&!state.sessionId)||roleWorking||state.stopPending||state.steeringPending;
   voiceComposer.setScope(state.groupId,state.sessionId);
-  liveVoiceClient.setScope({gid:state.groupId,sid:state.sessionId,eligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&['split_conversation','split_all'].includes(state.roleRoutingMode)&&!externalMode,ready:ready&&modelAvailable,thinking:state.busy,model:ui.select.value});
+  liveVoiceClient.setScope({gid:state.groupId,sid:state.sessionId,eligible:!!state.sessionId&&state.sessionId===groupMain(state.groupId)&&['split_conversation','split_all'].includes(state.roleRoutingMode),ready:ready&&modelAvailable&&!externalMode,thinking:state.busy,model:ui.select.value});
   fileDraft.setScope(state.groupId,state.sessionId);
   fileDraft.render();
   const hasInput=hasChatInput();
@@ -925,7 +929,7 @@ function renderComposerProviders(){
  const menu=$('modelProvider');menu.replaceChildren();
  const choices=state.providers.length?state.providers:[{id:'ollama',label:'Ollama',available:false}];
  for(const p of choices){
-  if(state.modelPolicy&&p.id==='chatgpt-mcp')continue;
+  if((state.modelPolicy||liveVoiceClient.isLive())&&p.id==='chatgpt-mcp')continue;
   const option=document.createElement('option');option.value=p.id;option.textContent=p.label;option.disabled=p.id==='chatgpt-mcp'&&!p.available;menu.append(option);
  }
 }
@@ -2799,6 +2803,42 @@ async function saveExternalIntelligenceProvider(value){
   const {workspace}=await api('/api/groups/'+gid+'/workspace');
   await api('/api/groups/'+gid+'/workspace','PUT',{expectedRevision:workspace.revision,externalIntelligenceProvider:value});
 }
+// Chat mode is a first-class choice. In LiveTalk, the native conversation
+// provider is required by Core, while the Normal external controller can be
+// restored when returning to text. The session PATCH precedes microphone readiness.
+$('chatMode').addEventListener('change',async()=>{
+  const gid=state.groupId,sid=state.sessionId,key=gid+':'+sid;
+  if(!state.viewReady||providerChangePending)return;
+  const live=liveVoiceClient.isLive();
+  const restore=!live&&liveTalkNormalProvider===key&&!state.busy;
+  if(!live&&!restore){liveTalkNormalProvider=null;renderComposerProviders();$('modelProvider').value=state.modelProvider;enableControls();return;}
+  if(live&&!isExternalControlMode()){renderComposerProviders();$('modelProvider').value=state.modelProvider;enableControls();return;}
+  const previous={external:state.externalIntelligenceProvider,model:state.preferredModel,backend:state.modelBackendProvider};
+  const current=()=>gid===state.groupId&&sid===state.sessionId;
+  const native=state.models.filter(m=>m.provider!=='chatgpt-mcp');
+  const fallback=native.find(m=>m.id===previous.model)||native.find(m=>m.provider===previous.backend)||native[0];
+  providerChangePending=true;enableControls();
+  try{
+    const patch={externalIntelligenceProvider:live?'none':'chatgpt-mcp',...(live&&fallback?{model:fallback.id}:{})};
+    const result=await api('/api/groups/'+gid+'/sessions/'+sid,'PATCH',patch);
+    if(!current())return;
+    liveTalkNormalProvider=live?key:null;
+    state.externalIntelligenceProvider=result.session.externalIntelligenceProvider;
+    selectedEffort=result.session.reasoningEffort||'default';
+    setComposerModel(live?(fallback?.id||''):result.session.model,fallback?.provider||previous.backend);
+    if(live&&!fallback)ui.select.value='';
+  }catch(error){
+    if(current()){
+      $('chatMode').value='normal';
+      liveTalkNormalProvider=null;
+      setComposerModel(previous.model,previous.backend);
+      toast(error.message);
+    }
+  }finally{
+    providerChangePending=false;
+    if(current()){liveVoiceClient.render();enableControls();renderContextUsage(null);}
+  }
+});
 $('modelProvider').onchange=async()=>{
   if(providerChangePending||state.modelPolicy?.inherited)return;
   const gid=state.groupId,sid=state.sessionId;

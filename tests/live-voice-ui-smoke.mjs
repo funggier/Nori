@@ -4,11 +4,11 @@ const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');proce
 const {chromium}=createRequire(path.join(repo,'Plugins','WebAccess','vendor','package.json'))('playwright-core');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'nori-live-voice-ui-'));
 const wav=path.join(temp,'mic.wav'),samples=16000*5,b=Buffer.alloc(44+samples*2);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(16000,24);b.writeUInt32LE(32000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(samples*2,40);for(let i=0;i<16000*1.2;i++)b.writeInt16LE(Math.round(10000*Math.sin(i*.1)),44+i*2);fs.writeFileSync(wav,b);
-let leaseCount=0,finals=0,closes=0,speech=0,streamingAvailable=false,ttsModelAvailable=true,ttsVoiceAvailable=true;
+let leaseCount=0,finals=0,closes=0,speech=0,streamingAvailable=false,ttsModelAvailable=true,ttsVoiceAvailable=true,nativeModelsAvailable=true;
 const runtime={catalog:()=>[{id:'dictation',label:'Fixture whole-utterance dictation',available:true,streaming:false},...(streamingAvailable?[{id:'stream',label:'Fixture streaming',available:true,streaming:true,package:{languages:['th']}}]:[])],configure:async()=>{},status:()=>({state:'ready'}),unload:async()=>{},close:async()=>{},acquire:async()=>{leaseCount++;return {open:async()=>({push:async()=>({text:'Fixture partial'}),finalize:async()=>({text:'Live voice fixture final '+(++finals)}),cancel:async()=>{}}),close:async()=>{closes++;}}}};
 const tts={describe:async()=>({models:ttsModelAvailable?[{id:'voice',label:'Fixture TTS',available:true,voices:ttsVoiceAvailable?[{id:'th',label:'Thai'}]:[]}]:[]}),async *synthesizeChunks(){speech++;yield {sampleRate:24000,pcm:Buffer.alloc(2400)};},close:async()=>{}};
-const backend={base:'mock://roles',models:async()=>['talk','analysis','worker'].map(id=>({id,name:id})),async chat(options){if(options.model==='analysis')return JSON.stringify({summary:'Fixture understanding',work:[]});options.onToken?.('LIVE_REPLY');return 'LIVE_REPLY';}};
-const app=createApp({dataDir:path.join(temp,'Data'),liveVoiceRuntime:runtime,readAloudProvider:tts,modelBackend:backend,enableScopedSessions:true,enableAutomaticMemory:false});let browser;
+const backend={base:'mock://roles',models:async()=>(nativeModelsAvailable?['talk','analysis','worker']:[]).map(id=>({id,name:id})),async chat(options){if(options.model==='analysis')return JSON.stringify({summary:'Fixture understanding',work:[]});options.onToken?.('LIVE_REPLY');return 'LIVE_REPLY';}};
+const app=createApp({dataDir:path.join(temp,'Data'),liveVoiceRuntime:runtime,readAloudProvider:tts,modelBackend:backend,enableScopedSessions:true,enableAutomaticMemory:false,enableChatGPTMcp:true});let browser;
 try{
  await listenFetchSafe(app.server);const base='http://127.0.0.1:'+app.server.address().port;
  const {group}=await(await fetch(base+'/api/groups',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Live UI'})})).json();const gid=group.id,sid=group.rootSessionId;app.store.updateSession(gid,sid,{model:'talk'});
@@ -27,6 +27,25 @@ try{
  for(const mode of ['split_conversation','split_all']){
   app.store.updateWorkspace(gid,{expectedRevision:app.store.getWorkspace(gid).revision,roleConfiguration:{mode,understanding:'analysis',working:'worker'}});
   await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>!document.querySelector('#chatMode option[value=live]').disabled&&!document.querySelector('#modelSelect').disabled);
+  if(mode==='split_conversation'){
+   await page.locator('#modelProvider').selectOption('chatgpt-mcp');
+   await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#modelProvider').disabled);
+   assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'chatgpt-mcp');
+   assert.equal(await page.locator('#chatMode option[value=live]').isDisabled(),false,'Normal MCP must not prevent selecting LiveTalk');
+   assert.equal(await page.locator('#liveVoiceBtn').isVisible(),false);
+   await page.locator('#chatMode').selectOption('live');
+   await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='ollama'&&!document.querySelector('#liveVoiceBtn').disabled);
+   assert.equal(await page.locator('#modelProvider option[value=chatgpt-mcp]').count(),0);
+   assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'none');
+   assert.equal(app.store.getSession(gid,sid).model,'talk');
+   assert.equal(leaseCount,0,'Selecting mode never opens microphone');
+   await page.locator('#chatMode').selectOption('normal');
+   await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#modelProvider').disabled);
+   assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'chatgpt-mcp');
+   assert.equal(await page.locator('#liveVoiceBtn').isVisible(),false);
+   await page.locator('#modelProvider').selectOption('ollama');
+   await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='ollama'&&!document.querySelector('#modelProvider').disabled);
+  }
   await page.locator('#chatMode').selectOption('live');await page.locator('#messageInput').fill('Typed draft must stay untouched');
   const before=finals;assert.equal(await page.locator('#liveVoiceBtn').getAttribute('aria-label'),'Start LiveTalk');await page.locator('#liveVoiceBtn').click();await page.getByRole('button',{name:'Stop LiveTalk',exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('#liveVoiceCaption').textContent==='Fixture partial');
@@ -37,6 +56,20 @@ try{
   const messages=app.store.messages(gid,sid,100).filter(m=>m.role==='user'&&m.content==='Live voice fixture final '+(before+1));assert.equal(messages.length,1);
   await page.locator('#chatMode').selectOption('normal');assert.equal(await page.locator('#liveVoiceBtn').isVisible(),false);
  }
- assert.equal(leaseCount,2);assert.equal(closes,2);assert.ok(speech>=2);assert.deepEqual(errors,[]);
+ // No installed native conversation model: mode remains selectable, mic does not.
+ nativeModelsAvailable=false;
+ await page.locator('#modelProvider').selectOption('chatgpt-mcp');
+ await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#modelProvider').disabled);
+ await page.reload({waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#chatMode option[value=live]').disabled);
+ await page.locator('#chatMode').selectOption('live');
+ await page.waitForFunction(()=>document.querySelector('#chatMode').value==='live'&&!document.querySelector('#modelProvider').disabled);
+ assert.equal(await page.locator('#modelProvider option[value=chatgpt-mcp]').count(),0);
+ assert.equal(await page.locator('#liveVoiceBtn').isDisabled(),true);
+ assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'none');
+ assert.equal(leaseCount,2);
+ await page.locator('#chatMode').selectOption('normal');
+ await page.waitForFunction(()=>document.querySelector('#modelProvider').value==='chatgpt-mcp'&&!document.querySelector('#modelProvider').disabled);
+ assert.equal(app.store.getSession(gid,sid).externalIntelligenceProvider,'chatgpt-mcp'); assert.equal(closes,2);assert.ok(speech>=2);assert.deepEqual(errors,[]);
  console.log('LIVE_VOICE_UI_FIXTURE_PASS LiveTalk labels and missing STT/TTS explanations, continuous mic, real browser transport, one final per role mode, independent settings, draft preserved, scoped TTS, stop');
 }finally{await browser?.close();await new Promise(r=>app.server.close(r));fs.rmSync(temp,{recursive:true,force:true,maxRetries:8,retryDelay:150});}
